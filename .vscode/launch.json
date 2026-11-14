@@ -1,0 +1,9 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Web → Render backend", "type": "node-terminal", "request": "launch", "command": "pnpm --filter @inaivo/web dev:render", "cwd": "${workspaceFolder}" },
+    { "name": "Web → local backend (:8000)", "type": "node-terminal", "request": "launch", "command": "pnpm --filter @inaivo/web dev", "cwd": "${workspaceFolder}" },
+    { "name": "Backend (local FastAPI)", "type": "node-terminal", "request": "launch", "command": "cd backend && source .venv/bin/activate && uvicorn app.main:app --reload --port 8000", "cwd": "${workspaceFolder}" }
+  ],
+  "compounds": []
+}

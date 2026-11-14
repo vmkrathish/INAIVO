@@ -2,7 +2,8 @@ import type { ZodSchema } from "zod";
 import { FileOut, LoginResponse, UploadUrlResponse } from "@inaivo/contracts";
 import { useAuth } from "./auth-store.ts";
 
-const BASE = "/api/v1";
+// Empty = same origin (Vite dev proxy to a local backend). Set VITE_API_BASE_URL to use a hosted backend.
+const BASE = `${String(import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "")}/api/v1`;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string, public details?: unknown) { super(message); }

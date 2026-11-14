@@ -43,7 +43,7 @@ def create_app() -> FastAPI:
                   redoc_url=None, openapi_url=None if settings.is_production else "/api/openapi.json")
 
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=False,
-                       allow_methods=["GET", "POST", "PATCH", "DELETE"],
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
                        expose_headers=["X-Request-ID"], max_age=600)
 
