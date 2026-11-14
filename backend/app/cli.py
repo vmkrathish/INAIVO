@@ -10,6 +10,9 @@
                                                   private file that is never printed, or typed at a prompt). Refuses once a password exists.
   python -m app.cli setup-agency --display-name N --owner-name O --admin-phone P
                                                   creates the agency profile with only what you supply (never overwrites)
+  python -m app.cli import-catalogue --admin-phone P [--dry-run]
+                                                  the 43 SRS Agency products as PENDING (idempotent); the [DEMO] products become INACTIVE.
+                                                  --dry-run does everything in a transaction and rolls it back
   python -m app.cli seed-demo --admin-phone P     idempotent demonstration data, created as that administrator through the approval workflows
   python -m app.cli reset-password --phone P      owner connection: sets a new password (prompted), unlocks the account, ends its sessions
 """
@@ -27,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import session_factory, set_context
+from app.catalogue_import import import_catalogue
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
 from app.security.passwords import hash_password
@@ -219,6 +223,22 @@ def _cmd_seed_demo(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_import_catalogue(argv: list[str]) -> int:
+    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
+    try:
+        report = import_catalogue(db, admin)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
+    for k, v in report.items():
+        print(f"{k:28s} {v}")
+    return 0
+
+
 def run_rollback_script(engine, filename: str, marker: str) -> tuple[bool, str]:
     """Run a verification script whose last statement aborts the transaction on purpose, so nothing is ever stored.
     Success is an error message starting with `marker` that contains no failure flag."""
@@ -393,6 +413,8 @@ def main(argv: list[str]) -> int:
         return _cmd_reset_password(argv)
     if cmd == "setup-agency":
         return _cmd_setup_agency(argv)
+    if cmd == "import-catalogue":
+        return _cmd_import_catalogue(argv)
     if cmd == "seed-demo":
         return _cmd_seed_demo(argv)
     if cmd == "ensure-buckets":

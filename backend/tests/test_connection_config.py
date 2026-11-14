@@ -48,7 +48,7 @@ def test_the_live_migration_state_is_the_head_of_the_chain():
     from alembic.script import ScriptDirectory
 
     head = ScriptDirectory.from_config(_alembic()).get_current_head()
-    assert head == "0006"  # 0007 is proposed, not in the chain
+    assert head == "0010"  # 0007-0009 are proposed, not in the chain
     assert osql("select version_num from alembic_version")[0][0] == head
 
 

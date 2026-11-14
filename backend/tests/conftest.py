@@ -43,6 +43,14 @@ _PROPOSED_SQL = os.path.join(os.path.dirname(__file__), "..", "alembic", "propos
 @pytest.fixture(scope="session", autouse=True)
 def migrated():
     cfg = _alembic()
+    # Rows imported without a retailer price block the 0010 downgrade by design (prices are never deleted in production, only here).
+    raw = _owner.raw_connection()
+    try:
+        raw.cursor().execute("do $$ begin if to_regclass('public.product_prices') is not null then alter table product_prices disable trigger trg_no_delete; "
+                             "delete from product_prices where full_case_price is null; alter table product_prices enable trigger trg_no_delete; end if; end $$")
+        raw.commit()
+    finally:
+        raw.close()
     command.downgrade(cfg, "base")  # exercises the downgrade path on every run
     command.upgrade(cfg, "head")
     if PROPOSED:

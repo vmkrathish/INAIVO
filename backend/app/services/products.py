@@ -23,9 +23,10 @@ def _check_packaging(ppc: int, half: int | None, quarter: int | None) -> None:
         raise bad_request("INVALID_PACKAGING", str(e)) from None
 
 
-def _check_prices(piece_mrp: Decimal, retailer_case: Decimal, ppc: int) -> None:
-    """The retailer's case price can never exceed the case MRP (piece MRP x pieces per case). Nothing is assumed about tax: both are plain amounts."""
-    if retailer_case > piece_mrp * ppc:
+def _check_prices(piece_mrp: Decimal, retailer_case: Decimal | None, ppc: int) -> None:
+    """The retailer's case price can never exceed the case MRP (piece MRP x pieces per case). Nothing is assumed about tax: both are plain amounts.
+    A missing retailer price is allowed on a pending price ("Pending retailer price") but never on an approved one."""
+    if retailer_case is not None and retailer_case > piece_mrp * ppc:
         raise bad_request("PRICE_ABOVE_MRP", f"The retailer price per case cannot be higher than the case MRP ({piece_mrp * ppc})")
 
 
@@ -54,10 +55,17 @@ def _write_packaging(db: Session, product_id: UUID, ppc: int, half: int | None, 
                             "on conflict (product_id, unit_code) do update set piece_quantity = excluded.piece_quantity, active = true"), {"p": product_id, "u": unit, "n": label, "q": sizes[unit]})
 
 
-def _insert_price(db: Session, principal: Principal, product_id: UUID, ppc: int, piece_mrp: Decimal, retailer_case: Decimal) -> UUID:
-    reference = (retailer_case / ppc).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)  # an internal reference rate; billed amounts are computed once per line from the case price
-    return db.execute(text("insert into product_prices (product_id, full_case_price, piece_price, piece_mrp, pieces_per_case, effective_from, created_by) "
-                           "values (:p, :c, :r, :m, :n, now(), :u) returning id"), {"p": product_id, "c": retailer_case, "r": reference, "m": piece_mrp, "n": ppc, "u": principal.user_id}).scalar_one()
+def _insert_price(db: Session, principal: Principal, product_id: UUID, ppc: int, piece_mrp: Decimal, retailer_case: Decimal | None, distributor_case: Decimal | None = None) -> UUID:
+    # an internal reference rate; billed amounts are computed once per line from the case price. No retailer price yet -> no reference rate either.
+    reference = None if retailer_case is None else (retailer_case / ppc).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    return db.execute(text("insert into product_prices (product_id, full_case_price, piece_price, distributor_case_price, piece_mrp, pieces_per_case, effective_from, created_by) "
+                           "values (:p, :c, :r, :d, :m, :n, now(), :u) returning id"),
+                      {"p": product_id, "c": retailer_case, "r": reference, "d": distributor_case, "m": piece_mrp, "n": ppc, "u": principal.user_id}).scalar_one()
+
+
+def _need_retailer_price(retailer_case: Decimal | None) -> None:
+    if retailer_case is None:
+        raise bad_request("RETAILER_PRICE_REQUIRED", "A price cannot be approved before the retailer price is entered")
 
 
 def _need_approver(principal: Principal) -> None:
@@ -71,6 +79,7 @@ def create_product(db: Session, principal: Principal, req) -> UUID:
     _check_refs(db, req.category_id, req.brand_id, req.manufacturer_id)
     if req.approve_now:
         _need_approver(principal)
+        _need_retailer_price(req.retailer_case_price)
     p = Products(product_code=req.product_code.strip(), name=req.name.strip(), description=req.description, barcode=req.barcode, category_id=req.category_id,
                  brand_id=req.brand_id, manufacturer_id=req.manufacturer_id, created_by=principal.user_id)
     db.add(p)
@@ -80,7 +89,7 @@ def create_product(db: Session, principal: Principal, req) -> UUID:
         db.rollback()
         raise _unique_error(e) from None
     _write_packaging(db, p.id, req.pieces_per_case, req.half_case_pieces, req.quarter_case_pieces)
-    price_id = _insert_price(db, principal, p.id, req.pieces_per_case, req.piece_mrp, req.retailer_case_price)
+    price_id = _insert_price(db, principal, p.id, req.pieces_per_case, req.piece_mrp, req.retailer_case_price, req.distributor_case_price)
     if req.approve_now:
         db.execute(text("select approve_product(:p, :u, true)"), {"p": p.id, "u": principal.user_id})
         db.execute(text("select approve_price(:i, :u, true)"), {"i": price_id, "u": principal.user_id})
@@ -185,7 +194,8 @@ def propose_price(db: Session, principal: Principal, product_id: UUID, req) -> U
         raise conflict("PRICE_PENDING", "A price change for this product is already waiting for approval")
     if req.approve_now:
         _need_approver(principal)
-    price_id = _insert_price(db, principal, product_id, ppc, req.piece_mrp, req.retailer_case_price)
+        _need_retailer_price(req.retailer_case_price)
+    price_id = _insert_price(db, principal, product_id, ppc, req.piece_mrp, req.retailer_case_price, req.distributor_case_price)
     if req.approve_now:
         db.execute(text("select approve_price(:i, :u, true)"), {"i": price_id, "u": principal.user_id})
     audit(db, actor_id=principal.user_id, action="price.proposed", entity_type="product", entity_id=product_id, detail={"approved": req.approve_now})
@@ -205,14 +215,32 @@ def decide_product(db: Session, principal: Principal, product_id: UUID, approve:
 
 def decide_price(db: Session, principal: Principal, price_id: UUID, approve: bool, reason: str | None = None) -> None:
     _need_approver(principal)
-    row = db.execute(text("select product_id, approval_status::text from product_prices where id = :i"), {"i": price_id}).first()
+    row = db.execute(text("select product_id, approval_status::text, full_case_price from product_prices where id = :i"), {"i": price_id}).first()
     if row is None:
         raise not_found("Price")
     if row[1] != "PENDING":
         raise conflict("NOT_PENDING", "This price has already been decided")
+    if approve:
+        _need_retailer_price(row[2])
     db.execute(text("select approve_price(:i, :u, :a, :r)"), {"i": price_id, "u": principal.user_id, "a": approve, "r": reason})
     audit(db, actor_id=principal.user_id, action="price.approved" if approve else "price.rejected", entity_type="product", entity_id=row[0])
     db.commit()
+
+
+def set_retailer_price(db: Session, principal: Principal, price_id: UUID, retailer_case: Decimal) -> UUID:
+    """An administrator enters the retailer selling price on a price that is still waiting for approval. Returns the product id."""
+    _need_approver(principal)
+    row = db.execute(text("select product_id, approval_status::text, piece_mrp, pieces_per_case from product_prices where id = :i"), {"i": price_id}).first()
+    if row is None:
+        raise not_found("Price")
+    if row[1] != "PENDING":
+        raise conflict("NOT_PENDING", "Only a price waiting for approval can be edited")
+    if row[2] is not None and row[3]:
+        _check_prices(row[2], retailer_case, row[3])
+    db.execute(text("select set_retailer_price(:i, :u, :c)"), {"i": price_id, "u": principal.user_id, "c": retailer_case})
+    audit(db, actor_id=principal.user_id, action="price.retailer_set", entity_type="product", entity_id=row[0])
+    db.commit()
+    return row[0]
 
 
 def decide_change_request(db: Session, principal: Principal, cr_id: UUID, approve: bool, note: str | None = None) -> None:
