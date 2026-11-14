@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Approvals, AgencyProfile } from "@inaivo/contracts";
+import { api, apiVoid } from "../../lib/api.ts";
+import { useAuth } from "../../lib/auth-store.ts";
+import { initials, ROLE_LABEL } from "../../lib/format.ts";
+import { Icon } from "../../components/Icon.tsx";
+import { SignedImage } from "../../components/ui.tsx";
+
+interface Item { to?: string; label: string; icon: string; perm?: string; badge?: "approvals" }
+const NAV: { title: string; items: Item[] }[] = [
+  { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
+  { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag" }, { to: "/brands", label: "Brands", icon: "award" },
+    { to: "/manufacturers", label: "Manufacturers", icon: "factory" }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
+  { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:read" }, { to: "/office-staff", label: "Office Staff", icon: "briefcase", perm: "user:read" },
+    { to: "/salesmen", label: "Salesmen", icon: "truck", perm: "user:read" }, { to: "/customers", label: "Customers", icon: "store", perm: "user:read" }] },
+  { title: "Inventory", items: [{ label: "Godown Stock", icon: "warehouse" }, { label: "Stock Inward", icon: "inbox" }, { label: "Stock Movements", icon: "repeat" }, { label: "Vehicles", icon: "truck" }] },
+  { title: "Business Operations", items: [{ label: "Orders", icon: "cart" }, { label: "Invoices", icon: "file" }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { label: "Returns", icon: "undo" }] },
+  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/agency", label: "Agency Profile", icon: "building" }, { label: "Settings", icon: "sliders" }] },
+];
+const TITLES: [string, string][] = [["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
+  ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/approvals", "Approvals"], ["/agency", "Agency profile"], ["/change-password", "Change password"]];
+
+export function Layout() {
+  const user = useAuth(s => s.user)!, clear = useAuth(s => s.clear);
+  const [open, setOpen] = useState(false), [menu, setMenu] = useState(false);
+  const loc = useLocation(), nav = useNavigate(), menuRef = useRef<HTMLDivElement>(null);
+  const staff = user.permissions.includes("product:write");
+  const agency = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyProfile), retry: false });
+  const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api("/approvals", {}, Approvals), enabled: staff, refetchInterval: 60_000, retry: false });
+  useEffect(() => { setOpen(false); setMenu(false); }, [loc.pathname]);
+  useEffect(() => { const h = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false); }; document.addEventListener("mousedown", h); return () => document.removeEventListener("mousedown", h); }, []);
+  const title = loc.pathname === "/" ? "Dashboard" : TITLES.find(([p]) => loc.pathname.startsWith(p))?.[1] ?? "";
+  const signOut = async () => { try { await apiVoid("/auth/logout", { method: "POST" }); } catch { /* the session may already be gone */ } clear(); nav("/sign-in", { replace: true }); };
+  const a = agency.data;
+  return (
+    <>
+      <aside className={`x-side${open ? " open" : ""}`} aria-label="Main navigation">
+        <div className="x-brand"><img src="/brand/inaivo-logo-128.png" alt="INAIVO" width={44} height={44} /><div><div className="x-brand-name">INAIVO</div><div className="x-brand-sub">Distribution • Retail • Billing</div></div></div>
+        <nav className="x-nav">
+          {NAV.map(g => {
+            const items = g.items.filter(i => !i.perm || user.permissions.includes(i.perm));
+            if (!items.length) return null;
+            return (
+              <div key={g.title}>
+                <div className="x-nav-title">{g.title}</div>
+                {items.map(i => i.to
+                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive ? " active" : ""}`}><Icon name={i.icon} />{i.label}{i.badge === "approvals" && (approvals.data?.total ?? 0) > 0 && <span className="x-count">{approvals.data!.total}</span>}</NavLink>
+                  : <div key={i.label} className="x-nav-item soon" title="Under development" aria-disabled="true"><Icon name={i.icon} />{i.label}<span className="x-pill">Soon</span></div>)}
+              </div>
+            );
+          })}
+        </nav>
+        <div className="x-side-foot">Trade Smarter. Grow Together.</div>
+      </aside>
+      {open && <div className="x-scrim" onClick={() => setOpen(false)} />}
+      <div className="x-main">
+        <header className="x-header">
+          <button className="x-btn ghost sm x-burger" onClick={() => setOpen(o => !o)} aria-label="Open navigation"><Icon name="menu" /></button>
+          <div className="title">{title}</div><div className="spacer" />
+          <Link to="/agency" className="x-agency" title="Agency profile" style={{ textDecoration: "none", color: "inherit" }}>
+            <span className="x-agency-logo"><SignedImage fileId={a?.logoFileId} alt={`${a?.displayName ?? "Agency"} logo`} fallback={<>{initials(a?.displayName ?? "SRS")}</>} /></span>
+            <span style={{ minWidth: 0 }}><div className="x-agency-name">{a?.displayName ?? "Your agency"}</div><div className="x-agency-sub">{a?.ownerName ? `Owner: ${a.ownerName}` : "Agency"}</div></span>
+          </Link>
+          <div className="x-user" ref={menuRef}>
+            <button onClick={() => setMenu(m => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="Account menu"><span className="x-avatar">{initials(user.fullName)}</span><span className="who-name" style={{ textAlign: "left" }}><div className="strong" style={{ fontSize: 13, lineHeight: 1.2 }}>{user.fullName}</div><div className="muted" style={{ fontSize: 11.5 }}>{ROLE_LABEL[user.role]}</div></span></button>
+            {menu && <div className="x-menu" role="menu"><div className="who"><div className="strong">{user.fullName}</div><div className="muted small">{user.phone} · {ROLE_LABEL[user.role]}</div></div>
+              <Link to="/change-password" role="menuitem"><Icon name="key" />Change password</Link><button role="menuitem" onClick={signOut}><Icon name="logout" />Sign out</button></div>}
+          </div>
+        </header>
+        <main className="x-content"><Outlet /></main>
+      </div>
+    </>
+  );
+}

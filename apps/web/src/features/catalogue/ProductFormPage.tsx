@@ -1,0 +1,121 @@
+import { useEffect, useMemo, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "react-router-dom";
+import { z } from "zod";
+import { MasterOut, Product, ProductForm } from "@inaivo/contracts";
+import { api, apiUpload } from "../../lib/api.ts";
+import { useCan } from "../../lib/permissions.ts";
+import { caseMrpText, money, toPaise } from "../../lib/format.ts";
+import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, Skeleton, SelectField, TextareaField, useToast } from "../../components/ui.tsx";
+import { ImagePicker } from "../../components/ImagePicker.tsx";
+
+type Values = z.input<typeof ProductForm>;
+const num = (s: string | undefined) => (s && s.trim() !== "" ? Number(s) : null);
+const useMaster = (kind: string) => useQuery({ queryKey: ["masters", kind], queryFn: () => api(`/masters/${kind}`, {}, z.array(MasterOut)) });
+const opts = (rows?: z.infer<typeof MasterOut>[]) => (rows ?? []).filter(r => r.active).map(r => ({ value: r.id, label: r.name }));
+
+export function ProductFormPage() {
+  const { id } = useParams(), editing = !!id, can = useCan(), admin = can("product:approve"), nav = useNavigate(), qc = useQueryClient(), toast = useToast();
+  const existing = useQuery({ queryKey: ["product", id], queryFn: () => api(`/products/${id}`, {}, Product), enabled: editing });
+  const cats = useMaster("categories"), brands = useMaster("brands"), makers = useMaster("manufacturers");
+  const { register, handleSubmit, watch, reset, formState: { errors } } = useForm<Values>({ resolver: zodResolver(ProductForm), defaultValues: { piecesPerCase: 10 as never } });
+  const [file, setFile] = useState<File | null>(null), [approveNow, setApproveNow] = useState(false);
+  const p = existing.data;
+  useEffect(() => { if (p) reset({ productCode: p.productCode, name: p.name, description: p.description ?? "", barcode: p.barcode ?? "", categoryId: p.categoryId ?? "", brandId: p.brandId ?? "", manufacturerId: p.manufacturerId ?? "",
+    piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pieceMrp ?? "0", retailerCasePrice: p.retailerCasePrice ?? "0" }); }, [p, reset]);
+
+  const v = watch();
+  const ppc = Number(v.piecesPerCase), half = num(v.halfCasePieces), quarter = num(v.quarterCasePieces);
+  const caseMrp = caseMrpText(v.pieceMrp, ppc);
+  const priceError = !editing && caseMrp && toPaise(v.retailerCasePrice) !== null && toPaise(v.retailerCasePrice)! > toPaise(caseMrp)! ? "The retailer price per case cannot be higher than the case MRP." : undefined;
+  const packError = useMemo(() => {
+    if (half !== null && (!Number.isInteger(half) || half >= ppc)) return "The half case must be a whole number of pieces, smaller than the full case.";
+    if (quarter !== null && (!Number.isInteger(quarter) || quarter >= ppc || (half !== null && quarter >= half))) return "The quarter case must be a whole number of pieces, smaller than the half case.";
+    if ((half !== null || quarter !== null) && !ppc) return "Enter the pieces per case first.";
+    return undefined;
+  }, [half, quarter, ppc]);
+  const canEditPackaging = !editing || admin;
+  const approvedByOffice = editing && !admin && p && p.status !== "PENDING" && p.status !== "REJECTED";
+
+  const save = useMutation({
+    mutationFn: async (f: z.output<typeof ProductForm>) => {
+      let pid = id;
+      if (!editing) {
+        const created = await api("/products", { method: "POST", body: JSON.stringify({ productCode: f.productCode.trim(), name: f.name.trim(), description: f.description?.trim() || null, barcode: f.barcode?.trim() || null, categoryId: f.categoryId,
+          brandId: f.brandId || null, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice, approveNow: admin && approveNow }) }, Product);
+        pid = created.id;
+      } else if (p) {
+        const body: Record<string, unknown> = {};
+        if (f.name.trim() !== p.name) body.name = f.name.trim();
+        if ((f.description ?? "").trim() !== (p.description ?? "")) body.description = f.description?.trim() || null;
+        if ((f.barcode ?? "").trim() !== (p.barcode ?? "")) { if (f.barcode?.trim()) body.barcode = f.barcode.trim(); else body.clearBarcode = true; }
+        if (f.categoryId !== (p.categoryId ?? "")) body.categoryId = f.categoryId;
+        if ((f.brandId ?? "") !== (p.brandId ?? "")) { if (f.brandId) body.brandId = f.brandId; else body.clearBrand = true; }
+        if ((f.manufacturerId ?? "") !== (p.manufacturerId ?? "")) { if (f.manufacturerId) body.manufacturerId = f.manufacturerId; else body.clearManufacturer = true; }
+        if (Object.keys(body).length) await api(`/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }, Product);
+        if (admin && (f.piecesPerCase !== (p.packaging.piecesPerCase ?? 0) || num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces))
+          await api(`/products/${p.id}/packaging`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces) }) }, Product);
+      }
+      if (file && pid) { const fid = await apiUpload(file, "product_image"); await api(`/products/${pid}/image`, { method: "PUT", body: JSON.stringify({ fileId: fid }) }, Product); }
+      return pid!;
+    },
+    onSuccess: (pid) => { for (const k of ["products", "product", "approvals", "dashboard", "masters"]) qc.invalidateQueries({ queryKey: [k] });
+      toast.success(editing ? (approvedByOffice ? "Changes submitted for approval." : "Product saved.") : admin && approveNow ? "Product added and approved." : "Product added and sent for approval."); nav(`/products/${pid}`); },
+    onError: (e) => toast.error(errorText(e)),
+  });
+
+  if (editing && existing.isError) return <Card><ErrorState error={existing.error} onRetry={() => existing.refetch()} /></Card>;
+  if (editing && !p) return <Card><div className="x-card-pad"><Skeleton h={24} w={240} /><div style={{ height: 16 }} /><Skeleton h={220} /></div></Card>;
+  const dis = save.isPending;
+  return (
+    <>
+      <PageHeader crumbs={[{ to: "/products", label: "Products" }, ...(editing && p ? [{ to: `/products/${p.id}`, label: p.productCode }, { label: "Edit" }] : [{ label: "Add product" }])]} title={editing ? `Edit ${p?.name ?? "product"}` : "Add product"}
+        subtitle={editing ? undefined : admin ? "As the administrator you can approve the product straight away." : "A new product goes to an administrator for approval before it appears in the catalogue."} />
+      {approvedByOffice && <Banner tone="info">This product is approved, so your changes are sent to an administrator and only take effect once approved.</Banner>}
+      <Card>
+        <form onSubmit={handleSubmit(f => save.mutate(f as z.output<typeof ProductForm>))} noValidate>
+          <section className="x-form-section"><h3>Basic information</h3><div className="sub">How the product is named and identified.</div>
+            <div className="x-form-grid">
+              <Field label="Product name" required {...register("name")} error={errors.name?.message} autoFocus />
+              <Field label="Product code" required readOnly={editing} help={editing ? "A product code cannot be changed." : "Your own unique code, such as BEV-001."} {...register("productCode")} error={errors.productCode?.message} />
+              <Field label="Barcode" help="Optional. Must be unique." {...register("barcode")} error={errors.barcode?.message} />
+              <div />
+              <div className="full"><TextareaField label="Description" {...register("description")} error={errors.description?.message} /></div>
+            </div></section>
+          <section className="x-form-section"><h3>Classification</h3><div className="sub">Category, brand and manufacturer. Add new ones from the Catalogue menu.</div>
+            <div className="x-form-grid">
+              <SelectField label="Category" required placeholder="Choose a category" options={opts(cats.data)} {...register("categoryId")} error={errors.categoryId?.message} />
+              <SelectField label="Brand" placeholder="No brand" options={opts(brands.data)} {...register("brandId")} />
+              <SelectField label="Manufacturer" placeholder="No manufacturer" options={opts(makers.data)} {...register("manufacturerId")} />
+            </div></section>
+          <section className="x-form-section"><h3>Packaging</h3><div className="sub">{canEditPackaging ? "Pieces per case, plus optional half and quarter cases for authorised order processing. They never appear as prices in the catalogue." : "Only an administrator can change the packaging."}</div>
+            <div className="x-form-grid">
+              <Field label="Total pieces per case" required type="number" min={1} disabled={!canEditPackaging} {...register("piecesPerCase")} error={errors.piecesPerCase?.message as string | undefined} />
+              <div />
+              <Field label="Half case (pieces)" type="number" min={1} disabled={!canEditPackaging} help="Optional, e.g. 5 for a 9-piece case." {...register("halfCasePieces")} />
+              <Field label="Quarter case (pieces)" type="number" min={1} disabled={!canEditPackaging} help="Optional, e.g. 3 for a 9-piece case." {...register("quarterCasePieces")} error={packError} />
+            </div>{packError && <div className="x-err" style={{ marginTop: 8 }}>{packError}</div>}</section>
+          {!editing ? (
+            <section className="x-form-section"><h3>Pricing</h3><div className="sub">Amounts are exact decimals. No tax is assumed; configure tax separately when it is verified.</div>
+              <div className="x-form-grid">
+                <Field label="Individual piece MRP" required prefix="₹" inputMode="decimal" {...register("pieceMrp")} error={errors.pieceMrp?.message} />
+                <Field label="Retailer selling price per case" required prefix="₹" inputMode="decimal" {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
+              </div>
+              <dl className="x-dl" style={{ background: "var(--surface-2)", padding: 14, borderRadius: 10, marginTop: 16 }}><dt>Total case MRP</dt><dd>{caseMrp ? money(caseMrp) : "—"} <span className="muted small">= piece MRP × pieces per case</span></dd></dl>
+            </section>
+          ) : <section className="x-form-section"><h3>Pricing</h3><div className="sub">Prices change through the approval workflow so every version is kept. Use <b>Propose price</b> on the product page.</div>
+            <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : "—"}</dd></dl></section>}
+          <section className="x-form-section"><h3>Product image</h3><div className="sub">Stored privately and shown through a short-lived secure link.</div>
+            <ImagePicker file={file} onFile={setFile} currentFileId={p?.imageFileId} name={v.name || "product"} maxMb={3} /></section>
+          <div className="x-form-foot">
+            {!editing && admin && <label className="x-check" style={{ marginRight: "auto" }}><input type="checkbox" checked={approveNow} onChange={e => setApproveNow(e.target.checked)} /><span>Approve immediately</span></label>}
+            <Button type="button" variant="secondary" onClick={() => nav(editing && p ? `/products/${p.id}` : "/products")}>Cancel</Button>
+            <Button type="submit" loading={dis} disabled={!!packError || !!priceError}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
+          </div>
+        </form>
+      </Card>
+    </>
+  );
+}

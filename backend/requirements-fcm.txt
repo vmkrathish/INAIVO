@@ -1,0 +1,2 @@
+# Optional: only needed when FCM push is enabled (FCM_CREDENTIALS_PATH set).
+firebase-admin>=6.5

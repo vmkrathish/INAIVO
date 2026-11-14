@@ -1,0 +1,28 @@
+import fs from "node:fs";
+import path from "node:path";
+const t = JSON.parse(fs.readFileSync("packages/ui-tokens/tokens.json","utf8"));
+const pascal = (s) => s.split(/[-_]/).map(w => w[0].toUpperCase()+w.slice(1)).join("");
+const camel = (s) => { const p = pascal(s); return p[0].toLowerCase()+p.slice(1); };
+const hex = (v) => "0xFF" + v.replace("#","").toUpperCase();
+const px = (v) => { if (typeof v === "number") return v; const m = /^(-?\d+(?:\.\d+)?)/.exec(v); return m ? parseFloat(m[1]) : 0; };
+const L = [];
+L.push("// GENERATED FILE. Do not edit by hand. Run `pnpm tokens:dart` to regenerate.");
+L.push("// Source: packages/ui-tokens/tokens.json");
+L.push("import 'package:flutter/material.dart';");
+L.push("");
+L.push("class InaivoColors {");
+for (const k of t.color.tokens) { const v = typeof k.value === "string" ? k.value : k.value.light; if (/^#/.test(v)) L.push(`  static const Color ${camel(k.name)} = Color(${hex(v)}); // ${k.usage.replace(/\n/g," ")}`); }
+L.push("}");
+L.push(""); L.push("class InaivoSpacing {");
+for (const k of t.spacing.tokens) L.push(`  static const double ${camel(k.name)} = ${px(k.value)};`);
+L.push("}");
+L.push(""); L.push("class InaivoRadius {");
+for (const k of t.radius.tokens) L.push(`  static const double ${camel(k.name)} = ${px(k.value)};`);
+L.push("}");
+L.push(""); L.push("class InaivoType {");
+for (const g of t.type.groups) for (const s of g.styles) L.push(`  static const TextStyle ${camel(s.name)} = TextStyle(fontSize: ${px(s.fontSize)}, height: ${(px(s.lineHeight)/px(s.fontSize)).toFixed(3)}, fontWeight: FontWeight.w${s.fontWeight});`);
+L.push("}");
+const t2 = "apps/mobile/lib/design/tokens.g.dart";
+fs.mkdirSync(path.dirname(t2), { recursive: true });
+fs.writeFileSync(t2, L.join("\n")+"\n");
+console.log("Wrote "+t2);

@@ -1,0 +1,119 @@
+import ipaddress
+import logging
+import re
+import time
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api.v1.router import api_router
+from app.core.config import get_settings
+from app.core.context import client_ip_var, request_id_var
+from app.core.db import engine
+from app.core.logging import configure_logging
+
+log = logging.getLogger("inaivo.http")
+
+
+def _valid_ip(value: str | None) -> str | None:
+    """Only a real IP address may reach the inet audit column."""
+    try:
+        return str(ipaddress.ip_address(value)) if value else None
+    except ValueError:
+        return None
+
+_RID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+
+
+def _error(status: int, code: str, message: str, headers: dict | None = None) -> JSONResponse:
+    return JSONResponse({"code": code, "message": message, "requestId": request_id_var.get()}, status_code=status, headers=headers)
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging()
+
+    app = FastAPI(title="INAIVO API", version="0.4.0",
+                  docs_url=None if settings.is_production else "/api/docs",
+                  redoc_url=None, openapi_url=None if settings.is_production else "/api/openapi.json")
+
+    app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=False,
+                       allow_methods=["GET", "POST", "PATCH", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
+                       expose_headers=["X-Request-ID"], max_age=600)
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        incoming = request.headers.get("x-request-id", "")
+        rid = incoming if _RID.match(incoming) else uuid.uuid4().hex
+        request_id_var.set(rid)
+        client_ip_var.set(_valid_ip(request.client.host if request.client else None))
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:  # noqa: BLE001
+            log.exception("unhandled error", extra={"fields": {"path": request.url.path}})
+            response = _error(500, "INTERNAL_ERROR", "Something went wrong. Please try again.")
+        response.headers["X-Request-ID"] = rid
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if not request.url.path.startswith("/api/docs"):
+            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        if request.url.path.startswith("/api"):
+            response.headers["Cache-Control"] = "no-store"
+        if settings.is_production:
+            response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+        p = getattr(request.state, "principal", None)
+        log.info("request", extra={"fields": {"method": request.method, "path": request.url.path, "status": response.status_code,
+                                              "ms": round((time.perf_counter() - started) * 1000, 1),
+                                              "user": str(p.user_id) if p else None}})
+        return response
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        d = exc.detail
+        if isinstance(d, dict) and "code" in d:
+            return _error(exc.status_code, d["code"], d["message"])
+        return _error(exc.status_code, "HTTP_ERROR", str(d))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        fields = [{"field": ".".join(str(x) for x in e["loc"][1:]), "message": e["msg"]} for e in exc.errors()]  # never echo input
+        r = _error(422, "VALIDATION_ERROR", "Some fields are not valid")
+        r.body = JSONResponse({"code": "VALIDATION_ERROR", "message": "Some fields are not valid", "fields": fields,
+                               "requestId": request_id_var.get()}, status_code=422).body
+        r.headers["content-length"] = str(len(r.body))
+        return r
+
+    @app.get("/api/v1/health", tags=["health"])
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/api/v1/health/ready", tags=["health"])
+    def ready():
+        """Readiness: the database answers and the INAIVO schema is installed. Detail is limited; no connection strings or errors are exposed."""
+        checks = {"database": "fail", "schema": "fail"}
+        try:
+            with engine().connect() as c:
+                c.execute(text("select 1"))
+                checks["database"] = "ok"
+                if c.execute(text("select to_regclass('public.users') is not null")).scalar():
+                    checks["schema"] = "ok"
+        except Exception:  # noqa: BLE001
+            log.warning("readiness check failed", exc_info=False)
+        if all(v == "ok" for v in checks.values()):
+            return {"status": "ready", "checks": checks}
+        return JSONResponse({"status": "not_ready", "checks": checks, "requestId": request_id_var.get()}, status_code=503)
+
+    app.include_router(api_router)
+    return app
+
+
+app = create_app()

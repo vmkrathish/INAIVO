@@ -1,0 +1,23 @@
+{
+  "name": "inaivo",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "packageManager": "pnpm@9.12.0",
+  "scripts": {
+    "test": "node --test \"packages/domain/test/*.test.ts\"",
+    "test:web": "pnpm --filter @inaivo/web test",
+    "dev:web": "pnpm --filter @inaivo/web dev",
+    "build:web": "pnpm --filter @inaivo/web build",
+    "tokens:dart": "node packages/ui-tokens/scripts/generate-dart.mjs",
+    "tokens:css": "node packages/ui-tokens/scripts/generate-css.mjs"
+  },
+  "pnpm": {
+    "workspace": {
+      "linkWorkspacePackages": true
+    }
+  }
+}

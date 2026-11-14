@@ -1,0 +1,16 @@
+{
+  "name": "@inaivo/ui-tokens",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./css": "./components.css",
+    "./tokens.css": "./src/tokens.css",
+    "./tokens.json": "./tokens.json"
+  },
+  "scripts": {
+    "build:css": "node scripts/generate-css.mjs",
+    "build:dart": "node scripts/generate-dart.mjs"
+  }
+}

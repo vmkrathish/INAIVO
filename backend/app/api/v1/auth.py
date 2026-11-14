@@ -1,0 +1,54 @@
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_principal, require
+from app.core.db import get_db
+from app.core.ratelimit import rate_limit
+from app.schemas.auth import ChangePasswordRequest, LoginRequest, LoginResponse, RefreshRequest, RegisterDeviceRequest, UserOut
+from app.security.permissions import ROLE_PERMISSIONS, Role
+from app.security.principal import Principal
+from app.services import auth as svc
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/login", response_model=LoginResponse, dependencies=[Depends(rate_limit("login", 10))])
+def login(body: LoginRequest, db: Session = Depends(get_db)):
+    return svc.login(db, body.identifier, body.password, body.device_label)
+
+
+@router.post("/refresh", response_model=LoginResponse, dependencies=[Depends(rate_limit("refresh", 30))])
+def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
+    return svc.refresh(db, body.refresh_token)
+
+
+@router.post("/change-password", status_code=204, dependencies=[Depends(rate_limit("change-password", 10))])
+def change_password(body: ChangePasswordRequest, principal: Principal = Depends(require(allow_pending_password_change=True)), db: Session = Depends(get_db)):
+    svc.change_password(db, principal, body.current_password, body.new_password)
+    return Response(status_code=204)
+
+
+@router.post("/logout", status_code=204)
+def logout(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    svc.logout(db, principal)
+    return Response(status_code=204)
+
+
+@router.get("/me", response_model=UserOut)
+def me(principal: Principal = Depends(require(allow_pending_password_change=True)), db: Session = Depends(get_db)):
+    from app.models import Users
+
+    u = db.get(Users, principal.user_id)
+    return svc.user_payload(u)
+
+
+@router.post("/devices", status_code=204)
+def register_device(body: RegisterDeviceRequest, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    svc.register_device(db, principal, body.token, body.platform)
+    return Response(status_code=204)
+
+
+@router.delete("/devices", status_code=204)
+def unregister_device(body: RegisterDeviceRequest, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    svc.unregister_device(db, principal, body.token)
+    return Response(status_code=204)

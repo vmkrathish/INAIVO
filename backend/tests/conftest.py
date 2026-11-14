@@ -1,0 +1,171 @@
+"""Test harness. Real PostgreSQL with two roles: the owner (migrations, fixtures) and the restricted runtime role `inaivo_app`
+(subject to row-level security). This database is disposable and wiped on every run; nothing here ever touches Supabase.
+Override the defaults with TEST_DATABASE_URL / TEST_MIGRATION_DATABASE_URL (throw-away credentials for a local test database only)."""
+import os
+import random
+import tempfile
+import uuid
+from contextlib import contextmanager
+
+APP_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://inaivo_app:app_pw@localhost:5432/inaivo_test")
+OWNER_URL = os.environ.get("TEST_MIGRATION_DATABASE_URL", "postgresql+psycopg://inaivo_owner:owner_pw@localhost:5432/inaivo_test")
+os.environ.update(DATABASE_URL=APP_URL, MIGRATION_DATABASE_URL=OWNER_URL, ENV="test", RATE_LIMIT_ENABLED="false",
+                  JWT_SECRET="test-only-" + "k" * 48, CORS_ORIGINS="http://localhost:5173", SUPABASE_URL="https://example-project.supabase.test",
+                  SUPABASE_SERVICE_ROLE_KEY="test-service-key-not-real")
+
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+
+from app.core.db import engine as app_engine  # noqa: E402
+from app.core.ratelimit import limiter  # noqa: E402
+from app.main import app  # noqa: E402
+from app.security.passwords import hash_password  # noqa: E402
+
+PW = "correct-horse-battery"
+PW_HASH = hash_password(PW)  # one hash reused for every fixture user (the password is the same)
+_owner = create_engine(OWNER_URL)
+
+
+def _alembic() -> Config:
+    here = os.path.dirname(__file__)
+    cfg = Config(os.path.join(here, "..", "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(here, "..", "alembic"))
+    return cfg
+
+
+PROPOSED = os.environ.get("INAIVO_TEST_PROPOSED") == "1"  # also apply the proposed (not yet live) migration 0006
+_PROPOSED_SQL = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed", "0007_function_search_path.up.sql")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated():
+    cfg = _alembic()
+    command.downgrade(cfg, "base")  # exercises the downgrade path on every run
+    command.upgrade(cfg, "head")
+    if PROPOSED:
+        raw = _owner.raw_connection()
+        try:
+            raw.cursor().execute(open(_PROPOSED_SQL, encoding="utf-8").read())
+            raw.commit()
+        finally:
+            raw.close()
+    yield
+
+
+@pytest.fixture(scope="session")
+def client(migrated):
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(autouse=True)
+def _limiter_off():
+    limiter.enabled = False
+    limiter.reset()
+    yield
+
+
+def hdr(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def login(client, identifier: str, password: str = PW) -> dict:
+    r = client.post("/api/v1/auth/login", json={"identifier": identifier, "password": password})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def osql(sql: str, **params):
+    """Run SQL as the table owner and commit (fixtures and assertions that must see committed state)."""
+    with _owner.begin() as c:
+        res = c.execute(text(sql), params)
+        return res.fetchall() if res.returns_rows else None
+
+
+@contextmanager
+def app_conn(user_id=None, role=None, auth=False, worker=False, commit=False):
+    """A raw connection as the restricted runtime role with the given request context (what FastAPI sets per transaction)."""
+    with app_engine().connect() as c:
+        c.exec_driver_sql("select set_config('app.user_id', %s, true), set_config('app.role', %s, true), set_config('app.auth', %s, true),"
+                          " set_config('app.worker', %s, true)", (str(user_id or ""), role or "", "on" if auth else "", "on" if worker else ""))
+        try:
+            yield c
+            if commit:
+                c.commit()
+        finally:
+            c.rollback()
+
+
+def run(conn, sql: str, **p):
+    res = conn.execute(text(sql), p)
+    return res.fetchall() if res.returns_rows else None
+
+
+def _phone() -> str:
+    return "9" + "".join(random.choice("0123456789") for _ in range(9))
+
+
+class World:
+    """A small realistic setup (users, route, approved product with packaging and price, locations). Test database only."""
+
+    def __init__(self):
+        s = uuid.uuid4().hex[:6]
+        self.s = s
+        mk = lambda role, name: osql("insert into users (full_name, phone, password_hash, role, email) values (:n, :p, :h, :r, :e) returning id",  # noqa: E731
+                                     n=name, p=_phone(), h=PW_HASH, r=role, e=f"{name.lower().replace(' ', '.')}.{s}@example.com")[0][0]
+        self.admin, self.office = mk("ADMIN", "Admin User"), mk("OFFICE_STAFF", "Office User")
+        self.salesman, self.cust_user1, self.cust_user2 = mk("SALESMAN", "Sales User"), mk("CUSTOMER", "Customer One"), mk("CUSTOMER", "Customer Two")
+        self.users = {k: osql("select phone from users where id = :i", i=getattr(self, k))[0][0] for k in ("admin", "office", "salesman", "cust_user1", "cust_user2")}
+
+        def cust(uid, name):
+            cid = osql("insert into customers (user_id, shop_name, owner_name, address, city, postal_code, phone) values (:u, :n, :n, 'Test Street', 'Test City', '600001', '9000000000') returning id",
+                       u=uid, n=name)[0][0]
+            osql("insert into wallet_accounts (customer_id) values (:c)", c=cid)
+            return cid
+        self.cust1, self.cust2 = cust(self.cust_user1, "Test Shop One"), cust(self.cust_user2, "Test Shop Two")
+        route = osql("insert into routes (route_name) values (:n) returning id", n=f"Test Route {s}")[0][0]
+        osql("insert into salesman_route_assignments (salesman_id, route_id, effective_from) values (:s, :r, current_date - 30)", s=self.salesman, r=route)
+        osql("insert into customer_route_assignments (customer_id, route_id, effective_from) values (:c, :r, current_date - 30)", c=self.cust1, r=route)
+        cat = osql("insert into categories (name) values (:n) returning id", n=f"Test Category {s}")[0][0]
+        self.product = self.new_product(cat=cat)
+        osql("update stock_locations set active = false where location_type = 'GODOWN'")  # the agency has exactly one active godown
+        self.godown = osql("insert into stock_locations (name, location_type) values (:n, 'GODOWN') returning id", n=f"Godown {s}")[0][0]
+        veh = osql("insert into vehicles (registration_number, vehicle_name) values (:r, 'Test Vehicle') returning id", r=f"TN{s}")[0][0]
+        self.vehicle = veh
+        self.vloc = osql("insert into stock_locations (name, location_type, vehicle_id) values (:n, 'VEHICLE', :v) returning id", n=f"Vehicle {s}", v=veh)[0][0]
+        osql("insert into vehicle_assignments (vehicle_id, salesman_id, assigned_from) values (:v, :s, now() - interval '1 day')", v=veh, s=self.salesman)
+
+    def new_product(self, cat=None, price="300.00", approved=True, per_case=9, half=5, quarter=3) -> uuid.UUID:
+        cat = cat or osql("select id from categories limit 1")[0][0]
+        code = "P" + uuid.uuid4().hex[:8]
+        status = "APPROVED" if approved else "PENDING"
+        pid = osql("insert into products (product_code, name, category_id, tax_rate, status, created_by, approved_by, approved_at) "
+                   "values (:c, 'Sample product', :cat, 5, :st, :a, case when :ap then :a end, case when :ap then now() end) returning id",
+                   c=code, cat=cat, st=status, a=self.admin, ap=approved)[0][0]
+        for unit, name, qty in (("CASE", "Case", per_case), ("HALF_CASE", "Half case", half), ("QUARTER_CASE", "Quarter case", quarter), ("PIECE", "Piece", 1)):
+            osql("insert into product_packaging_options (product_id, unit_code, display_name, piece_quantity) values (:p, :u, :n, :q)", p=pid, u=unit, n=name, q=qty)
+        osql("insert into product_prices (product_id, full_case_price, piece_price, effective_from, approval_status, approved_by, approved_at, created_by) "
+             "values (:p, cast(:pr as numeric), round(cast(:pr as numeric) / cast(:pc as integer), 4), now() - interval '1 day', :s, case when :ap then :a end, case when :ap then now() end, :a)",
+             p=pid, pr=price, pc=per_case, s="APPROVED" if approved else "PENDING", ap=approved, a=self.admin)
+        return pid
+
+    def admin_ctx(self):
+        return dict(user_id=self.admin, role="ADMIN")
+
+    def stock(self, product, pieces, location=None):
+        """Approved stock through the real approval function (admin context)."""
+        loc = location or self.godown
+        inward = osql("insert into stock_inwards (inward_number, destination_location_id, submitted_by) values (:n, :l, :u) returning id",
+                      n="GRN-" + uuid.uuid4().hex[:8], l=loc, u=self.office)[0][0]
+        osql("insert into stock_inward_items (stock_inward_id, product_id, quantity_pieces) values (:i, :p, :q)", i=inward, p=product, q=pieces)
+        with app_conn(**self.admin_ctx(), commit=True) as c:
+            run(c, "select approve_stock_inward(:i, :u, true)", i=inward, u=self.admin)
+        return inward
+
+
+@pytest.fixture
+def world() -> World:
+    return World()

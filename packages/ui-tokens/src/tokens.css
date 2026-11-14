@@ -1,0 +1,32 @@
+:root {
+  --paper: #F6F4EE;
+  --surface: #FFFFFF;
+  --sunk: #ECE9DF;
+  --line: #D8D4C6;
+  --line-strong: #8A8573;
+  --ink: #1C211E;
+  --ink-muted: #56605A;
+  --forest: #0B6812;
+  --forest-deep: #07480C;
+  --forest-tint: #E3EDDC;
+  --leaf: #449C0D;
+  --on-forest: #FFFFFF;
+  --amber: #7A4F00;
+  --amber-tint: #F8ECCB;
+  --brick: #9E2F1F;
+  --brick-tint: #F7E1DB;
+  --slate: #2D5B78;
+  --slate-tint: #DFEAF0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --shadow-overlay: 0 8px 24px rgba(28,33,30,0.16);
+  --font-sans: "Anek Latin", "Anek Tamil", system-ui, sans-serif;
+}

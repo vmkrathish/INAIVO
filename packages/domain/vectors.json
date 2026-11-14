@@ -1,0 +1,34 @@
+{
+  "_comment": "Shared test vectors. Both the TypeScript and Python domain implementations must satisfy every entry.",
+  "normalize": [
+    {"packaging": {"piecesPerCase": 9}, "pieces": 18, "cases": 2, "loose": 0},
+    {"packaging": {"piecesPerCase": 9}, "pieces": 19, "cases": 2, "loose": 1},
+    {"packaging": {"piecesPerCase": 24}, "pieces": 89, "cases": 3, "loose": 17},
+    {"packaging": {"piecesPerCase": 9, "halfCasePieces": 5, "quarterCasePieces": 3}, "pieces": 10, "cases": 1, "loose": 1}
+  ],
+  "toPieces": [
+    {"packaging": {"piecesPerCase": 9, "halfCasePieces": 5, "quarterCasePieces": 3}, "entry": {"cases": 18}, "pieces": 162},
+    {"packaging": {"piecesPerCase": 9, "halfCasePieces": 5, "quarterCasePieces": 3}, "entry": {"halfCases": 1}, "pieces": 5},
+    {"packaging": {"piecesPerCase": 9, "halfCasePieces": 5, "quarterCasePieces": 3}, "entry": {"quarterCases": 1}, "pieces": 3},
+    {"packaging": {"piecesPerCase": 9, "halfCasePieces": 5, "quarterCasePieces": 3}, "entry": {"cases": 2, "halfCases": 1, "quarterCases": 1, "pieces": 2}, "pieces": 28},
+    {"packaging": {"piecesPerCase": 24, "halfCasePieces": 12, "quarterCasePieces": 6}, "entry": {"cases": 3, "halfCases": 1, "pieces": 5}, "pieces": 89}
+  ],
+  "lineAmountPaise": [
+    {"packaging": {"piecesPerCase": 9}, "casePricePaise": 30000, "pieces": 9, "amountPaise": 30000},
+    {"packaging": {"piecesPerCase": 9}, "casePricePaise": 30000, "pieces": 5, "amountPaise": 16667},
+    {"packaging": {"piecesPerCase": 9}, "casePricePaise": 30000, "pieces": 3, "amountPaise": 10000},
+    {"packaging": {"piecesPerCase": 9}, "casePricePaise": 30000, "pieces": 1, "amountPaise": 3333},
+    {"packaging": {"piecesPerCase": 9}, "casePricePaise": 30000, "pieces": 10, "amountPaise": 33333},
+    {"packaging": {"piecesPerCase": 9}, "casePricePaise": 30000, "pieces": 162, "amountPaise": 540000},
+    {"packaging": {"piecesPerCase": 24}, "casePricePaise": 72000, "pieces": 12, "amountPaise": 36000},
+    {"packaging": {"piecesPerCase": 24}, "casePricePaise": 72000, "pieces": 6, "amountPaise": 18000},
+    {"packaging": {"piecesPerCase": 24}, "casePricePaise": 72000, "pieces": 1, "amountPaise": 3000},
+    {"packaging": {"piecesPerCase": 8}, "casePricePaise": 100, "pieces": 1, "amountPaise": 13}
+  ],
+  "formatINR": [
+    {"paise": 18450000, "text": "₹1,84,500.00"},
+    {"paise": 12345678900, "text": "₹12,34,56,789.00"},
+    {"paise": 5, "text": "₹0.05"},
+    {"paise": 16667, "text": "₹166.67"}
+  ]
+}

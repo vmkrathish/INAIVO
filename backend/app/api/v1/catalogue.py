@@ -1,0 +1,103 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy.orm import Session
+
+from app.api.deps import require
+from app.core.db import get_db
+from app.schemas.catalogue import (OrderUnitOut, PackagingUpdate, PriceHistoryOut, PriceProposal, ProductCreate, ProductOut, ProductUpdate, RejectRequest, SetImageRequest)
+from app.security.principal import Principal
+from app.services import catalogue as read
+from app.services import products as write
+
+router = APIRouter(tags=["catalogue"])
+
+
+@router.get("/products", response_model=list[ProductOut])
+def list_products(status: str | None = Query(default=None, pattern="^(ALL|PENDING|APPROVED|REJECTED|INACTIVE)$"), search: str | None = Query(default=None, max_length=100),
+                  category_id: UUID | None = Query(default=None, alias="categoryId"), brand_id: UUID | None = Query(default=None, alias="brandId"),
+                  limit: int = Query(default=200, ge=1, le=500), offset: int = Query(default=0, ge=0),
+                  principal: Principal = Depends(require("catalogue:read")), db: Session = Depends(get_db)):
+    return read.list_products(db, principal, status=status, search=search, category_id=category_id, brand_id=brand_id, limit=limit, offset=offset)
+
+
+@router.post("/products", response_model=ProductOut, status_code=201)
+def create_product(body: ProductCreate, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
+    return read.get_product(db, principal, write.create_product(db, principal, body))
+
+
+@router.get("/products/{product_id}", response_model=ProductOut)
+def get_product(product_id: UUID, principal: Principal = Depends(require("catalogue:read")), db: Session = Depends(get_db)):
+    return read.get_product(db, principal, product_id)
+
+
+@router.patch("/products/{product_id}", response_model=ProductOut)
+def update_product(product_id: UUID, body: ProductUpdate, response: Response, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
+    if not write.update_product(db, principal, product_id, body):
+        response.status_code = 202  # accepted: waiting for an administrator
+    return read.get_product(db, principal, product_id)
+
+
+@router.put("/products/{product_id}/packaging", response_model=ProductOut)
+def set_packaging(product_id: UUID, body: PackagingUpdate, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
+    write.set_packaging(db, principal, product_id, body)
+    return read.get_product(db, principal, product_id)
+
+
+@router.put("/products/{product_id}/image", response_model=ProductOut)
+def set_image(product_id: UUID, body: SetImageRequest, response: Response, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
+    if not write.set_image(db, principal, product_id, body.file_id):
+        response.status_code = 202
+    return read.get_product(db, principal, product_id)
+
+
+@router.get("/products/{product_id}/order-units", response_model=list[OrderUnitOut])
+def order_units(product_id: UUID, principal: Principal = Depends(require("catalogue:read")), db: Session = Depends(get_db)):
+    return read.order_units(db, product_id)
+
+
+@router.get("/products/{product_id}/prices", response_model=list[PriceHistoryOut])
+def price_history(product_id: UUID, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
+    return read.price_history(db, product_id)
+
+
+@router.post("/products/{product_id}/prices", response_model=list[PriceHistoryOut], status_code=201)
+def propose_price(product_id: UUID, body: PriceProposal, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
+    write.propose_price(db, principal, product_id, body)
+    return read.price_history(db, product_id)
+
+
+@router.post("/products/{product_id}/approve", response_model=ProductOut)
+def approve_product(product_id: UUID, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_product(db, principal, product_id, True)
+    return read.get_product(db, principal, product_id)
+
+
+@router.post("/products/{product_id}/reject", response_model=ProductOut)
+def reject_product(product_id: UUID, body: RejectRequest, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_product(db, principal, product_id, False, body.reason)
+    return read.get_product(db, principal, product_id)
+
+
+@router.post("/prices/{price_id}/approve", status_code=204)
+def approve_price(price_id: UUID, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_price(db, principal, price_id, True)
+    return Response(status_code=204)
+
+
+@router.post("/prices/{price_id}/reject", status_code=204)
+def reject_price(price_id: UUID, body: RejectRequest, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_price(db, principal, price_id, False, body.reason)
+    return Response(status_code=204)
+
+
+@router.post("/change-requests/{cr_id}/approve", status_code=204)
+def approve_change(cr_id: UUID, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_change_request(db, principal, cr_id, True)
+    return Response(status_code=204)
+
+
+@router.post("/change-requests/{cr_id}/reject", status_code=204)
+def reject_change(cr_id: UUID, body: RejectRequest, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_change_request(db, principal, cr_id, False, body.reason)
+    return Response(status_code=204)

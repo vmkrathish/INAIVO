@@ -1,0 +1,248 @@
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+from pydantic import Field, field_validator, model_validator
+
+from .common import CamelModel
+
+Money = Decimal  # NUMERIC(14,2) in the database, Decimal in Python: never float
+
+
+class PackagingOut(CamelModel):
+    """Quantities only. Intermediate (half / quarter case) PRICES are internal and never part of the catalogue."""
+    pieces_per_case: int | None
+    half_case_pieces: int | None
+    quarter_case_pieces: int | None
+
+
+class PendingPriceOut(CamelModel):
+    id: UUID
+    piece_mrp: Decimal | None
+    case_mrp: Decimal | None
+    retailer_case_price: Decimal
+    created_at: datetime
+
+
+class ProductOut(CamelModel):
+    """The catalogue presentation: image, name, code, category, brand, pieces per case, piece MRP, case MRP, retailer price per case, status.
+    There is deliberately no retailer price per piece anywhere in this shape."""
+    id: UUID
+    product_code: str
+    name: str
+    description: str | None
+    barcode: str | None
+    status: str
+    category_id: UUID | None
+    category: str | None
+    brand_id: UUID | None
+    brand: str | None
+    manufacturer_id: UUID | None
+    manufacturer: str | None
+    image_file_id: UUID | None
+    pieces_per_case: int | None
+    piece_mrp: Decimal | None
+    case_mrp: Decimal | None
+    retailer_case_price: Decimal | None
+    price_effective_from: datetime | None
+    hsn_code: str | None
+    tax_rate: Decimal
+    packaging: PackagingOut
+    pending_price: PendingPriceOut | None = None
+    pending_change_requests: int = 0
+    rejection_reason: str | None = None
+
+
+class OrderUnitOut(CamelModel):
+    id: UUID
+    unit_code: str
+    display_name: str
+    piece_quantity: int
+    amount: Decimal | None
+
+
+class PriceHistoryOut(CamelModel):
+    id: UUID
+    piece_mrp: Decimal | None
+    case_mrp: Decimal | None
+    retailer_case_price: Decimal
+    pieces_per_case: int | None
+    approval_status: str
+    effective_from: datetime
+    effective_to: datetime | None
+    created_by_name: str | None
+    approved_by_name: str | None
+    created_at: datetime
+    approved_at: datetime | None
+    rejection_reason: str | None
+
+
+def _money(v: Decimal) -> Decimal:
+    if v.as_tuple().exponent < -2:
+        raise ValueError("Amounts have at most two decimal places")
+    return v
+
+
+class ProductCreate(CamelModel):
+    product_code: str = Field(min_length=2, max_length=60, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    barcode: str | None = Field(default=None, max_length=100)
+    category_id: UUID
+    brand_id: UUID | None = None
+    manufacturer_id: UUID | None = None
+    pieces_per_case: int = Field(ge=1, le=100000)
+    half_case_pieces: int | None = Field(default=None, ge=1)
+    quarter_case_pieces: int | None = Field(default=None, ge=1)
+    piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    retailer_case_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    approve_now: bool = False
+
+    _m1 = field_validator("piece_mrp", "retailer_case_price")(_money)
+
+    @field_validator("barcode", "description", mode="before")
+    @classmethod
+    def _blank(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
+
+class ProductUpdate(CamelModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    barcode: str | None = Field(default=None, max_length=100)
+    category_id: UUID | None = None
+    brand_id: UUID | None = None
+    manufacturer_id: UUID | None = None
+    clear_brand: bool = False
+    clear_manufacturer: bool = False
+    clear_barcode: bool = False
+    status: str | None = Field(default=None, pattern="^(APPROVED|INACTIVE)$")
+
+
+class PackagingUpdate(CamelModel):
+    pieces_per_case: int = Field(ge=1, le=100000)
+    half_case_pieces: int | None = Field(default=None, ge=1)
+    quarter_case_pieces: int | None = Field(default=None, ge=1)
+
+
+class PriceProposal(CamelModel):
+    piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    retailer_case_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    approve_now: bool = False
+
+    _m1 = field_validator("piece_mrp", "retailer_case_price")(_money)
+
+
+class RejectRequest(CamelModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class SetImageRequest(CamelModel):
+    file_id: UUID
+
+
+class MasterIn(CamelModel):
+    name: str = Field(min_length=1, max_length=150)
+    description: str | None = Field(default=None, max_length=1000)
+    manufacturer_id: UUID | None = None  # brands only
+    active: bool = True
+
+    @model_validator(mode="after")
+    def _strip(self):
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValueError("A name is required")
+        return self
+
+
+class MasterOut(CamelModel):
+    id: UUID
+    name: str
+    active: bool
+    description: str | None = None
+    manufacturer_id: UUID | None = None
+    manufacturer: str | None = None
+    product_count: int = 0
+
+
+class LookupOut(CamelModel):
+    id: UUID
+    name: str
+    detail: str | None = None
+
+
+class ApprovalProduct(CamelModel):
+    id: UUID
+    product_code: str
+    name: str
+    created_by_name: str | None
+    created_at: datetime
+    kind: str
+
+
+class ApprovalPrice(CamelModel):
+    id: UUID
+    product_id: UUID
+    product_code: str
+    product_name: str
+    piece_mrp: Decimal | None
+    case_mrp: Decimal | None
+    retailer_case_price: Decimal
+    current_retailer_case_price: Decimal | None
+    created_by_name: str | None
+    created_at: datetime
+
+
+class ApprovalChange(CamelModel):
+    id: UUID
+    product_id: UUID | None
+    product_code: str | None
+    product_name: str | None
+    request_type: str
+    proposed_data: dict
+    requested_by_name: str | None
+    created_at: datetime
+
+
+class ApprovalsOut(CamelModel):
+    products: list[ApprovalProduct]
+    prices: list[ApprovalPrice]
+    change_requests: list[ApprovalChange]
+    stock_inwards: int
+    total: int
+
+
+class UploadUrlRequest(CamelModel):
+    purpose: str
+    filename: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=3, max_length=150)
+    size_bytes: int
+    entity_type: str | None = Field(default=None, max_length=50)
+    entity_id: UUID | None = None
+
+
+class UploadUrlResponse(CamelModel):
+    file_id: UUID
+    bucket: str
+    path: str
+    upload_url: str
+    token: str
+    method: str
+    headers: dict[str, str]
+
+
+class FileOut(CamelModel):
+    id: UUID
+    bucket_name: str
+    original_filename: str
+    mime_type: str
+    file_size_bytes: int
+    upload_status: str
+
+
+class DownloadUrlResponse(CamelModel):
+    file_id: UUID
+    url: str
+    expires_in_seconds: int
+    filename: str
+    mime_type: str

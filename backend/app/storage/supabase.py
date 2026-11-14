@@ -1,0 +1,132 @@
+"""Supabase Storage access. Server-side only: the service-role key never reaches a client.
+Request shapes follow the Supabase Storage REST API; they are exercised in tests with a mock transport and by
+`python -m app.cli check-connection` against the real project (not run by the author: no key was available)."""
+import re
+from dataclasses import dataclass
+
+import httpx
+
+from app.core.config import get_settings
+from app.core.errors import AppError
+
+EXT_MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "pdf": "application/pdf"}
+
+
+@dataclass(frozen=True)
+class BucketRule:
+    bucket: str
+    prefix: str
+    permission: str
+    max_bytes: int
+    mimes: frozenset[str]
+
+
+IMAGES = frozenset({"image/png", "image/jpeg", "image/webp"})
+PURPOSES: dict[str, BucketRule] = {
+    "agency_logo": BucketRule("agency-assets", "logo", "file:upload:agency", 2 * 1024 * 1024, IMAGES),
+    "product_image": BucketRule("product-images", "product", "file:upload:product", 3 * 1024 * 1024, IMAGES),
+    "invoice_pdf": BucketRule("invoice-pdfs", "invoice", "file:upload:invoice", 5 * 1024 * 1024, frozenset({"application/pdf"})),
+    "return_evidence": BucketRule("return-evidence", "return", "file:upload:evidence", 5 * 1024 * 1024, IMAGES),
+    "user_avatar": BucketRule("user-avatars", "avatar", "file:upload:avatar", 1 * 1024 * 1024, IMAGES),
+    "announcement_asset": BucketRule("announcement-assets", "announcement", "file:upload:announcement", 5 * 1024 * 1024, IMAGES | {"application/pdf"}),
+}
+BUCKETS = {r.bucket: r for r in PURPOSES.values()}
+
+
+def validate_upload(purpose: str, filename: str, mime: str, size: int) -> tuple[BucketRule, str]:
+    rule = PURPOSES.get(purpose)
+    if rule is None:
+        raise AppError(422, "UNKNOWN_PURPOSE", "Unknown upload purpose")
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext not in EXT_MIME or EXT_MIME[ext] != mime.lower() or mime.lower() not in rule.mimes:
+        raise AppError(415, "UNSUPPORTED_FILE", "File type is not allowed for this upload")
+    if size <= 0 or size > rule.max_bytes:
+        raise AppError(413, "FILE_TOO_LARGE", f"File must be between 1 byte and {rule.max_bytes // (1024 * 1024)} MB")
+    return rule, ext
+
+
+def safe_name(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:255]
+
+
+class SupabaseStorage:
+    def __init__(self, client: httpx.Client | None = None) -> None:
+        s = get_settings()
+        if not s.supabase_url or s.supabase_service_role_key is None:
+            raise AppError(503, "STORAGE_NOT_CONFIGURED", "File storage is not configured on this server")
+        self.base = s.supabase_url.rstrip("/") + "/storage/v1"
+        key = s.supabase_service_role_key.get_secret_value()
+        # New-format keys (sb_secret_...) are not JWTs and must go ONLY in the apikey header: a Bearer value is parsed as a JWT and rejected.
+        # Legacy service_role keys are JWTs and are sent in both headers.
+        self._headers = {"apikey": key} if key.startswith("sb_") else {"apikey": key, "Authorization": f"Bearer {key}"}
+        self.client = client or httpx.Client(timeout=10.0)
+        self.download_seconds = s.signed_download_seconds
+
+    def _req(self, method: str, path: str, **kw) -> httpx.Response:
+        try:
+            r = self.client.request(method, self.base + path, headers=self._headers, **kw)
+        except httpx.HTTPError:
+            raise AppError(502, "STORAGE_UNREACHABLE", "File storage is temporarily unavailable") from None
+        return r
+
+    def signed_upload_url(self, bucket: str, path: str) -> dict:
+        r = self._req("POST", f"/object/upload/sign/{bucket}/{path}")
+        if r.status_code >= 400:
+            raise AppError(502, "STORAGE_ERROR", "Could not create an upload URL")
+        data = r.json()
+        url = data.get("url", "")
+        token = data.get("token") or (url.split("token=", 1)[1] if "token=" in url else "")
+        return {"upload_url": url if url.startswith("http") else self.base + url, "token": token}
+
+    def signed_download_url(self, bucket: str, path: str) -> str:
+        r = self._req("POST", f"/object/sign/{bucket}/{path}", json={"expiresIn": self.download_seconds})
+        if r.status_code >= 400:
+            raise AppError(502, "STORAGE_ERROR", "Could not create a download URL")
+        url = r.json().get("signedURL") or r.json().get("signedUrl", "")
+        return url if url.startswith("http") else self.base + url
+
+    def object_info(self, bucket: str, path: str) -> dict | None:
+        """Size and content type of an uploaded object, read through the documented list endpoint (returns None if absent)."""
+        folder, _, name = path.rpartition("/")
+        r = self._req("POST", f"/object/list/{bucket}", json={"prefix": folder, "search": name, "limit": 10})
+        if r.status_code >= 400:
+            raise AppError(502, "STORAGE_ERROR", "Could not read file information")
+        for item in r.json():
+            if item.get("name") == name or item.get("name") == path:
+                meta = item.get("metadata") or {}
+                return {"size": meta.get("size"), "content_type": meta.get("mimetype") or meta.get("contentType"), "metadata": meta}
+        return None
+
+    def put_signed(self, upload_url: str, data: bytes, content_type: str) -> int:
+        """Send bytes to a signed upload URL (what a browser or phone does). The signed token is the credential, so no API key is sent."""
+        try:
+            return self.client.put(upload_url, content=data, headers={"Content-Type": content_type}).status_code
+        except httpx.HTTPError:
+            raise AppError(502, "STORAGE_UNREACHABLE", "File storage is temporarily unavailable") from None
+
+    def get_signed(self, url: str) -> httpx.Response:
+        try:
+            return self.client.get(url)
+        except httpx.HTTPError:
+            raise AppError(502, "STORAGE_UNREACHABLE", "File storage is temporarily unavailable") from None
+
+    def delete(self, bucket: str, path: str) -> None:
+        self._req("DELETE", f"/object/{bucket}", json={"prefixes": [path]})
+
+    def list_buckets(self) -> list[dict]:
+        r = self._req("GET", "/bucket")
+        if r.status_code >= 400:
+            raise AppError(502, "STORAGE_ERROR", "Could not list buckets")
+        return r.json()
+
+    def ensure_bucket(self, rule: BucketRule) -> str:
+        existing = {b["id"]: b for b in self.list_buckets()}
+        if rule.bucket in existing:
+            return "exists-public" if existing[rule.bucket].get("public") else "exists"
+        r = self._req("POST", "/bucket", json={"id": rule.bucket, "name": rule.bucket, "public": False, "file_size_limit": rule.max_bytes,
+                                              "allowed_mime_types": sorted(rule.mimes)})
+        return "created" if r.status_code < 300 else f"error-{r.status_code}"
+
+
+def get_storage() -> SupabaseStorage:
+    return SupabaseStorage()

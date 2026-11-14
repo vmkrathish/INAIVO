@@ -1,0 +1,23 @@
+node_modules
+dist
+build
+.turbo
+.pnpm-store
+.env
+.env.*
+!.env.example
+coverage
+*.log
+.DS_Store
+test-results
+playwright-report
+# Python
+.venv
+__pycache__
+.pytest_cache
+backend/storage
+# Flutter
+apps/mobile/.dart_tool
+apps/mobile/build
+apps/mobile/android/.gradle
+apps/mobile/ios/Pods
