@@ -5,7 +5,7 @@ import { api } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime, money } from "../../lib/format.ts";
-import { Bars, Banner, Card, CardHead, Donut, EmptyState, ErrorState, LinkButton, PageHeader, Skeleton, StatCard } from "../../components/ui.tsx";
+import { Bars, Banner, Card, CardHead, Donut, EmptyState, ErrorState, LinkButton, PageHeader, PageLoader, Skeleton, StatCard } from "../../components/ui.tsx";
 import { Icon } from "../../components/Icon.tsx";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
@@ -18,6 +18,7 @@ export function DashboardPage() {
   if (!can("dashboard:read")) return <><PageHeader title={`${greeting()}, ${first}`} subtitle="Browse the approved catalogue from the menu." /><Card><EmptyState icon="package" title="Welcome to INAIVO" action={<LinkButton to="/products">View products</LinkButton>}>Your dashboard is for agency staff. You can browse the approved product catalogue.</EmptyState></Card></>;
   if (q.isError) return <><PageHeader title={`${greeting()}, ${first}`} /><Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card></>;
   const d = q.data;
+  if (!d) return <PageLoader label="Loading your dashboard" />;
   return (
     <>
       <PageHeader title={`${greeting()}, ${first}`} subtitle="Here is what is happening across your agency right now." actions={actions} />

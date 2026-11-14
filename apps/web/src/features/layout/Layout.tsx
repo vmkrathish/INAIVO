@@ -69,7 +69,7 @@ export function Layout() {
               <Link to="/change-password" role="menuitem"><Icon name="key" />Change password</Link><button role="menuitem" onClick={signOut}><Icon name="logout" />Sign out</button></div>}
           </div>
         </header>
-        <main className="x-content"><Outlet /></main>
+        <main className="x-content"><div key={loc.pathname} className="x-route"><Outlet /></div></main>
       </div>
     </>
   );

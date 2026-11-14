@@ -6,7 +6,7 @@ import { PriceHistory, Product } from "@inaivo/contracts";
 import { api, apiUpload, apiVoid, ApiError } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, money } from "../../lib/format.ts";
-import { Banner, Button, Card, CardHead, ConfirmDialog, DemoTag, errorText, ErrorState, LinkButton, Modal, PageHeader, Skeleton, SkeletonRows, StatusBadge, Tabs, Thumb, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, CardHead, ConfirmDialog, DemoTag, errorText, ErrorState, LinkButton, Modal, PageHeader, PageLoader, Skeleton, SkeletonRows, StatusBadge, Tabs, Thumb, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 import { PriceHistoryModal, PriceModal } from "./PriceModals.tsx";
 
@@ -22,7 +22,7 @@ export function ProductDetailPage() {
     onSuccess: (ok) => { refresh(); setModal(null); setFile(null); toast.success(ok); },
     onError: (e) => toast.error(errorText(e)),
   });
-  if (q.isLoading) return <><Skeleton h={30} w={260} /><div style={{ height: 18 }} /><Card><div className="x-hero"><Skeleton h={168} w={168} r={16} /><div style={{ flex: 1, display: "grid", gap: 12 }}><Skeleton h={26} w="50%" /><Skeleton h={14} w="30%" /><Skeleton h={90} /></div></div></Card></>;
+  if (q.isLoading) return <PageLoader label="Loading product" />;
   if (q.isError) {
     const missing = q.error instanceof ApiError && q.error.status === 404;
     return <><PageHeader title="Product" crumbs={[{ to: "/products", label: "Products" }]} /><Card><ErrorState error={missing ? new Error("This product was not found, or it is not approved yet.") : q.error} onRetry={missing ? undefined : () => q.refetch()} /></Card></>;

@@ -6,7 +6,7 @@ import { Lookup, Role, UserDetail, UserOut } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { generatePassword, ROLE_LABEL } from "../../lib/format.ts";
-import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, SelectField, Segmented, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, SelectField, Segmented, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
 
 type R = z.infer<typeof Role>;
 const ROLE_HINT: Record<R, string> = { ADMIN: "Full control of the agency, including approvals and users.", OFFICE_STAFF: "Manages the catalogue and customers; proposes changes for approval.", SALESMAN: "Works a route from a vehicle.", CUSTOMER: "A shop that buys from the agency." };
@@ -59,7 +59,7 @@ export function UserFormPage() {
 
   if (!editing && allowed.length === 0) return <Card><ErrorState error={new Error("You do not have permission to create users.")} /></Card>;
   if (editing && existing.isError) return <Card><ErrorState error={existing.error} onRetry={() => existing.refetch()} /></Card>;
-  if (editing && !u) return <Card><div className="x-card-pad"><Skeleton h={24} w={220} /><div style={{ height: 14 }} /><Skeleton h={200} /></div></Card>;
+  if (editing && !u) return <PageLoader label="Loading user" />;
 
   if (created) return (
     <div style={{ maxWidth: 640 }}>

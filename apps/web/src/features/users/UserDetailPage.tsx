@@ -6,7 +6,7 @@ import { api, apiVoid, ApiError } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime, generatePassword, initials, money, ROLE_LABEL } from "../../lib/format.ts";
-import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, LinkButton, Modal, PageHeader, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
+import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, LinkButton, Modal, PageHeader, PageLoader, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
 
 export function UserDetailPage() {
   const { id } = useParams(), me = useAuth(s => s.user)!, can = useCan(), qc = useQueryClient(), toast = useToast();
@@ -15,7 +15,7 @@ export function UserDetailPage() {
   const done = () => { qc.invalidateQueries({ queryKey: ["user", id] }); qc.invalidateQueries({ queryKey: ["users"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); setModal(null); };
   const status = useMutation({ mutationFn: (s: string) => api(`/users/${id}`, { method: "PATCH", body: JSON.stringify({ status: s }) }, UserDetail), onSuccess: (_d, s) => { done(); toast.success(s === "ACTIVE" ? "Account activated." : "Account deactivated and signed out everywhere."); }, onError: e => { setModal(null); toast.error(errorText(e)); } });
   const reset = useMutation({ mutationFn: () => apiVoid(`/users/${id}/reset-password`, { method: "POST", body: JSON.stringify({ newPassword: pw }) }), onSuccess: () => { setShown(pw); done(); toast.success("Password reset. The person must change it at next sign-in."); }, onError: e => toast.error(errorText(e)) });
-  if (q.isLoading) return <Card><div className="x-card-pad" style={{ display: "grid", gap: 14 }}><Skeleton h={28} w={240} /><Skeleton h={160} /></div></Card>;
+  if (q.isLoading) return <PageLoader label="Loading user" />;
   if (q.isError) return <Card><ErrorState error={q.error instanceof ApiError && q.error.status === 404 ? new Error("This user was not found.") : q.error} onRetry={() => q.refetch()} /></Card>;
   const u = q.data!, self = u.id === me.id;
   const canEdit = can("user:update") || (u.role === "CUSTOMER" && can("user:update:customer"));

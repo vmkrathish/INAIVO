@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../design/brand.dart';
 import 'api_client.dart';
+import 'api_failure.dart';
 import 'secure_storage.dart';
 
 class AuthUser {
@@ -9,22 +11,111 @@ class AuthUser {
   final String fullName;
   final String role;
   final String phone;
-  const AuthUser({required this.id, this.email, required this.fullName, required this.role, required this.phone});
+  final bool mustChangePassword;
+  const AuthUser({required this.id, this.email, required this.fullName, required this.role, required this.phone, this.mustChangePassword = false});
   factory AuthUser.fromJson(Map<String, dynamic> j) => AuthUser(
-    id: j['id'], email: j['email'], fullName: j['fullName'], role: j['role'], phone: j['phone']);
+    id: j['id'], email: j['email'], fullName: j['fullName'], role: j['role'], phone: j['phone'], mustChangePassword: j['mustChangePassword'] == true);
 }
 
-final authRepoProvider = Provider<AuthRepository>((ref) => AuthRepository(ref));
+abstract class AuthApi {
+  Future<AuthUser> signIn(String identifier, String password);
+  /// Verifies a saved session. Returns null only when the server says the session is no longer valid. Throws [ApiFailure] when the server cannot be reached.
+  Future<AuthUser?> restore();
+  Future<void> signOut();
+}
 
-class AuthRepository {
+final authRepoProvider = Provider<AuthApi>((ref) => AuthRepository(ref));
+
+class AuthRepository implements AuthApi {
   final Ref ref;
   AuthRepository(this.ref);
+  Dio get _dio => ref.read(dioProvider);
+  SecureTokenStore get _store => ref.read(secureStorageProvider);
+
+  @override
   Future<AuthUser> signIn(String identifier, String password) async {
-    final res = await ref.read(dioProvider).post<Map<String, dynamic>>('/auth/login', data: { 'identifier': identifier, 'password': password });
-    await ref.read(secureStorageProvider).write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
-    return AuthUser.fromJson(res.data!['user']);
+    try {
+      final res = await _dio.post<Map<String, dynamic>>('/auth/login', data: {'identifier': identifier, 'password': password});
+      await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
+      return AuthUser.fromJson(res.data!['user']);
+    } catch (e) { throw ApiFailure.from(e); }
   }
-  Future<void> signOut() async { await ref.read(secureStorageProvider).clear(); }
+
+  @override
+  Future<AuthUser?> restore() async {
+    final access = await _store.readAccessToken();
+    final refresh = await _store.readRefreshToken();
+    if (access == null && refresh == null) return null;
+    try {
+      return await _me();
+    } on ApiFailure catch (f) {
+      if (f.kind != FailureKind.unauthorized) rethrow;   // network/server trouble: keep the saved session
+    }
+    if (refresh == null) { await _store.clear(); return null; }
+    try {
+      // A separate client: the refresh call must not carry the expired access token, and must not loop through the interceptor.
+      final plain = Dio(_dio.options.copyWith());
+      final res = await plain.post<Map<String, dynamic>>('/auth/refresh', data: {'refreshToken': refresh});
+      await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
+    } catch (e) {
+      final f = ApiFailure.from(e);
+      if (f.kind == FailureKind.network || f.kind == FailureKind.server || f.kind == FailureKind.rateLimited) throw f;
+      await _store.clear();   // the server rejected the refresh token: the session really is over
+      return null;
+    }
+    return _me();
+  }
+
+  Future<AuthUser> _me() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/auth/me');
+      return AuthUser.fromJson(res.data!);
+    } catch (e) { throw ApiFailure.from(e); }
+  }
+
+  @override
+  Future<void> signOut() async { await _store.clear(); }
 }
 
-final authUserProvider = StateProvider<AuthUser?>((_) => null);
+enum SessionStatus { checking, signedIn, signedOut, offline }
+
+class SessionState {
+  final SessionStatus status;
+  final AuthUser? user;
+  const SessionState(this.status, [this.user]);
+}
+
+class SessionNotifier extends StateNotifier<SessionState> {
+  final AuthApi _repo;
+  SessionNotifier(this._repo) : super(const SessionState(SessionStatus.checking)) { restore(); }
+
+  /// Start-up session check, run once. Also used by Retry after a network failure.
+  Future<void> restore() async {
+    state = const SessionState(SessionStatus.checking);
+    final started = DateTime.now();
+    SessionState next;
+    try {
+      final u = await _repo.restore();
+      next = (u == null || u.mustChangePassword) ? const SessionState(SessionStatus.signedOut) : SessionState(SessionStatus.signedIn, u);
+    } catch (_) {
+      next = const SessionState(SessionStatus.offline);   // the saved session is kept; Retry tries again
+    }
+    final wait = Motion.minSplash - DateTime.now().difference(started);
+    if (!wait.isNegative) await Future<void>.delayed(wait);
+    if (mounted) state = next;
+  }
+
+  Future<void> signIn(String identifier, String password) async {
+    final u = await _repo.signIn(identifier, password);
+    if (u.mustChangePassword) {
+      await _repo.signOut();
+      throw const ApiFailure(FailureKind.other, 'Your administrator set a temporary password. Please change it in the INAIVO web app first, then sign in here.');
+    }
+    state = SessionState(SessionStatus.signedIn, u);
+  }
+
+  Future<void> signOut() async { await _repo.signOut(); state = const SessionState(SessionStatus.signedOut); }
+}
+
+final sessionProvider = StateNotifierProvider<SessionNotifier, SessionState>((ref) => SessionNotifier(ref.watch(authRepoProvider)));
+final authUserProvider = Provider<AuthUser?>((ref) => ref.watch(sessionProvider).user);

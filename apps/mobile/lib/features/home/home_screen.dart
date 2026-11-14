@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 
@@ -17,7 +16,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(user == null ? 'INAIVO' : 'Good morning, ${user.fullName}'),
-        actions: [IconButton(onPressed: () async { await ref.read(authRepoProvider).signOut(); ref.read(authUserProvider.notifier).state = null; if (context.mounted) context.go('/sign-in'); }, icon: const Icon(Icons.logout))],
+        actions: [IconButton(onPressed: () async { await ref.read(sessionProvider.notifier).signOut(); }, icon: const Icon(Icons.logout))],
       ),
       body: [const _Route(), const _Orders(), const _Vehicle(), const _Collect()][_tab],
       bottomNavigationBar: BottomNavigationBar(

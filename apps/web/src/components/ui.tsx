@@ -3,6 +3,7 @@ import { Link, type LinkProps } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { DownloadUrlResponse } from "@inaivo/contracts";
 import { api, ApiError } from "../lib/api.ts";
+import { PageLoader } from "./BrandLoader.tsx";
 import { Icon } from "./Icon.tsx";
 
 /* ---- buttons ---- */
@@ -51,18 +52,32 @@ export const DemoTag = () => <span className="x-tag" title="Demonstration record
 
 /* ---- states ---- */
 export const Skeleton = ({ h = 16, w = "100%", r }: { h?: number; w?: number | string; r?: number }) => <div className="x-skel" style={{ height: h, width: w, borderRadius: r }} />;
-export function SkeletonRows({ rows = 5 }: { rows?: number }) {
-  return <div style={{ padding: 20, display: "grid", gap: 14 }}>{Array.from({ length: rows }, (_, i) => <div key={i} style={{ display: "flex", gap: 14, alignItems: "center" }}><Skeleton h={44} w={44} r={10} /><div style={{ flex: 1, display: "grid", gap: 8 }}><Skeleton h={12} w="40%" /><Skeleton h={10} w="25%" /></div><Skeleton h={14} w={80} /></div>)}</div>;
-}
+export function SkeletonRows({ rows: _rows = 5 }: { rows?: number }) { return <PageLoader compact label="Loading" />; }
 export function EmptyState({ icon = "package", title, children, action }: { icon?: string; title: string; children?: ReactNode; action?: ReactNode }) {
   return <div className="x-empty"><div className="icon"><Icon name={icon} /></div><h3>{title}</h3>{children && <p>{children}</p>}{action}</div>;
 }
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const msg = error instanceof ApiError ? error.message : error instanceof Error ? error.message : "Something went wrong.";
-  return <div className="x-empty" role="alert"><div className="icon" style={{ background: "var(--danger-50)", color: "var(--danger)" }}><Icon name="alert" /></div><h3>We could not load this</h3><p>{msg}</p>{onRetry && <Button variant="secondary" icon="refresh" onClick={onRetry}>Try again</Button>}</div>;
+  const offline = error instanceof ApiError && error.isNetwork;
+  return <div className="x-empty" role="alert"><div className="icon" style={{ background: "var(--danger-50)", color: "var(--danger)" }}><Icon name={offline ? "refresh" : "alert"} /></div><h3>{offline ? "Unable to connect" : "We could not load this"}</h3><p>{msg}</p>{onRetry && <Button variant="secondary" icon="refresh" onClick={onRetry}>Try again</Button>}</div>;
 }
 
 /* ---- forms ---- */
+/** Password input with a show/hide control. The value is never logged or stored by this component. */
+export const PasswordField = forwardRef<HTMLInputElement, Omit<FieldProps, "type" | "prefix">>(function PasswordField({ label, help, error, id, ...rest }, ref) {
+  const auto = useId(); const inputId = id ?? rest.name ?? auto; const [shown, setShown] = useState(false);
+  return (
+    <div className={`x-field${error ? " x-field--error" : ""}`}>
+      <label htmlFor={inputId}>{label}</label>
+      <div className="x-pw">
+        <input className="x-input" id={inputId} ref={ref} type={shown ? "text" : "password"} aria-invalid={error ? true : undefined} autoCapitalize="none" spellCheck={false} {...rest} />
+        <button type="button" className="x-pw-toggle" onClick={() => setShown(s => !s)} aria-label={shown ? "Hide password" : "Show password"} aria-pressed={shown} title={shown ? "Hide password" : "Show password"}><Icon name={shown ? "eyeOff" : "eye"} /></button>
+      </div>
+      {error ? <small className="x-err">{error}</small> : help ? <small className="x-help">{help}</small> : null}
+    </div>
+  );
+});
+
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> { label: string; help?: string; error?: string; prefix?: string }
 export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ label, help, error, id, prefix, required, ...rest }, ref) {
   const auto = useId(); const inputId = id ?? rest.name ?? auto;
@@ -181,3 +196,4 @@ export function Pager({ offset, limit, total, onPage }: { offset: number; limit:
   if (total <= limit) return <div className="x-pager"><span>{total} {total === 1 ? "result" : "results"}</span></div>;
   return <div className="x-pager"><span>{offset + 1}–{Math.min(offset + limit, total)} of {total}</span><span style={{ display: "flex", gap: 8 }}><Button sm variant="secondary" disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - limit))}>Previous</Button><Button sm variant="secondary" disabled={offset + limit >= total} onClick={() => onPage(offset + limit)}>Next</Button></span></div>;
 }
+export { PageLoader, BrandLoader, Splash } from "./BrandLoader.tsx";

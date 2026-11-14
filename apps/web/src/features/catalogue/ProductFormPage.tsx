@@ -8,7 +8,7 @@ import { MasterOut, Product, ProductForm } from "@inaivo/contracts";
 import { api, apiUpload } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { caseMrpText, money, toPaise } from "../../lib/format.ts";
-import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, Skeleton, SelectField, TextareaField, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, PageLoader, Skeleton, SelectField, TextareaField, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 
 type Values = z.input<typeof ProductForm>;
@@ -67,7 +67,7 @@ export function ProductFormPage() {
   });
 
   if (editing && existing.isError) return <Card><ErrorState error={existing.error} onRetry={() => existing.refetch()} /></Card>;
-  if (editing && !p) return <Card><div className="x-card-pad"><Skeleton h={24} w={240} /><div style={{ height: 16 }} /><Skeleton h={220} /></div></Card>;
+  if (editing && !p) return <PageLoader label="Loading product" />;
   const dis = save.isPending;
   return (
     <>

@@ -1,45 +1,63 @@
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
-import { Navigate, useNavigate } from "react-router-dom";
-import { LoginRequest, LoginResponse } from "@inaivo/contracts";
-import type { z } from "zod";
-import { api, ApiError } from "../../lib/api.ts";
+import { LoginResponse } from "@inaivo/contracts";
+import { api, ApiError, NETWORK_MESSAGE } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
-import { Button, Field } from "../../components/ui.tsx";
+import { markSessionVerified } from "../../lib/session.ts";
+import { validateIdentifier } from "../../lib/identifier.ts";
+import { Button, Field, PasswordField } from "../../components/ui.tsx";
+import { GoogleButton } from "../../components/GoogleButton.tsx";
 import { Icon } from "../../components/Icon.tsx";
+import { AuthShell } from "./AuthShell.tsx";
 
-type FormValues = z.infer<typeof LoginRequest>;
+export function signInMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.isNetwork) return NETWORK_MESSAGE;
+    if (err.status === 401) return "That phone number, email or password is not correct.";
+    if (err.status === 429) return err.message;
+    if (err.status >= 500) return "The INAIVO server had a problem. Please try again in a moment.";
+    return err.message;
+  }
+  return "Something went wrong. Please try again.";
+}
 
 export function SignInPage() {
-  const { register, handleSubmit, formState: { errors } } = useForm<FormValues>({ resolver: zodResolver(LoginRequest) });
+  const [identifier, setIdentifier] = useState(""), [password, setPassword] = useState("");
+  const [errors, setErrors] = useState<{ identifier?: string; password?: string }>({});
   const token = useAuth(s => s.accessToken), setSession = useAuth(s => s.setSession), navigate = useNavigate();
   const mut = useMutation({
-    mutationFn: (v: FormValues) => api("/auth/login", { method: "POST", body: JSON.stringify(v) }, LoginResponse),
-    onSuccess: (data) => { setSession(data); navigate(data.user.mustChangePassword ? "/change-password" : "/", { replace: true }); },
+    mutationFn: () => api("/auth/login", { method: "POST", body: JSON.stringify({ identifier: identifier.trim(), password }) }, LoginResponse),
+    onSuccess: (data) => { setPassword(""); markSessionVerified(); setSession(data); navigate(data.user.mustChangePassword ? "/change-password" : "/", { replace: true }); },
   });
   if (token && useAuth.getState().user) return <Navigate to="/" replace />;
-  const err = mut.error as ApiError | null;
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mut.isPending) return;  // no duplicate submissions
+    const next = { identifier: validateIdentifier(identifier) ?? undefined, password: password ? undefined : "Enter your password" };
+    setErrors(next);
+    if (!next.identifier && !next.password) mut.mutate();
+  };
+  const offline = mut.error instanceof ApiError && mut.error.isNetwork;
   return (
-    <div className="x-auth">
-      <section className="x-auth-pitch">
-        <div className="x-auth-logo"><img src="/brand/inaivo-logo-128.png" alt="INAIVO logo" width={56} height={56} /><b>INAIVO</b></div>
-        <div>
-          <h1>Trade Smarter. Grow Together.</h1>
-          <p style={{ marginTop: 18 }}>Distribution, billing and stock for your agency, your office, your salesmen and the shops you supply, in one place.</p>
-          <ul><li><Icon name="shield" />Every action is checked by the server and the database</li><li><Icon name="package" />Approved catalogue with exact case and piece pricing</li><li><Icon name="users" />Office staff, salesmen and customers, each with their own access</li></ul>
+    <AuthShell>
+      <form onSubmit={submit} noValidate aria-busy={mut.isPending}>
+        <h1>Sign in</h1>
+        <p className="x-auth-sub">Use the phone number or email your administrator registered.</p>
+        <div className="x-auth-fields">
+          <Field label="Phone number or email" autoComplete="username" inputMode="email" autoFocus value={identifier} disabled={mut.isPending}
+            onChange={e => { setIdentifier(e.target.value); if (errors.identifier) setErrors(s => ({ ...s, identifier: undefined })); }} error={errors.identifier} />
+          <PasswordField label="Password" autoComplete="current-password" value={password} disabled={mut.isPending}
+            onChange={e => { setPassword(e.target.value); if (errors.password) setErrors(s => ({ ...s, password: undefined })); }} error={errors.password} />
+          <div className="x-auth-row"><Link to="/forgot-password">Forgot password?</Link></div>
         </div>
-        <div style={{ fontSize: 12.5, color: "#86a98a" }}>Accounts are created by your agency's administrator.</div>
-      </section>
-      <section className="x-auth-pane">
-        <form className="x-auth-form" onSubmit={handleSubmit(v => mut.mutate(v))} noValidate>
-          <div><h2>Sign in</h2><p className="muted" style={{ margin: "6px 0 0" }}>Use the phone number or email your administrator registered.</p></div>
-          <Field label="Phone number or email" autoComplete="username" autoFocus {...register("identifier")} error={errors.identifier?.message} />
-          <Field label="Password" type="password" autoComplete="current-password" {...register("password")} error={errors.password?.message} />
-          {err && <div className="x-banner danger" role="alert" style={{ margin: 0 }}><Icon name="alert" /><div>{err.status === 429 ? err.message : err.status === 401 ? "That phone number, email or password is not correct." : err.status >= 500 || !err.status ? "The server could not be reached. Please try again." : err.message}</div></div>}
-          <Button type="submit" loading={mut.isPending} block>Sign in</Button>
-        </form>
-      </section>
-    </div>
+        {mut.isError && (
+          <div className="x-banner danger x-auth-banner" role="alert"><Icon name={offline ? "refresh" : "alert"} /><div>{signInMessage(mut.error)}{offline && <> <button type="button" className="x-linkbtn" onClick={() => mut.mutate()}>Retry</button></>}</div></div>
+        )}
+        <Button type="submit" loading={mut.isPending} block>{mut.isPending ? "Signing in" : "Sign in"}</Button>
+        <div className="x-auth-or"><span>or</span></div>
+        <GoogleButton />
+      </form>
+    </AuthShell>
   );
 }

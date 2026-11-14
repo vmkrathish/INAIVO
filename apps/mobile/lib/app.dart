@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'design/brand.dart';
 import 'design/theme.dart';
 import 'routing/router.dart';
 
@@ -13,6 +14,7 @@ class InaivoApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: inaivoTheme(),
       routerConfig: router,
+      builder: (context, child) { precacheImage(const AssetImage(Brand.logoAsset), context); return child ?? const SizedBox.shrink(); },
     );
   }
 }

@@ -7,7 +7,7 @@ import { AgencyProfile, AgencyProfileIn } from "@inaivo/contracts";
 import { api, apiUpload } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { initials } from "../../lib/format.ts";
-import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, PageHeader, SignedImage, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, PageHeader, SignedImage, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 
 type Values = z.input<typeof AgencyProfileIn>;
@@ -29,7 +29,7 @@ export function AgencyPage() {
     mutationFn: async () => { const id = await apiUpload(file!, "agency_logo"); return api("/agency/logo", { method: "PUT", body: JSON.stringify({ fileId: id }) }, AgencyProfile); },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["agency"] }); qc.invalidateQueries({ queryKey: ["signed-url"] }); setFile(null); toast.success("Agency logo updated."); }, onError: e => toast.error(errorText(e)),
   });
-  if (q.isLoading) return <><PageHeader title="Agency profile" /><Card><div className="x-card-pad"><Skeleton h={220} /></div></Card></>;
+  if (q.isLoading) return <PageLoader label="Loading agency profile" />;
   if (q.isError && !notSet) return <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
   const dis = !admin;
   return (

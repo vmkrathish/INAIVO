@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../data/api_failure.dart';
 import '../../data/auth_repository.dart';
+import '../../data/identifier.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/google_button.dart';
+import '../../widgets/password_field.dart';
+import 'auth_shell.dart';
 
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key});
@@ -10,19 +15,26 @@ class SignInScreen extends ConsumerStatefulWidget {
 }
 
 class _SignInScreenState extends ConsumerState<SignInScreen> {
-  final _email = TextEditingController();
+  final _id = TextEditingController();
   final _pw = TextEditingController();
   bool _busy = false;
-  String? _error;
+  String? _idError, _pwError;
+  ApiFailure? _failure;
+
+  @override void dispose() { _id.dispose(); _pw.dispose(); super.dispose(); }
 
   Future<void> _submit() async {
-    setState(() { _busy = true; _error = null; });
+    if (_busy) return;   // no duplicate submissions
+    final idErr = validateIdentifier(_id.text);
+    final pwErr = _pw.text.isEmpty ? 'Enter your password' : null;
+    setState(() { _idError = idErr; _pwError = pwErr; _failure = null; });
+    if (idErr != null || pwErr != null) return;
+    setState(() => _busy = true);
     try {
-      final user = await ref.read(authRepoProvider).signIn(_email.text.trim(), _pw.text);
-      ref.read(authUserProvider.notifier).state = user;
-      if (mounted) context.go('/');
+      await ref.read(sessionProvider.notifier).signIn(_id.text.trim(), _pw.text);
+      _pw.clear();   // the router now moves to the app
     } catch (e) {
-      setState(() => _error = 'Could not sign in. Check your email and password.');
+      if (mounted) setState(() => _failure = ApiFailure.from(e));   // typed values stay in the form
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -30,33 +42,53 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Padding(
-              padding: const EdgeInsets.all(InaivoSpacing.space6),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('INAIVO', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600, letterSpacing: 0.5, color: InaivoColors.forest)),
-                  const SizedBox(height: 8),
-                  const Text('Trade Smarter. Grow Together.', style: TextStyle(color: InaivoColors.inkMuted)),
-                  const SizedBox(height: 32),
-                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Phone number or email')),
-                  const SizedBox(height: 16),
-                  TextField(controller: _pw, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
-                  if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
-                  const SizedBox(height: 24),
-                  FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Signing in…' : 'Sign in')),
-                ],
-              ),
-            ),
-          ),
-        ),
+    final f = _failure;
+    return AuthShell(child: AutofillGroup(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Sign in', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+      const SizedBox(height: 6),
+      const Text('Use the phone number or email your administrator registered.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 14)),
+      const SizedBox(height: 22),
+      TextField(controller: _id, enabled: !_busy, autofocus: false, keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.next,
+        autofillHints: const [AutofillHints.username], autocorrect: false,
+        onChanged: (_) { if (_idError != null) setState(() => _idError = null); },
+        decoration: InputDecoration(labelText: 'Phone number or email', errorText: _idError, floatingLabelBehavior: FloatingLabelBehavior.always)),
+      const SizedBox(height: 16),
+      PasswordField(controller: _pw, enabled: !_busy, errorText: _pwError, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(),
+        onChanged: (_) { if (_pwError != null) setState(() => _pwError = null); }),
+      Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _busy ? null : () => context.push('/forgot-password'), child: const Text('Forgot password?'))),
+      if (f != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: _ErrorBanner(failure: f, onRetry: f.isNetwork ? _submit : null)),
+      FilledButton(
+        onPressed: _busy ? null : _submit,
+        child: _busy ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: InaivoColors.inkMuted)), SizedBox(width: 10), Text('Signing in')]) : const Text('Sign in'),
       ),
-    );
+      const _OrDivider(),
+      const GoogleButton(),
+    ])));
   }
+}
+
+class _ErrorBanner extends StatelessWidget {
+  final ApiFailure failure; final VoidCallback? onRetry;
+  const _ErrorBanner({required this.failure, this.onRetry});
+  @override
+  Widget build(BuildContext context) => Semantics(liveRegion: true, child: Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(color: InaivoColors.brickTint, borderRadius: BorderRadius.circular(InaivoRadius.radiusLg), border: Border.all(color: const Color(0xFFEFC7BE))),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Icon(failure.isNetwork ? Icons.cloud_off_outlined : Icons.error_outline, size: 18, color: InaivoColors.brick),
+      const SizedBox(width: 10),
+      Expanded(child: Text.rich(TextSpan(style: const TextStyle(color: InaivoColors.brick, fontSize: 13.5), children: [
+        TextSpan(text: failure.signInMessage),
+        if (onRetry != null) WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(padding: const EdgeInsets.only(left: 8), child: InkWell(onTap: onRetry, child: const Text('Retry', style: TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))),
+      ]))),
+    ]),
+  ));
+}
+
+class _OrDivider extends StatelessWidget {
+  const _OrDivider();
+  @override
+  Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Row(children: [
+    Expanded(child: Divider()), Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('or', style: TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted))), Expanded(child: Divider()),
+  ]));
 }
