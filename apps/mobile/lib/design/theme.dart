@@ -50,7 +50,7 @@ ThemeData inaivoTheme() {
       side: const BorderSide(color: InaivoColors.lineStrong),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(InaivoRadius.radiusMd)),
     )),
-    cardTheme: CardTheme(
+    cardTheme: CardThemeData(
       color: InaivoColors.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(side: const BorderSide(color: InaivoColors.line), borderRadius: BorderRadius.circular(InaivoRadius.radiusMd)),

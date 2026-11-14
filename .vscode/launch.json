@@ -1,9 +1,40 @@
 {
   "version": "0.2.0",
   "configurations": [
-    { "name": "Web → Render backend", "type": "node-terminal", "request": "launch", "command": "pnpm --filter @inaivo/web dev:render", "cwd": "${workspaceFolder}" },
-    { "name": "Web → local backend (:8000)", "type": "node-terminal", "request": "launch", "command": "pnpm --filter @inaivo/web dev", "cwd": "${workspaceFolder}" },
-    { "name": "Backend (local FastAPI)", "type": "node-terminal", "request": "launch", "command": "cd backend && source .venv/bin/activate && uvicorn app.main:app --reload --port 8000", "cwd": "${workspaceFolder}" }
+    {
+      "name": "Web \u2192 Render backend",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "pnpm --filter @inaivo/web dev:render",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Web \u2192 local backend (:8000)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "pnpm --filter @inaivo/web dev",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Backend (local FastAPI)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "cd backend && source .venv/bin/activate && uvicorn app.main:app --reload --port 8000",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Flutter web \u2192 Render backend",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/mobile",
+      "program": "lib/main.dart",
+      "deviceId": "chrome",
+      "args": [
+        "--web-port",
+        "5174",
+        "--dart-define=API_BASE=https://inaivo.onrender.com"
+      ]
+    }
   ],
   "compounds": []
 }
