@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/data/api_client.dart';
 import 'package:inaivo/data/auth_repository.dart';
+import 'package:inaivo/data/validators.dart';
 import 'package:inaivo/features/admin/agency_screen.dart';
 
 const admin = AuthUser(id: '1', fullName: 'M Kumar', role: 'ADMIN', phone: '9865882977', permissions: ['agency:read', 'agency:write']);
@@ -15,17 +16,19 @@ const admin = AuthUser(id: '1', fullName: 'M Kumar', role: 'ADMIN', phone: '9865
 /// The complete data path: stored record -> API response -> form -> input -> PUT body -> stored record -> reopened form. The server keeps its own record
 /// and every request, so each step is observed. [knowsDistrict] = false behaves like an older server that ignores District.
 class DataFlowServer implements HttpClientAdapter {
-  bool knowsDistrict = true, capabilities = true; int? failWith;
+  bool knowsDistrict = true, capabilities = true, asCard = false; int? failWith;
   final requests = <RequestOptions>[];
   Map<String, dynamic> stored = {
     'legalName': '', 'displayName': 'SRS Agency', 'ownerName': 'M Kumar', 'gstin': '33BBUPK9981Q1ZC', 'addressLine1': 'Vayakkadhu, Mavelipalayam, Sankagiri', 'addressLine2': null, 'locality': null, 'district': 'Salem',
     'city': 'Sankari', 'state': 'Tamil Nadu', 'postalCode': '637301', 'countryCode': 'IN', 'phone': '9865882977', 'email': 'srsagenciesandco@gmail.com',
-    'invoicePrefix': 'INV', 'invoiceFooter': null, 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'taxEnabled': true, 'logoFileId': null,
+    'invoicePrefix': 'INV', 'invoiceFooter': null, 'upiId': 'kumarsrs2977@oksbi', 'upiPayeeName': 'Kumar', 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'taxEnabled': true, 'logoFileId': null,
   };
   List<RequestOptions> get puts => requests.where((r) => r.method == 'PUT' && r.path.endsWith('/agency/profile')).toList();
   Map<String, dynamic> body(RequestOptions r) => (r.data as Map).cast<String, dynamic>();
 
-  Map<String, dynamic> view() => knowsDistrict ? stored : (Map<String, dynamic>.from(stored)..remove('district')..remove('locality'));
+  /// What office staff, salesmen and customers are served: business identity only (no prefix, footer, tax switch), but with the UPI id.
+  Map<String, dynamic> card() => {'displayName': stored['displayName'], 'ownerName': stored['ownerName'], 'gstin': stored['gstin'], 'upiId': stored['upiId'], 'upiPayeeName': stored['upiPayeeName'], 'phone': stored['phone'], 'email': stored['email'], 'addressBlock': 'Vayakkadhu, Sankagiri'};
+  Map<String, dynamic> view() => asCard ? card() : knowsDistrict ? stored : (Map<String, dynamic>.from(stored)..remove('district')..remove('locality'));
 
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? b, Future<void>? cancel) async {
@@ -47,10 +50,10 @@ class DataFlowServer implements HttpClientAdapter {
 }
 
 void main() {
-  Future<void> open(WidgetTester t, DataFlowServer s) async {
+  Future<void> open(WidgetTester t, DataFlowServer s, {AuthUser user = admin}) async {
     t.view.physicalSize = const Size(390, 844); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     final dio = Dio(BaseOptions(baseUrl: 'http://fake/api/v1'))..httpClientAdapter = s;
-    await t.pumpWidget(ProviderScope(key: UniqueKey(), overrides: [authUserProvider.overrideWithValue(admin), dioProvider.overrideWithValue(dio)],
+    await t.pumpWidget(ProviderScope(key: UniqueKey(), overrides: [authUserProvider.overrideWithValue(user), dioProvider.overrideWithValue(dio)],
       child: const MaterialApp(home: Scaffold(body: AgencyScreen()))));   // a brand-new scope each time = reopening the app
     await t.pumpAndSettle();
   }
@@ -118,6 +121,64 @@ void main() {
     expect(text(t, 'Invoice number prefix *'), 'SRS'); expect(text(t, 'Invoice footer'), 'Payment within 7 days');
     await t.ensureVisible(find.byKey(const ValueKey('inv-tax'))); expect(t.widget<Checkbox>(find.descendant(of: find.byKey(const ValueKey('inv-tax')), matching: find.byType(Checkbox))).value, isFalse);
   });
+
+  testWidgets('UPI ID: loaded from the saved profile, edited and saved on its own, kept when other fields change, and shown again after reopening', (t) async {
+    final s = DataFlowServer();
+    await open(t, s);
+    expect(text(t, 'UPI ID'), 'kumarsrs2977@oksbi');
+    await type(t, 'UPI ID', 'newname@okicici');
+    await save(t);
+    expect(find.text('Agency profile saved.'), findsOneWidget);
+    expect(s.puts, hasLength(1));
+    expect(s.body(s.puts.single)['upiId'], 'newname@okicici'); expect(s.body(s.puts.single)['gstin'], '33BBUPK9981Q1ZC');
+    expect(s.stored['upiId'], 'newname@okicici'); expect(s.stored['gstin'], '33BBUPK9981Q1ZC'); expect(s.stored['phone'], '9865882977');
+    await open(t, s);                                              // refresh / re-login: a brand-new scope reads it again from the server
+    expect(text(t, 'UPI ID'), 'newname@okicici');
+    await type(t, 'Invoice footer', 'Pay within 7 days');          // editing something else must not touch the UPI id
+    await save(t);
+    expect(s.puts, hasLength(2));
+    expect(s.body(s.puts.last)['upiId'], 'newname@okicici'); expect(s.stored['upiId'], 'newname@okicici'); expect(s.stored['invoiceFooter'], 'Pay within 7 days');
+  });
+
+  testWidgets('UPI payee name: loaded, edited and saved with the UPI ID, kept when other fields change, and an invalid name is refused', (t) async {
+    final s = DataFlowServer();
+    await open(t, s);
+    expect(text(t, 'UPI payee name'), 'Kumar');
+    await type(t, 'UPI payee name', 'Kumar S.');
+    await save(t);
+    expect(find.text('Agency profile saved.'), findsOneWidget);
+    expect(s.body(s.puts.single)['upiPayeeName'], 'Kumar S.'); expect(s.body(s.puts.single)['upiId'], 'kumarsrs2977@oksbi');
+    expect(s.stored['upiPayeeName'], 'Kumar S.'); expect(s.stored['upiId'], 'kumarsrs2977@oksbi');
+    await open(t, s);
+    expect(text(t, 'UPI payee name'), 'Kumar S.');
+    await type(t, 'Invoice footer', 'Thanks');
+    await save(t);
+    expect(s.stored['upiPayeeName'], 'Kumar S.');
+    await type(t, 'UPI payee name', '<b>');
+    await save(t);
+    expect(find.text(Rules.payeeMessage), findsWidgets); expect(s.puts, hasLength(2));
+  });
+
+  testWidgets('UPI ID: an invalid value is refused with a message and nothing is sent', (t) async {
+    final s = DataFlowServer();
+    await open(t, s);
+    await type(t, 'UPI ID', 'not a upi');
+    await save(t);
+    expect(find.text('Enter a valid UPI ID such as name@bank'), findsWidgets);
+    expect(s.puts, isEmpty);
+  });
+
+  for (final role in ['OFFICE_STAFF', 'SALESMAN', 'CUSTOMER']) {
+    testWidgets('UPI ID: $role sees it read-only, with no way to save', (t) async {
+      final s = DataFlowServer()..asCard = true;
+      await open(t, s, user: AuthUser(id: '2', fullName: 'Someone', role: role, phone: '9000000001', permissions: const ['agency:read']));
+      expect(text(t, 'UPI ID'), 'kumarsrs2977@oksbi'); expect(text(t, 'UPI payee name'), 'Kumar');
+      expect(t.widget<TextFormField>(field('UPI ID')).enabled, isFalse); expect(t.widget<TextFormField>(field('UPI payee name')).enabled, isFalse);
+      expect(find.text('Save profile'), findsNothing);
+      expect(find.text('Only an administrator can change the agency profile.'), findsOneWidget);
+      expect(s.puts, isEmpty);
+    });
+  }
 
   testWidgets('a failed request shows the error and never the success message', (t) async {
     final s = DataFlowServer()..failWith = 500;

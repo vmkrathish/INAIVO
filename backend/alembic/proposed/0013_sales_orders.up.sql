@@ -19,7 +19,7 @@ alter table order_items add column fulfilled_pieces bigint not null default 0;
 alter table order_items add constraint order_items_fulfilled_check check (fulfilled_pieces >= 0 and fulfilled_pieces <= quantity_pieces);
 
 -- An UPDATE that only moves fulfilled_pieces must not re-run the ordering-unit rules.
-create or replace function check_order_item() returns trigger language plpgsql as $$
+create or replace function check_order_item() returns trigger language plpgsql set search_path = public, pg_temp as $$
 declare o record; p product_status;
 begin
   if tg_op = 'UPDATE' and new.product_id = old.product_id and new.packaging_option_id = old.packaging_option_id
@@ -578,4 +578,15 @@ begin
     d := case when r.kind = 'CORRECTION_ADD' then r.quantity_pieces else -r.quantity_pieces end;
     perform inv_post(r.product_id, r.stock_location_id, t, d, 'STOCK_ADJUSTMENT', p_adjustment, null, actor, r.reason);
   end if;
+end $$;
+
+-- Keep every INAIVO function pinned (0007 pins once; `create or replace` without a SET clause drops the pin). Idempotent.
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p
+           where p.pronamespace = 'public'::regnamespace and p.proname <> 'rls_auto_enable'
+             and p.proname not in ('app_user_id', 'app_role', 'app_flag', 'app_is_staff', 'app_is_admin')
+             and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+             and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%') loop
+    execute format('alter function %s set search_path = public, pg_temp', f.sig);
+  end loop;
 end $$;

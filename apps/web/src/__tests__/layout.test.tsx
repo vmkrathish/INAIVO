@@ -6,7 +6,7 @@ import { Layout } from "../features/layout/Layout.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 
 /** The sidebar is permanent from 1024px up (no hamburger) and a drawer below it. matchMedia is scripted so each width is exercised. */
-const me = { id: "00000000-0000-4000-8000-000000000001", fullName: "Test Person", email: null, phone: "9000000000", role: "ADMIN" as const, permissions: ["user:read", "user:read:customer", "product:write", "inventory:read"], mustChangePassword: false };
+const me = { id: "00000000-0000-4000-8000-000000000001", fullName: "Test Person", email: null, phone: "9000000000", role: "ADMIN" as const, permissions: ["user:read", "user:read:customer", "user:create:staff", "product:write", "inventory:read"], mustChangePassword: false };
 let width = 1280; const listeners = new Set<() => void>();
 const setWidth = (w: number) => { width = w; act(() => listeners.forEach(l => l())); };
 const matches = (q: string) => { const m = /min-width:\s*(\d+)px/.exec(q); return m ? width >= Number(m[1]) : false; };

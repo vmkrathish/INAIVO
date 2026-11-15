@@ -34,9 +34,9 @@ def locations(_: Principal = Depends(_READ), db: Session = Depends(get_db)):
 
 @router.get("/stock")
 def godown_stock(search: str | None = Query(default=None, max_length=100), status: str | None = Query(default=None, pattern=_STATUS),
-                 location_id: UUID | None = Query(default=None, alias="locationId"), limit: int = Query(default=200, ge=1, le=500), offset: int = Query(default=0, ge=0),
-                 _: Principal = Depends(_READ), db: Session = Depends(get_db)):
-    return out(svc.stock_rows(db, location_id=location_id, search=search, status=status, limit=limit, offset=offset))
+                 location_id: UUID | None = Query(default=None, alias="locationId"), category_id: UUID | None = Query(default=None, alias="categoryId"),
+                 limit: int = Query(default=200, ge=1, le=500), offset: int = Query(default=0, ge=0), _: Principal = Depends(_READ), db: Session = Depends(get_db)):
+    return out(svc.stock_rows(db, location_id=location_id, search=search, status=status, category_id=category_id, limit=limit, offset=offset))
 
 
 @router.get("/stock/{product_id}")

@@ -101,7 +101,7 @@ describe("agency profile: save, reload, persistence", () => {
     await screen.findByLabelText(/District/);
     expect((screen.getByLabelText(/District/) as HTMLInputElement).value).toBe("Namakkal");
     expect((screen.getByLabelText(/Invoice number prefix/) as HTMLInputElement).value).toBe("SRS");
-    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toBe("SRS-000123");
+    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toMatch(/^SRS-\d{2}-\d{2}-\d{4}-001$/);
   });
 
   it("the example sits in its own full-width block, outside the currency field", async () => {

@@ -10,14 +10,15 @@ export type StockStatus = z.infer<typeof StockStatus>;
 export const DecisionStatus = z.enum(["PENDING", "APPROVED", "REJECTED"]);
 
 export const StockRow = z.object({
-  productId: Id, productCode: z.string(), productName: z.string(), brand: z.string().nullable(), locationId: Id, location: z.string(),
+  productId: Id, productCode: z.string(), productName: z.string(), brand: z.string().nullable(), categoryId: Id.nullable().optional(), category: z.string().nullable().optional(), locationId: Id, location: z.string(),
   piecesPerCase: Int.nullable(), cases: Int, loosePieces: Int, totalPieces: Int, status: StockStatus, lowStockAt: Int, lastMovementAt: When,
   pendingInwardPieces: Int, pendingOutPieces: Int, reservedPieces: Int, damagedPieces: Int, availablePieces: Int,
   loadedPieces: Int, soldPieces: Int, returnedPieces: Int, openingPieces: Int, remainingPieces: Int,
 });
 export type StockRow = z.infer<typeof StockRow>;
 export const StockSummary = z.object({ products: Int, outOfStock: Int, low: Int, totalPieces: Int });
-export const StockList = z.object({ items: z.array(StockRow), total: Int, summary: StockSummary });
+export const StockCategory = z.object({ id: Id.nullable(), name: z.string(), products: Int, totalPieces: Int, low: Int, outOfStock: Int });
+export const StockList = z.object({ items: z.array(StockRow), total: Int, summary: StockSummary, categories: z.array(StockCategory).default([]) });
 export type StockList = z.infer<typeof StockList>;
 export const ProductStock = z.object({ godown: z.array(StockRow), vehicles: z.array(StockRow) });
 

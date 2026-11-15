@@ -13,6 +13,9 @@ export const AgencyProfileIn = z.object({
   email: z.string().trim().min(1, "Enter the email address").regex(/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, EMAIL_MESSAGE),
   invoicePrefix: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9/-]{0,9}$/, PREFIX_MESSAGE).default("INV"), invoiceFooter: z.string().max(2000).nullable().optional(),
   timezone: z.string().max(64).default("Asia/Kolkata"), currencyCode: z.string().length(3).default("INR"), taxEnabled: z.boolean().default(true),
+  upiId: z.string().max(100).refine(v => v === "" || /^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9.-]{1,31}$/.test(v), "Enter a valid UPI id such as name@bank").nullable().optional(),
+  upiPayeeName: z.string().max(100).refine(v => v === "" || /^[\p{L}\p{N}_ .,'&()/-]{2,100}$/u.test(v.trim()), "Enter the payee name using letters, digits and . , ' & ( ) / - only").nullable().optional(),
+  fssaiNumber: z.string().refine(v => v === "" || /^[0-9]{14}$/.test(v), "The FSSAI licence number is 14 digits").nullable().optional(), invoiceDeclaration: z.string().max(2000).nullable().optional(),
 });
 
 /** What the server returns. Deliberately tolerant: a newly set-up agency may still have a blank address, phone and e-mail (nothing is invented),
@@ -21,5 +24,5 @@ export const AgencyProfile = z.object({
   legalName: z.string(), displayName: z.string(), gstin: z.string().nullable().optional(),
   addressLine1: z.string(), addressLine2: z.string().nullable().optional(), locality: z.string().nullable().optional(), city: z.string(), district: z.string().nullable().optional(), state: z.string(), postalCode: z.string(),
   countryCode: z.string(), phone: z.string(), email: z.string(), invoicePrefix: z.string(), invoiceFooter: z.string().nullable().optional(),
-  timezone: z.string(), currencyCode: z.string(), taxEnabled: z.boolean(), ownerName: z.string().nullable().optional(), logoFileId: z.string().uuid().nullable(), updatedAt: z.string(),
+  timezone: z.string(), currencyCode: z.string(), taxEnabled: z.boolean(), ownerName: z.string().nullable().optional(), upiId: z.string().nullable().optional(), upiPayeeName: z.string().nullable().optional(), fssaiNumber: z.string().nullable().optional(), invoiceDeclaration: z.string().nullable().optional(), logoFileId: z.string().uuid().nullable(), updatedAt: z.string(),
 });

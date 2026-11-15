@@ -22,7 +22,7 @@ class AgencyScreen extends ConsumerStatefulWidget {
 
 class _AgencyScreenState extends ConsumerState<AgencyScreen> {
   final _form = GlobalKey<FormState>();
-  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter'];
+  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'upiId', 'upiPayeeName'];
   final _c = {for (final k in _keys) k: TextEditingController()};
   String _country = 'IN';
   bool _tax = true, _filled = false, _busy = false, _logoBusy = false, _dirty = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
@@ -46,7 +46,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
       final sent = <String, dynamic>{
         'legalName': _c['legalName']!.text.trim(), 'displayName': _c['displayName']!.text.trim(), 'ownerName': n('ownerName'), 'gstin': n('gstin')?.toUpperCase(),
         'addressLine1': n('addressLine1'), 'addressLine2': n('addressLine2'), 'district': n('district'), 'state': _c['state']!.text.trim(), 'postalCode': _c['postalCode']!.text.trim(),
-        'countryCode': _country, 'phone': _c['phone']!.text.trim(), 'email': _c['email']!.text.trim(), 'invoicePrefix': _c['invoicePrefix']!.text.trim(), 'invoiceFooter': n('invoiceFooter'),
+        'countryCode': _country, 'phone': _c['phone']!.text.trim(), 'email': _c['email']!.text.trim(), 'invoicePrefix': _c['invoicePrefix']!.text.trim(), 'invoiceFooter': n('invoiceFooter'), 'upiId': n('upiId'), 'upiPayeeName': n('upiPayeeName'),
         'timezone': _profile?['timezone'] ?? 'Asia/Kolkata', 'currencyCode': _profile?['currencyCode'] ?? 'INR', 'taxEnabled': _tax,
       };
       final saved = await ref.read(apiProvider).put('/agency/profile', sent);
@@ -138,6 +138,8 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               _InvoicePreview(prefix: _c['invoicePrefix']!.text),
               _InvBlock(key: const ValueKey('inv-currency'), child: _Lab('Currency', false, TextFormField(key: const ValueKey('af:currency'), initialValue: '${_profile?['currencyCode'] ?? 'INR'}', enabled: false, style: const TextStyle(fontSize: 14.5, color: _muted), decoration: _dec(help: 'Indian rupee (₹)')))),
               _InvBlock(child: f('invoiceFooter', 'Invoice footer', help: 'Optional. Printed at the bottom of every invoice, e.g. payment terms.', lines: 3)),
+              _InvBlock(key: const ValueKey('inv-upi'), child: f('upiId', 'UPI ID', hint: 'name@bank', help: 'Optional. When set, invoices print a UPI QR code. Leave empty to print none.', formatters: [FilteringTextInputFormatter.deny(RegExp(r'\s'))], v: Rules.optionalUpi)),
+              _InvBlock(key: const ValueKey('inv-upi-payee'), child: f('upiPayeeName', 'UPI payee name', hint: 'Name shown in the UPI app', help: 'Optional. The name a customer\'s UPI app shows when they scan the invoice QR code. If empty, the agency name is used.', v: Rules.optionalPayee)),
               _InvBlock(key: const ValueKey('inv-tax'), child: InkWell(onTap: admin ? () => setState(() { _tax = !_tax; _dirty = true; }) : null, child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox(width: 24, height: 24, child: Checkbox(value: _tax, onChanged: admin ? (v) => setState(() { _tax = v ?? true; _dirty = true; }) : null, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap, visualDensity: VisualDensity.compact)),
                 const SizedBox(width: 10),

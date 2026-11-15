@@ -22,7 +22,7 @@ function AdminDashboard() {
   const user = useAuth(s => s.user)!, can = useCan();
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/dashboard", {}, Dashboard), enabled: can("dashboard:read"), refetchInterval: 60_000 });
   const first = user.fullName.split(" ")[0];
-  const actions = <>{can("product:write") && <LinkButton to="/products/new" icon="plus">Add product</LinkButton>}{(can("user:create:staff") || can("user:create:customer")) && <LinkButton to="/users/new" variant="secondary" icon="users">Create user</LinkButton>}</>;
+  const actions = <>{can("product:write") && <LinkButton to="/products/new" icon="plus">Add product</LinkButton>}{can("user:create:staff") && <LinkButton to="/users/new" variant="secondary" icon="users">Create user</LinkButton>}</>;
   if (!can("dashboard:read")) return <><PageHeader title={`${greeting()}, ${first}`} subtitle="Browse the approved catalogue from the menu." /><Card><EmptyState icon="package" title="Welcome to INAIVO" action={<LinkButton to="/products">View products</LinkButton>}>Your dashboard is for agency staff. You can browse the approved product catalogue.</EmptyState></Card></>;
   if (q.isError) return <><PageHeader title={`${greeting()}, ${first}`} /><Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card></>;
   const d = q.data;
@@ -38,7 +38,7 @@ function AdminDashboard() {
           <StatCard label="Customers" value={d.people.customers} icon="store" tone="violet" to="/customers" hint="Active shops" />
           <StatCard label="Office staff" value={d.people.officeStaff} icon="briefcase" tone="info" to="/office-staff" hint="Active accounts" />
           <StatCard label="Salesmen" value={d.people.salesmen} icon="truck" tone="rose" to="/salesmen" hint="Active accounts" />
-          <StatCard label="Godown stock" value={d.stock.godownPieces.toLocaleString("en-IN")} icon="warehouse" tone="slate" hint="Pieces on hand" />
+          <StatCard label="Godown stock" value={d.stock.godownPieces.toLocaleString("en-IN")} icon="warehouse" tone="slate" hint="Pieces on hand" to={can("inventory:read") ? "/inventory/stock" : undefined} />
           <StatCard label="Low-stock products" value={d.stock.lowStockCount} icon="alert" tone={d.stock.lowStockCount ? "warn" : "amber"} hint={`Under ${d.stock.lowStockThresholdCases} cases in the godown`} />
           <StatCard label="Pending approvals" value={d.approvals.total} icon="clock" tone={d.approvals.total ? "warn" : "amber"} to="/approvals" hint={`${d.approvals.products} products · ${d.approvals.prices} prices · ${d.approvals.changeRequests} changes`} />
         </>}
@@ -60,7 +60,7 @@ function AdminDashboard() {
         <div className="x-stack">
           <Card><CardHead title="Quick actions" /><div className="x-card-pad x-quick">
             {can("product:write") && <Link to="/products/new"><Icon name="plus" />Add product</Link>}
-            {(can("user:create:staff") || can("user:create:customer")) && <Link to="/users/new"><Icon name="users" />Create user</Link>}
+            {can("user:create:staff") && <Link to="/users/new"><Icon name="users" />Create user</Link>}
             {can("user:create:customer") && <Link to="/users/new?role=CUSTOMER"><Icon name="store" />Add customer</Link>}
             <button disabled title="Stock inward is under development"><Icon name="inbox" />Record stock inward <span className="x-pill" style={{ marginLeft: "auto", background: "#eceae0", color: "#6a776e" }}>Soon</span></button>
             <Link to="/products"><Icon name="package" />View products</Link>

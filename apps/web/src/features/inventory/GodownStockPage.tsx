@@ -12,14 +12,14 @@ type Filter = "ALL" | StockStatus;
 
 export function GodownStockPage() {
   const can = useCan(), write = can("inventory:write");
-  const [search, setSearch] = useState(""), q = useDebounced(search), [status, setStatus] = useState<Filter>("ALL");
+  const [search, setSearch] = useState(""), q = useDebounced(search), [status, setStatus] = useState<Filter>("ALL"), [category, setCategory] = useState("ALL");
   const [detail, setDetail] = useState<{ id: string; name: string } | null>(null), [threshold, setThreshold] = useState<{ id: string; name: string; at: number } | null>(null);
   const list = useQuery({
-    queryKey: [INV, "stock", q, status],
-    queryFn: () => api(`/inventory/stock?${new URLSearchParams({ ...(q ? { search: q } : {}), ...(status !== "ALL" ? { status } : {}) })}`, {}, StockList),
+    queryKey: [INV, "stock", q, status, category],
+    queryFn: () => api(`/inventory/stock?${new URLSearchParams({ ...(q ? { search: q } : {}), ...(status !== "ALL" ? { status } : {}), ...(category !== "ALL" ? { categoryId: category } : {}) })}`, {}, StockList),
     ...live,
   });
-  const s = list.data?.summary, rows = list.data?.items ?? [], filtered = !!q || status !== "ALL";
+  const s = list.data?.summary, rows = list.data?.items ?? [], filtered = !!q || status !== "ALL" || category !== "ALL", cats = list.data?.categories ?? [];
   return (
     <>
       <PageHeader title="Godown Stock" subtitle="What the godown holds right now, counted in cases and loose pieces. Updated whenever an inward, loading or adjustment is approved." />
@@ -32,17 +32,19 @@ export function GodownStockPage() {
         </div>)}
       <Card>
         <div className="x-toolbar">
-          <SearchBox value={search} onChange={setSearch} placeholder="Search product, code or brand" />
+          <SearchBox value={search} onChange={setSearch} placeholder="Search product, code, brand or category" />
+          {cats.length > 1 && <Segmented value={category} onChange={setCategory} options={[{ value: "ALL", label: "All categories" }, ...cats.filter(c => c.id).map(c => ({ value: c.id as string, label: c.name, count: c.products }))]} />}
           <Segmented value={status} onChange={setStatus} options={[{ value: "ALL", label: "All" }, { value: "IN_STOCK", label: "In stock" }, { value: "LOW", label: "Low" }, { value: "OUT_OF_STOCK", label: "Out of stock" }]} />
         </div>
         {list.isLoading ? <SkeletonRows onRetry={() => list.refetch()} /> : list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : rows.length === 0 ? (
           <EmptyState icon="warehouse" title={filtered ? "No products match" : "No stock yet"}>{filtered ? "Try a different search or filter." : "Stock appears here once a stock inward is approved."}</EmptyState>
         ) : (
           <div className="x-table-wrap"><table className="x-table cards" aria-label="Godown stock"><thead><tr>
-            <th>Product</th><th>Brand</th><th className="num">Per case</th><th className="num">Cases</th><th className="num">Loose</th><th className="num">Total pieces</th><th>Status</th><th>Last movement</th><th>Location</th><th /></tr></thead><tbody>
+            <th>Product</th><th>Category</th><th>Brand</th><th className="num">Per case</th><th className="num">Cases</th><th className="num">Loose</th><th className="num">Total pieces</th><th>Status</th><th>Last movement</th><th>Location</th><th /></tr></thead><tbody>
             {rows.map(r => (
               <tr key={`${r.productId}-${r.locationId}`}>
                 <td className="lead"><button className="name x-linkbtn" onClick={() => setDetail({ id: r.productId, name: r.productName })}>{r.productName}</button><div className="muted small">{r.productCode}</div></td>
+                <td data-label="Category">{r.category ?? "—"}</td>
                 <td data-label="Brand">{r.brand ?? "—"}</td>
                 <td className="num" data-label="Per case">{r.piecesPerCase ?? "—"}</td>
                 <td className="num" data-label="Cases">{r.cases}</td>

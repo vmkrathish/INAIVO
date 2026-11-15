@@ -21,7 +21,8 @@ export function UsersPage({ role }: { role?: "OFFICE_STAFF" | "SALESMAN" | "CUST
   const [title, sub] = role ? TITLES[role] : ["Users", "Everyone who can sign in: administrators, office staff, salesmen and customers."];
   const counts = q.data?.countsByRole ?? {};
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const canCreate = role === "CUSTOMER" ? can("user:create:customer") : can("user:create:staff") || can("user:create:customer");
+  // Staff (Admin, Office staff, Salesman) accounts are created by an Admin only. user:create:customer must never reveal an Add staff button.
+  const canCreate = role === "CUSTOMER" ? can("user:create:customer") : can("user:create:staff");
   return (
     <>
       <PageHeader title={title} subtitle={sub} actions={canCreate && <LinkButton to={`/users/new${role ? `?role=${role}` : ""}`} icon="plus">{role ? `Add ${role === "OFFICE_STAFF" ? "office staff" : role.toLowerCase()}` : "Create user"}</LinkButton>} />

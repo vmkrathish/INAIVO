@@ -54,6 +54,20 @@ describe("Godown stock", () => {
     await waitFor(() => expect(urls.some(u => u.includes("status=LOW"))).toBe(true));
   });
 
+  it("is category-wise: category chips with counts filter the list on the server and the category is shown per product", async () => {
+    const urls: string[] = [];
+    const cats = [{ id: id(701), name: "Beverages", products: 2, totalPieces: 21, low: 0, outOfStock: 1 }, { id: id(702), name: "Snacks", products: 1, totalPieces: 5, low: 0, outOfStock: 0 }];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+      urls.push(String(input));
+      return json({ items: [row({ categoryId: id(701), category: "Beverages" })], total: 1, summary, categories: cats });
+    });
+    mount(<GodownStockPage />);
+    const r = (await screen.findByText("Sample Soap")).closest("tr")!;
+    expect(within(r).getByText("Beverages")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /^Snacks/ }));
+    await waitFor(() => expect(urls.some(u => u.includes(`categoryId=${id(702)}`))).toBe(true));
+  });
+
   it("explains an empty godown and offers retry on an error", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ items: [], total: 0, summary: { products: 0, outOfStock: 0, low: 0, totalPieces: 0 } }));
     mount(<GodownStockPage />);

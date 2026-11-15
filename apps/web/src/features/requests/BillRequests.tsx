@@ -181,6 +181,7 @@ export function BillRequestDetailPage() {
           {reviewer && s === "SUBMITTED" && <><Button icon="check" onClick={() => setAction("approve")}>Approve</Button><Button variant="danger-outline" onClick={() => setAction("reject")}>Reject</Button></>}
           {reviewer && s === "APPROVED" && <><Button icon="rupee" onClick={() => setAction("post")}>Bill and deduct stock</Button><Button variant="danger-outline" onClick={() => setAction("cancel")}>Cancel</Button></>}
           {(s === "FULFILLED" || s === "APPROVED") && <Button variant="secondary" icon="file" onClick={() => window.print()}>Print / save as PDF</Button>}
+          {can("invoice:manage") && s === "FULFILLED" && !r.invoiceNumber && <LinkButton variant="secondary" icon="file" to={`/invoices/new?billRequestId=${r.id}`}>Create invoice</LinkButton>}
         </div>} />
       {s === "DRAFT" && <Banner tone="info">This is a draft. You can still change it. It is not an invoice and no stock has moved.</Banner>}
       {s === "SUBMITTED" && <Banner tone="warn">Waiting for the office. The request is locked while it is reviewed; cancel it and raise a new one to change it.</Banner>}

@@ -49,6 +49,7 @@ class CreateUserRequest(CamelModel):
     address: str | None = None
     city: str | None = Field(default=None, max_length=100)
     postal_code: str | None = Field(default=None, max_length=15)
+    state: str | None = Field(default=None, max_length=100, description="Customer state, used for the place of supply on invoices (needs migration 0015)")
     gstin: str | None = None
     credit_limit: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90, description="Optional shop location (customers)")
@@ -123,6 +124,7 @@ class UpdateUserRequest(CamelModel):
     address: str | None = Field(default=None, min_length=1)
     city: str | None = Field(default=None, min_length=1, max_length=100)
     postal_code: str | None = Field(default=None, min_length=1, max_length=15)
+    state: str | None = Field(default=None, min_length=1, max_length=100)
     gstin: str | None = None
     credit_limit: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90)
@@ -206,6 +208,7 @@ class CustomerProfileOut(CamelModel):
     address: str
     city: str
     postal_code: str
+    state: str | None = None
     phone: str
     route_id: UUID | None
     route_name: str | None

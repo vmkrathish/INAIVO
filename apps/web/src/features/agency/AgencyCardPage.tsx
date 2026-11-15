@@ -10,7 +10,7 @@ export function AgencyCardPage() {
   if (q.isLoading) return <PageLoader label="Loading agency profile" />;
   if (q.isError || !q.data) return <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
   const a = q.data;
-  const rows: [string, string | null | undefined][] = [["Proprietor", a.ownerName], ["Legal name", a.legalName && a.legalName !== a.displayName ? a.legalName : null], ["GSTIN", a.gstin], ["Phone", a.phone], ["Email", a.email], ["Address", a.addressBlock]];
+  const rows: [string, string | null | undefined][] = [["Proprietor", a.ownerName], ["Legal name", a.legalName && a.legalName !== a.displayName ? a.legalName : null], ["GSTIN", a.gstin], ["UPI ID", a.upiId], ["UPI payee name", a.upiPayeeName], ["Phone", a.phone], ["Email", a.email], ["Address", a.addressBlock]];
   return (
     <>
       <PageHeader title="Agency profile" subtitle="Who we trade as." />

@@ -13,7 +13,7 @@ const ALL_ROUTES = "ALL";                                                       
 
 type R = z.infer<typeof Role>;
 const ROLE_HINT: Record<R, string> = { ADMIN: "Full control of the agency, including approvals and users.", OFFICE_STAFF: "Manages the catalogue and customers; proposes changes for approval.", SALESMAN: "Works a route from a vehicle.", CUSTOMER: "A shop that buys from the agency." };
-const blank = { fullName: "", phone: "", email: "", password: "", shopName: "", ownerName: "", address: "", city: "", postalCode: "", gstin: "", creditLimit: "", routeId: "", vehicleId: "", latitude: "", longitude: "" };
+const blank = { fullName: "", phone: "", email: "", password: "", shopName: "", ownerName: "", address: "", city: "", postalCode: "", state: "", gstin: "", creditLimit: "", routeId: "", vehicleId: "", latitude: "", longitude: "" };
 type F = typeof blank;
 /** What the API is told about a salesman's route: ALL, one SPECIFIC route, or (on edit) clear it. */
 const routeBody = (v: string, editing: boolean) => v === ALL_ROUTES ? { routeMode: "ALL" } : v ? { routeId: v } : editing ? { clearRoute: true } : { routeId: null };
@@ -30,7 +30,7 @@ export function UserFormPage() {
   const vehicles = useQuery({ queryKey: ["vehicles"], queryFn: () => api("/lookups/vehicles", {}, z.array(Lookup)) });
   const u = existing.data;
   useEffect(() => { if (u) { setRole(u.role); setF({ ...blank, fullName: u.fullName, phone: u.phone, email: u.email ?? "", shopName: u.customer?.shopName ?? "", ownerName: u.customer?.ownerName ?? "", address: u.customer?.address ?? "", city: u.customer?.city ?? "",
-    postalCode: u.customer?.postalCode ?? "", gstin: u.customer?.gstin ?? "", creditLimit: u.customer?.creditLimit ?? "", routeId: u.customer?.routeId ?? (u.salesman?.routeMode === "ALL" ? ALL_ROUTES : u.salesman?.routeId) ?? "", vehicleId: u.salesman?.vehicleId ?? "",
+    postalCode: u.customer?.postalCode ?? "", state: u.customer?.state ?? "", gstin: u.customer?.gstin ?? "", creditLimit: u.customer?.creditLimit ?? "", routeId: u.customer?.routeId ?? (u.salesman?.routeMode === "ALL" ? ALL_ROUTES : u.salesman?.routeId) ?? "", vehicleId: u.salesman?.vehicleId ?? "",
     latitude: u.customer?.latitude != null ? String(u.customer.latitude) : "", longitude: u.customer?.longitude != null ? String(u.customer.longitude) : "" }); } }, [u]);
   const set = (k: keyof F) => (e: { target: { value: string } }) => { setF(s => ({ ...s, [k]: e.target.value })); setErrs(s => ({ ...s, [k]: undefined })); };
 
@@ -51,13 +51,13 @@ export function UserFormPage() {
     mutationFn: async () => {
       if (editing) {
         const body: Record<string, unknown> = { fullName: f.fullName.trim(), phone: f.phone.trim(), ...(f.email ? { email: f.email } : { clearEmail: true }) };
-        if (role === "CUSTOMER") Object.assign(body, { shopName: f.shopName.trim(), ownerName: f.ownerName.trim(), address: f.address.trim(), city: f.city.trim(), postalCode: f.postalCode.trim(), ...(f.gstin ? { gstin: f.gstin.trim().toUpperCase() } : {}), creditLimit: f.creditLimit || "0", ...(f.routeId ? { routeId: f.routeId } : { clearRoute: true }),
+        if (role === "CUSTOMER") Object.assign(body, { shopName: f.shopName.trim(), ownerName: f.ownerName.trim(), address: f.address.trim(), city: f.city.trim(), postalCode: f.postalCode.trim(), ...(f.state.trim() ? { state: f.state.trim() } : {}), ...(f.gstin ? { gstin: f.gstin.trim().toUpperCase() } : {}), creditLimit: f.creditLimit || "0", ...(f.routeId ? { routeId: f.routeId } : { clearRoute: true }),
           ...(f.latitude ? { latitude: Number(f.latitude), longitude: Number(f.longitude) } : u?.customer?.latitude != null ? { clearLocation: true } : {}) });
         if (role === "SALESMAN") Object.assign(body, routeBody(f.routeId, true), f.vehicleId ? { vehicleId: f.vehicleId } : { clearVehicle: true });
         await api(`/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }, UserDetail); return null;
       }
       const body = { role, fullName: f.fullName.trim(), phone: f.phone.trim(), email: f.email || null, password: f.password,
-        ...(role === "CUSTOMER" ? { shopName: f.shopName.trim(), ownerName: f.ownerName.trim(), address: f.address.trim(), city: f.city.trim(), postalCode: f.postalCode.trim(), gstin: f.gstin.trim().toUpperCase() || null, creditLimit: f.creditLimit || "0", routeId: f.routeId || null,
+        ...(role === "CUSTOMER" ? { shopName: f.shopName.trim(), ownerName: f.ownerName.trim(), address: f.address.trim(), city: f.city.trim(), postalCode: f.postalCode.trim(), state: f.state.trim() || undefined, gstin: f.gstin.trim().toUpperCase() || null, creditLimit: f.creditLimit || "0", routeId: f.routeId || null,
           ...(f.latitude ? { latitude: Number(f.latitude), longitude: Number(f.longitude) } : {}) } : {}),
         ...(role === "SALESMAN" ? { ...routeBody(f.routeId, false), vehicleId: f.vehicleId || null } : {}) };
       return api("/users", { method: "POST", body: JSON.stringify(body) }, UserOut);
@@ -97,7 +97,7 @@ export function UserFormPage() {
           {role === "CUSTOMER" && <section className="x-form-section"><h3>Shop</h3><div className="sub">Where the agency delivers.</div>
             <div className="x-form-grid"><Field label="Shop name" required value={f.shopName} onChange={set("shopName")} error={errs.shopName} /><Field label="Owner name" required value={f.ownerName} onChange={set("ownerName")} error={errs.ownerName} />
               <div className="full"><TextareaField label="Address" value={f.address} onChange={set("address")} error={errs.address} /></div>
-              <Field label="City" required value={f.city} onChange={set("city")} error={errs.city} /><Field label="PIN code" required value={f.postalCode} onChange={set("postalCode")} error={errs.postalCode} />
+              <Field label="City" required value={f.city} onChange={set("city")} error={errs.city} /><Field label="PIN code" required value={f.postalCode} onChange={set("postalCode")} error={errs.postalCode} /><Field label="State" value={f.state} onChange={set("state")} help="Optional. Used for the place of supply on invoices." />
               <Field label="GSTIN" help="Optional. Leave empty if not supplied." value={f.gstin} onChange={e => set("gstin")({ target: { value: e.target.value.toUpperCase() } })} error={errs.gstin} />
               <Field label="Credit limit" prefix="₹" inputMode="decimal" help="Optional. Leave empty for no credit." value={f.creditLimit} onChange={set("creditLimit")} error={errs.creditLimit} />
               <SelectField label="Route" placeholder="No route yet" options={rLook} value={f.routeId} onChange={set("routeId")} /></div></section>}

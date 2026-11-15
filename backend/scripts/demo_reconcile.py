@@ -15,7 +15,7 @@ if not url:
 eng = create_engine(url)
 with eng.connect() as c:
     db = c.execute(text("select current_database()")).scalar()
-    if not any(w in db for w in ("scratch", "demo", "test")):
+    if not any(w in db for w in ("scratch", "demo", "test", "fresh", "clone")):
         raise SystemExit(f"refusing: {db} is not a scratch / demo / test database")
     rows = c.execute(text("""
         with ppc as (select product_id, piece_quantity from product_packaging_options where unit_code = 'CASE' and active),

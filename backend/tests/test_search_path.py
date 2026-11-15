@@ -3,7 +3,7 @@ run `pytest` for the live state and `INAIVO_TEST_PROPOSED=1 pytest` for the stat
 import pytest
 from sqlalchemy.exc import DBAPIError
 
-from tests.conftest import PROPOSED, app_conn, osql, run
+from tests.conftest import app_conn, osql, run
 from tests.test_invariants import admin, make_invoice, new_order
 
 E = DBAPIError
@@ -16,10 +16,8 @@ def test_which_functions_have_a_fixed_search_path():
                 "and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')")
     unpinned = {r[0] for r in rows if not r[1]}
     assert not [r[0] for r in rows if r[2] and not r[1]], "every SECURITY DEFINER function must be pinned"
-    if PROPOSED:
-        assert unpinned == HELPERS  # the five inlinable RLS helpers, on purpose (see the migration comment)
-    else:
-        assert len(unpinned) == 26 and HELPERS < unpinned  # the 26 reported by Supabase's advisor
+    # 0007 pins once; 0013-0015 re-pin what they create/replace, so with the chain applied only the five inlinable RLS helpers stay unpinned
+    assert unpinned == HELPERS
 
 
 def test_a_temp_table_cannot_shadow_the_status_rules(world):
@@ -28,11 +26,8 @@ def test_a_temp_table_cannot_shadow_the_status_rules(world):
         o = new_order(c, world)
         run(c, "create temp table status_transitions (like public.status_transitions)")
         run(c, "insert into status_transitions values ('order', 'SUBMITTED', 'DELIVERED')")  # a rule the real table does not contain
-        if PROPOSED:
-            with pytest.raises(E, match="illegal order status"):
-                run(c, "update orders set status = 'DELIVERED' where id = :o", o=o)
-        else:
-            assert run(c, "update orders set status = 'DELIVERED' where id = :o returning status", o=o)[0][0] == "DELIVERED"  # the bypass 0006 closes
+        with pytest.raises(E, match="illegal order status"):
+            run(c, "update orders set status = 'DELIVERED' where id = :o", o=o)
 
 
 def test_a_temp_table_cannot_shadow_invoice_immutability(world):
@@ -41,11 +36,8 @@ def test_a_temp_table_cannot_shadow_invoice_immutability(world):
         run(c, "insert into invoice_acknowledgements (invoice_version_id, customer_id, action) values (:v, :c, 'ACCEPTED')", v=ver, c=world.cust1)
         run(c, "create temp table invoice_acknowledgements (like public.invoice_acknowledgements)")  # an empty look-alike: "nothing was accepted"
         sql = "update invoice_versions set subtotal = 1, grand_total = 1 where id = :v returning subtotal"
-        if PROPOSED:
-            with pytest.raises(E, match="immutable"):
-                run(c, sql, v=ver)
-        else:
-            assert float(run(c, sql, v=ver)[0][0]) == 1.0  # an acknowledged invoice rewritten: the bypass 0006 closes
+        with pytest.raises(E, match="immutable"):
+            run(c, sql, v=ver)
 
 
 def test_the_runtime_role_cannot_run_ddl_or_change_its_own_rights(world):

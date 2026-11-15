@@ -15,6 +15,7 @@ class CapabilitiesOut(CamelModel):
     route_scope: bool      # salesmen can be assigned ALL routes (migration 0008)
     shop_location: bool    # customers can carry a map location (migration 0008)
     agency_address_detail: bool  # the agency profile can store village/locality and district (migration 0011)
+    agency_address_detail: bool  # the agency profile can store village/locality and district (migration 0011)
 
 
 _SQL = """

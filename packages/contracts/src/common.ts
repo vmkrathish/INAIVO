@@ -21,8 +21,8 @@ export const optionalGstinError = (v: string): string | null => (v.trim() === ""
 export const optionalEmailError = (v: string): string | null => (v.trim() === "" || EMAIL_RE.test(v.trim()) ? null : EMAIL_MESSAGE);
 export const requiredError = (v: string, message: string): string | null => (v.trim() === "" ? message : null);
 export const invoicePrefixError = (v: string): string | null => (/^[A-Za-z0-9][A-Za-z0-9/-]{0,9}$/.test(v.trim()) ? null : PREFIX_MESSAGE);
-/** What an invoice number will look like for this prefix. Only an example: the real numbers are issued by the server and are never changed by editing the prefix. */
-export function invoiceNumberExample(prefix: string, serial = 123): string {
-  const p = prefix.trim().toUpperCase();
-  return `${p === "" ? "…" : p}-${String(serial).padStart(6, "0")}`;
+/** What an invoice number will look like for this prefix: PREFIX-DD-MM-YYYY-NNN, numbered per day. Only an example: the real numbers are issued by the server and are never changed by editing the prefix. */
+export function invoiceNumberExample(prefix: string, serial = 1, on: Date = new Date()): string {
+  const p = prefix.trim().toUpperCase(), two = (n: number) => String(n).padStart(2, "0");
+  return `${p === "" ? "…" : p}-${two(on.getDate())}-${two(on.getMonth() + 1)}-${on.getFullYear()}-${String(serial).padStart(3, "0")}`;
 }

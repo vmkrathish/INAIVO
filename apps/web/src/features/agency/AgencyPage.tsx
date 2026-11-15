@@ -28,11 +28,11 @@ function AgencyAdminPage() {
   const { register, handleSubmit, reset, setError, watch, formState: { errors, isDirty } } = useForm<Values>({ resolver: zodResolver(AgencyProfileIn), defaultValues: EMPTY, mode: "onTouched" });
   const prefix = watch("invoicePrefix") ?? "";
   const [file, setFile] = useState<File | null>(null);
-  useEffect(() => { if (p) reset({ ...EMPTY, ...p, ownerName: p.ownerName ?? "", gstin: p.gstin ?? "", addressLine2: p.addressLine2 ?? "", locality: p.locality ?? "", district: p.district ?? "", invoiceFooter: p.invoiceFooter ?? "" }); }, [p, reset]);
+  useEffect(() => { if (p) reset({ ...EMPTY, ...p, ownerName: p.ownerName ?? "", gstin: p.gstin ?? "", addressLine2: p.addressLine2 ?? "", locality: p.locality ?? "", district: p.district ?? "", invoiceFooter: p.invoiceFooter ?? "", upiId: p.upiId ?? "", upiPayeeName: p.upiPayeeName ?? "", fssaiNumber: p.fssaiNumber ?? "", invoiceDeclaration: p.invoiceDeclaration ?? "" }); }, [p, reset]);
   const notSet = q.isError && (q.error as { code?: string }).code === "PROFILE_NOT_CONFIGURED";
   const save = useMutation({
     mutationFn: async ({ city: _city, locality: _locality, ...v }: Values) => {
-      const sent = { ...v, invoicePrefix: (v.invoicePrefix ?? "").trim().toUpperCase(), ownerName: (v.ownerName ?? "").trim(), gstin: (v.gstin ?? "").trim().toUpperCase() || null, addressLine2: (v.addressLine2 ?? "").trim() || null, district: (v.district ?? "").trim() || null, invoiceFooter: v.invoiceFooter || null };
+      const sent = { ...v, invoicePrefix: (v.invoicePrefix ?? "").trim().toUpperCase(), ownerName: (v.ownerName ?? "").trim(), gstin: (v.gstin ?? "").trim().toUpperCase() || null, addressLine2: (v.addressLine2 ?? "").trim() || null, upiId: (v.upiId ?? "").trim() || null, upiPayeeName: (v.upiPayeeName ?? "").trim() || null, fssaiNumber: (v.fssaiNumber ?? "").trim() || null, invoiceDeclaration: (v.invoiceDeclaration ?? "").trim() || null, district: (v.district ?? "").trim() || null, invoiceFooter: v.invoiceFooter || null };
       const saved = await api("/agency/profile", { method: "PUT", body: JSON.stringify(sent) }, AgencyProfile);
       const missing = notStored(sent, saved as unknown as Record<string, unknown>);
       if (missing.length) throw new Error(notStoredMessage(missing));   // never say "saved" for something the server did not keep
@@ -85,6 +85,10 @@ function AgencyAdminPage() {
               </div>
               <div className="x-inv-block" data-testid="inv-currency"><Field label="Currency" disabled {...register("currencyCode")} help="Indian rupee (₹)" /></div>
               <div className="x-inv-block"><TextareaField label="Invoice footer" disabled={dis} help="Optional. Printed at the bottom of every invoice, e.g. payment terms." {...register("invoiceFooter")} error={errors.invoiceFooter?.message} /></div>
+              <div className="x-inv-block"><Field label="UPI ID" disabled={dis} placeholder="name@bank" help="Optional. When set, invoices print a UPI QR code. Leave empty to print none." {...register("upiId")} error={errors.upiId?.message} /></div>
+              <div className="x-inv-block"><Field label="UPI payee name" disabled={dis} placeholder="Name shown in the UPI app" help="Optional. The name a customer's UPI app shows when they scan the invoice QR code. If empty, the agency name is used." {...register("upiPayeeName")} error={errors.upiPayeeName?.message} /></div>
+              <div className="x-inv-block"><Field label="FSSAI licence number" disabled={dis} inputMode="numeric" maxLength={14} help="Optional, 14 digits. Printed on invoices only when set." {...register("fssaiNumber")} error={errors.fssaiNumber?.message} /></div>
+              <div className="x-inv-block"><TextareaField label="Invoice declaration" disabled={dis} help="Optional. Printed on invoices exactly as you write it. Nothing is added for you." {...register("invoiceDeclaration")} error={errors.invoiceDeclaration?.message} /></div>
               <div className="x-inv-block"><label className="x-check"><input type="checkbox" disabled={dis} {...register("taxEnabled")} /><span>Apply tax on invoices <span className="muted small">(tax is only calculated for products with a verified HSN and rate; none is assumed)</span></span></label></div>
             </div></section>
             {admin && <div className="x-form-foot"><Button type="submit" loading={save.isPending} disabled={!isDirty && !notSet}>Save profile</Button></div>}

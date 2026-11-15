@@ -108,6 +108,18 @@ def _set_vehicle(db: Session, salesman: UUID, vehicle_id: UUID | None) -> None:
         db.execute(text("insert into vehicle_assignments (vehicle_id, salesman_id, assigned_from) values (:v, :s, now())"), {"v": vehicle_id, "s": salesman})
 
 
+def _state_supported(db: Session) -> bool:
+    """True once migration 0015 (customers.state) is applied; until then the state is simply not stored."""
+    return bool(db.execute(text("select count(*) = 1 from information_schema.columns where table_schema = 'public' and table_name = 'customers' and column_name = 'state'")).scalar())
+
+
+def _set_state(db: Session, customer_id, state: str | None) -> None:
+    if _state_supported(db):
+        db.execute(text("update customers set state = :s where id = :i"), {"s": (state or "").strip() or None, "i": customer_id})
+    elif (state or "").strip():
+        raise bad_request("STATE_NOT_AVAILABLE", "The customer state cannot be saved yet: the database update that adds it has not been applied")
+
+
 def create_user(db: Session, principal: Principal, req) -> Users:
     _require(principal, "user:create:customer" if req.role == "CUSTOMER" else "user:create:staff")
     user = Users(full_name=req.full_name.strip(), phone=req.phone, email=req.email.lower() if req.email else None, password_hash=hash_password(req.password),
@@ -121,6 +133,8 @@ def create_user(db: Session, principal: Principal, req) -> Users:
                           latitude=req.latitude, longitude=req.longitude, location_updated_at=func.now() if req.latitude is not None else None)
             db.add(c)
             db.flush()
+            if getattr(req, "state", None):
+                _set_state(db, c.id, req.state)
             db.add(WalletAccounts(customer_id=c.id))
             if req.route_id:
                 _set_route(db, "customer", c.id, req.route_id)
@@ -156,7 +170,7 @@ def get_user_detail(db: Session, user_id: UUID) -> dict:
     if out["role"] == "CUSTOMER":
         c = db.execute(text("select c.*, r.route_name from customers c left join routes r on r.id = c.route_id where c.user_id = :i"), {"i": user_id}).mappings().first()
         if c:
-            out["customer"] = {"shop_name": c["shop_name"], "owner_name": c["owner_name"], "gstin": c["gstin"], "address": c["address"], "city": c["city"], "postal_code": c["postal_code"],
+            out["customer"] = {"shop_name": c["shop_name"], "owner_name": c["owner_name"], "gstin": c["gstin"], "address": c["address"], "city": c["city"], "postal_code": c["postal_code"], "state": c.get("state"),
                                "phone": c["phone"], "route_id": c["route_id"], "route_name": c["route_name"], "credit_limit": c["credit_limit"], "status": c["status"],
                                "latitude": float(c["latitude"]) if c["latitude"] is not None else None, "longitude": float(c["longitude"]) if c["longitude"] is not None else None}
     elif out["role"] == "SALESMAN":
@@ -211,6 +225,8 @@ def update_user(db: Session, principal: Principal, user_id: UUID, req) -> None:
                         setattr(c, k, data[k])
                 if data.get("phone"):
                     c.phone = data["phone"]
+                if data.get("state"):
+                    _set_state(db, c.id, data["state"])
                 if req.clear_location:
                     c.latitude = c.longitude = c.location_updated_at = None
                 elif data.get("latitude") is not None:

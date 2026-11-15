@@ -1,0 +1,337 @@
+"""Invoices: drafts, issue, cancel / re-issue, payments, PDF and secure share links.
+
+The rules live in the database (migration 0015): this module validates the request, turns "cases + loose pieces" into pieces, defaults a missing rate from the
+APPROVED price (never invents one), calls the SECURITY DEFINER functions, and renders / stores the PDF. An invoice never touches stock; an issued invoice is
+an immutable snapshot; tax is computed only from configured HSN rules and issuing is blocked while they are missing.
+"""
+import hashlib
+import json
+import logging
+import secrets
+from datetime import datetime, timezone
+from decimal import Decimal
+from urllib.parse import quote
+from uuid import UUID, uuid4
+
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from app.audit.service import audit
+from app.core.errors import AppError, bad_request, conflict, not_found
+from app.domain.invoice_calc import amount_in_words, money
+from app.security.principal import Principal
+from app.services.inventory import _case_size, _sqlstate, translate
+from app.services.invoice_pdf import render_invoice_pdf
+from app.storage.supabase import SupabaseStorage
+
+log = logging.getLogger("inaivo.invoices")
+
+DISPLAY_STATUS = """case when i.status = 'CANCELLED' then 'CANCELLED' when i.status = 'DRAFT' then 'DRAFT'
+                         when v.payment_status = 'PAID' then 'PAID' when v.payment_status = 'PARTIALLY_PAID' then 'PARTIALLY_PAID' else 'ISSUED' end"""
+
+
+def _translate(e: DBAPIError) -> AppError:
+    if _sqlstate(e) == "40001":
+        return conflict("STALE_DRAFT", "This draft was changed by someone else. Reload it and try again.")
+    return translate(e)
+
+
+def _run(db: Session, principal: Principal, sql: str, params: dict, *, action: str, invoice_id: UUID | None = None, detail: dict | None = None):
+    try:
+        result = db.execute(text(sql), params).scalar()
+        audit(db, actor_id=principal.user_id, action=action, entity_type="invoice", entity_id=invoice_id or (result if isinstance(result, UUID) else None), detail=detail or {})
+        db.commit()
+        return result
+    except DBAPIError as e:
+        db.rollback()
+        raise _translate(e) from e
+
+
+# ---- lines -----------------------------------------------------------------------------------------------------------------------------------------------------
+
+def _approved_case_price(db: Session, product_id: UUID) -> Decimal | None:
+    return db.execute(text("""select full_case_price from product_prices where product_id = :p and approval_status = 'APPROVED' and effective_from <= now()
+                              and (effective_to is null or effective_to > now()) order by effective_from desc limit 1"""), {"p": product_id}).scalar()
+
+
+def _build_lines(db: Session, lines) -> list[dict]:
+    out = []
+    for ln in lines:
+        ppc = _case_size(db, ln.product_id)
+        if not ppc:
+            raise bad_request("NO_CASE_SIZE", "A product on this invoice has no case size, so it cannot be invoiced per case")
+        if ln.line_type == "COMPLEMENTARY":
+            rate = Decimal(0)
+        elif ln.rate_per_case is not None:
+            rate = ln.rate_per_case
+        else:
+            rate = _approved_case_price(db, ln.product_id)
+            if rate is None:
+                name = db.execute(text("select name from products where id = :p"), {"p": ln.product_id}).scalar() or "A product"
+                raise bad_request("NO_APPROVED_PRICE", f"{name} has no approved price: enter the rate for this invoice, or have the price approved")
+        out.append({"product_id": str(ln.product_id), "quantity_pieces": ln.cases * int(ppc) + ln.pieces, "rate_per_case": str(rate), "line_type": ln.line_type,
+                    "order_item_id": str(ln.order_item_id) if ln.order_item_id else None})
+    return out
+
+
+def lookup_products(db: Session, search: str | None, limit: int = 40) -> list[dict]:
+    """Approved products that have a case size, with the approved rate per case when one exists (never a guess). Used by the draft editor."""
+    like = f"%{(search or '').strip()}%"
+    rows = db.execute(text("""select p.id as product_id, p.product_code, p.name, p.hsn_code, o.piece_quantity as pieces_per_case,
+                  (select pp.full_case_price from product_prices pp where pp.product_id = p.id and pp.approval_status = 'APPROVED' and pp.effective_from <= now()
+                      and (pp.effective_to is null or pp.effective_to > now()) order by pp.effective_from desc limit 1) as rate_per_case
+           from products p join product_packaging_options o on o.product_id = p.id and o.unit_code = 'CASE' and o.active
+           where p.status = 'APPROVED' and (:e or p.name ilike :s or p.product_code ilike :s) order by p.name limit :n"""), {"s": like, "e": not (search or "").strip(), "n": limit}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def lookup_customers(db: Session, search: str | None, limit: int = 40) -> list[dict]:
+    like = f"%{(search or '').strip()}%"
+    rows = db.execute(text("""select c.id, c.shop_name, c.owner_name, c.customer_code, c.city, c.phone
+           from customers c where c.status = 'ACTIVE' and (:e or c.shop_name ilike :s or c.owner_name ilike :s or c.customer_code ilike :s or c.phone ilike :s)
+           order by c.shop_name limit :n"""), {"s": like, "e": not (search or "").strip(), "n": limit}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+# ---- reading ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+_SELECT = f"""
+select i.id, i.invoice_number, i.status, {DISPLAY_STATUS} as display_status, i.customer_id, c.shop_name, c.owner_name, c.customer_code,
+       i.order_id, o.order_number, i.source_type, i.invoice_date, i.issued_at, i.created_at, i.updated_at, i.vehicle_number, i.notes,
+       i.cancelled_at, i.cancel_reason, i.replaces_invoice_id, rep.invoice_number as replaces_number,
+       (select r.id from invoices r where r.replaces_invoice_id = i.id and r.status <> 'CANCELLED' limit 1) as replaced_by_id,
+       i.current_version_id as version_id, v.version_number, v.subtotal, v.cgst_total, v.sgst_total, v.igst_total, v.round_off,
+       v.grand_total, v.balance_payable, v.credit_available, v.amount_payable, v.payment_status, v.snapshot,
+       coalesce((select sum(a.allocated_amount) from payment_allocations a where a.invoice_id = i.id), 0) as paid_total
+from invoices i join customers c on c.id = i.customer_id left join orders o on o.id = i.order_id left join invoices rep on rep.id = i.replaces_invoice_id
+left join invoice_versions v on v.id = i.current_version_id
+"""
+
+
+def _parties_live(db: Session, customer_id: UUID) -> tuple[dict, dict, bool]:
+    ag = db.execute(text("""select legal_name, display_name, address_line1, address_line2, locality, city, district, state, postal_code, phone, email, gstin, fssai_number, upi_id,
+                                   to_jsonb(agency_profile) ->> 'upi_payee_name' as upi_payee_name,   -- null until migration 0017 is applied
+                                   owner_name, invoice_footer, invoice_declaration, logo_file_id, tax_enabled from agency_profile limit 1""")).mappings().first()
+    by = db.execute(text("""select c.shop_name, c.owner_name, c.customer_code, c.phone, c.address, c.city, c.postal_code, c.gstin, c.state, r.route_name as route
+                            from customers c left join routes r on r.id = c.route_id where c.id = :c"""), {"c": customer_id}).mappings().first()
+    ag = dict(ag) if ag else {}
+    return ag, dict(by) if by else {}, bool(ag.get("tax_enabled"))
+
+
+def get_invoice(db: Session, principal: Principal, invoice_id: UUID) -> dict:
+    row = db.execute(text(_SELECT + " where i.id = :i"), {"i": invoice_id}).mappings().first()   # row-level security hides other customers' invoices and every draft from non-staff
+    if row is None:
+        raise not_found("Invoice")
+    inv = dict(row)
+    lines = [dict(r) for r in db.execute(text("""select line_no, product_id, product_code_snapshot as product_code, product_name_snapshot as product_name, hsn_code_snapshot as hsn_code,
+                  quantity_pieces, pieces_per_case, rate_per_case, unit_price, line_total, tax_rate, cgst_amount, sgst_amount, igst_amount, line_type, order_item_id
+           from invoice_items where invoice_version_id = :v order by line_no nulls last, id"""), {"v": inv["version_id"]}).mappings()]
+    inv["lines"] = lines
+    inv["outstanding"] = inv["grand_total"] - inv["paid_total"] if inv["grand_total"] is not None and inv["status"] != "DRAFT" else None
+    inv["payments"] = []
+    if principal.is_staff:
+        inv["payments"] = [dict(r) for r in db.execute(text("""select p.id, p.payment_reference, p.payment_method as method, a.allocated_amount as amount, p.transaction_reference as reference, p.received_at
+                  from payment_allocations a join payments p on p.id = a.payment_id where a.invoice_id = :i order by p.received_at"""), {"i": invoice_id}).mappings()]
+        if inv["status"] == "DRAFT":
+            blockers = db.execute(text("select invoice_blockers(:i)"), {"i": invoice_id}).scalar() or []
+            inv["blockers"], inv["can_issue"] = list(blockers), not blockers
+        inv["bill_request_number"] = db.execute(text("select request_number from bill_requests where order_id = :o"), {"o": inv["order_id"]}).scalar() \
+            if inv["order_id"] and db.execute(text("select to_regclass('public.bill_requests') is not null")).scalar() else None
+    else:
+        inv.pop("notes", None)
+    inv["is_snapshot"] = inv["status"] != "DRAFT" and bool(inv["snapshot"])
+    if inv["status"] == "DRAFT" or not inv["snapshot"]:
+        ag, by, tax = _parties_live(db, inv["customer_id"])
+        inv["agency"], inv["buyer"], inv["tax_enabled"] = ag, by, tax
+    else:
+        inv["agency"], inv["buyer"], inv["tax_enabled"] = inv["snapshot"]["agency"], inv["snapshot"]["buyer"], bool(inv["snapshot"].get("tax_enabled"))
+    inv.pop("snapshot", None)
+    inv["amount_in_words"] = amount_in_words(inv["grand_total"]) if inv["grand_total"] is not None else None
+    inv["agency"] = {k: v for k, v in inv["agency"].items() if k not in ("owner_name",) or principal.is_staff}
+    return inv
+
+
+def list_invoices(db: Session, principal: Principal, *, status: str | None, customer_id: UUID | None, search: str | None, date_from, date_to, source: str | None,
+                  limit: int, offset: int) -> dict:
+    where, p = ["true"], {"lim": limit, "off": offset}
+    if status:
+        where.append(f"({DISPLAY_STATUS}) = :st")
+        p["st"] = status
+    if customer_id:
+        where.append("i.customer_id = :cu")
+        p["cu"] = customer_id
+    if source:
+        where.append("i.source_type = :src")
+        p["src"] = source
+    if date_from:
+        where.append("(coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date >= :df")
+        p["df"] = date_from
+    if date_to:
+        where.append("(coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date <= :dt")
+        p["dt"] = date_to
+    if search and search.strip():
+        where.append("(i.invoice_number ilike :q or c.shop_name ilike :q or o.order_number ilike :q or c.customer_code ilike :q)")
+        p["q"] = f"%{search.strip()}%"
+    w = " where " + " and ".join(where)
+    base = "from invoices i join customers c on c.id = i.customer_id left join orders o on o.id = i.order_id left join invoice_versions v on v.id = i.current_version_id" + w
+    total = db.execute(text("select count(*) " + base), p).scalar_one()
+    rows = [dict(r) for r in db.execute(text(f"""select i.id, i.invoice_number, i.status, {DISPLAY_STATUS} as display_status, i.customer_id, c.shop_name, c.customer_code, i.order_id, o.order_number,
+        i.source_type, coalesce(i.issued_at, i.created_at) as invoice_date, v.grand_total, v.amount_payable
+        {base} order by coalesce(i.issued_at, i.created_at) desc, i.invoice_number desc nulls first limit :lim offset :off"""), p).mappings()]
+    sums = db.execute(text("select coalesce(sum(v.grand_total) filter (where i.status <> 'CANCELLED' and i.status <> 'DRAFT'), 0) " + base), p).scalar_one()
+    return {"items": rows, "total": total, "issued_total": sums}
+
+
+# ---- drafts and lifecycle --------------------------------------------------------------------------------------------------------------------------------------
+
+def create_draft(db: Session, principal: Principal, req, key: str | None) -> tuple[dict, bool]:
+    existing = None
+    if req.order_id:
+        existing = db.execute(text("select id from invoices where order_id = :o and status <> 'CANCELLED'"), {"o": req.order_id}).scalar()
+    if existing is None and key:
+        existing = db.execute(text("select id from invoices where created_by = :u and idempotency_key = :k"), {"u": principal.user_id, "k": key}).scalar()
+    lines = json.dumps(_build_lines(db, req.lines)) if req.lines else None
+    inv_id = _run(db, principal, "select invoice_create_draft(:c, :o, :k, cast(:l as jsonb), :v, :n)",
+                  {"c": req.customer_id, "o": req.order_id, "k": key, "l": lines, "v": req.vehicle_number, "n": req.notes}, action="invoice.draft_created",
+                  detail={"order_id": str(req.order_id) if req.order_id else None})
+    return get_invoice(db, principal, inv_id), existing is not None
+
+
+def create_draft_from_bill_request(db: Session, principal: Principal, request_id: UUID, key: str | None) -> tuple[dict, bool]:
+    if not db.execute(text("select to_regclass('public.bill_requests') is not null")).scalar():
+        raise not_found("Bill request")
+    row = db.execute(text("select order_id, status from bill_requests where id = :r"), {"r": request_id}).first()
+    if row is None:
+        raise not_found("Bill request")
+    if row[0] is None:
+        raise conflict("BILL_REQUEST_NOT_BILLED", "This bill request has not been turned into an order yet, so there is nothing to invoice")
+    from app.schemas.invoices import InvoiceDraftCreate
+    return create_draft(db, principal, InvoiceDraftCreate(order_id=row[0]), key)
+
+
+def save_draft(db: Session, principal: Principal, invoice_id: UUID, req) -> dict:
+    lines = json.dumps(_build_lines(db, req.lines)) if req.lines else None
+    fields = req.model_fields_set
+    cur = db.execute(text("select vehicle_number, notes from invoices where id = :i"), {"i": invoice_id}).first()
+    if cur is None:
+        raise not_found("Invoice")
+    vehicle = req.vehicle_number if "vehicle_number" in fields else cur[0]
+    notes = req.notes if "notes" in fields else cur[1]
+    _run(db, principal, "select invoice_save_draft(:i, cast(:l as jsonb), :v, :n, :e)", {"i": invoice_id, "l": lines, "v": vehicle, "n": notes, "e": req.expected_updated_at},
+         action="invoice.draft_saved", invoice_id=invoice_id, detail={"lines": len(req.lines) if req.lines else None})
+    return get_invoice(db, principal, invoice_id)
+
+
+def issue_invoice(db: Session, principal: Principal, storage: SupabaseStorage | None, invoice_id: UUID) -> dict:
+    _run(db, principal, "select invoice_issue_draft(:i)", {"i": invoice_id}, action="invoice.issued", invoice_id=invoice_id)
+    return get_invoice(db, principal, invoice_id)
+
+
+def cancel_invoice(db: Session, principal: Principal, storage: SupabaseStorage | None, invoice_id: UUID, reason: str | None) -> dict:
+    _run(db, principal, "select invoice_cancel(:i, :r)", {"i": invoice_id, "r": (reason or "").strip() or None}, action="invoice.cancelled", invoice_id=invoice_id, detail={"reason": reason})
+    return get_invoice(db, principal, invoice_id)
+
+
+def reissue_invoice(db: Session, principal: Principal, invoice_id: UUID, key: str | None) -> dict:
+    new_id = _run(db, principal, "select invoice_reissue_draft(:i, :k)", {"i": invoice_id, "k": key}, action="invoice.reissue_drafted", invoice_id=invoice_id)
+    return get_invoice(db, principal, new_id)
+
+
+def record_payment(db: Session, principal: Principal, invoice_id: UUID, req) -> dict:
+    _run(db, principal, "select invoice_record_payment(:i, :a, :m, :r)", {"i": invoice_id, "a": req.amount, "m": req.method, "r": req.reference},
+         action="invoice.payment_recorded", invoice_id=invoice_id, detail={"amount": str(req.amount), "method": req.method})
+    return get_invoice(db, principal, invoice_id)
+
+
+# ---- PDF -------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def _fetch_logo(db: Session, storage: SupabaseStorage | None, file_id) -> bytes | None:
+    if not file_id or storage is None:
+        return None
+    try:
+        row = db.execute(text("select bucket_name, object_path from file_assets where id = :f and upload_status = 'UPLOADED'"), {"f": file_id}).first()
+        if row is None:
+            return None
+        r = storage.get_signed(storage.signed_download_url(row[0], row[1]))
+        return r.content if r.status_code == 200 and len(r.content) < 2_000_000 else None
+    except Exception:   # noqa: BLE001  a missing logo never blocks an invoice
+        return None
+
+
+def pdf_context(db: Session, storage: SupabaseStorage | None, inv: dict) -> dict:
+    lines = [{"line_no": ln["line_no"], "description": ln["product_name"], "hsn": ln["hsn_code"], "pieces": int(ln["quantity_pieces"]), "ppc": int(ln["pieces_per_case"] or 1),
+              "rate": ln["rate_per_case"] if ln["rate_per_case"] is not None else ln["unit_price"], "amount": ln["line_total"], "line_type": ln["line_type"]} for ln in inv["lines"]]
+    return {"status": inv["status"], "invoice_number": inv["invoice_number"], "invoice_date": inv["issued_at"] or datetime.now(timezone.utc), "agency": inv["agency"], "buyer": inv["buyer"],
+            "vehicle_number": inv["vehicle_number"], "tax_enabled": inv["tax_enabled"], "lines": lines, "logo": _fetch_logo(db, storage, (inv["agency"] or {}).get("logo_file_id")),
+            "totals": {"subtotal": inv["subtotal"], "cgst": inv["cgst_total"], "sgst": inv["sgst_total"], "igst": inv["igst_total"], "round_off": inv["round_off"], "gross": inv["grand_total"],
+                       "balance_payable": inv["balance_payable"], "credit_available": inv["credit_available"], "amount_payable": inv["amount_payable"]}}
+
+
+def _filename(inv: dict) -> str:
+    return f"{inv['invoice_number'] or 'Draft-invoice'}.pdf"
+
+
+def ensure_pdf(db: Session, storage: SupabaseStorage | None, principal: Principal, invoice_id: UUID) -> tuple[bytes, str, bool]:
+    """Returns (pdf bytes, file name, False). The PDF is rendered from the saved invoice every time it is opened or downloaded and is never stored anywhere:
+    an issued invoice reads its frozen snapshot, so a regenerated copy is identical to the one issued."""
+    inv = get_invoice(db, principal, invoice_id)
+    return render_invoice_pdf(pdf_context(db, storage, inv)), _filename(inv), False
+
+
+# ---- sharing ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_share(db: Session, principal: Principal, storage: SupabaseStorage | None, invoice_id: UUID, hours: int, base_url: str) -> dict:
+    inv = get_invoice(db, principal, invoice_id)
+    if inv["status"] == "DRAFT":
+        raise conflict("NOT_ISSUED", "Only an issued invoice can be shared")
+    token = secrets.token_urlsafe(32)
+    try:
+        expires = db.execute(text("select invoice_share_create(:i, :h, :n)"), {"i": invoice_id, "h": _hash(token), "n": hours}).scalar()
+        audit(db, actor_id=principal.user_id, action="invoice.shared", entity_type="invoice", entity_id=invoice_id, detail={"hours": hours})
+        db.commit()
+    except DBAPIError as e:
+        db.rollback()
+        raise _translate(e) from e
+    url = f"{base_url.rstrip('/')}/api/v1/public/invoices/{token}/pdf"
+    phone = "".join(ch for ch in (inv["buyer"].get("phone") or "") if ch.isdigit())
+    wa_phone = ("91" + phone) if len(phone) == 10 else phone
+    shop = inv["buyer"].get("shop_name") or ""
+    msg = f"Invoice {inv['invoice_number']} for {shop} - total {money(inv['amount_payable'] if inv['amount_payable'] is not None else inv['grand_total'])}. View / download: {url}"
+    return {"url": url, "expires_at": expires, "whatsapp_url": f"https://wa.me/{wa_phone}?text={quote(msg, safe='')}" if wa_phone else f"https://wa.me/?text={quote(msg, safe='')}", "message": msg}
+
+
+def revoke_shares(db: Session, principal: Principal, invoice_id: UUID) -> int:
+    n = _run(db, principal, "select invoice_share_revoke(:i)", {"i": invoice_id}, action="invoice.share_revoked", invoice_id=invoice_id)
+    return int(n or 0)
+
+
+def public_pdf(db: Session, storage: SupabaseStorage | None, token: str) -> tuple[bytes, str]:
+    """No sign-in: the unguessable token is the credential. Unknown, expired, revoked or cancelled all look identical (404). The PDF is rendered from the saved data."""
+    if not (20 <= len(token) <= 200):
+        raise not_found("Invoice")
+    doc = db.execute(text("select invoice_share_document(:h)"), {"h": _hash(token)}).scalar()
+    db.commit()                                                      # the access count is kept even if the rendering below fails
+    if not doc or not doc.get("snapshot"):
+        raise not_found("Invoice")
+    snap = doc["snapshot"]
+    lines = [{"line_no": ln["line_no"], "description": ln["product_name"], "hsn": ln["hsn_code"], "pieces": int(ln["quantity_pieces"]), "ppc": int(ln["pieces_per_case"] or 1),
+              "rate": Decimal(str(ln["rate_per_case"] if ln["rate_per_case"] is not None else ln["unit_price"])), "amount": Decimal(str(ln["line_total"])), "line_type": ln["line_type"]}
+             for ln in doc["lines"]]
+    dec = lambda k: None if doc.get(k) is None else Decimal(str(doc[k]))   # noqa: E731
+    logo = None
+    if storage is not None and doc.get("logo"):
+        try:
+            r = storage.get_signed(storage.signed_download_url(doc["logo"]["bucket"], doc["logo"]["path"]))
+            logo = r.content if r.status_code == 200 and len(r.content) < 2_000_000 else None
+        except Exception:   # noqa: BLE001  a missing logo never blocks an invoice
+            logo = None
+    ctx = {"status": doc["status"], "invoice_number": doc["invoice_number"], "invoice_date": datetime.fromisoformat(doc["issued_at"]), "agency": snap["agency"], "buyer": snap["buyer"],
+           "vehicle_number": doc["vehicle_number"], "tax_enabled": bool(snap.get("tax_enabled")), "lines": lines, "logo": logo,
+           "totals": {"subtotal": dec("subtotal"), "cgst": dec("cgst_total"), "sgst": dec("sgst_total"), "igst": dec("igst_total"), "round_off": dec("round_off"), "gross": dec("grand_total"),
+                      "balance_payable": dec("balance_payable"), "credit_available": dec("credit_available"), "amount_payable": dec("amount_payable")}}
+    return render_invoice_pdf(ctx), f"{doc['invoice_number']}.pdf"

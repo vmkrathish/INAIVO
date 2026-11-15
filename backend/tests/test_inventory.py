@@ -270,3 +270,21 @@ def test_stock_status_and_low_threshold(client, world):
     assert status() == "LOW"
     flt = client.get(f"{API}/stock", params={"status": "LOW", "search": "Sample"}, headers=adm).json()
     assert any(x["productId"] == str(world.product) for x in flt["items"]) and flt["summary"]["low"] >= 1
+
+
+def test_godown_stock_is_available_category_wise_with_search_filter_and_matching_quantities(client, world):
+    stocked(client, world, 50)
+    adm = H(client, world, "admin")
+    body = client.get(f"{API}/stock", headers=adm).json()
+    row = next(x for x in body["items"] if x["productId"] == str(world.product))
+    cat = osql("select c.id, c.name from products p join categories c on c.id = p.category_id where p.id = :p", p=world.product)[0]
+    assert row["categoryId"] == str(cat[0]) and row["category"] == cat[1] and row["totalPieces"] == 50
+    group = next(c for c in body["categories"] if c["id"] == str(cat[0]))
+    assert group["name"] == cat[1] and group["totalPieces"] == sum(x["totalPieces"] for x in body["items"] if x["categoryId"] == str(cat[0]))
+    assert group["products"] == sum(1 for x in body["items"] if x["categoryId"] == str(cat[0]))
+    only = client.get(f"{API}/stock", params={"categoryId": str(cat[0])}, headers=adm).json()
+    assert only["items"] and all(x["categoryId"] == str(cat[0]) for x in only["items"]) and {c["id"] for c in only["categories"]} == {c["id"] for c in body["categories"]}
+    assert client.get(f"{API}/stock", params={"categoryId": str(uuid.uuid4())}, headers=adm).json()["items"] == []
+    assert any(x["productId"] == str(world.product) for x in client.get(f"{API}/stock", params={"search": cat[1]}, headers=adm).json()["items"])   # the category name is searchable
+    for who in ("office", "salesman"):    # read access follows the existing inventory permission
+        assert client.get(f"{API}/stock", headers=H(client, world, who)).status_code in (200, 403)

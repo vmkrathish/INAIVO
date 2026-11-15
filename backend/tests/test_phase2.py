@@ -91,7 +91,7 @@ def test_a_salesman_sale_deducts_the_vehicle_once_and_never_the_godown(client, w
     assert r.status_code == 201, r.text
     rid = r.json()["id"]
     assert r.json()["status"] == "DRAFT" and r.json()["editable"] is True and r.json()["orderId"] is None
-    assert bal(world.vloc, world.product) == 40 and osql("select count(*) from invoices where order_id is not null and created_at > now() - interval '1 minute'")[0][0] == 0
+    assert bal(world.vloc, world.product) == 40 and osql("select count(*) from invoices where order_id is not null and customer_id = :c", c=world.cust1)[0][0] == 0
     again = bill(client, world, k=k)                                                                      # a retry of the same action
     assert again.status_code == 200 and again.json()["replayed"] is True and again.json()["id"] == rid
     assert client.post(f"{API}/bill-requests/{rid}/submit", headers=sm).status_code == 200

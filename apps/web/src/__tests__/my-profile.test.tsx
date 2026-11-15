@@ -54,8 +54,9 @@ describe("My profile", () => {
     mount(<MyProfilePage />);
     const phone = (await screen.findByLabelText(/Phone number/)) as HTMLInputElement;
     await waitFor(() => expect(phone.value).toBe("9865882977"));
-    fireEvent.change(phone, { target: { value: "9000000001" } });
-    fireEvent.change(await screen.findByLabelText(/Current password/), { target: { value: "nope-nope" } });
+    // the form can still be resetting from the profile it just loaded, which would discard this edit: repeat it until the Current password field (shown for a changed phone) appears
+    await waitFor(() => { fireEvent.change(phone, { target: { value: "9000000001" } }); expect(screen.getByLabelText(/Current password/)).toBeTruthy(); }, { timeout: 4000 });
+    fireEvent.change(screen.getByLabelText(/Current password/), { target: { value: "nope-nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("The current password is not correct", {}, { timeout: 4000 })).toBeTruthy();
   });

@@ -6,7 +6,7 @@ const Txt = z.string().nullable().optional();
 
 /** What office staff, salesmen and customers see of the agency: identity only. Missing values are absent or null and the screens hide that row. */
 export const AgencyCard = z.object({
-  displayName: z.string(), legalName: Txt, ownerName: Txt, gstin: Txt, phone: Txt, email: Txt, addressBlock: Txt, logoFileId: Id.nullable().optional(),
+  displayName: z.string(), legalName: Txt, ownerName: Txt, gstin: Txt, upiId: Txt, upiPayeeName: Txt, phone: Txt, email: Txt, addressBlock: Txt, logoFileId: Id.nullable().optional(),
 });
 export type AgencyCard = z.infer<typeof AgencyCard>;
 /** The few fields the header needs; both the full profile (administrator) and the card satisfy it. */

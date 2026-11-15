@@ -101,7 +101,7 @@ def test_upload_validation_and_who_may_upload_what(client, world, fake):
     assert up(client, cust, "product_image", "p.png", "image/png").status_code == 403
     assert up(client, office, "agency_logo", "logo.png", "image/png").status_code == 403
     assert up(client, admin, "agency_logo", "logo.png", "image/png").status_code == 201
-    assert up(client, admin, "invoice_pdf", "i.pdf", "application/pdf").status_code == 201
+    assert up(client, admin, "invoice_pdf", "i.pdf", "application/pdf").status_code in (400, 422)   # invoice PDFs are never stored: no upload purpose exists
     assert up(client, cust, name="x.exe", mime="application/octet-stream").status_code == 415
     assert up(client, cust, name="photo.jpg", mime="image/png").status_code == 415  # extension and type disagree
     assert up(client, cust, name="doc.pdf", mime="application/pdf").status_code == 415  # not allowed for evidence
@@ -153,14 +153,9 @@ def test_download_urls_respect_ownership(client, world, fake):
     assert client.get(f"/api/v1/files/{pending['fileId']}/download-url", headers=hdr(c1)).status_code == 404  # not uploaded yet
 
 
-def test_invoice_pdfs_are_visible_only_to_the_invoice_customer(client, world, fake):
-    inv = osql("insert into invoices (invoice_number, customer_id, created_by) values (:n, :c, :u) returning id", n="INV-" + uuid.uuid4().hex[:8], c=world.cust1, u=world.admin)[0][0]
+def test_invoice_pdfs_cannot_be_uploaded_at_all(client, world, fake):
     office = tok(client, world, "office")
-    pdf = uploaded(client, fake, office, purpose="invoice_pdf", name="inv.pdf", mime="application/pdf", entityType="invoice", entityId=str(inv))
-    assert client.get(f"/api/v1/files/{pdf['fileId']}/download-url", headers=hdr(tok(client, world, "cust_user1"))).status_code == 200
-    assert client.get(f"/api/v1/files/{pdf['fileId']}/download-url", headers=hdr(tok(client, world, "cust_user2"))).status_code == 404
-    assert up(client, office, "invoice_pdf", "x.pdf", "application/pdf", entityType="invoice", entityId=str(uuid.uuid4())).status_code == 404
-    assert up(client, office, "invoice_pdf", "x.pdf", "application/pdf", entityType="mystery", entityId=str(inv)).status_code == 404
+    assert up(client, office, "invoice_pdf", "x.pdf", "application/pdf").status_code in (400, 422) and not fake.data
 
 
 def test_the_logo_is_uploaded_dynamically_then_linked_and_shown_to_all_roles(client, world, fake):
@@ -174,3 +169,14 @@ def test_the_logo_is_uploaded_dynamically_then_linked_and_shown_to_all_roles(cli
     assert client.get("/api/v1/agency/profile", headers=hdr(cust)).json()["logoFileId"] == logo["fileId"]
     assert client.get(f"/api/v1/files/{logo['fileId']}/download-url", headers=hdr(cust)).status_code == 200  # shared branding
     assert client.put("/api/v1/agency/logo", headers=hdr(cust), json={"fileId": logo["fileId"]}).status_code == 403
+
+
+def test_office_and_salesman_can_never_create_staff_accounts(client, world):
+    admin, office, sales = (tok(client, world, w) for w in ("admin", "office", "salesman"))
+    for token in (office, sales):
+        for role in ("OFFICE_STAFF", "SALESMAN", "ADMIN"):
+            body = {"fullName": f"Blocked {role}", "phone": "7" + str(uuid.uuid4().int)[:9], "password": PW, "role": role}
+            assert client.post("/api/v1/users", headers=hdr(token), json=body).status_code == 403
+    assert osql("select count(*) from users where full_name like 'Blocked %'")[0][0] == 0
+    ok = client.post("/api/v1/users", headers=hdr(admin), json={"fullName": "Allowed Staff", "phone": "7" + str(uuid.uuid4().int)[:9], "password": PW, "role": "SALESMAN"})
+    assert ok.status_code == 201

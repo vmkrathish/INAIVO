@@ -9,6 +9,7 @@ import { ProductMasterPage } from "../features/catalogue/ProductMasterPage.tsx";
 import { BillRequestDetailPage } from "../features/requests/BillRequests.tsx";
 import { CustomerRequestsPage } from "../features/requests/CustomerRequests.tsx";
 import { OfficeDashboard, SalesmanDashboard } from "../features/dashboard/RoleDashboards.tsx";
+import { UsersPage } from "../features/users/UsersPage.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -55,10 +56,10 @@ describe("direct URLs", () => {
 describe("agency identity card", () => {
   it("is static: name, proprietor, GSTIN, phone and one address block; an absent email is not a blank row", async () => {
     as(SALES);
-    reply(() => ({ displayName: "SRS Agency", legalName: "SRS Agency", ownerName: "R. Srinivasan", gstin: "33ABCDE1234F1Z5", phone: "9876543210", email: null, addressBlock: "12 Main Road, Salem, Tamil Nadu - 636001, India", logoFileId: null }));
+    reply(() => ({ displayName: "SRS Agency", legalName: "SRS Agency", ownerName: "R. Srinivasan", gstin: "33ABCDE1234F1Z5", upiId: "kumarsrs2977@oksbi", upiPayeeName: "Kumar", phone: "9876543210", email: null, addressBlock: "12 Main Road, Salem, Tamil Nadu - 636001, India", logoFileId: null }));
     mount(<AgencyCardPage />);
     expect(await screen.findByRole("heading", { name: "SRS Agency" })).toBeTruthy();
-    for (const t of ["R. Srinivasan", "33ABCDE1234F1Z5", "9876543210", "12 Main Road, Salem, Tamil Nadu - 636001, India"]) expect(screen.getAllByText(t).length).toBeGreaterThan(0);
+    for (const t of ["R. Srinivasan", "33ABCDE1234F1Z5", "UPI ID", "kumarsrs2977@oksbi", "UPI payee name", "Kumar", "9876543210", "12 Main Road, Salem, Tamil Nadu - 636001, India"]) expect(screen.getAllByText(t).length).toBeGreaterThan(0);
     expect(screen.queryByText("Email")).toBeNull(); expect(screen.queryByText("Legal name")).toBeNull();
     expect(document.querySelectorAll("main input, main textarea, main select, main button").length).toBe(0);
   });
@@ -136,5 +137,47 @@ describe("role dashboards", () => {
   it("Salesman dashboard has no price and links to the day's work", async () => {
     as(SALES); mount(<SalesmanDashboard />);
     expect(await screen.findByText("Free on my vehicle (pieces)")).toBeTruthy(); expect(screen.getByRole("link", { name: /New bill request/ })).toBeTruthy(); expect(document.body.textContent).not.toMatch(/₹/);
+  });
+});
+
+// The permission set the OLD deployed API still returns for office staff: it includes user:read and user:create:customer. The screen must not depend on the server being new.
+const OFFICE_OLD_SERVER = { ...base, role: "OFFICE_STAFF" as const, permissions: ["user:read", "user:create:customer", "user:update:customer", "agency:read", "catalogue:read", "inventory:read", "inventory:write", "product:write"] };
+const ADMIN = { ...base, role: "ADMIN" as const, permissions: ["user:read", "user:read:customer", "user:create:staff", "user:create:customer", "user:update", "agency:read", "agency:write", "catalogue:read"] };
+const usersPage = (role?: "OFFICE_STAFF" | "SALESMAN" | "CUSTOMER") => {
+  reply(() => ({ items: [], total: 0, limit: 25, offset: 0, countsByRole: { ADMIN: 1, OFFICE_STAFF: 1, SALESMAN: 0, CUSTOMER: 5 } }));
+  mount(<Routes><Route path="/" element={<UsersPage role={role} />} /></Routes>);
+};
+
+describe("staff account creation is for the Admin only", () => {
+  it("Office staff never see Add office staff or Add salesman, even when the server grants user:read", async () => {
+    for (const role of ["OFFICE_STAFF", "SALESMAN"] as const) {
+      cleanup(); as(OFFICE_OLD_SERVER); usersPage(role);
+      await screen.findByText(role === "OFFICE_STAFF" ? "Office staff" : "Salesmen");
+      expect(screen.queryByText(/Add office staff/i)).toBeNull(); expect(screen.queryByText(/Add salesman/i)).toBeNull(); expect(screen.queryByRole("link", { name: /Add/ })).toBeNull();
+    }
+  });
+  it("Office staff keep Add customer on the Customers page", async () => {
+    as(OFFICE_OLD_SERVER); usersPage("CUSTOMER");
+    await screen.findByText("Customers");
+    expect(screen.getAllByRole("link", { name: /Add customer/i }).length).toBeGreaterThan(0);
+  });
+  it("Salesmen never see an Add staff button", async () => {
+    as({ ...SALES, permissions: [...SALES.permissions, "user:read"] }); usersPage("SALESMAN");
+    await screen.findByText("Salesmen");
+    expect(screen.queryByRole("link", { name: /Add/ })).toBeNull();
+  });
+  it("Admin keeps Add office staff and Add salesman", async () => {
+    for (const [role, label] of [["OFFICE_STAFF", /Add office staff/i], ["SALESMAN", /Add salesman/i]] as const) {
+      cleanup(); as(ADMIN); usersPage(role);
+      expect((await screen.findAllByRole("link", { name: label })).length).toBeGreaterThan(0);
+    }
+  });
+  it("People menu: Office staff see Customers only even with an old-server user:read; Admin sees all four", () => {
+    as(OFFICE_OLD_SERVER); layout();
+    expect(has(/^Users/)).toBe(false); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false);
+    cleanup(); as({ ...OFFICE_OLD_SERVER, permissions: [...OFFICE_OLD_SERVER.permissions, "user:read:customer"] }); layout();
+    expect(has(/^Customers/)).toBe(true); expect(has(/^Users/)).toBe(false); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false);
+    cleanup(); as(ADMIN); layout();
+    expect(has(/^Users/)).toBe(true); expect(has(/Office Staff/)).toBe(true); expect(has(/^Salesmen/)).toBe(true);
   });
 });

@@ -15,22 +15,24 @@ def get_profile(db: Session) -> AgencyProfile:
     return p
 
 
-_EXTRA = ("locality", "district")  # village / locality and district: columns added by the proposed migration 0011
+_EXTRA = ("locality", "district", "upi_id", "upi_payee_name", "fssai_number", "invoice_declaration")  # optional columns added by the proposed migrations 0011, 0015 and 0017
 
 
-def extra_columns_supported(db: Session) -> bool:
-    """True once migration 0011 is applied. Until then the two fields are simply not stored (reads give null, a non-empty write is refused)."""
-    return bool(db.execute(text("select count(*) = 2 from information_schema.columns where table_schema = 'public' and table_name = 'agency_profile' "
-                                "and column_name in ('locality', 'district')")).scalar())
+def extra_columns_present(db: Session) -> set[str]:
+    """Which of the optional columns exist yet. Until a migration is applied its fields are not stored (reads give null, a non-empty write is refused)."""
+    rows = db.execute(text("select column_name from information_schema.columns where table_schema = 'public' and table_name = 'agency_profile' "
+                           "and column_name = any(:c)"), {"c": list(_EXTRA)}).all()
+    return {r[0] for r in rows}
 
 
 def profile_payload(db: Session, p: AgencyProfile) -> dict:
     out = {k: getattr(p, k, None) for k in AgencyProfileOut.model_fields if k not in _EXTRA}
-    extra = {"locality": None, "district": None}
-    if extra_columns_supported(db):
-        row = db.execute(text("select locality, district from agency_profile where id = 1")).first()
+    extra = {k: None for k in _EXTRA}
+    present = [c for c in _EXTRA if c in extra_columns_present(db)]
+    if present:
+        row = db.execute(text(f"select {', '.join(present)} from agency_profile where id = 1")).mappings().first()  # names come from the fixed tuple above
         if row is not None:
-            extra = {"locality": row[0], "district": row[1]}
+            extra.update({k: row[k] for k in present})
     return {**out, **extra}
 
 
@@ -38,9 +40,10 @@ def upsert_profile(db: Session, principal: Principal, req) -> AgencyProfile:
     p = db.get(AgencyProfile, 1)
     data = req.model_dump()
     extra = {k: data.pop(k) for k in _EXTRA}
-    supported = extra_columns_supported(db)
-    if not supported and any(v for k, v in extra.items() if k in req.model_fields_set):
-        raise bad_request("ADDRESS_DETAIL_NOT_AVAILABLE", "Village / locality and district cannot be saved yet: the database update that adds them has not been applied")
+    present = extra_columns_present(db)
+    missing = [k for k, v in extra.items() if k in req.model_fields_set and v and k not in present]
+    if missing:
+        raise bad_request("ADDRESS_DETAIL_NOT_AVAILABLE", "These details cannot be saved yet: the database update that adds them has not been applied (" + ", ".join(missing) + ")")
     if "city" not in req.model_fields_set:
         data.pop("city")  # the apps no longer edit City: omitted means "leave as it is"
     if "owner_name" not in req.model_fields_set:
@@ -54,11 +57,10 @@ def upsert_profile(db: Session, principal: Principal, req) -> AgencyProfile:
         for k, v in data.items():
             setattr(p, k, v)
         p.updated_by = principal.user_id
-    if supported:
-        db.flush()
-        for k in _EXTRA:
-            if k in req.model_fields_set:
-                db.execute(text(f"update agency_profile set {k} = :v where id = 1"), {"v": extra[k]})  # column name is from the fixed tuple above
+    db.flush()
+    for k in _EXTRA:
+        if k in req.model_fields_set and k in present:
+            db.execute(text(f"update agency_profile set {k} = :v where id = 1"), {"v": extra[k]})  # column name is from the fixed tuple above
     audit(db, actor_id=principal.user_id, action="agency.profile_saved", entity_type="agency_profile", detail={"fields": sorted(data)})
     db.commit()
     return p
@@ -93,5 +95,5 @@ def card_payload(db: Session, p: AgencyProfile) -> dict:
     cc = _clean(full.get("country_code"))
     parts = [_clean(full.get("address_line1")), _clean(full.get("address_line2")), _clean(full.get("locality")), _clean(full.get("district")), last,
              _COUNTRIES.get((cc or "").upper(), cc)]
-    return {"display_name": full["display_name"], "legal_name": _clean(full.get("legal_name")), "owner_name": _clean(full.get("owner_name")), "gstin": _clean(full.get("gstin")),
+    return {"display_name": full["display_name"], "legal_name": _clean(full.get("legal_name")), "owner_name": _clean(full.get("owner_name")), "gstin": _clean(full.get("gstin")), "upi_id": _clean(full.get("upi_id")), "upi_payee_name": _clean(full.get("upi_payee_name")),
             "phone": _clean(full.get("phone")), "email": _clean(full.get("email")), "address_block": ", ".join(x for x in parts if x) or None, "logo_file_id": full.get("logo_file_id")}

@@ -32,6 +32,38 @@ class AgencyProfileIn(CamelModel):
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
     currency_code: str = Field(default="INR", min_length=3, max_length=3)
     tax_enabled: bool = True
+    upi_id: str | None = Field(default=None, max_length=100, description="Optional UPI id printed as a QR code on invoices (needs migration 0015)")
+    upi_payee_name: str | None = Field(default=None, max_length=100, description="Optional payee name shown by UPI apps when the invoice QR code is scanned (needs migration 0017)")
+    fssai_number: str | None = Field(default=None, max_length=14, description="Optional 14-digit FSSAI licence number (needs migration 0015)")
+    invoice_declaration: str | None = Field(default=None, max_length=2000, description="Optional declaration printed on invoices, exactly as the agency words it (needs migration 0015)")
+
+    @field_validator("upi_id", "upi_payee_name", "fssai_number", "invoice_declaration", mode="before")
+    @classmethod
+    def _opt_invoice_text(cls, v):
+        return blank_to_none(v)
+
+    @field_validator("upi_id")
+    @classmethod
+    def _upi(cls, v):
+        if v is not None and not re.fullmatch(r"[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9.-]{1,31}", v):
+            raise ValueError("Enter a valid UPI id such as name@bank")
+        return v
+
+    @field_validator("upi_payee_name")
+    @classmethod
+    def _payee(cls, v):
+        if v is not None:
+            v = " ".join(v.split())
+            if not re.fullmatch(r"[\w .,'&()/-]{2,100}", v):
+                raise ValueError("Enter the payee name using letters, digits and . , ' & ( ) / - only")
+        return v
+
+    @field_validator("fssai_number")
+    @classmethod
+    def _fssai(cls, v):
+        if v is not None and not re.fullmatch(r"[0-9]{14}", v):
+            raise ValueError("The FSSAI licence number is 14 digits")
+        return v
 
     @field_validator("legal_name", "city", "country_code", "currency_code", "timezone", mode="before")
     @classmethod
@@ -141,6 +173,10 @@ class AgencyProfileOut(CamelModel):
     currency_code: str
     tax_enabled: bool
     owner_name: str | None = None
+    upi_id: str | None = None
+    upi_payee_name: str | None = None
+    fssai_number: str | None = None
+    invoice_declaration: str | None = None
     logo_file_id: UUID | None
     updated_at: datetime
 
@@ -152,6 +188,8 @@ class AgencyCardOut(CamelModel):
     legal_name: str | None = None
     owner_name: str | None = None
     gstin: str | None = None
+    upi_id: str | None = None
+    upi_payee_name: str | None = None
     phone: str | None = None
     email: str | None = None
     address_block: str | None = None

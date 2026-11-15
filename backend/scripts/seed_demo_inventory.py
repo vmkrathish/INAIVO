@@ -22,6 +22,7 @@ ADMIN_PHONE, ADMIN_PW, USER_PW = os.environ.get("DEMO_ADMIN_PHONE"), os.environ.
 if not (ADMIN_PHONE and ADMIN_PW and USER_PW):
     raise SystemExit("set DEMO_ADMIN_PHONE, DEMO_ADMIN_PASSWORD and DEMO_USER_PASSWORD")
 
+PRICE_FREE = os.environ.get("DEMO_PRICE_FREE") == "1"   # 1 = never touch prices: skip price approval and every step that needs a price (sales, orders, returns)
 LOG: list[str] = []
 
 
@@ -93,14 +94,14 @@ def ensure_user(role, name, phone, **extra):
     return uid
 
 
-office_id = ensure_user("OFFICE_STAFF", "Demo Office Priya", "9700000001")
-ravi = ensure_user("SALESMAN", "Demo Salesman Ravi", "9700000011", routeMode="SPECIFIC", routeId=ROUTE_A)
-kumar = ensure_user("SALESMAN", "Demo Salesman Kumar", "9700000012", routeMode="SPECIFIC", routeId=ROUTE_B)
-SHOPS = [("Anbu Stores", "9700001001", ROUTE_A), ("Bala Traders", "9700001002", ROUTE_A), ("Chitra Mart", "9700001003", ROUTE_A),
-         ("Dev Provisions", "9700001004", ROUTE_B), ("Esha Cool Corner", "9700001005", ROUTE_B), ("Farook Refreshments", "9700001006", ROUTE_B)]
+office_id = ensure_user("OFFICE_STAFF", "[DEMO] Office Priya", "9700000001")
+ravi = ensure_user("SALESMAN", "[DEMO] Salesman Ravi", "9700000011", routeMode="SPECIFIC", routeId=ROUTE_A)
+kumar = ensure_user("SALESMAN", "[DEMO] Salesman Kumar", "9700000012", routeMode="SPECIFIC", routeId=ROUTE_B)
+SHOPS = [("[DEMO] Anbu Stores", "9700001001", ROUTE_A), ("[DEMO] Bala Traders", "9700001002", ROUTE_A), ("[DEMO] Chitra Mart", "9700001003", ROUTE_A),
+         ("[DEMO] Dev Provisions", "9700001004", ROUTE_B), ("[DEMO] Esha Cool Corner", "9700001005", ROUTE_B), ("[DEMO] Farook Refreshments", "9700001006", ROUTE_B)]
 cust_user = {}
 for shop, phone, route in SHOPS:
-    cust_user[shop] = ensure_user("CUSTOMER", shop, phone, shopName=shop, ownerName=shop.split()[0], address="12 Demo Street", city="Salem", postalCode="636001", routeId=route)
+    cust_user[shop] = ensure_user("CUSTOMER", shop, phone, shopName=shop, ownerName=shop.replace("[DEMO] ", "").split()[0], address="12 Demo Street", city="Salem", postalCode="636001", routeId=route)
 office, sm1, sm2 = login("9700000001"), login("9700000011"), login("9700000012")
 
 # ---- catalogue: the real products, approved and priced through the approval API ----------------------------------------------------------------------------------------------
@@ -123,7 +124,7 @@ missing = [c for c in ALLOCATION if c not in products]
 if missing:
     raise SystemExit(f"catalogue is missing {missing}: the seed only uses products that exist")
 pid = {code: products[code]["id"] for code in ALLOCATION}
-for code in ALLOCATION:
+for code in ([] if PRICE_FREE else ALLOCATION):
     p = ok(call("GET", f"/products/{pid[code]}", admin), "product")
     if p["status"] == "APPROVED" and p.get("retailerCasePrice"):
         continue
@@ -137,7 +138,7 @@ for code in ALLOCATION:
     if p["status"] != "APPROVED":
         ok(call("POST", f"/products/{pid[code]}/approve", admin), f"approve product {code}")
     note(f"price  {code}: retailer case price {retailer} approved")
-for code in ("BIS-250ML", "TILO-LIME-200ML", "FAN-ORANGE-1.25L"):   # low-stock thresholds so the low-stock view has something to show
+for code in (("BIS-250ML", "TILO-LIME-200ML", "FAN-ORANGE-1.25L") if os.environ.get("DEMO_LOW_STOCK") == "1" else ()):   # OPT-IN only: it edits existing product rows (low-stock threshold)
     call("PUT", f"/inventory/products/{pid[code]}/low-stock", admin, {"pieces": 2000})
 
 
@@ -261,66 +262,70 @@ def bill(ref, token, shop, lines, end):
     return rid
 
 
-bill("B1", sm1, "Anbu Stores", [("BIS-1L", "CASE", 3), ("BIS-500ML", "CASE", 2), ("CC-ORIGINAL-250ML", "PIECE", 5)], "FULFILLED")
-bill("B2", sm1, "Bala Traders", [("BIS-500ML", "CASE", 4), ("TILO-BLACK-200ML", "CASE", 2)], "FULFILLED")
-bill("B3", sm1, "Chitra Mart", [("SPR-250ML", "CASE", 2), ("TU-250ML", "CASE", 1), ("FAN-ORANGE-250ML", "PIECE", 6)], "FULFILLED")
-bill("B4", sm1, "Anbu Stores", [("BIS-1L", "CASE", 2)], "SUBMITTED")
-bill("B5", sm1, "Bala Traders", [("CC-ORIGINAL-750ML", "CASE", 1)], "APPROVED")
-bill("B6", sm1, "Chitra Mart", [("TILO-MANGO-200ML", "CASE", 1)], "DRAFT")
-bill("B7", sm1, "Anbu Stores", [("BIS-250ML", "CASE", 2)], "REJECTED")
-bill("B8", sm1, "Bala Traders", [("TU-250ML", "CASE", 1)], "CANCELLED")
-bill("B9", sm2, "Dev Provisions", [("BIS-1L", "CASE", 4), ("CC-ORIGINAL-1.25L", "CASE", 2)], "FULFILLED")
-bill("B10", sm2, "Esha Cool Corner", [("BIS-2L", "CASE", 3), ("SPR-750ML", "CASE", 2)], "FULFILLED")
-bill("B11", sm2, "Farook Refreshments", [("TILO-LEMON-200ML", "CASE", 2), ("LIM-250ML", "PIECE", 12)], "FULFILLED")
-bill("B12", sm2, "Dev Provisions", [("TU-750ML", "CASE", 1)], "SUBMITTED")
+if PRICE_FREE:
+    note('PRICE_FREE: bill requests, orders and returns skipped (they need approved prices)')
+else:
+    bill("B1", sm1, "[DEMO] Anbu Stores", [("BIS-1L", "CASE", 3), ("BIS-500ML", "CASE", 2), ("CC-ORIGINAL-250ML", "PIECE", 5)], "FULFILLED")
+    bill("B2", sm1, "[DEMO] Bala Traders", [("BIS-500ML", "CASE", 4), ("TILO-BLACK-200ML", "CASE", 2)], "FULFILLED")
+    bill("B3", sm1, "[DEMO] Chitra Mart", [("SPR-250ML", "CASE", 2), ("TU-250ML", "CASE", 1), ("FAN-ORANGE-250ML", "PIECE", 6)], "FULFILLED")
+    bill("B4", sm1, "[DEMO] Anbu Stores", [("BIS-1L", "CASE", 2)], "SUBMITTED")
+    bill("B5", sm1, "[DEMO] Bala Traders", [("CC-ORIGINAL-750ML", "CASE", 1)], "APPROVED")
+    bill("B6", sm1, "[DEMO] Chitra Mart", [("TILO-MANGO-200ML", "CASE", 1)], "DRAFT")
+    bill("B7", sm1, "[DEMO] Anbu Stores", [("BIS-250ML", "CASE", 2)], "REJECTED")
+    bill("B8", sm1, "[DEMO] Bala Traders", [("TU-250ML", "CASE", 1)], "CANCELLED")
+    bill("B9", sm2, "[DEMO] Dev Provisions", [("BIS-1L", "CASE", 4), ("CC-ORIGINAL-1.25L", "CASE", 2)], "FULFILLED")
+    bill("B10", sm2, "[DEMO] Esha Cool Corner", [("BIS-2L", "CASE", 3), ("SPR-750ML", "CASE", 2)], "FULFILLED")
+    bill("B11", sm2, "[DEMO] Farook Refreshments", [("TILO-LEMON-200ML", "CASE", 2), ("LIM-250ML", "PIECE", 12)], "FULFILLED")
+    bill("B12", sm2, "[DEMO] Dev Provisions", [("TU-750ML", "CASE", 1)], "SUBMITTED")
 
-# ---- customer orders: reservation at confirmation, deduction once at delivery ------------------------------------------------------------------------------------------------------------------
-cust_tok = {shop: login(phone) for shop, phone, _ in SHOPS if shop in ("Anbu Stores", "Dev Provisions")}
-
-
-def place(ref, shop, lines):
-    token = cust_tok[shop]
-    units = {}
-    body = {"notes": f"D3K {ref}", "items": []}
-    for c, q in lines:
-        for u in ok(call("GET", f"/products/{pid[c]}/order-units", token), "units"):
-            if u["unitCode"] == "CASE":
-                units[c] = u["id"]
-        body["items"].append({"productId": pid[c], "packagingOptionId": units[c], "quantity": q})
-    status, res = call("POST", "/orders", token, body, key=f"d3k-order-{ref}")
-    if status not in (200, 201):
-        raise SystemExit(f"FAILED order {ref}: {status} {res}")
-    return res["id"], res.get("replayed", False)
+    # ---- customer orders: reservation at confirmation, deduction once at delivery ------------------------------------------------------------------------------------------------------------------
+    cust_tok = {shop: login(phone) for shop, phone, _ in SHOPS if shop in ("[DEMO] Anbu Stores", "[DEMO] Dev Provisions")}
 
 
-o1, r1 = place("O1", "Anbu Stores", [("BIS-1L", 20)])
-o2, r2 = place("O2", "Anbu Stores", [("CC-ORIGINAL-250ML", 30)])
-o3, r3 = place("O3", "Dev Provisions", [("SPR-250ML", 10)])
-o4, r4 = place("O4", "Dev Provisions", [("TILO-BLACK-200ML", 5)])
-if not r1:
-    ok(call("POST", f"/orders/{o1}/confirm", office, {}), "confirm O1")
-    ok(call("POST", f"/orders/{o1}/fulfil", office, {"source": "GODOWN"}, key="d3k-O1-fulfil"), "fulfil O1")
-    note("order  O1 Anbu Stores 20 cases Bisleri 1L: confirmed and delivered from the godown")
-if not r2:
-    ok(call("POST", f"/orders/{o2}/confirm", office, {}), "confirm O2")
-    note("order  O2 Anbu Stores 30 cases Coca-Cola 250ml: confirmed, stock RESERVED (not deducted)")
-if not r3:
-    ok(call("POST", f"/orders/{o3}/confirm", office, {}), "confirm O3")
-    ok(call("POST", f"/orders/{o3}/cancel", office, {"reason": "Customer cancelled"}), "cancel O3")
-    note("order  O3 Dev Provisions 10 cases Sprite 250ml: confirmed then cancelled (reservation released)")
-note("order  O4 Dev Provisions 5 cases Tilo Black: submitted, awaiting confirmation")
+    def place(ref, shop, lines):
+        token = cust_tok[shop]
+        units = {}
+        body = {"notes": f"D3K {ref}", "items": []}
+        for c, q in lines:
+            for u in ok(call("GET", f"/products/{pid[c]}/order-units", token), "units"):
+                if u["unitCode"] == "CASE":
+                    units[c] = u["id"]
+            body["items"].append({"productId": pid[c], "packagingOptionId": units[c], "quantity": q})
+        status, res = call("POST", "/orders", token, body, key=f"d3k-order-{ref}")
+        if status not in (200, 201):
+            raise SystemExit(f"FAILED order {ref}: {status} {res}")
+        return res["id"], res.get("replayed", False)
 
-# ---- return of delivered goods: some restocked, some damaged ----------------------------------------------------------------------------------------------------------------------
-pieces_per_case = {c: products[c]["piecesPerCase"] or 1 for c in ALLOCATION}
-already = any(r.get("reason") == "D3K damaged in transit" for r in ok(call("GET", "/returns?limit=200", office), "returns")["items"])
-status, ret = (409, None) if already else call("POST", "/returns", cust_tok["Anbu Stores"], {"orderId": o1, "reason": "D3K damaged in transit", "items": [{"productId": pid["BIS-1L"], "quantityPieces": 30}]})
-if status == 201:
-    full = ok(call("GET", f"/returns/{ret['id']}", office), "return")
-    item = full["items"][0]["id"]
-    ok(call("POST", f"/returns/{ret['id']}/resolve", admin, {"decisions": [{"itemId": item, "outcome": "DAMAGED", "approvedPieces": 6}], "note": "6 broken bottles"}), "resolve return")
-    note("return Anbu Stores 30 pieces of Bisleri 1L requested; reviewed (damaged outcome posted by the administrator)")
-elif status != 409:
-    note(f"return skipped: {status} {ret}")
+
+    o1, r1 = place("O1", "[DEMO] Anbu Stores", [("BIS-1L", 20)])
+    o2, r2 = place("O2", "[DEMO] Anbu Stores", [("CC-ORIGINAL-250ML", 30)])
+    o3, r3 = place("O3", "[DEMO] Dev Provisions", [("SPR-250ML", 10)])
+    o4, r4 = place("O4", "[DEMO] Dev Provisions", [("TILO-BLACK-200ML", 5)])
+    if not r1:
+        ok(call("POST", f"/orders/{o1}/confirm", office, {}), "confirm O1")
+        ok(call("POST", f"/orders/{o1}/fulfil", office, {"source": "GODOWN"}, key="d3k-O1-fulfil"), "fulfil O1")
+        note("order  O1 Anbu Stores 20 cases Bisleri 1L: confirmed and delivered from the godown")
+    if not r2:
+        ok(call("POST", f"/orders/{o2}/confirm", office, {}), "confirm O2")
+        note("order  O2 Anbu Stores 30 cases Coca-Cola 250ml: confirmed, stock RESERVED (not deducted)")
+    if not r3:
+        ok(call("POST", f"/orders/{o3}/confirm", office, {}), "confirm O3")
+        ok(call("POST", f"/orders/{o3}/cancel", office, {"reason": "Customer cancelled"}), "cancel O3")
+        note("order  O3 Dev Provisions 10 cases Sprite 250ml: confirmed then cancelled (reservation released)")
+    note("order  O4 Dev Provisions 5 cases Tilo Black: submitted, awaiting confirmation")
+
+    # ---- return of delivered goods: some restocked, some damaged ----------------------------------------------------------------------------------------------------------------------
+    pieces_per_case = {c: products[c]["piecesPerCase"] or 1 for c in ALLOCATION}
+    already = any(r.get("reason") == "D3K damaged in transit" for r in ok(call("GET", "/returns?limit=200", office), "returns")["items"])
+    status, ret = (409, None) if already else call("POST", "/returns", cust_tok["[DEMO] Anbu Stores"], {"orderId": o1, "reason": "D3K damaged in transit", "items": [{"productId": pid["BIS-1L"], "quantityPieces": 30}]})
+    if status == 201:
+        full = ok(call("GET", f"/returns/{ret['id']}", office), "return")
+        item = full["items"][0]["id"]
+        ok(call("POST", f"/returns/{ret['id']}/resolve", admin, {"decisions": [{"itemId": item, "outcome": "DAMAGED", "approvedPieces": 6}], "note": "6 broken bottles"}), "resolve return")
+        note("return Anbu Stores 30 pieces of Bisleri 1L requested; reviewed (damaged outcome posted by the administrator)")
+    elif status != 409:
+        note(f"return skipped: {status} {ret}")
+
 
 # ---- damage, shortage and corrections (only approved ones touch the ledger) ----------------------------------------------------------------------------------------------------------------------------
 adjustments = ok(call("GET", "/inventory/adjustments?limit=200", admin), "adjustments")["items"]
@@ -374,9 +379,9 @@ def creq(ref, token, body, end, route=None):
     note(f"request {ref}: {body['requestType'].lower()} {end.lower()}")
 
 
-creq("R1", sm1, {"requestType": "NEW_CUSTOMER", "shopName": "Ganesh Tea Stall", "ownerName": "Ganesh", "phone": "9700002001", "address": "3 Bus Stand Road", "city": "Salem", "postalCode": "636002"}, "PENDING")
-creq("R2", sm1, {"requestType": "LOCATION_UPDATE", "customerId": cid_of["Anbu Stores"], "latitude": "11.664300", "longitude": "78.146000"}, "PENDING")
-creq("R3", sm2, {"requestType": "NEW_CUSTOMER", "shopName": "Hari Sweet House", "ownerName": "Hari K", "phone": "9700002012", "address": "9 Mill Road", "city": "Salem", "postalCode": "636003"}, "APPROVE", ROUTE_B)
-creq("R4", sm2, {"requestType": "NEW_CUSTOMER", "shopName": "Imran Cool Bar", "ownerName": "Imran", "phone": "9700002003", "address": "77 Far Highway", "city": "Salem", "postalCode": "636004"}, "REJECT")
+creq("R1", sm1, {"requestType": "NEW_CUSTOMER", "shopName": "[DEMO] Ganesh Tea Stall", "ownerName": "Ganesh", "phone": "9700002001", "address": "3 Bus Stand Road", "city": "Salem", "postalCode": "636002"}, "PENDING")
+creq("R2", sm1, {"requestType": "LOCATION_UPDATE", "customerId": cid_of["[DEMO] Anbu Stores"], "latitude": "11.664300", "longitude": "78.146000"}, "PENDING")
+creq("R3", sm2, {"requestType": "NEW_CUSTOMER", "shopName": "[DEMO] Hari Sweet House", "ownerName": "Hari K", "phone": "9700002012", "address": "9 Mill Road", "city": "Salem", "postalCode": "636003"}, "APPROVE", ROUTE_B)
+creq("R4", sm2, {"requestType": "NEW_CUSTOMER", "shopName": "[DEMO] Imran Cool Bar", "ownerName": "Imran", "phone": "9700002003", "address": "77 Far Highway", "city": "Salem", "postalCode": "636004"}, "REJECT")
 
 print("\nseed complete: run scripts/demo_reconcile.py for the reconciliation report")

@@ -45,6 +45,11 @@ _FEATURE_SQL = os.path.join(_PROPOSED_DIR, "0008_route_scope_and_shop_location.u
 _IDENTITY_SQL = os.path.join(_PROPOSED_DIR, "0009_user_identities.up.sql")  # Google sign-in links; also proposed only
 
 
+def _table_exists(name: str) -> bool:
+    with _owner.begin() as c:
+        return c.execute(text("select to_regclass(:n) is not null"), {"n": "public." + name}).scalar()
+
+
 def _run_sql(sql: str) -> None:
     raw = _owner.raw_connection()
     try:
@@ -57,6 +62,12 @@ def _run_sql(sql: str) -> None:
 @pytest.fixture(scope="session", autouse=True)
 def migrated():
     cfg = _alembic()
+    # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
+    _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.down.sql"), encoding="utf-8").read())   # 0017 first (it sits on top), exercising its rollback on every run
+    if _table_exists("invoice_share_links"):
+        down = open(os.path.join(_PROPOSED_DIR, "0015_invoices.down.sql"), encoding="utf-8").read()
+        _run_sql("update invoices set status = 'CANCELLED' where status = 'DRAFT'; update invoices set invoice_number = 'T-' || replace(id::text, '-', '') where invoice_number is null")
+        _run_sql(down[down.index("end $$;") + len("end $$;"):])   # without its data-protection guard: the test database holds only test data
     _run_sql("drop table if exists user_identities")
     _run_sql("drop function if exists app_salesman_has_route(uuid)")  # 0008 lives outside alembic's chain: remove what a previous run left behind
     # Imported (retailer-price-less) rows from the previous run block the 0010 downgrade by design; prices are never deleted in production, only here.
@@ -82,6 +93,8 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0012_inventory.up.sql"), encoding="utf-8").read())  # centralised inventory (Phase 1)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0013_sales_orders.up.sql"), encoding="utf-8").read())  # sales, orders, reservations, returns, closing (Phase 2)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0014_requests.up.sql"), encoding="utf-8").read())  # customer / bill requests (salesman → office)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0015_invoices.up.sql"), encoding="utf-8").read())  # invoices: drafts, issue, PDF, share, payments
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.up.sql"), encoding="utf-8").read())  # UPI payee name
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

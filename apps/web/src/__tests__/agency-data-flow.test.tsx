@@ -50,7 +50,7 @@ describe("agency profile data flow (React)", () => {
     expect(input(/^State/).value).toBe("Tamil Nadu"); expect(input(/PIN code/).value).toBe("637301");
     expect(input(/Invoice number prefix/).value).toBe("INV"); expect(input(/Invoice footer/).value).toBe("");
     expect((screen.getByLabelText(/Apply tax on invoices/) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toBe("INV-000123");
+    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toMatch(/^INV-\d{2}-\d{2}-\d{4}-001$/);
   });
 
   it("still shows the saved District when the capabilities check is unavailable", async () => {
@@ -90,7 +90,7 @@ describe("agency profile data flow (React)", () => {
     type(/Agency name/, "SRS Agencies"); type(/Proprietor name/, "M Kumar Sr"); type(/GSTIN/, "33abcde1234f1z5"); type(/Phone number/, "9000000002"); type(/Email address/, "new@example.com");
     type(/Address line 1/, "D.No. 101, Vayakkadhu"); type(/Address line 2/, "Aiveli Village"); type(/^State/, "Tamil Nadu"); type(/PIN code/, "637302");
     type(/Invoice number prefix/, "srs"); type(/Invoice footer/, "Payment within 7 days");
-    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toBe("SRS-000123");   // live while typing
+    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toMatch(/^SRS-\d{2}-\d{2}-\d{4}-001$/);   // live while typing
     fireEvent.click(screen.getByLabelText(/Apply tax on invoices/));
     fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
     expect(await screen.findByText("Agency profile saved.")).toBeTruthy();
@@ -101,7 +101,56 @@ describe("agency profile data flow (React)", () => {
     expect(input(/GSTIN/).value).toBe("33ABCDE1234F1Z5"); expect(input(/Phone number/).value).toBe("9000000002"); expect(input(/Address line 2/).value).toBe("Aiveli Village");
     expect(input(/Invoice number prefix/).value).toBe("SRS"); expect(input(/Invoice footer/).value).toBe("Payment within 7 days");
     expect((screen.getByLabelText(/Apply tax on invoices/) as HTMLInputElement).checked).toBe(false);
-    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toBe("SRS-000123");
+    expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toMatch(/^SRS-\d{2}-\d{2}-\d{4}-001$/);
+  });
+
+  it("UPI ID: loaded from the saved profile, edited and saved on its own, kept when other fields change, and shown again after a refresh", async () => {
+    stored = { ...stored, upiId: "kumarsrs2977@oksbi" };
+    const first = mount();
+    await waitFor(() => expect(input(/UPI ID/).value).toBe("kumarsrs2977@oksbi"));
+    type(/UPI ID/, "newname@okicici");
+    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    expect(await screen.findByText("Agency profile saved.")).toBeTruthy();
+    expect(puts()).toHaveLength(1); expect(puts()[0].body).toMatchObject({ upiId: "newname@okicici", gstin: "33BBUPK9981Q1ZC", phone: "9865882977" });
+    expect(stored.upiId).toBe("newname@okicici"); expect(stored.gstin).toBe("33BBUPK9981Q1ZC"); expect(stored.phone).toBe("9865882977");
+    first.unmount(); mount();                                                      // "refresh the app"
+    await waitFor(() => expect(input(/UPI ID/).value).toBe("newname@okicici"));
+    type(/Invoice footer/, "Pay within 7 days");                                   // editing something else must not touch the UPI ID
+    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(puts()[1].body).toMatchObject({ upiId: "newname@okicici", invoiceFooter: "Pay within 7 days" }); expect(stored.upiId).toBe("newname@okicici");
+  });
+
+  it("UPI payee name: loaded, saved with the UPI ID, kept when other fields change", async () => {
+    stored = { ...stored, upiId: "kumarsrs2977@oksbi", upiPayeeName: "Kumar" };
+    const first = mount();
+    await waitFor(() => expect(input(/UPI payee name/).value).toBe("Kumar"));
+    type(/UPI payee name/, "Kumar S.");
+    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    expect(await screen.findByText("Agency profile saved.")).toBeTruthy();
+    expect(puts()[0].body).toMatchObject({ upiPayeeName: "Kumar S.", upiId: "kumarsrs2977@oksbi" }); expect(stored.upiPayeeName).toBe("Kumar S.");
+    first.unmount(); mount();
+    await waitFor(() => expect(input(/UPI payee name/).value).toBe("Kumar S."));
+    type(/Invoice footer/, "Thanks"); fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    await waitFor(() => expect(puts()).toHaveLength(2)); expect(stored.upiPayeeName).toBe("Kumar S."); expect(stored.upiId).toBe("kumarsrs2977@oksbi");
+  });
+
+  it("UPI payee name: an invalid name is refused with a message and nothing is sent", async () => {
+    mount();
+    await waitFor(() => expect(input(/District/).value).toBe("Salem"));
+    type(/UPI payee name/, "<b>");
+    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    expect(await screen.findByText(/payee name using letters/i)).toBeTruthy();
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("UPI ID: an invalid value is refused with a message and nothing is sent", async () => {
+    mount();
+    await waitFor(() => expect(input(/District/).value).toBe("Salem"));
+    type(/UPI ID/, "not a upi");
+    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    expect(await screen.findByText(/valid UPI id/i)).toBeTruthy();
+    expect(puts()).toHaveLength(0);
   });
 
   it("a failed request shows the error and NEVER the success message", async () => {

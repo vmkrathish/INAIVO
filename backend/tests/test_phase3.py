@@ -62,7 +62,7 @@ def test_agency_card_is_read_only_identity_for_everyone_but_the_administrator(cl
     assert full["invoicePrefix"] == "SRS" and "taxEnabled" in full
     for who in ("office", "salesman", "cust_user1"):
         card = client.get(f"{API}/agency/profile", headers=H(client, world, who)).json()
-        assert set(card) <= {"displayName", "legalName", "ownerName", "gstin", "phone", "email", "addressBlock", "logoFileId"}, card
+        assert set(card) <= {"displayName", "legalName", "ownerName", "gstin", "upiId", "upiPayeeName", "phone", "email", "addressBlock", "logoFileId"}, card   # the UPI id is public payment information
         assert card["displayName"] == "Test Agency" and card["ownerName"] == "Test Owner" and card["gstin"] == "33AAAAA0000A1Z5"
         assert card["addressBlock"] == "12 Market Road, Near Bus Stand, Salem, Tamil Nadu - 636001, India"
         assert client.put(f"{API}/agency/profile", headers=H(client, world, who), json=PROFILE).status_code == 403

@@ -214,3 +214,14 @@ do $$ begin
   if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on function customer_duplicate_check(text, text, text) from anon, authenticated; end if;
 end $$;
 grant execute on function customer_duplicate_check(text, text, text) to inaivo_app;
+
+-- Keep every INAIVO function pinned (0007 pins once; `create or replace` without a SET clause drops the pin). Idempotent.
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p
+           where p.pronamespace = 'public'::regnamespace and p.proname <> 'rls_auto_enable'
+             and p.proname not in ('app_user_id', 'app_role', 'app_flag', 'app_is_staff', 'app_is_admin')
+             and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+             and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%') loop
+    execute format('alter function %s set search_path = public, pg_temp', f.sig);
+  end loop;
+end $$;

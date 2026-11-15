@@ -6,6 +6,7 @@ Rules enforced here and again in the database:
   * a balance can never go negative (the ledger trigger refuses with `insufficient_stock`);
   * an inward / load / adjustment is decided exactly once.
 """
+import logging
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
@@ -46,6 +47,7 @@ def translate(e: DBAPIError) -> AppError:
         return conflict("INSUFFICIENT_STOCK", "There is not enough stock for this. Refresh and check the available quantity.")
     if state in ("23514", "23505", "23503"):
         return conflict("CONFLICT", "This change conflicts with existing data. Refresh and try again.")
+    logging.getLogger("inaivo.db").error("unmapped database error %s: %s", state, msg)   # the client only ever sees the generic message below
     return AppError(500, "INTERNAL", "Something went wrong")
 
 
@@ -105,7 +107,7 @@ def _name(db: Session, user_id) -> str | None:
 
 _STOCK_SQL = """
 select * from (
-  select p.id as product_id, p.product_code, p.name as product_name, br.name as brand, l.id as location_id, l.name as location, l.location_type::text as location_type,
+  select p.id as product_id, p.product_code, p.name as product_name, br.name as brand, p.category_id, cat.name as category, l.id as location_id, l.name as location, l.location_type::text as location_type,
          coalesce(sb.quantity_pieces, 0) as total_pieces, cs.piece_quantity as pieces_per_case,
          coalesce(p.low_stock_pieces, cs.piece_quantity, 0) as low_at,
          (select max(m.created_at) from stock_movements m where m.product_id = p.id and m.stock_location_id = l.id) as last_movement_at,
@@ -128,12 +130,13 @@ select * from (
   from stock_locations l
   join products p on p.status = 'APPROVED'
   left join brands br on br.id = p.brand_id
+  left join categories cat on cat.id = p.category_id
   left join stock_balances sb on sb.product_id = p.id and sb.stock_location_id = l.id
   left join product_packaging_options cs on cs.product_id = p.id and cs.unit_code = 'CASE' and cs.active
   where l.location_type = cast(:lt as location_type) and l.active
     and (cast(:loc as uuid) is null or l.id = cast(:loc as uuid))
     and (cast(:prod as uuid) is null or p.id = cast(:prod as uuid))
-    and (cast(:q as text) is null or p.name ilike cast(:q as text) or p.product_code ilike cast(:q as text) or br.name ilike cast(:q as text))
+    and (cast(:q as text) is null or p.name ilike cast(:q as text) or p.product_code ilike cast(:q as text) or br.name ilike cast(:q as text) or cat.name ilike cast(:q as text))
 ) s
 where (:held = false or total_pieces <> 0 or last_movement_at is not null)
 """
@@ -144,7 +147,7 @@ def _shape(r: dict) -> dict:
     cases, loose = split(total, pc)
     status = "OUT_OF_STOCK" if total <= 0 else ("LOW" if total <= int(r["low_at"] or 0) else "IN_STOCK")
     out = {"product_id": r["product_id"], "product_code": r["product_code"], "product_name": r["product_name"], "brand": r["brand"], "location_id": r["location_id"],
-           "location": r["location"], "pieces_per_case": pc, "cases": cases, "loose_pieces": loose, "total_pieces": total, "status": status,
+           "location": r["location"], "category_id": r["category_id"], "category": r["category"], "pieces_per_case": pc, "cases": cases, "loose_pieces": loose, "total_pieces": total, "status": status,
            "low_stock_at": int(r["low_at"] or 0), "last_movement_at": r["last_movement_at"], "pending_inward_pieces": int(r["pending_inward_pieces"]),
            "pending_out_pieces": int(r["pending_out_pieces"]), "reserved_pieces": int(r["reserved_pieces"]), "damaged_pieces": int(r["damaged_pieces"]),
            "available_pieces": max(total - int(r["reserved_pieces"]), 0)}
@@ -154,14 +157,24 @@ def _shape(r: dict) -> dict:
 
 
 def stock_rows(db: Session, *, location_type: str = "GODOWN", location_id: UUID | None = None, product_id: UUID | None = None, search: str | None = None,
-               status: str | None = None, held_only: bool = False, limit: int = 200, offset: int = 0) -> dict:
+               status: str | None = None, category_id: UUID | None = None, held_only: bool = False, limit: int = 200, offset: int = 0) -> dict:
     rows = [_shape(dict(r)) for r in db.execute(text(_STOCK_SQL + " order by product_name, location"),
                                                  {"lt": location_type, "loc": location_id, "prod": product_id, "q": f"%{search.strip()}%" if search and search.strip() else None, "held": held_only}).mappings()]
     summary = {"products": len(rows), "out_of_stock": sum(r["status"] == "OUT_OF_STOCK" for r in rows), "low": sum(r["status"] == "LOW" for r in rows),
                "total_pieces": sum(r["total_pieces"] for r in rows)}
+    cats: dict = {}
+    for r in rows:                                   # category-wise view: counted over everything the search matched, before the category / status filters
+        c = cats.setdefault(r["category_id"], {"id": r["category_id"], "name": r["category"] or "Uncategorised", "products": 0, "total_pieces": 0, "low": 0, "out_of_stock": 0})
+        c["products"] += 1
+        c["total_pieces"] += r["total_pieces"]
+        c["low"] += r["status"] == "LOW"
+        c["out_of_stock"] += r["status"] == "OUT_OF_STOCK"
+    categories = sorted(cats.values(), key=lambda c: c["name"].lower())
+    if category_id:
+        rows = [r for r in rows if r["category_id"] == category_id]
     if status:
         rows = [r for r in rows if r["status"] == status]
-    return {"items": rows[offset:offset + limit], "total": len(rows), "summary": summary}
+    return {"items": rows[offset:offset + limit], "total": len(rows), "summary": summary, "categories": categories}
 
 
 def locations(db: Session) -> list[dict]:

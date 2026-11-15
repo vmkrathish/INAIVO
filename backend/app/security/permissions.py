@@ -17,17 +17,17 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
                            "file:upload:evidence", "file:upload:avatar", "audit:read",
                            "inventory:read", "inventory:write", "inventory:approve", "vehicle:manage",
                            "order:read", "order:manage", "return:read", "return:manage", "closing:read", "closing:review", "sale:read",
-                           "request:review", "user:read:customer"}),
+                           "request:review", "user:read:customer", "invoice:read", "invoice:manage", "invoice:cancel", "invoice:share"}),
     Role.OFFICE_STAFF: frozenset({"agency:read", "user:read:customer", "user:create:customer", "user:update:customer", "route:read", "catalogue:read", "product:write", "master:write",
                                   "dashboard:read", "file:upload:product", "file:upload:invoice", "file:upload:announcement", "file:upload:evidence", "file:upload:avatar",
                                   "inventory:read", "inventory:write",
                                   "order:read", "order:manage", "return:read", "return:manage", "closing:read", "closing:review", "sale:read",
-                                  "request:review"}),
+                                  "request:review", "invoice:read", "invoice:manage", "invoice:share"}),
     # A salesman never creates users, products or prices and never posts a sale by himself: he raises requests (customer, location, bill) that the office
     # reviews, and sees only his own vehicle's stock. "catalogue:read" gives him the price-free product master.
     Role.SALESMAN: frozenset({"agency:read", "route:read", "catalogue:read", "file:upload:evidence", "file:upload:avatar", "stock:mine", "user:read:customer",
                          "order:read", "sale:read", "closing:read", "closing:submit",
-                         "request:customer:create", "request:bill:create"}),
+                         "request:customer:create", "request:bill:create", "invoice:read", "invoice:share"}),
     Role.CUSTOMER: frozenset({"agency:read", "catalogue:read", "file:upload:evidence", "file:upload:avatar",
-                              "order:read", "order:place", "return:read", "return:request"}),
+                              "order:read", "order:place", "return:read", "return:request", "invoice:read", "invoice:share"}),
 }

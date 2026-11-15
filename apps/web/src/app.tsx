@@ -36,6 +36,9 @@ import { useCan } from "./lib/permissions.ts";
 import { EmptyState, Card, LinkButton } from "./components/ui.tsx";
 import { ReturnsPage } from "./features/orders/ReturnsPage.tsx";
 import { ClosingPage } from "./features/orders/ClosingPage.tsx";
+import { InvoicesPage } from "./features/invoices/InvoicesPage.tsx";
+import { InvoiceDetailPage } from "./features/invoices/InvoiceDetailPage.tsx";
+import { InvoiceEditorPage } from "./features/invoices/InvoiceEditorPage.tsx";
 import { MyProfilePage } from "./features/auth/MyProfilePage.tsx";
 
 /** A direct URL to a screen the role may not use. The server refuses the data anyway (403/404); this keeps the person on a clear page instead of an empty shell. */
@@ -114,14 +117,14 @@ export function App() {
         <Route path="brands" element={<NotSalesman><MastersPage kind="brands" /></NotSalesman>} />
         <Route path="manufacturers" element={<NotSalesman><MastersPage kind="manufacturers" /></NotSalesman>} />
         <Route path="pricing" element={<Guard anyOf={["product:write"]}><PricingPage /></Guard>} />
-        <Route path="users" element={<Guard anyOf={["user:read"]}><UsersPage /></Guard>} />
-        <Route path="office-staff" element={<Guard anyOf={["user:read"]}><UsersPage role="OFFICE_STAFF" /></Guard>} />
-        <Route path="salesmen" element={<Guard anyOf={["user:read"]}><UsersPage role="SALESMAN" /></Guard>} />
+        <Route path="users" element={<Guard anyOf={["user:create:staff"]}><UsersPage /></Guard>} />
+        <Route path="office-staff" element={<Guard anyOf={["user:create:staff"]}><UsersPage role="OFFICE_STAFF" /></Guard>} />
+        <Route path="salesmen" element={<Guard anyOf={["user:create:staff"]}><UsersPage role="SALESMAN" /></Guard>} />
         <Route path="customers" element={<Guard anyOf={["user:read:customer"]}><UsersPage role="CUSTOMER" /></Guard>} />
         <Route path="users/new" element={<Guard anyOf={["user:create:staff", "user:create:customer"]}><UserFormPage /></Guard>} />
         <Route path="users/:id" element={<Guard anyOf={["user:read:customer"]}><UserDetailPage /></Guard>} />
         <Route path="users/:id/edit" element={<Guard anyOf={["user:update", "user:update:customer"]}><UserFormPage /></Guard>} />
-        <Route path="inventory/stock" element={<GodownStockPage />} />
+        <Route path="inventory/stock" element={<Guard anyOf={["inventory:read"]}><GodownStockPage /></Guard>} />
         <Route path="inventory/inwards" element={<StockInwardPage />} />
         <Route path="inventory/vehicles" element={<VehiclesPage />} />
         <Route path="inventory/movements" element={<MovementsPage />} />
@@ -137,7 +140,11 @@ export function App() {
         <Route path="bill-requests/:id/edit" element={<Guard anyOf={["request:bill:create"]}><BillRequestEditPage /></Guard>} />
         <Route path="bill-requests/:id" element={<Guard anyOf={["request:bill:create", "request:review"]}><BillRequestDetailPage /></Guard>} />
         <Route path="customer-requests" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestsPage /></Guard>} />
-                <Route path="returns" element={<ReturnsPage />} />
+                <Route path="invoices" element={<Guard anyOf={["invoice:read"]}><InvoicesPage /></Guard>} />
+        <Route path="invoices/new" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
+        <Route path="invoices/:id" element={<Guard anyOf={["invoice:read"]}><InvoiceDetailPage /></Guard>} />
+        <Route path="invoices/:id/edit" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
+        <Route path="returns" element={<ReturnsPage />} />
         <Route path="closing" element={<ClosingPage />} />
         <Route path="my-stock" element={<MyStockPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />

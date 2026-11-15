@@ -64,7 +64,6 @@ export function OrderDetailPage() {
   const q = useQuery({ queryKey: [ORD, "detail", id], queryFn: () => api(`/orders/${id}`, {}, OrderDetail), ...live });
   const act = (path: string, body: unknown, ok: string) => api(`/orders/${id}/${path}`, { method: "POST", body: JSON.stringify(body) }, OrderDetail).then(r => { refresh(); toast.success(ok); return r; });
   const confirm = useMutation({ mutationFn: () => act("confirm", {}, "Order confirmed. Stock is now kept for it."), onError: e => { refresh(); toast.error(errorText(e)); } });
-  const invoice = useMutation({ mutationFn: () => act("invoice", {}, "Invoice generated. Stock was not changed."), onError: e => { refresh(); toast.error(errorText(e)); } });
   const cancel = useMutation({ mutationFn: (reason?: string) => act("cancel", { reason }, "Order cancelled. Any kept stock was released."), onSuccess: () => setCancelling(false), onError: e => { refresh(); setCancelling(false); toast.error(errorText(e)); } });
   if (q.isLoading) return <SkeletonRows onRetry={() => q.refetch()} />;
   if (q.isError || !q.data) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
@@ -77,14 +76,14 @@ export function OrderDetailPage() {
         actions={<span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
           {manage && o.status === "SUBMITTED" && <Button icon="check" loading={confirm.isPending} onClick={() => confirm.mutate()}>Confirm and keep stock</Button>}
           {manage && open && <Button icon="truck" onClick={() => setFulfilling(true)}>Record delivery</Button>}
-          {manage && ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && !o.invoice && <Button variant="secondary" icon="file" loading={invoice.isPending} onClick={() => invoice.mutate()}>Generate invoice</Button>}
+          {manage && ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && !o.invoice && <LinkButton variant="secondary" to={`/invoices/new?orderId=${o.id}`} icon="file">Create invoice</LinkButton>}
           {mine && delivered && o.orderType === "CUSTOMER_ORDER" && can("return:request") && <Button variant="secondary" icon="undo" onClick={() => nav(`/returns?order=${o.id}`)}>Request return</Button>}
           {canCancel && <Button variant="danger-outline" onClick={() => setCancelling(true)}>Cancel order</Button>}
         </span>} />
       <div style={{ display: "grid", gap: 16 }}>
         <Card>
           <div style={{ padding: 16, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-            <StateBadge status={o.status} />{o.sourceLocation && <Badge>{o.orderType === "FIELD_SALE" ? "Sold from" : "Kept at"} {o.sourceLocation}</Badge>}{o.invoice && <Badge tone="info">Invoice {o.invoice.invoiceNumber}</Badge>}
+            <StateBadge status={o.status} />{o.sourceLocation && <Badge>{o.orderType === "FIELD_SALE" ? "Sold from" : "Kept at"} {o.sourceLocation}</Badge>}{o.invoice && <Link to={`/invoices/${o.invoice.id}`}><Badge tone="info">Invoice {o.invoice.invoiceNumber}</Badge></Link>}
             <span style={{ marginLeft: "auto" }}>Total <b>{rupees(o.grandTotal)}</b></span>
           </div>
           {o.cancelReason && <div style={{ padding: "0 16px 16px" }}><Banner tone="danger">Cancelled: {o.cancelReason}</Banner></div>}

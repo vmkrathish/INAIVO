@@ -84,7 +84,7 @@ drop table if exists stock_reservation_events;
 drop table if exists stock_reservations;
 drop index if exists uq_invoices_order_active;
 delete from status_transitions where entity = 'order' and from_status = 'CONFIRMED' and to_status in ('DELIVERED', 'PARTIALLY_DELIVERED');
-create or replace function check_order_item() returns trigger language plpgsql as $$
+create or replace function check_order_item() returns trigger language plpgsql set search_path = public, pg_temp as $$
 declare o record; p product_status;
 begin
   select piece_quantity, customer_order_allowed, office_order_allowed into o from product_packaging_options
