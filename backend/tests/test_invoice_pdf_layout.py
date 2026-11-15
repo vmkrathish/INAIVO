@@ -1,5 +1,6 @@
 """Layout of the generated invoice PDF (pure renderer, no database): logo, QR, bottom block, pagination."""
 import datetime as dt
+import pathlib
 import re
 import shutil
 import subprocess
@@ -40,22 +41,51 @@ def text(pdf: bytes, page: int) -> str:
         return subprocess.run(["pdftotext", "-f", str(page), "-l", str(page), "-layout", f.name, "-"], capture_output=True, text=True, check=True).stdout
 
 
-def test_the_srs_logo_is_drawn_when_no_logo_was_uploaded():
-    pdf = render_invoice_pdf(ctx(1))
-    assert invoice_pdf._DEFAULT_LOGO.is_file()
-    assert b"/Subtype /Image" in pdf
-
-
-def test_an_unreadable_uploaded_logo_falls_back_to_the_bundled_one_and_never_fails():
-    pdf = render_invoice_pdf(ctx(1, logo=b"this is not an image"))
-    assert pdf.startswith(b"%PDF") and b"/Subtype /Image" in pdf
-
-
-def test_a_readable_uploaded_logo_wins_over_the_bundled_one():
-    from PIL import Image
+def png(color=(200, 10, 10)) -> bytes:
     from io import BytesIO
-    buf = BytesIO(); Image.new("RGB", (30, 30), (200, 10, 10)).save(buf, "PNG")
-    assert invoice_pdf._logo_bytes(ctx(1, logo=buf.getvalue())) == buf.getvalue()
+    from PIL import Image
+    buf = BytesIO(); Image.new("RGB", (40, 40), color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_no_logo_prints_a_neutral_monogram_box_and_never_a_bundled_picture():
+    pdf = render_invoice_pdf(ctx(1))
+    assert b"/Subtype /Image" not in pdf                     # no image of any kind
+    assert not (pathlib.Path(invoice_pdf.__file__).resolve().parent.parent / "assets" / "srs_logo.png").exists()
+    assert re.search(r"^\s*SA\b", text(pdf, 1), re.M)        # the agency's own initials, from its saved name
+
+
+def test_the_saved_agency_logo_is_the_only_logo_drawn():
+    assert b"/Subtype /Image" in render_invoice_pdf(ctx(1, logo=png()))
+
+
+def test_an_unreadable_saved_logo_shows_the_placeholder_not_a_false_logo_and_never_fails():
+    pdf = render_invoice_pdf(ctx(1, logo=b"this is not an image"))
+    assert pdf.startswith(b"%PDF") and b"/Subtype /Image" not in pdf
+
+
+def test_every_agency_detail_comes_from_the_profile_and_nothing_from_old_invoices():
+    other = {**AG, "display_name": "Acme Traders", "owner_name": "Priya N", "address_line1": "12 Market Road", "city": "Madurai", "postal_code": "625001", "phone": "9000000001",
+             "email": "hello@acme.example", "gstin": "33AAAAA0000A1Z5", "fssai_number": "10000000000001", "upi_id": "acme@okhdfc", "upi_payee_name": "Acme"}
+    c = ctx(1); c["agency"] = other
+    t = text(render_invoice_pdf(c), 1)
+    for shown in ("Acme Traders", "Proprietor: Priya N", "12 Market Road, Madurai -625001", "PINCODE: 625001", "Contact: 9000000001", "hello@acme.example", "33AAAAA0000A1Z5",
+                  "10000000000001", "acme@okhdfc"):
+        assert shown in t, shown
+    for old in ("SRS", "Vayakkadhu", "Sankagiri", "9865882977", "srsagenciesandco", "33BBUPK9981Q1ZC", "kumarsrs2977", "M Kumar"):
+        assert old not in t, old
+
+
+def test_empty_profile_fields_print_a_dash_or_disappear_and_never_none_or_invented_text():
+    bare = {"display_name": "Acme Traders", "legal_name": "", "address_line1": None, "address_line2": None, "locality": None, "city": None, "postal_code": None, "phone": "",
+            "email": None, "gstin": "", "fssai_number": None, "upi_id": None, "upi_payee_name": None, "owner_name": None, "invoice_footer": None, "invoice_declaration": None}
+    c = ctx(1); c["agency"] = bare
+    pdf = render_invoice_pdf(c)
+    t = text(pdf, 1)
+    assert "Contact: \u2014" in t and "E-mail : \u2014" in t and "GSTIN NO: \u2014" in t and "FSSAI NO: \u2014" in t
+    assert "None" not in t and "Proprietor" not in t and "PINCODE" not in t and "Declaration" not in t and "UPI ID" not in t
+    nameless = ctx(1); nameless["agency"] = {}
+    assert render_invoice_pdf(nameless).startswith(b"%PDF")        # an empty profile never breaks the invoice
 
 
 @pytest.mark.parametrize("rows", [1, 5, 12])

@@ -63,6 +63,8 @@ def _run_sql(sql: str) -> None:
 def migrated():
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
+    if _table_exists("invoice_share_links"):
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.down.sql"), encoding="utf-8").read())   # 0018 sits on top of everything: its rollback runs first
     _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.down.sql"), encoding="utf-8").read())   # 0017 first (it sits on top), exercising its rollback on every run
     if _table_exists("invoice_share_links"):
         down = open(os.path.join(_PROPOSED_DIR, "0015_invoices.down.sql"), encoding="utf-8").read()
@@ -95,6 +97,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0014_requests.up.sql"), encoding="utf-8").read())  # customer / bill requests (salesman → office)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0015_invoices.up.sql"), encoding="utf-8").read())  # invoices: drafts, issue, PDF, share, payments
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.up.sql"), encoding="utf-8").read())  # UPI payee name
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.up.sql"), encoding="utf-8").read())  # shared PDF prints the live Agency Profile
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

@@ -33,7 +33,6 @@ LABELS = {"ORDERED": "Ordered", "COMPLEMENTARY": "Complementary"}
 
 _ASSETS = Path(__file__).resolve().parent.parent / "assets"
 _FONT_DIR = _ASSETS / "fonts"
-_DEFAULT_LOGO = _ASSETS / "srs_logo.png"   # the agency logo from the original SRS invoice; used until a logo is uploaded in the Agency Profile
 _UNI, _UNI_BOLD = "InvDejaVu", "InvDejaVu-Bold"
 _unicode_cmap: set[int] | None = None
 
@@ -156,18 +155,42 @@ def _qr(c: canvas.Canvas, upi: str, name: str, number: str | None, x: float, y: 
     renderPDF.draw(d, c, x, y)
 
 
-def _logo_bytes(ctx: dict) -> bytes | None:
-    """The uploaded agency logo when there is a readable one, otherwise the bundled SRS logo. Never raises."""
-    if ctx.get("logo"):
-        try:
-            ImageReader(BytesIO(ctx["logo"])).getSize()
-            return ctx["logo"]
-        except Exception:
-            logging.getLogger("inaivo.invoice_pdf").warning("uploaded logo is unreadable; using the bundled logo")
+def _logo_ok(data: bytes | None) -> bool:
+    """True only for bytes that are a readable image. The logo always comes from the saved Agency Profile; there is no bundled or fallback logo."""
+    if not data:
+        return False
     try:
-        return _DEFAULT_LOGO.read_bytes()
-    except OSError:
-        return None
+        ImageReader(BytesIO(data)).getSize()
+        return True
+    except Exception:
+        logging.getLogger("inaivo.invoice_pdf").warning("the saved agency logo could not be read; the neutral placeholder is printed instead")
+        return False
+
+
+def _initials(name: str) -> str:
+    words = [w for w in _t(name).replace("-", " ").split() if w[:1].isalnum()]
+    return "".join(w[0] for w in words[:2]).upper()
+
+
+def _logo_placeholder(c: canvas.Canvas, x: float, y: float, size: float, name: str) -> None:
+    """A neutral monogram box (the agency's own initials, or an empty box when the profile has no name). Never a picture of anything."""
+    c.saveState()
+    c.setLineWidth(1)
+    c.setStrokeColorRGB(0.62, 0.64, 0.66)
+    c.setFillColorRGB(0.95, 0.96, 0.96)
+    c.roundRect(x, y, size, size, 8, stroke=1, fill=1)
+    mono = _initials(name)
+    if mono:
+        c.setFillColorRGB(0.35, 0.39, 0.42)
+        c.setFont("Helvetica-Bold", 24 if len(mono) < 2 else 22)
+        c.drawCentredString(x + size / 2, y + size / 2 - 8, mono)
+    c.restoreState()
+
+
+def _dash(value) -> str:
+    """An empty profile field prints as an em dash, never as a made-up value."""
+    v = "" if value is None else str(value).strip()
+    return _t(v) if v else "\u2014"
 
 
 def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
@@ -191,22 +214,27 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     hb = 78
     c.rect(LEFT, top - hb, RIGHT - LEFT, hb)
     tx = LEFT + 10
-    logo = _logo_bytes(ctx)
-    if logo:
+    shown = False
+    if _logo_ok(ctx.get("logo")):
         try:
-            c.drawImage(ImageReader(BytesIO(logo)), LEFT + 6, top - hb + 8, 62, 62, preserveAspectRatio=True, anchor="c", mask="auto")
-            tx = LEFT + 78
+            c.drawImage(ImageReader(BytesIO(ctx["logo"])), LEFT + 6, top - hb + 8, 62, 62, preserveAspectRatio=True, anchor="c", mask="auto")
+            shown = True
         except Exception:  # an unreadable logo never blocks an invoice
-            pass
-    _draw_fitted(c, tx, top - 34, ag.get("display_name") or ag.get("legal_name") or "", "Times-Roman", 26, 330 - (tx - LEFT), 12)
+            logging.getLogger("inaivo.invoice_pdf").warning("the saved agency logo could not be drawn", exc_info=True)
+    if not shown:
+        _logo_placeholder(c, LEFT + 6, top - hb + 8, 62, ag.get("display_name") or ag.get("legal_name") or "")
+    tx = LEFT + 78
+    _draw_fitted(c, tx, top - 32, _dash(ag.get("display_name") or ag.get("legal_name")), "Times-Roman", 26, 330 - (tx - LEFT), 12)
     c.setFont("Helvetica", 8)
-    c.drawString(tx, top - 46, _fit(c, _address(ag), "Helvetica", 8, 330 - (tx - LEFT)))
-    bits = []
+    addr = _address(ag)
+    if addr:
+        c.drawString(tx, top - 44, _fit(c, addr, "Helvetica", 8, 330 - (tx - LEFT)))
+    if (ag.get("owner_name") or "").strip():
+        c.drawString(tx, top - 55, _fit(c, "Proprietor: " + ag["owner_name"].strip(), "Helvetica", 8, 330 - (tx - LEFT)))
     if ag.get("postal_code"):
-        bits.append("PINCODE: " + ag["postal_code"])
-    c.drawString(tx, top - 60, "   ".join(bits))
+        c.drawString(tx, top - 67, "PINCODE: " + _t(ag["postal_code"]))
     if ctx.get("vehicle_number"):
-        c.drawString(tx + 120, top - 60, "Vehicle no.: " + _t(ctx["vehicle_number"]))
+        c.drawString(tx + 120, top - 67, "Vehicle no.: " + _t(ctx["vehicle_number"]))
     c.setFont("Helvetica", 9)
     c.drawString(RIGHT - 170, top - 30, "Invoice ID : " + _t(ctx.get("invoice_number") or "DRAFT (not numbered yet)"))
     c.drawString(RIGHT - 170, top - 52, "Invoice Date: " + when.strftime("%d/%m/%Y"))
@@ -222,10 +250,10 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     c.rect(LEFT, y2 - ch, 240, ch)
     c.rect(LEFT + 240, y2 - ch, 150, ch)
     c.setFont("Helvetica", 9)
-    c.drawString(LEFT + 8, y2 - 19, "Contact: " + _t(ag.get("phone") or ""))
-    c.drawString(LEFT + 8, y2 - 38, "E-mail : " + _fit(c, ag.get("email") or "", "Helvetica", 9, 170))
-    c.drawString(LEFT + 248, y2 - 19, "GSTIN NO: " + _t(ag.get("gstin") or "None"))
-    c.drawString(LEFT + 248, y2 - 38, "FSSAI NO: " + _t(ag.get("fssai_number") or "None"))
+    c.drawString(LEFT + 8, y2 - 19, "Contact: " + _dash(ag.get("phone")))
+    c.drawString(LEFT + 8, y2 - 38, "E-mail : " + _fit(c, _dash(ag.get("email")), "Helvetica", 9, 170))
+    c.drawString(LEFT + 248, y2 - 19, "GSTIN NO: " + _dash(ag.get("gstin")))
+    c.drawString(LEFT + 248, y2 - 38, "FSSAI NO: " + _dash(ag.get("fssai_number")))
     # QR / UPI box, spanning the contact row and the buyer block
     qh = ch + 24 + 74
     c.rect(LEFT + 390, y2 - qh, RIGHT - LEFT - 390, qh)

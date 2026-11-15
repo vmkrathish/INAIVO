@@ -37,7 +37,7 @@ def fake():
 @pytest.fixture
 def agency(client, world):
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json=PROFILE).status_code == 200
-    osql("update agency_profile set tax_enabled = false, upi_id = 'kumarsrs2977@oksbi', upi_payee_name = 'Kumar', fssai_number = null, invoice_declaration = :d where id = 1", d=DECL)
+    osql("update agency_profile set tax_enabled = false, upi_id = 'kumarsrs2977@oksbi', upi_payee_name = 'Kumar', fssai_number = null, logo_file_id = null, invoice_declaration = :d where id = 1", d=DECL)
     osql("update products set hsn_code = null where hsn_code like 'TEST%'")
     osql("delete from hsn_tax_codes where hsn_code like 'TEST%'")
     return PROFILE
@@ -366,7 +366,7 @@ def test_pdf_is_rendered_on_demand_never_stored_and_matches_the_reference_layout
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.headers["content-disposition"].startswith("attachment") and iss["invoiceNumber"] in r.headers["content-disposition"]
     assert "no-store" in r.headers["cache-control"] and not fake.data
     text_ = pdf_text(r.content)
-    for expected in (iss["invoiceNumber"], "KONGU MAHAL", "Retailer ID : CUS-1000", "Owner", "Vehicle no.: TN 52 L 1392", "GSTIN NO: 33BBUPK9981Q1ZC", "FSSAI NO: None", "S.No", "Product Description",
+    for expected in (iss["invoiceNumber"], "KONGU MAHAL", "Retailer ID : CUS-1000", "Owner", "Vehicle no.: TN 52 L 1392", "GSTIN NO: 33BBUPK9981Q1ZC", "FSSAI NO: \u2014", "S.No", "Product Description",
                      "QTY", "Rate", "Amount", "Product Type", "03", "02.06", "0.18", "2.0", "Complementary", "Ordered", "Rs.5,460.00", "Total Invoice", "Round Off", "Gross Amount", "Credit Available",
                      "Balance Payable", "Amount Payable", "Five Thousand, Four Hundred And Sixty Rupees Only", "Declaration:", DECL[:40], "Authorized Signatory", "Recipient's Signature",
                      "Page: 1 of 1", "This is a Computer generated document", "UPI ID:", "kumarsrs2977@oksbi"):
@@ -699,11 +699,9 @@ def test_pdf_shows_and_encodes_the_saved_upi_id_and_issued_invoices_keep_their_o
     # the administrator changes the UPI id
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "taxEnabled": False, "upiId": "newname@okicici"}).status_code == 200
     again = client.get(f"{API}/invoices/{d1['id']}/pdf", headers=H(client, world, "office")).content
-    assert UPI in pdf_text(again) and "newname@okicici" not in pdf_text(again)                              # the issued invoice is unchanged
-    assert get(client, world, d1["id"]).json()["agency"]["upiId"] == UPI
-    fake.data.clear(); fake.objects.clear()                                                                  # even regenerated from the snapshot
-    regen = client.get(f"{API}/invoices/{d1['id']}/pdf", headers=H(client, world, "office")).content
-    assert UPI in pdf_text(regen) and "newname@okicici" not in pdf_text(regen)
+    assert "newname@okicici" in pdf_text(again) and UPI not in pdf_text(again)                              # every PDF follows the CURRENT saved Agency Profile
+    assert get(client, world, d1["id"]).json()["agency"]["upiId"] == UPI                                     # the saved invoice record itself is never touched
+    assert not fake.data and not fake.objects                                                                # and nothing is stored
     # a new invoice uses the new value, in the text and in the QR code
     d2 = draft(client, world, [L(drinks["fanta"], cases=1)])
     assert "newname@okicici" in pdf_text(client.get(f"{API}/invoices/{d2['id']}/pdf", headers=H(client, world, "office")).content)
@@ -776,10 +774,99 @@ def test_qr_carries_the_saved_payee_name_new_invoices_follow_edits_and_issued_on
     assert get(client, world, d1["id"]).json()["agency"]["upiPayeeName"] == PAYEE
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "taxEnabled": False, "upiId": "other@okaxis", "upiPayeeName": "Someone Else"}).status_code == 200
     old = qr_payloads(client.get(f"{API}/invoices/{d1['id']}/pdf", headers=H(client, world, "office")).content)
-    assert len(old) == 1 and f"pa={UPI}" in old[0] and "&pn=Kumar&" in old[0] and "Someone" not in old[0]
+    assert len(old) == 1 and "pa=other@okaxis" in old[0] and "pn=Someone%20Else" in old[0]                    # an issued invoice's PDF follows the current profile; its record keeps the snapshot
+    assert get(client, world, d1["id"]).json()["agency"]["upiPayeeName"] == PAYEE
     d2 = draft(client, world, [L(drinks["fanta"], cases=1)])
     new = qr_payloads(client.get(f"{API}/invoices/{d2['id']}/pdf", headers=H(client, world, "office")).content)
     assert len(new) == 1 and "pa=other@okaxis" in new[0] and "pn=Someone%20Else" in new[0]
     osql("update agency_profile set upi_payee_name = null where id = 1")                         # no payee name saved: the agency name is the fallback, nothing is invented
     fb = qr_payloads(client.get(f"{API}/invoices/{d2['id']}/pdf", headers=H(client, world, "office")).content)
     assert len(fb) == 1 and "pn=SRS%20Agencies" in fb[0]
+
+
+# ======================================= 6. agency details and logo always come from the saved Agency Profile =======================================
+
+def _png() -> bytes:
+    from io import BytesIO
+    from PIL import Image
+    buf = BytesIO(); Image.new("RGB", (48, 48), (10, 120, 60)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _has_image(pdf: bytes) -> bool:
+    return b"/Subtype /Image" in pdf
+
+
+def _save_profile(client, world, **over):
+    body = {**PROFILE, "taxEnabled": False, "upiId": UPI, "upiPayeeName": PAYEE, **over}
+    assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json=body).status_code == 200, body
+    return body
+
+
+def _upload_logo(client, world, fake, data: bytes | None):
+    from tests.test_api_access import uploaded
+    admin = H(client, world, "admin")["Authorization"].split()[-1]
+    logo = uploaded(client, fake, admin, purpose="agency_logo", name="logo.png", mime="image/png", size=2000)
+    if data is not None:
+        fake.data[f"{logo['bucket']}/{logo['path']}"] = data
+    assert client.put(f"{API}/agency/logo", headers=H(client, world, "admin"), json={"fileId": logo["fileId"]}).status_code == 200
+    return logo
+
+
+def test_without_an_uploaded_logo_every_pdf_shows_the_neutral_placeholder_never_an_old_logo(client, world, agency, drinks, fake):
+    osql("update customers set phone = '9442655108' where id = :c", c=world.cust1)
+    d = draft(client, world, [L(drinks["coca"], cases=1)])
+    assert osql("select logo_file_id from agency_profile where id = 1")[0][0] is None
+    draft_pdf = client.get(f"{API}/invoices/{d['id']}/pdf", headers=H(client, world, "office")).content
+    issue(client, world, d["id"])
+    issued = client.get(f"{API}/invoices/{d['id']}/pdf?download=true", headers=H(client, world, "office")).content
+    link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
+    shared = client.get(link).content
+    for pdf in (draft_pdf, issued, shared):
+        assert pdf[:5] == b"%PDF-" and not _has_image(pdf)
+        assert re.search(r"^\s*SA\b", pdf_text(pdf), re.M)                 # the agency's own initials in a neutral box
+
+
+def test_the_saved_logo_is_used_in_preview_download_and_shared_pdfs_and_a_broken_one_falls_back_to_the_placeholder(client, world, agency, drinks, fake):
+    osql("update customers set phone = '9442655108' where id = :c", c=world.cust1)
+    logo = _upload_logo(client, world, fake, _png())
+    d = draft(client, world, [L(drinks["coca"], cases=1)])
+    assert _has_image(client.get(f"{API}/invoices/{d['id']}/pdf", headers=H(client, world, "office")).content)                  # draft preview
+    issue(client, world, d["id"])
+    assert _has_image(client.get(f"{API}/invoices/{d['id']}/pdf?download=true", headers=H(client, world, "office")).content)    # download
+    link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
+    assert _has_image(client.get(link).content)                                                                                   # shared link
+    before = dict(fake.data)
+    # the stored file cannot be read as an image: the placeholder, never a bundled or old logo
+    fake.data[f"{logo['bucket']}/{logo['path']}"] = b"not an image"
+    for url, h in ((f"{API}/invoices/{d['id']}/pdf", H(client, world, "office")), (link, {})):
+        pdf = client.get(url, headers=h).content
+        assert pdf[:5] == b"%PDF-" and not _has_image(pdf)
+    # the file is gone from storage altogether
+    fake.data.pop(f"{logo['bucket']}/{logo['path']}")
+    assert not _has_image(client.get(f"{API}/invoices/{d['id']}/pdf", headers=H(client, world, "office")).content)
+    assert before and set(fake.data) <= set(before)                                                                              # nothing new was stored by any PDF
+
+
+def test_every_pdf_follows_the_latest_saved_profile_and_never_prints_old_or_invented_details(client, world, agency, drinks, fake):
+    osql("update customers set phone = '9442655108' where id = :c", c=world.cust1)
+    osql("update agency_profile set fssai_number = '12345678901234' where id = 1")
+    d = draft(client, world, [L(drinks["coca"], cases=1)])
+    issue(client, world, d["id"])                                        # issued while the OLD profile was saved
+    link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
+    d2 = draft(client, world, [L(drinks["fanta"], cases=1)])             # and a draft
+    _save_profile(client, world, displayName="Nila Traders", legalName="Nila Traders", ownerName="Priya N", addressLine1="99 New Street", addressLine2="Annanagar", city="Madurai",
+                  postalCode="625001", phone="9123456780", email="new@nila.example")
+    osql("update agency_profile set fssai_number = null where id = 1")   # FSSAI emptied
+    urls = [(f"{API}/invoices/{d['id']}/pdf", H(client, world, "office")), (f"{API}/invoices/{d['id']}/pdf?download=true", H(client, world, "office")),
+            (f"{API}/invoices/{d2['id']}/pdf", H(client, world, "office")), (link, {})]
+    for url, h in urls:
+        r = client.get(url, headers=h)
+        assert r.status_code == 200, url
+        t = pdf_text(r.content)
+        for shown in ("Nila Traders", "Proprietor: Priya N", "99 New Street", "Madurai", "PINCODE: 625001", "Contact: 9123456780", "new@nila.example", "FSSAI NO: \u2014"):
+            assert shown in t, (url, shown)
+        for old in ("SRS Agencies", "Vayakkadu", "Sankagiri", "9865882977", "srsagenciesandco", "12345678901234", "None"):
+            assert old not in t, (url, old)
+    assert get(client, world, d["id"]).json()["agency"]["phone"] == "9865882977"                          # the saved invoice record keeps its own snapshot
+    assert not fake.data and not fake.objects

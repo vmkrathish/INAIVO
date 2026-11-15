@@ -260,10 +260,12 @@ def _fetch_logo(db: Session, storage: SupabaseStorage | None, file_id) -> bytes 
 
 
 def pdf_context(db: Session, storage: SupabaseStorage | None, inv: dict) -> dict:
+    """The invoice's own data (buyer, lines, tax, totals, payments) comes from its saved record or snapshot; the AGENCY block and logo always come from the current saved Agency Profile."""
+    agency = _parties_live(db, inv["customer_id"])[0]
     lines = [{"line_no": ln["line_no"], "description": ln["product_name"], "hsn": ln["hsn_code"], "pieces": int(ln["quantity_pieces"]), "ppc": int(ln["pieces_per_case"] or 1),
               "rate": ln["rate_per_case"] if ln["rate_per_case"] is not None else ln["unit_price"], "amount": ln["line_total"], "line_type": ln["line_type"]} for ln in inv["lines"]]
-    return {"status": inv["status"], "invoice_number": inv["invoice_number"], "invoice_date": inv["issued_at"] or datetime.now(timezone.utc), "agency": inv["agency"], "buyer": inv["buyer"],
-            "vehicle_number": inv["vehicle_number"], "tax_enabled": inv["tax_enabled"], "lines": lines, "logo": _fetch_logo(db, storage, (inv["agency"] or {}).get("logo_file_id")),
+    return {"status": inv["status"], "invoice_number": inv["invoice_number"], "invoice_date": inv["issued_at"] or datetime.now(timezone.utc), "agency": agency, "buyer": inv["buyer"],
+            "vehicle_number": inv["vehicle_number"], "tax_enabled": inv["tax_enabled"], "lines": lines, "logo": _fetch_logo(db, storage, agency.get("logo_file_id")),
             "totals": {"subtotal": inv["subtotal"], "cgst": inv["cgst_total"], "sgst": inv["sgst_total"], "igst": inv["igst_total"], "round_off": inv["round_off"], "gross": inv["grand_total"],
                        "balance_payable": inv["balance_payable"], "credit_available": inv["credit_available"], "amount_payable": inv["amount_payable"]}}
 
@@ -323,6 +325,8 @@ def public_pdf(db: Session, storage: SupabaseStorage | None, token: str) -> tupl
               "rate": Decimal(str(ln["rate_per_case"] if ln["rate_per_case"] is not None else ln["unit_price"])), "amount": Decimal(str(ln["line_total"])), "line_type": ln["line_type"]}
              for ln in doc["lines"]]
     dec = lambda k: None if doc.get(k) is None else Decimal(str(doc[k]))   # noqa: E731
+    live = doc.get("agency")                     # the current Agency Profile (migration 0018); an older database falls back to the profile saved in the invoice snapshot
+    agency = live if live else snap["agency"]
     logo = None
     if storage is not None and doc.get("logo"):
         try:
@@ -330,7 +334,7 @@ def public_pdf(db: Session, storage: SupabaseStorage | None, token: str) -> tupl
             logo = r.content if r.status_code == 200 and len(r.content) < 2_000_000 else None
         except Exception:   # noqa: BLE001  a missing logo never blocks an invoice
             logo = None
-    ctx = {"status": doc["status"], "invoice_number": doc["invoice_number"], "invoice_date": datetime.fromisoformat(doc["issued_at"]), "agency": snap["agency"], "buyer": snap["buyer"],
+    ctx = {"status": doc["status"], "invoice_number": doc["invoice_number"], "invoice_date": datetime.fromisoformat(doc["issued_at"]), "agency": agency, "buyer": snap["buyer"],
            "vehicle_number": doc["vehicle_number"], "tax_enabled": bool(snap.get("tax_enabled")), "lines": lines, "logo": logo,
            "totals": {"subtotal": dec("subtotal"), "cgst": dec("cgst_total"), "sgst": dec("sgst_total"), "igst": dec("igst_total"), "round_off": dec("round_off"), "gross": dec("grand_total"),
                       "balance_payable": dec("balance_payable"), "credit_available": dec("credit_available"), "amount_payable": dec("amount_payable")}}
