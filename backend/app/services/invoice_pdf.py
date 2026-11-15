@@ -26,11 +26,14 @@ W, H = A4
 LEFT, RIGHT = 20.0, W - 20.0
 IST = ZoneInfo("Asia/Kolkata")
 ROW = 22.0
-BOTTOM_BLOCK_TOP = 315.0   # the totals block (signature, totals, words, declaration) occupies everything below this on the last page
+QR_SIZE = 104.0
+BOTTOM_BLOCK_TOP = 275.0   # the totals block (signature, totals, words, declaration) occupies everything below this on the last page
 LABELS = {"ORDERED": "Ordered", "COMPLEMENTARY": "Complementary"}
 
 
-_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+_ASSETS = Path(__file__).resolve().parent.parent / "assets"
+_FONT_DIR = _ASSETS / "fonts"
+_DEFAULT_LOGO = _ASSETS / "srs_logo.png"   # the agency logo from the original SRS invoice; used until a logo is uploaded in the Agency Profile
 _UNI, _UNI_BOLD = "InvDejaVu", "InvDejaVu-Bold"
 _unicode_cmap: set[int] | None = None
 
@@ -153,6 +156,20 @@ def _qr(c: canvas.Canvas, upi: str, name: str, number: str | None, x: float, y: 
     renderPDF.draw(d, c, x, y)
 
 
+def _logo_bytes(ctx: dict) -> bytes | None:
+    """The uploaded agency logo when there is a readable one, otherwise the bundled SRS logo. Never raises."""
+    if ctx.get("logo"):
+        try:
+            ImageReader(BytesIO(ctx["logo"])).getSize()
+            return ctx["logo"]
+        except Exception:
+            logging.getLogger("inaivo.invoice_pdf").warning("uploaded logo is unreadable; using the bundled logo")
+    try:
+        return _DEFAULT_LOGO.read_bytes()
+    except OSError:
+        return None
+
+
 def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     """Draws the boxed header and buyer block; returns the y of the table's top edge."""
     ag, by = ctx["agency"], ctx["buyer"]
@@ -174,9 +191,10 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     hb = 78
     c.rect(LEFT, top - hb, RIGHT - LEFT, hb)
     tx = LEFT + 10
-    if ctx.get("logo"):
+    logo = _logo_bytes(ctx)
+    if logo:
         try:
-            c.drawImage(ImageReader(BytesIO(ctx["logo"])), LEFT + 6, top - hb + 8, 62, 62, preserveAspectRatio=True, mask="auto")
+            c.drawImage(ImageReader(BytesIO(logo)), LEFT + 6, top - hb + 8, 62, 62, preserveAspectRatio=True, anchor="c", mask="auto")
             tx = LEFT + 78
         except Exception:  # an unreadable logo never blocks an invoice
             pass
@@ -194,35 +212,35 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     c.drawString(RIGHT - 170, top - 52, "Invoice Date: " + when.strftime("%d/%m/%Y"))
     if ctx.get("status") in ("DRAFT", "CANCELLED"):
         c.setFillColorRGB(0.75, 0.1, 0.1)
-        c.setFont("Helvetica-Bold", 10)
+        c.setFont("Helvetica-Bold", 8)
         c.drawString(RIGHT - 170, top - 68, "STATUS: " + ctx["status"] + (" - NOT A TAX INVOICE" if ctx["status"] == "DRAFT" else ""))
         c.setFillColorRGB(0, 0, 0)
         c.setFont("Helvetica", 9)
     # contact row
     y2 = top - hb
-    ch = 60
+    ch = 50
     c.rect(LEFT, y2 - ch, 240, ch)
     c.rect(LEFT + 240, y2 - ch, 150, ch)
     c.setFont("Helvetica", 9)
-    c.drawString(LEFT + 8, y2 - 20, "Contact: " + _t(ag.get("phone") or ""))
-    c.drawString(LEFT + 8, y2 - 44, "E-mail : " + _fit(c, ag.get("email") or "", "Helvetica", 9, 170))
-    c.drawString(LEFT + 248, y2 - 20, "GSTIN NO: " + _t(ag.get("gstin") or "None"))
-    c.drawString(LEFT + 248, y2 - 44, "FSSAI NO: " + _t(ag.get("fssai_number") or "None"))
+    c.drawString(LEFT + 8, y2 - 19, "Contact: " + _t(ag.get("phone") or ""))
+    c.drawString(LEFT + 8, y2 - 38, "E-mail : " + _fit(c, ag.get("email") or "", "Helvetica", 9, 170))
+    c.drawString(LEFT + 248, y2 - 19, "GSTIN NO: " + _t(ag.get("gstin") or "None"))
+    c.drawString(LEFT + 248, y2 - 38, "FSSAI NO: " + _t(ag.get("fssai_number") or "None"))
     # QR / UPI box, spanning the contact row and the buyer block
-    qh = ch + 100
+    qh = ch + 24 + 74
     c.rect(LEFT + 390, y2 - qh, RIGHT - LEFT - 390, qh)
     if ag.get("upi_id"):
-        _qr(c, ag["upi_id"], ag.get("upi_payee_name") or ag.get("display_name") or ag.get("legal_name") or "", ctx.get("invoice_number"), LEFT + 415, y2 - qh + 24, 100)
+        _qr(c, ag["upi_id"], ag.get("upi_payee_name") or ag.get("display_name") or ag.get("legal_name") or "", ctx.get("invoice_number"), LEFT + 390 + (RIGHT - LEFT - 390 - QR_SIZE) / 2, y2 - qh + 32, QR_SIZE)
         c.setFont("Courier-Bold", 8)
-        c.drawCentredString(LEFT + 390 + (RIGHT - LEFT - 390) / 2, y2 - qh + 14, "UPI ID:")
+        c.drawCentredString(LEFT + 390 + (RIGHT - LEFT - 390) / 2, y2 - qh + 21, "UPI ID:")
         c.setFont("Courier", 7)
-        c.drawCentredString(LEFT + 390 + (RIGHT - LEFT - 390) / 2, y2 - qh + 5, _t(ag["upi_id"]))
+        c.drawCentredString(LEFT + 390 + (RIGHT - LEFT - 390) / 2, y2 - qh + 10, _t(ag["upi_id"]))
     # buyer block
     y3 = y2 - ch
     c.rect(LEFT, y3 - 24, 390, 24)
     c.setFont("Helvetica-Bold", 9)
     c.drawString(LEFT + 8, y3 - 16, "Buyer info:")
-    bh = 76
+    bh = 74
     c.rect(LEFT, y3 - 24 - bh, 390, bh)
     c.line(LEFT + 235, y3 - 24, LEFT + 235, y3 - 24 - bh)
     _draw_fitted(c, LEFT + 8, y3 - 24 - 22, (by.get("shop_name") or "").upper(), "Times-Bold", 15, 220, 9)
@@ -263,11 +281,12 @@ def _table_header(c: canvas.Canvas, y: float, tax: bool) -> float:
     return y - 30
 
 
-def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: float, tax: bool) -> tuple[int, float]:
+def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: float, tax: bool, end: int | None = None) -> tuple[int, float]:
     cols = _columns(tax)
     n = start
     c.setLineWidth(0.8)
-    while n < len(lines) and y - ROW >= floor:
+    stop = len(lines) if end is None else end
+    while n < stop and y - ROW >= floor:
         ln = lines[n]
         c.rect(LEFT, y - ROW, RIGHT - LEFT, ROW)
         x = LEFT
@@ -293,14 +312,16 @@ def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: floa
 
 
 def _bottom(c: canvas.Canvas, ctx: dict) -> None:
+    """Signature, totals, amount in words, declaration and footer: fixed positions measured from the page bottom, so they stay at the bottom whatever the row count."""
     ag, t = ctx["agency"], ctx["totals"]
     name = ag.get("display_name") or ag.get("legal_name") or ""
+    top = 262                                                    # baseline of the first totals row; "For <agency>" sits on the same line, as in the reference
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(LEFT + 80, 262, "For " + _fit(c, name, "Helvetica-Bold", 10, 200))
+    c.drawString(LEFT + 80, top, "For " + _fit(c, name, "Helvetica-Bold", 10, 200))
     c.setFont("Helvetica", 9)
-    c.drawString(LEFT + 80, 238, "( Authorized Signatory )")
+    c.drawString(LEFT + 80, top - 22, "( Authorized Signatory )")
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(LEFT + 70, 172, "Recipient's Signature")
+    c.drawString(LEFT + 70, 138, "Recipient's Signature")
     rows = [("Total Invoice", money(t["subtotal"]))]
     if ctx.get("tax_enabled"):
         if Decimal(t["cgst"]) or Decimal(t["sgst"]):
@@ -310,26 +331,26 @@ def _bottom(c: canvas.Canvas, ctx: dict) -> None:
     ro = Decimal(t["round_off"])
     rows += [("Round Off", f"({'-' if ro < 0 else '+'} {abs(ro):.2f})"), ("Gross Amount", money(t["gross"])), ("Credit Available", money(t["credit_available"])),
              ("Balance Payable", money(t["balance_payable"])), ("Amount Payable", money(t["amount_payable"]))]
-    y = 290
+    y = top
     for label, value in rows:
         c.setFont("Helvetica-Bold", 9)
         c.drawString(RIGHT - 190, y, label)
         c.drawString(RIGHT - 105, y, ": " + value)
-        y -= 17
+        y -= 16
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(LEFT + 10, 120, "Amount in words: ")
+    c.drawString(LEFT + 10, 100, "Amount in words: ")
     c.setFont("Helvetica", 9)
-    c.drawString(LEFT + 10 + c.stringWidth("Amount in words: ", "Helvetica-Bold", 10), 120, _fit(c, amount_in_words(t["gross"]), "Helvetica", 9, RIGHT - LEFT - 130))
+    c.drawString(LEFT + 10 + c.stringWidth("Amount in words: ", "Helvetica-Bold", 10), 100, _fit(c, amount_in_words(t["gross"]), "Helvetica", 9, RIGHT - LEFT - 130))
     decl = ag.get("invoice_declaration")
     if decl:
         c.setFont("Helvetica-Bold", 9)
-        c.drawString(LEFT + 10, 92, "Declaration:")
+        c.drawString(LEFT + 10, 80, "Declaration:")
         c.setFont("Helvetica", 8)
         for i, line in enumerate(_wrap(c, decl, "Helvetica", 8, RIGHT - LEFT - 90, 3)):
-            c.drawString(LEFT + 72, 92 - i * 10, line)
+            c.drawString(LEFT + 72, 80 - i * 10, line)
     if ag.get("invoice_footer"):
         c.setFont("Helvetica-Oblique", 8)
-        c.drawString(LEFT + 10, 58, _fit(c, ag["invoice_footer"], "Helvetica-Oblique", 8, RIGHT - LEFT - 20))
+        c.drawString(LEFT + 10, 48, _fit(c, ag["invoice_footer"], "Helvetica-Oblique", 8, RIGHT - LEFT - 20))
 
 
 def _draw(ctx: dict, total_pages: int | None) -> tuple[bytes, int]:
@@ -352,7 +373,14 @@ def _draw(ctx: dict, total_pages: int | None) -> tuple[bytes, int]:
         y = _table_header(c, top_y, tax) if not need_totals_page else top_y
         end_y = y
         if not need_totals_page:
-            n, end_y = _rows(c, y, lines, n, BOTTOM_BLOCK_TOP if len(lines) - n and y - (len(lines) - n) * ROW >= BOTTOM_BLOCK_TOP else 70, tax)
+            remaining = len(lines) - n
+            if remaining * ROW <= y - BOTTOM_BLOCK_TOP:
+                floor, limit = BOTTOM_BLOCK_TOP, len(lines)             # everything left fits above the totals block: this is the last page
+            elif remaining * ROW <= y - 70:
+                floor, limit = 70, len(lines) - 1                       # would leave the totals alone on a page: hold one row back so the totals page still carries a product row
+            else:
+                floor, limit = 70, len(lines)
+            n, end_y = _rows(c, y, lines, n, floor, tax, limit)
         done = n >= len(lines)
         last = done and (end_y >= BOTTOM_BLOCK_TOP or need_totals_page)   # otherwise the totals block gets a page of its own
         if done and not last:
