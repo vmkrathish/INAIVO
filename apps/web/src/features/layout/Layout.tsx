@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Approvals, AgencyProfile } from "@inaivo/contracts";
+import { Approvals, AgencyHeader, RequestCounts } from "@inaivo/contracts";
 import { api, apiVoid } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { initials, ROLE_LABEL } from "../../lib/format.ts";
@@ -9,21 +9,21 @@ import { Icon } from "../../components/Icon.tsx";
 import { SignedImage } from "../../components/ui.tsx";
 import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
 
-interface Item { to?: string; label: string; icon: string; perm?: string; badge?: "approvals" }
+interface Item { to?: string; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "billreq" | "custreq" }
 const NAV: { title: string; items: Item[] }[] = [
   { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
-  { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag" }, { to: "/brands", label: "Brands", icon: "award" },
-    { to: "/manufacturers", label: "Manufacturers", icon: "factory" }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
+  { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN"] },
+    { to: "/manufacturers", label: "Manufacturers", icon: "factory", hideFor: ["SALESMAN"] }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
   { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:read" }, { to: "/office-staff", label: "Office Staff", icon: "briefcase", perm: "user:read" },
-    { to: "/salesmen", label: "Salesmen", icon: "truck", perm: "user:read" }, { to: "/customers", label: "Customers", icon: "store", perm: "user:read" }] },
+    { to: "/salesmen", label: "Salesmen", icon: "truck", perm: "user:read" }, { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer" }] },
   { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
     { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },
     { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
     { to: "/my-stock", label: "My Stock", icon: "warehouse", perm: "stock:mine" }] },
-  { title: "Business Operations", items: [{ label: "Orders", icon: "cart" }, { label: "Invoices", icon: "file" }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { label: "Returns", icon: "undo" }] },
+  { title: "Business Operations", items: [{ to: "/shop", label: "Shop", icon: "store", perm: "order:place" }, { to: "/bill-requests", label: "Bill Requests", icon: "rupee", anyOf: ["request:bill:create", "request:review"], badge: "billreq" }, { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }, { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { label: "Invoices", icon: "file" }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" }] },
   { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/agency", label: "Agency Profile", icon: "building" }, { to: "/my-profile", label: "My Profile", icon: "user" }, { label: "Settings", icon: "sliders" }] },
 ];
-const TITLES: [string, string][] = [["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
+const TITLES: [string, string][] = [["/bill-requests", "Bill requests"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
   ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
 
 export function Layout() {
@@ -34,8 +34,11 @@ export function Layout() {
   const burgerRef = useRef<HTMLButtonElement>(null);
   const loc = useLocation(), nav = useNavigate(), menuRef = useRef<HTMLDivElement>(null);
   const staff = user.permissions.includes("product:write");
-  const agency = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyProfile), retry: false });
+  const agency = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyHeader), retry: false });
   const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api("/approvals", {}, Approvals), enabled: staff, refetchInterval: 60_000, retry: false });
+  const reviewer = user.permissions.includes("request:review"), requester = user.permissions.includes("request:bill:create");
+  const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), enabled: reviewer || requester, refetchInterval: 30_000, retry: false });
+  const badge = (b?: Item["badge"]) => b === "approvals" ? approvals.data?.total ?? 0 : b === "billreq" ? (reviewer ? (counts.data?.billRequestsAwaiting ?? 0) + (counts.data?.billRequestsToPost ?? 0) : counts.data?.billRequestsDraft ?? 0) : b === "custreq" ? counts.data?.customerRequestsPending ?? 0 : 0;
   useEffect(() => { setOpen(false); setMenu(false); }, [loc.pathname]);
   useEffect(() => { if (desktop) setOpen(false); }, [desktop]);
   useEffect(() => {                                       // drawer open: Escape closes it, the page behind does not scroll
@@ -55,13 +58,13 @@ export function Layout() {
         <div className="x-brand"><img src="/brand/inaivo-logo-128.png" alt="INAIVO" width={44} height={44} /><div><div className="x-brand-name">INAIVO</div><div className="x-brand-sub">Distribution • Retail • Billing</div></div></div>
         <nav className="x-nav">
           {NAV.map(g => {
-            const items = g.items.filter(i => !i.perm || user.permissions.includes(i.perm));
+            const items = g.items.filter(i => (!i.perm || user.permissions.includes(i.perm)) && (!i.anyOf || i.anyOf.some(p => user.permissions.includes(p))) && !i.hideFor?.includes(user.role));
             if (!items.length) return null;
             return (
               <div key={g.title}>
                 <div className="x-nav-title">{g.title}</div>
                 {items.map(i => i.to
-                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive ? " active" : ""}`}><Icon name={i.icon} />{i.label}{i.badge === "approvals" && (approvals.data?.total ?? 0) > 0 && <span className="x-count">{approvals.data!.total}</span>}</NavLink>
+                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive ? " active" : ""}`}><Icon name={i.icon} />{i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
                   : <div key={i.label} className="x-nav-item soon" title="Under development" aria-disabled="true"><Icon name={i.icon} />{i.label}<span className="x-pill">Soon</span></div>)}
               </div>
             );

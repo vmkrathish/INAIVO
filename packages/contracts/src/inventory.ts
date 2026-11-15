@@ -87,6 +87,8 @@ export const MyStock = z.object({
   vehicle: z.object({ id: Id, vehicleName: z.string(), registrationNumber: z.string(), locationId: Id }).nullable(),
   items: z.array(StockRow), summary: StockSummary,
   recent: z.array(z.object({ createdAt: z.string(), movementType: z.string(), quantityDeltaPieces: Int, productName: z.string() })),
+  flow: z.array(z.object({ productId: Id, productCode: z.string(), productName: z.string(), piecesPerCase: Int.nullable().optional(), loaded: Int, unloaded: Int, sold: Int, returned: Int,
+    damaged: Int, adjusted: Int, currentPieces: Int, committedPieces: Int, availablePieces: Int })),
 });
 export type MyStock = z.infer<typeof MyStock>;
 

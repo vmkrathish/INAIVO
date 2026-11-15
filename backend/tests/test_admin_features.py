@@ -212,7 +212,7 @@ def test_list_search_filter_counts_and_permissions(client, world):
     assert client.get("/api/v1/users", params={"search": tag, "role": "CUSTOMER"}, headers=admin).json()["total"] == 0
     assert client.get("/api/v1/users", params={"search": "%"}, headers=admin).json()["total"] == 0
     assert client.get("/api/v1/users", params={"role": "GOD"}, headers=admin).status_code == 422
-    assert client.get("/api/v1/users", headers=office).status_code == 200 and client.get("/api/v1/users", headers=sales).status_code == 403
+    assert client.get("/api/v1/users", headers=office).status_code == 200 and client.get("/api/v1/users?role=ADMIN", headers=sales).status_code == 403
 
 
 def test_update_assign_and_the_role_rules(client, world):

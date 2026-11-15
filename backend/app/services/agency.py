@@ -74,3 +74,24 @@ def set_logo(db: Session, principal: Principal, file_id) -> AgencyProfile:
     audit(db, actor_id=principal.user_id, action="agency.logo_set", entity_type="agency_profile", detail={"file": str(f.id)})
     db.commit()
     return p
+
+
+_COUNTRIES = {"IN": "India"}
+
+
+def _clean(v) -> str | None:
+    v = (v or "").strip() if isinstance(v, str) else v
+    return v or None
+
+
+def card_payload(db: Session, p: AgencyProfile) -> dict:
+    """The read-only business-identity card, built from the stored profile (nothing hardcoded)."""
+    full = profile_payload(db, p)
+    pin = _clean(full.get("postal_code"))
+    state = _clean(full.get("state"))
+    last = " - ".join(x for x in (state, pin) if x) or None
+    cc = _clean(full.get("country_code"))
+    parts = [_clean(full.get("address_line1")), _clean(full.get("address_line2")), _clean(full.get("locality")), _clean(full.get("district")), last,
+             _COUNTRIES.get((cc or "").upper(), cc)]
+    return {"display_name": full["display_name"], "legal_name": _clean(full.get("legal_name")), "owner_name": _clean(full.get("owner_name")), "gstin": _clean(full.get("gstin")),
+            "phone": _clean(full.get("phone")), "email": _clean(full.get("email")), "address_block": ", ".join(x for x in parts if x) or None, "logo_file_id": full.get("logo_file_id")}

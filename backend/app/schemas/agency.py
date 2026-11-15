@@ -145,5 +145,18 @@ class AgencyProfileOut(CamelModel):
     updated_at: datetime
 
 
+class AgencyCardOut(CamelModel):
+    """What office staff, salesmen and customers see of the agency: business identity only. No invoice prefix, footer, tax switch, time zone or any other
+    configuration. Missing values are None (the apps hide the row), never placeholders."""
+    display_name: str
+    legal_name: str | None = None
+    owner_name: str | None = None
+    gstin: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    address_block: str | None = None
+    logo_file_id: UUID | None = None
+
+
 class SetLogoRequest(CamelModel):
     file_id: UUID

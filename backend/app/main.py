@@ -7,7 +7,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.context import client_ip_var, request_id_var
 from app.core.db import engine
 from app.core.logging import configure_logging
+from app.security.redact import redact_body
 from app.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE
 
 log = logging.getLogger("inaivo.http")
@@ -60,6 +61,11 @@ def create_app() -> FastAPI:
         except Exception:  # noqa: BLE001
             log.exception("unhandled error", extra={"fields": {"path": request.url.path}})
             response = _error(500, "INTERNAL_ERROR", "Something went wrong. Please try again.")
+        p0 = getattr(request.state, "principal", None)
+        if p0 is not None and p0.role == "SALESMAN" and 200 <= response.status_code < 300 and response.headers.get("content-type", "").startswith("application/json"):
+            body = b"".join([chunk async for chunk in response.body_iterator])   # a salesman never receives price fields, whatever the endpoint returns
+            headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
+            response = Response(redact_body(body), status_code=response.status_code, headers=headers, media_type="application/json")
         response.headers["X-Request-ID"] = rid
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"

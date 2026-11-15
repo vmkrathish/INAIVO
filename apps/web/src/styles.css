@@ -336,3 +336,64 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-inv-stack { margin-top: 14px; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); max-width: 640px; }
 .x-inv-block { min-width: 0; box-sizing: border-box; padding: 14px; border: 1px solid var(--line, #e4e8e2); border-radius: var(--radius, 10px); background: #fff; }
 .x-inv-block.x-invoice-preview { border-style: dashed; background: var(--surface-2); margin: 0; }
+
+/* Phase 2: orders, sales, returns, closing */
+.x-order-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
+.x-order-grid .x-cart { position: sticky; top: 76px; }
+.x-prod-list { display: grid; }
+.x-prod-row { display: flex; gap: 16px; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; padding: 14px 20px; border-top: 1px solid var(--line); }
+.x-prod-ctl { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.x-cart-line { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.x-ret-item { display: flex; gap: 12px; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line); }
+.x-list { list-style: none; margin: 0; padding: 4px 20px 16px; display: grid; gap: 8px; }
+@media (max-width: 900px) { .x-order-grid { grid-template-columns: minmax(0, 1fr); } .x-order-grid .x-cart { position: static; } .x-prod-row { padding: 14px 16px; } .x-prod-ctl > * { flex: 1 1 120px; } }
+
+/* ---- Agency identity card (read only: Office, Salesman, Customer) ---- */
+.x-agency-card { max-width: 720px; padding: 0; overflow: hidden; }
+.x-agency-card-head { display: flex; align-items: center; gap: 20px; padding: 24px; background: linear-gradient(135deg, #f1f7ee, #fbfaf3); border-bottom: 1px solid var(--line, #e3e6dc); }
+.x-agency-card-logo { flex: none; width: 112px; height: 112px; border-radius: 20px; background: #fff; border: 1px solid var(--line, #e3e6dc); display: grid; place-items: center; overflow: hidden; font-size: 34px; font-weight: 700; color: #0b6812; }
+.x-agency-card-logo img { width: 100%; height: 100%; object-fit: contain; padding: 8px; }
+.x-agency-card-name { margin: 0 0 4px; font-size: 24px; line-height: 1.2; overflow-wrap: anywhere; }
+.x-agency-card-list { margin: 0; padding: 8px 24px 20px; display: grid; }
+.x-agency-card-list > div { display: grid; grid-template-columns: 140px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line, #e3e6dc); }
+.x-agency-card-list > div:last-child { border-bottom: 0; }
+.x-agency-card-list dt { color: #6a776e; font-size: 13px; }
+.x-agency-card-list dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 520px) { .x-agency-card-head { flex-direction: column; text-align: center; padding: 20px 16px; } .x-agency-card-list { padding: 4px 16px 16px; } .x-agency-card-list > div { grid-template-columns: 1fr; gap: 2px; } }
+
+/* ---- Requests (timeline, link-style button, print) ---- */
+.x-timeline { list-style: none; margin: 0; padding: 4px 16px 16px; display: grid; gap: 12px; }
+.x-timeline li { position: relative; padding-left: 18px; border-left: 2px solid var(--line, #e3e6dc); }
+.x-timeline li::before { content: ""; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: #0b6812; }
+.x-link { background: none; border: 0; padding: 0; color: #0b6812; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.x-link:hover { text-decoration: underline; }
+@media print { .no-print, .x-toolbar { display: none !important; } .x-grid.main-side { display: block; } }
+
+/* ---- Role dashboards (Office, Salesman): same INAIVO palette, task-first layout ---- */
+.x-hero { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 22px 24px; border-radius: 16px; color: #fff; margin-bottom: 18px; }
+.x-hero.office { background: linear-gradient(135deg, #0f4c5c, #0b6812); }
+.x-hero.salesman { background: linear-gradient(135deg, #0b6812, #6b8e23); }
+.x-hero h1 { margin: 2px 0 4px; font-size: 24px; line-height: 1.2; color: #fff; }
+.x-hero p { margin: 0; opacity: .9; }
+.x-hero-kicker { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
+.x-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.x-hero-actions .x-btn { background: #fff; color: #0b3d10; border-color: #fff; }
+.x-hero-actions .x-btn.secondary { background: transparent; color: #fff; border-color: rgba(255,255,255,.6); }
+.x-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (min-width: 720px) { .x-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1180px) { .x-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.x-tile { display: flex; gap: 12px; align-items: center; padding: 14px; border: 1px solid var(--line, #e3e6dc); border-radius: 14px; background: #fff; text-decoration: none; color: inherit; min-width: 0; min-height: 76px; }
+.x-tile:hover { border-color: #0b6812; }
+.x-tile.hot { border-color: #d98e04; background: #fffaf0; }
+.x-tile-icon { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: #eaf3e7; color: #0b6812; }
+.x-tile.hot .x-tile-icon { background: #fdecc8; color: #8a5a00; }
+.x-tile-icon svg { width: 20px; height: 20px; }
+.x-tile-body { display: grid; min-width: 0; }
+.x-tile-value { font-size: 22px; font-weight: 700; line-height: 1.1; }
+.x-tile-label { font-size: 12.5px; color: #4d5b52; overflow-wrap: anywhere; }
+.x-tile-hint { font-size: 11.5px; color: #6a776e; }
+.x-list { list-style: none; margin: 0; padding: 0 0 8px; }
+.x-list li a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 11px 16px; border-top: 1px solid var(--line, #e3e6dc); text-decoration: none; color: inherit; }
+.x-list li:first-child a { border-top: 0; }
+.x-list li a:hover { background: #f6f8f2; }
+.x-quick-row { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }

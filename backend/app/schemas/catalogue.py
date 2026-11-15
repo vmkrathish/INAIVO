@@ -45,13 +45,13 @@ class ProductOut(CamelModel):
     manufacturer: str | None
     image_file_id: UUID | None
     pieces_per_case: int | None
-    piece_mrp: Decimal | None
-    case_mrp: Decimal | None
-    retailer_case_price: Decimal | None
+    piece_mrp: Decimal | None = None   # price fields are left out entirely for a salesman (the key is absent), see services.catalogue.build_views
+    case_mrp: Decimal | None = None
+    retailer_case_price: Decimal | None = None
     distributor_case_price: Decimal | None = None  # staff only: the key is absent from retailer / customer / salesman responses
-    price_effective_from: datetime | None
-    hsn_code: str | None
-    tax_rate: Decimal
+    price_effective_from: datetime | None = None
+    hsn_code: str | None = None
+    tax_rate: Decimal | None = None
     packaging: PackagingOut
     pending_price: PendingPriceOut | None = None
     pending_change_requests: int = 0

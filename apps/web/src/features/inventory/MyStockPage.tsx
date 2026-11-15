@@ -1,49 +1,64 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { MyStock } from "@inaivo/contracts";
+import { BillRequestList, MyMovementList, MyStock } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { formatDateTime } from "../../lib/format.ts";
-import { Card, CardHead, EmptyState, ErrorState, PageHeader, SearchBox, Segmented, SkeletonRows, StatCard } from "../../components/ui.tsx";
-import { INV, live, movementLabel, Qty, StockBadge, useDebounced } from "./shared.tsx";
+import { Card, CardHead, EmptyState, ErrorState, PageHeader, Pager, SearchBox, SkeletonRows, StatCard, Tabs } from "../../components/ui.tsx";
+import { INV, live, movementLabel, Qty, useDebounced } from "./shared.tsx";
+import { RequestBadge } from "../requests/shared.tsx";
 
-/** Salesman: the stock on their own vehicle. The server returns only the vehicle assigned to them. */
+const LIMIT = 25;
+type Tab = "stock" | "moves" | "bills";
+
+/** Salesman: his own vehicle only. Loaded, sold, returned, damaged and what is free, with every movement and the bills he can open or print. No prices anywhere. */
 export function MyStockPage() {
-  const [search, setSearch] = useState(""), q = useDebounced(search), [status, setStatus] = useState<"ALL" | "IN_STOCK" | "LOW" | "OUT_OF_STOCK">("ALL");
-  const data = useQuery({
-    queryKey: [INV, "my-stock", q, status],
-    queryFn: () => api(`/inventory/my-stock?${new URLSearchParams({ ...(q ? { search: q } : {}), ...(status !== "ALL" ? { status } : {}) })}`, {}, MyStock),
-    ...live,
-  });
-  const d = data.data, rows = d?.items ?? [];
+  const [tab, setTab] = useState<Tab>("stock"), [search, setSearch] = useState(""), q = useDebounced(search), [offset, setOffset] = useState(0);
+  useEffect(() => setOffset(0), [tab, q]);
+  const data = useQuery({ queryKey: [INV, "my-stock", "", "ALL"], queryFn: () => api("/inventory/my-stock", {}, MyStock), ...live });
+  const moves = useQuery({ queryKey: [INV, "my-stock", "moves", offset], enabled: tab === "moves", queryFn: () => api(`/inventory/my-stock/movements?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset) })}`, {}, MyMovementList), ...live });
+  const bills = useQuery({ queryKey: ["requests", "bill", "my-bills", offset], enabled: tab === "bills", queryFn: () => api(`/bill-requests?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset) })}`, {}, BillRequestList), ...live });
+  const d = data.data, flow = (d?.flow ?? []).filter(f => !q || `${f.productName} ${f.productCode}`.toLowerCase().includes(q.toLowerCase()));
+  const sum = (k: "loaded" | "sold" | "returned" | "damaged" | "availablePieces") => (d?.flow ?? []).reduce((t, f) => t + f[k], 0);
   return (
     <>
-      <PageHeader title="My Stock" subtitle={d?.vehicle ? `${d.vehicle.vehicleName} · ${d.vehicle.registrationNumber}. Opening, loaded, sold, returned and what is left on your vehicle.` : "The stock on your vehicle."} />
+      <PageHeader title="My Stock" subtitle={d?.vehicle ? `${d.vehicle.vehicleName} · ${d.vehicle.registrationNumber}. Everything that happened to the stock on your vehicle.` : "The stock on your vehicle."} />
       {data.isLoading ? <Card><SkeletonRows onRetry={() => data.refetch()} /></Card> : data.isError ? <Card><ErrorState error={data.error} onRetry={() => data.refetch()} /></Card> : !d?.vehicle ? (
         <Card><EmptyState icon="truck" title="No vehicle assigned">Ask the office to assign a vehicle to you. Your stock will appear here once stock is loaded onto it.</EmptyState></Card>
       ) : (
         <div className="x-stack">
           <div className="x-grid stats">
-            <StatCard label="Products on board" value={d.summary.products} icon="package" />
-            <StatCard label="Pieces on board" value={d.summary.totalPieces.toLocaleString("en-IN")} icon="truck" tone="teal" />
-            <StatCard label="Low" value={d.summary.low} icon="alert" tone="amber" />
-            <StatCard label="Finished" value={d.summary.outOfStock} icon="alert" tone="danger" />
+            <StatCard label="Loaded" value={sum("loaded").toLocaleString("en-IN")} hint="pieces, all time" icon="inbox" tone="teal" />
+            <StatCard label="Sold" value={sum("sold").toLocaleString("en-IN")} hint="pieces billed" icon="cart" tone="violet" />
+            <StatCard label="Returned / damaged" value={`${sum("returned").toLocaleString("en-IN")} / ${sum("damaged").toLocaleString("en-IN")}`} hint="pieces" icon="undo" tone="amber" />
+            <StatCard label="Available now" value={sum("availablePieces").toLocaleString("en-IN")} hint="pieces free to bill" icon="truck" tone="info" />
           </div>
-          <Card>
-            <div className="x-toolbar">
-              <SearchBox value={search} onChange={setSearch} placeholder="Search product" />
-              <Segmented value={status} onChange={setStatus} options={[{ value: "ALL", label: "All" }, { value: "IN_STOCK", label: "In stock" }, { value: "LOW", label: "Low" }, { value: "OUT_OF_STOCK", label: "Finished" }]} />
-            </div>
-            {rows.length === 0 ? <EmptyState icon="package" title={q || status !== "ALL" ? "No products match" : "Nothing on your vehicle yet"}>{q || status !== "ALL" ? "Try a different search or filter." : "Stock appears here once the office loads it onto your vehicle."}</EmptyState> : (
-              <div className="x-table-wrap"><table className="x-table cards" aria-label="My stock"><thead><tr><th>Product</th><th className="num">Opening today</th><th className="num">Loaded</th><th className="num">Sold</th><th className="num">Returned</th><th className="num">Damaged</th><th className="num">Available</th><th>Status</th></tr></thead><tbody>
-                {rows.map(r => <tr key={r.productId}><td className="lead">{r.productName}<div className="muted small">{r.productCode}{r.brand ? ` · ${r.brand}` : ""}</div></td>
-                  <td className="num" data-label="Opening today">{r.openingPieces}</td><td className="num" data-label="Loaded">{r.loadedPieces || "—"}</td><td className="num" data-label="Sold">{r.soldPieces || "—"}</td><td className="num" data-label="Returned">{r.returnedPieces || "—"}</td><td className="num" data-label="Damaged">{r.damagedPieces || "—"}</td>
-                  <td className="num strong" data-label="Available">{r.totalPieces}<div className="muted small"><Qty cases={r.cases} loose={r.loosePieces} perCase={r.piecesPerCase} /></div></td><td data-label="Status"><StockBadge status={r.status} /></td></tr>)}
+          <Tabs value={tab} onChange={setTab} tabs={[{ value: "stock", label: "Stock" }, { value: "moves", label: "Movement history" }, { value: "bills", label: "My bills" }]} />
+          {tab === "stock" && <Card>
+            <div className="x-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search product" /></div>
+            {flow.length === 0 ? <EmptyState icon="package" title={q ? "No products match" : "Nothing on your vehicle yet"}>{q ? "Try a different search." : "Stock appears here once the office loads it onto you."}</EmptyState> : (
+              <div className="x-table-wrap"><table className="x-table cards" aria-label="My stock"><thead><tr><th>Product</th><th className="num">Loaded</th><th className="num">Sold</th><th className="num">Returned</th><th className="num">Damaged</th><th className="num">On vehicle</th><th className="num">Available</th></tr></thead><tbody>
+                {flow.map(f => { const per = f.piecesPerCase ?? null; return (
+                  <tr key={f.productId}><td className="lead">{f.productName}<div className="muted small">{f.productCode}</div></td>
+                    <td className="num" data-label="Loaded">{f.loaded || "—"}</td><td className="num" data-label="Sold">{f.sold || "—"}</td><td className="num" data-label="Returned">{f.returned || "—"}</td><td className="num" data-label="Damaged">{f.damaged || "—"}</td>
+                    <td className="num" data-label="On vehicle">{f.currentPieces}</td>
+                    <td className="num strong" data-label="Available">{f.availablePieces}<div className="muted small"><Qty cases={per ? Math.floor(f.availablePieces / per) : 0} loose={per ? f.availablePieces % per : f.availablePieces} perCase={per} />{f.committedPieces > 0 ? ` · ${f.committedPieces} promised` : ""}</div></td></tr>); })}
               </tbody></table></div>)}
-          </Card>
-          {d.recent.length > 0 && <Card><CardHead title="Recent activity" sub="The latest changes to your vehicle's stock" />
-            <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>When</th><th>What</th><th>Product</th><th className="num">Change</th></tr></thead><tbody>
-              {d.recent.map((m, i) => <tr key={i}><td className="muted" data-label="When">{formatDateTime(m.createdAt)}</td><td className="lead">{movementLabel(m.movementType)}</td><td data-label="Product">{m.productName}</td><td className="num strong" data-label="Change">{m.quantityDeltaPieces > 0 ? "+" : ""}{m.quantityDeltaPieces}</td></tr>)}
-            </tbody></table></div></Card>}
+          </Card>}
+          {tab === "moves" && <Card><CardHead title="Movement history" sub="Every change to the stock on your vehicle, newest first" />
+            {moves.isLoading ? <SkeletonRows onRetry={() => moves.refetch()} /> : moves.isError ? <ErrorState error={moves.error} onRetry={() => moves.refetch()} /> : (moves.data?.items.length ?? 0) === 0 ? <EmptyState icon="repeat" title="No movements yet" /> : (
+              <div className="x-table-wrap"><table className="x-table cards" aria-label="Movement history"><thead><tr><th>When</th><th>What</th><th>Product</th><th className="num">Change</th></tr></thead><tbody>
+                {moves.data!.items.map(m => <tr key={m.id}><td className="muted" data-label="When">{formatDateTime(m.createdAt)}</td><td className="lead">{movementLabel(m.movementType)}</td><td data-label="Product">{m.productName}</td>
+                  <td className="num strong" data-label="Change">{m.quantityDeltaPieces > 0 ? "+" : ""}{m.quantityDeltaPieces}</td></tr>)}
+              </tbody></table></div>)}
+            {moves.data && <Pager offset={offset} limit={LIMIT} total={moves.data.total} onPage={setOffset} />}
+          </Card>}
+          {tab === "bills" && <Card><CardHead title="My bills" sub="Open a bill to view it, then print or save it as a PDF" />
+            {bills.isLoading ? <SkeletonRows onRetry={() => bills.refetch()} /> : bills.isError ? <ErrorState error={bills.error} onRetry={() => bills.refetch()} /> : (bills.data?.items.filter(b => b.status === "APPROVED" || b.status === "FULFILLED").length ?? 0) === 0 ? <EmptyState icon="file" title="No approved bills yet">Bills appear here once the office approves your requests.</EmptyState> : (
+              <div className="x-table-wrap"><table className="x-table cards" aria-label="My bills"><thead><tr><th>Bill</th><th>Shop</th><th className="num">Pieces</th><th>Status</th></tr></thead><tbody>
+                {bills.data!.items.filter(b => b.status === "APPROVED" || b.status === "FULFILLED").map(b => <tr key={b.id}><td className="lead"><Link to={`/bill-requests/${b.id}`}>{b.invoiceNumber ?? b.orderNumber ?? b.requestNumber}</Link><div className="muted small">{formatDateTime(b.updatedAt)}</div></td><td data-label="Shop">{b.shopName ?? "—"}</td><td className="num" data-label="Pieces">{b.pieces}</td><td data-label="Status"><RequestBadge status={b.status} /></td></tr>)}
+              </tbody></table></div>)}
+          </Card>}
         </div>)}
     </>
   );

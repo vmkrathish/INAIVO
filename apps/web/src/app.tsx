@@ -27,7 +27,32 @@ import { MovementsPage } from "./features/inventory/MovementsPage.tsx";
 import { AdjustmentsPage } from "./features/inventory/AdjustmentsPage.tsx";
 import { ReportsPage } from "./features/inventory/ReportsPage.tsx";
 import { MyStockPage } from "./features/inventory/MyStockPage.tsx";
+import { ShopPage } from "./features/orders/ShopPage.tsx";
+import { OrdersPage, OrderDetailPage } from "./features/orders/OrdersPage.tsx";
+import { BillRequestsPage, BillRequestEditPage, BillRequestDetailPage } from "./features/requests/BillRequests.tsx";
+import { CustomerRequestsPage } from "./features/requests/CustomerRequests.tsx";
+import { ProductMasterPage } from "./features/catalogue/ProductMasterPage.tsx";
+import { useCan } from "./lib/permissions.ts";
+import { EmptyState, Card, LinkButton } from "./components/ui.tsx";
+import { ReturnsPage } from "./features/orders/ReturnsPage.tsx";
+import { ClosingPage } from "./features/orders/ClosingPage.tsx";
 import { MyProfilePage } from "./features/auth/MyProfilePage.tsx";
+
+/** A direct URL to a screen the role may not use. The server refuses the data anyway (403/404); this keeps the person on a clear page instead of an empty shell. */
+export function Guard({ anyOf, children }: { anyOf: string[]; children: JSX.Element }) {
+  const can = useCan();
+  if (anyOf.some(p => can(p))) return children;
+  return <Card><EmptyState icon="alert" title="Not available for your role" action={<LinkButton to="/">Go to dashboard</LinkButton>}>You do not have access to this page. If you think you should, ask the administrator.</EmptyState></Card>;
+}
+
+function NotSalesman({ children }: { children: JSX.Element }) {
+  const role = useAuth(s => s.user?.role);
+  return role === "SALESMAN" ? <Guard anyOf={[]}>{children}</Guard> : children;
+}
+/** The salesman gets his own read-only version of a screen; everyone else the normal one. */
+function ByRole({ salesman, children }: { salesman: JSX.Element; children: JSX.Element }) {
+  return useAuth(s => s.user?.role) === "SALESMAN" ? salesman : children;
+}
 
 const MIN_SPLASH_MS = 450;
 
@@ -81,27 +106,39 @@ export function App() {
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route element={<Protected />}>
         <Route index element={<DashboardPage />} />
-        <Route path="products" element={<ProductsPage />} />
-        <Route path="products/new" element={<ProductFormPage />} />
-        <Route path="products/:id" element={<ProductDetailPage />} />
-        <Route path="products/:id/edit" element={<ProductFormPage />} />
-        <Route path="categories" element={<MastersPage kind="categories" />} />
-        <Route path="brands" element={<MastersPage kind="brands" />} />
-        <Route path="manufacturers" element={<MastersPage kind="manufacturers" />} />
-        <Route path="pricing" element={<PricingPage />} />
-        <Route path="users" element={<UsersPage />} />
-        <Route path="office-staff" element={<UsersPage role="OFFICE_STAFF" />} />
-        <Route path="salesmen" element={<UsersPage role="SALESMAN" />} />
-        <Route path="customers" element={<UsersPage role="CUSTOMER" />} />
-        <Route path="users/new" element={<UserFormPage />} />
-        <Route path="users/:id" element={<UserDetailPage />} />
-        <Route path="users/:id/edit" element={<UserFormPage />} />
+        <Route path="products" element={<ByRole salesman={<ProductMasterPage />}><ProductsPage /></ByRole>} />
+        <Route path="products/new" element={<Guard anyOf={["product:write"]}><ProductFormPage /></Guard>} />
+        <Route path="products/:id" element={<ByRole salesman={<Navigate to="/products" replace />}><ProductDetailPage /></ByRole>} />
+        <Route path="products/:id/edit" element={<Guard anyOf={["product:write"]}><ProductFormPage /></Guard>} />
+        <Route path="categories" element={<NotSalesman><MastersPage kind="categories" /></NotSalesman>} />
+        <Route path="brands" element={<NotSalesman><MastersPage kind="brands" /></NotSalesman>} />
+        <Route path="manufacturers" element={<NotSalesman><MastersPage kind="manufacturers" /></NotSalesman>} />
+        <Route path="pricing" element={<Guard anyOf={["product:write"]}><PricingPage /></Guard>} />
+        <Route path="users" element={<Guard anyOf={["user:read"]}><UsersPage /></Guard>} />
+        <Route path="office-staff" element={<Guard anyOf={["user:read"]}><UsersPage role="OFFICE_STAFF" /></Guard>} />
+        <Route path="salesmen" element={<Guard anyOf={["user:read"]}><UsersPage role="SALESMAN" /></Guard>} />
+        <Route path="customers" element={<Guard anyOf={["user:read:customer"]}><UsersPage role="CUSTOMER" /></Guard>} />
+        <Route path="users/new" element={<Guard anyOf={["user:create:staff", "user:create:customer"]}><UserFormPage /></Guard>} />
+        <Route path="users/:id" element={<Guard anyOf={["user:read:customer"]}><UserDetailPage /></Guard>} />
+        <Route path="users/:id/edit" element={<Guard anyOf={["user:update", "user:update:customer"]}><UserFormPage /></Guard>} />
         <Route path="inventory/stock" element={<GodownStockPage />} />
         <Route path="inventory/inwards" element={<StockInwardPage />} />
         <Route path="inventory/vehicles" element={<VehiclesPage />} />
         <Route path="inventory/movements" element={<MovementsPage />} />
         <Route path="inventory/adjustments" element={<AdjustmentsPage />} />
         <Route path="inventory/reports" element={<ReportsPage />} />
+        <Route path="shop" element={<ShopPage />} />
+        <Route path="orders" element={<OrdersPage />} />
+        <Route path="orders/:id" element={<OrderDetailPage />} />
+        <Route path="sales" element={<Navigate to="/bill-requests" replace />} />
+        <Route path="sales/new" element={<Navigate to="/bill-requests/new" replace />} />
+        <Route path="bill-requests" element={<Guard anyOf={["request:bill:create", "request:review"]}><BillRequestsPage /></Guard>} />
+        <Route path="bill-requests/new" element={<Guard anyOf={["request:bill:create"]}><BillRequestEditPage /></Guard>} />
+        <Route path="bill-requests/:id/edit" element={<Guard anyOf={["request:bill:create"]}><BillRequestEditPage /></Guard>} />
+        <Route path="bill-requests/:id" element={<Guard anyOf={["request:bill:create", "request:review"]}><BillRequestDetailPage /></Guard>} />
+        <Route path="customer-requests" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestsPage /></Guard>} />
+                <Route path="returns" element={<ReturnsPage />} />
+        <Route path="closing" element={<ClosingPage />} />
         <Route path="my-stock" element={<MyStockPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="agency" element={<AgencyPage />} />

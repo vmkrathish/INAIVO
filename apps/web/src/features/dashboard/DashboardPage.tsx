@@ -10,7 +10,15 @@ import { Icon } from "../../components/Icon.tsx";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 
+import { OfficeDashboard, SalesmanDashboard } from "./RoleDashboards.tsx";
+
+/** Each role lands on its own dashboard. Administrator and Customer keep the original one. */
 export function DashboardPage() {
+  const role = useAuth(s => s.user?.role);
+  return role === "OFFICE_STAFF" ? <OfficeDashboard /> : role === "SALESMAN" ? <SalesmanDashboard /> : <AdminDashboard />;
+}
+
+function AdminDashboard() {
   const user = useAuth(s => s.user)!, can = useCan();
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/dashboard", {}, Dashboard), enabled: can("dashboard:read"), refetchInterval: 60_000 });
   const first = user.fullName.split(" ")[0];

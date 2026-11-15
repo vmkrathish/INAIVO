@@ -35,13 +35,13 @@ def translate(e: DBAPIError) -> AppError:
     """Database refusals become clean API errors; nothing internal leaks."""
     state, msg = _sqlstate(e), _message(e)
     if state == "42501":
-        return forbidden(msg if msg.startswith("only an administrator") else "You do not have permission to do this")
+        return forbidden(msg if msg.startswith(("only ", "this customer", "that vehicle", "you cannot")) else "You do not have permission to do this")
     if state == "55000":
         return conflict("ALREADY_DECIDED" if "already been decided" in msg else "NOT_ALLOWED", msg)
     if state == "P0002":
         return not_found("Record")
     if state == "22023":
-        return bad_request("REASON_REQUIRED", msg)
+        return bad_request("REASON_REQUIRED" if "reason" in msg.lower() else "INVALID_REQUEST", msg)
     if state == "23514" and "insufficient" in msg.lower():
         return conflict("INSUFFICIENT_STOCK", "There is not enough stock for this. Refresh and check the available quantity.")
     if state in ("23514", "23505", "23503"):
@@ -113,6 +113,8 @@ select * from (
                     where w.status = 'PENDING' and w.destination_location_id = l.id and i.product_id = p.id), 0) as pending_inward_pieces,
          coalesce((select sum(i.quantity_pieces) from vehicle_load_items i join vehicle_loads v on v.id = i.vehicle_load_id
                     where v.status = 'PENDING' and v.direction = 'LOAD' and v.godown_location_id = l.id and i.product_id = p.id), 0) as pending_out_pieces,
+         coalesce((select sum(r.reserved_pieces - r.consumed_pieces - r.released_pieces) from stock_reservations r
+                    where r.product_id = p.id and r.stock_location_id = l.id and r.status = 'ACTIVE'), 0) as reserved_pieces,
          coalesce((select -sum(m.quantity_delta_pieces) from stock_movements m where m.product_id = p.id and m.stock_location_id = l.id
                     and m.movement_type in ('DAMAGE_WRITE_OFF')), 0) as damaged_pieces,
          coalesce((select sum(m.quantity_delta_pieces) from stock_movements m where m.product_id = p.id and m.stock_location_id = l.id
@@ -144,8 +146,8 @@ def _shape(r: dict) -> dict:
     out = {"product_id": r["product_id"], "product_code": r["product_code"], "product_name": r["product_name"], "brand": r["brand"], "location_id": r["location_id"],
            "location": r["location"], "pieces_per_case": pc, "cases": cases, "loose_pieces": loose, "total_pieces": total, "status": status,
            "low_stock_at": int(r["low_at"] or 0), "last_movement_at": r["last_movement_at"], "pending_inward_pieces": int(r["pending_inward_pieces"]),
-           "pending_out_pieces": int(r["pending_out_pieces"]), "reserved_pieces": 0, "damaged_pieces": int(r["damaged_pieces"]),
-           "available_pieces": max(total, 0)}
+           "pending_out_pieces": int(r["pending_out_pieces"]), "reserved_pieces": int(r["reserved_pieces"]), "damaged_pieces": int(r["damaged_pieces"]),
+           "available_pieces": max(total - int(r["reserved_pieces"]), 0)}
     out.update({"loaded_pieces": int(r["loaded_pieces"]), "sold_pieces": int(r["sold_pieces"]), "returned_pieces": int(r["returned_pieces"]),
                 "opening_pieces": total - int(r["today_delta_pieces"]), "remaining_pieces": total})
     return out
@@ -215,7 +217,7 @@ def list_inwards(db: Session, *, status: str | None, search: str | None, limit: 
     rows = [dict(r) for r in db.execute(text(f"""select w.id, w.inward_number, w.status::text as status, w.inward_date, w.supplier_invoice_number, s.name as supplier,
                                                          su.full_name as submitted_by_name, w.submitted_by, w.approved_at,
                                                          (select count(*) from stock_inward_items i where i.stock_inward_id = w.id) as item_count,
-                                                         (select coalesce(sum(i.quantity_pieces), 0) from stock_inward_items i where i.stock_inward_id = w.id) as total_pieces
+                                                         (select coalesce(sum(i.quantity_pieces), 0)::bigint from stock_inward_items i where i.stock_inward_id = w.id) as total_pieces
                                                   {sql} order by w.inward_date desc, w.inward_number desc limit :lim offset :off"""), p).mappings()]
     return {"items": rows, "total": total}
 
@@ -402,7 +404,7 @@ def list_loads(db: Session, *, status: str | None, vehicle_id: UUID | None, limi
     rows = [dict(r) for r in db.execute(text(f"""select v.id, v.load_number, v.direction, v.status, v.load_date, ve.vehicle_name, ve.registration_number, sm.full_name as salesman_name,
                                                         cu.full_name as created_by_name, v.created_by, v.approved_at,
                                                         (select count(*) from vehicle_load_items i where i.vehicle_load_id = v.id) as item_count,
-                                                        (select coalesce(sum(i.quantity_pieces), 0) from vehicle_load_items i where i.vehicle_load_id = v.id) as total_pieces
+                                                        (select coalesce(sum(i.quantity_pieces), 0)::bigint from vehicle_load_items i where i.vehicle_load_id = v.id) as total_pieces
                                                  {sql} order by v.load_date desc, v.load_number desc limit :lim offset :off"""), p).mappings()]
     return {"items": rows, "total": total}
 
@@ -580,7 +582,49 @@ def my_stock(db: Session, principal: Principal, *, search: str | None, status: s
     recent = [dict(r) for r in db.execute(text("""select m.created_at, m.movement_type, m.quantity_delta_pieces, p.name as product_name from stock_movements m join products p on p.id = m.product_id
                                                   where m.stock_location_id = :l order by m.created_at desc, m.id desc limit 30"""), {"l": v["location_id"]}).mappings()]
     return {"vehicle": {"id": v["id"], "vehicle_name": v["vehicle_name"], "registration_number": v["registration_number"], "location_id": v["location_id"]},
-            "items": stock["items"], "summary": stock["summary"], "recent": recent}
+            "items": stock["items"], "summary": stock["summary"], "recent": recent, "flow": vehicle_flow(db, v["location_id"], principal.user_id)}
+
+
+_FLOW_SQL = """
+select p.id as product_id, p.product_code, p.name as product_name,
+       (select o.piece_quantity from product_packaging_options o where o.product_id = p.id and o.unit_code = 'CASE' and o.active limit 1) as pieces_per_case,
+       coalesce(sum(m.quantity_delta_pieces) filter (where m.movement_type = 'VEHICLE_LOAD_IN'), 0)::bigint as loaded,
+       coalesce(-sum(m.quantity_delta_pieces) filter (where m.movement_type = 'VEHICLE_UNLOAD_OUT'), 0)::bigint as unloaded,
+       coalesce(-sum(m.quantity_delta_pieces) filter (where m.movement_type in ('SALE_OUT', 'SALE_ORDER_OUT')), 0)::bigint as sold,
+       coalesce(sum(m.quantity_delta_pieces) filter (where m.movement_type = 'RETURN_IN'), 0)::bigint as returned,
+       coalesce(-sum(m.quantity_delta_pieces) filter (where m.movement_type = 'DAMAGE_WRITE_OFF'), 0)::bigint as damaged,
+       coalesce(sum(m.quantity_delta_pieces) filter (where m.movement_type in ('CORRECTION_ADD', 'CORRECTION_REMOVE', 'SHORTAGE_WRITE_OFF')), 0)::bigint as adjusted,
+       coalesce(sum(m.quantity_delta_pieces), 0)::bigint as current_pieces
+from stock_movements m join products p on p.id = m.product_id
+where m.stock_location_id = :l group by p.id, p.product_code, p.name order by p.name
+"""
+
+
+def vehicle_flow(db: Session, location_id: UUID, salesman_id: UUID) -> list[dict]:
+    """Per product on ONE vehicle: loaded, unloaded, sold, returned, damaged, adjusted, what it holds now and what is still free for new bill requests
+    (pieces already promised to submitted or approved bill requests are not free). Built from the ledger, so it always reconciles with the balance."""
+    held = {r[0]: int(r[1]) for r in db.execute(text("""select i.product_id, sum(i.quantity_pieces)::bigint from bill_request_items i join bill_requests r on r.id = i.request_id
+                                                         where r.salesman_id = :s and r.status in ('SUBMITTED', 'APPROVED') group by 1"""), {"s": salesman_id})}
+    out = []
+    for r in db.execute(text(_FLOW_SQL), {"l": location_id}).mappings():
+        d = dict(r)
+        d["committed_pieces"] = held.get(d["product_id"], 0)
+        d["available_pieces"] = max(int(d["current_pieces"]) - d["committed_pieces"], 0)
+        out.append(d)
+    return out
+
+
+def my_movements(db: Session, principal: Principal, *, product_id: UUID | None, limit: int, offset: int) -> dict:
+    """Movement history of the salesman's OWN vehicle only (never another vehicle, never the godown)."""
+    v = db.execute(text(_VEHICLE_SQL + " where a.salesman_id = :s order by v.vehicle_name limit 1"), {"s": principal.user_id}).mappings().first()
+    if v is None:
+        return {"items": [], "total": 0}
+    p = {"l": v["location_id"], "pr": product_id, "lim": limit, "off": offset}
+    where = "m.stock_location_id = :l and (cast(:pr as uuid) is null or m.product_id = :pr)"
+    total = db.execute(text(f"select count(*) from stock_movements m where {where}"), p).scalar_one()
+    rows = [dict(r) for r in db.execute(text(f"""select m.id, m.created_at, m.movement_type, m.quantity_delta_pieces, m.reference_type, p.name as product_name, p.product_code
+                                                 from stock_movements m join products p on p.id = m.product_id where {where} order by m.created_at desc, m.id desc limit :lim offset :off"""), p).mappings()]
+    return {"items": rows, "total": total}
 
 
 # ---- customer: availability only -------------------------------------------------------------------------------------------------------------------------

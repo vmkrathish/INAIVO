@@ -153,19 +153,24 @@ describe("Stock inward approval", () => {
 describe("Salesman My Stock", () => {
   it("shows only the assigned vehicle's stock", async () => {
     as(SALES);
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({
-      vehicle: { id: id(700), vehicleName: "Tempo 1", registrationNumber: "TN 01 AA 1", locationId: id(901) },
-      items: [row({ location: "Vehicle TN 01 AA 1", loadedPieces: 21, soldPieces: 4, totalPieces: 17, cases: 1, loosePieces: 8, openingPieces: 0 })], summary, recent: [{ createdAt: "2026-11-14T10:00:00Z", movementType: "VEHICLE_LOAD_IN", quantityDeltaPieces: 21, productName: "Sample Soap" }],
-    }));
+    const flow = [{ productId: id(1), productCode: "SOAP-1", productName: "Sample Soap", piecesPerCase: 12, loaded: 21, unloaded: 0, sold: 4, returned: 0, damaged: 0, adjusted: 0, currentPieces: 17, committedPieces: 0, availablePieces: 17 }];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (u) => String(u).includes("/my-stock/movements")
+      ? json({ items: [{ id: id(5), createdAt: "2026-11-14T10:00:00Z", movementType: "VEHICLE_LOAD_IN", quantityDeltaPieces: 21, referenceType: "VEHICLE_LOAD", productName: "Sample Soap", productCode: "SOAP-1" }], total: 1 })
+      : json({
+        vehicle: { id: id(700), vehicleName: "Tempo 1", registrationNumber: "TN 01 AA 1", locationId: id(901) },
+        items: [row({ location: "Vehicle TN 01 AA 1", loadedPieces: 21, soldPieces: 4, totalPieces: 17, cases: 1, loosePieces: 8, openingPieces: 0 })], summary, recent: [], flow,
+      }));
     mount(<MyStockPage />);
     expect(await screen.findByText(/Tempo 1/)).toBeTruthy();
     expect(screen.getAllByText("Sample Soap").length).toBeGreaterThan(0);
-    expect(screen.getByText("Loaded onto vehicle")).toBeTruthy();
+    expect(screen.queryByText(/₹|price/i)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /Movement history/ }));
+    expect(await screen.findByText("Loaded onto vehicle")).toBeTruthy();
   });
 
   it("explains when no vehicle is assigned", async () => {
     as(SALES);
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ vehicle: null, items: [], summary: { products: 0, outOfStock: 0, low: 0, totalPieces: 0 }, recent: [] }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ vehicle: null, items: [], summary: { products: 0, outOfStock: 0, low: 0, totalPieces: 0 }, recent: [], flow: [] }));
     mount(<MyStockPage />);
     expect(await screen.findByText("No vehicle assigned")).toBeTruthy();
   });
@@ -190,5 +195,14 @@ describe("Customer availability", () => {
     mount(<ProductsPage />);
     await screen.findByText(/No products yet|No products match/);
     expect(urls.some(u => u.includes("/inventory/availability"))).toBe(false);
+  });
+});
+
+describe("Godown stock and order reservations", () => {
+  it("shows how much is reserved for confirmed orders and how much is still available", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ items: [row({ reservedPieces: 6, availablePieces: 15 })], total: 1, summary }));
+    mount(<GodownStockPage />);
+    const r = (await screen.findByText("Sample Soap")).closest("tr")!;
+    expect(within(r).getByText(/6 reserved for orders · 15 available/)).toBeTruthy();
   });
 });

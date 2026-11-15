@@ -6,3 +6,5 @@ export * from "./files.ts";
 export * from "./users.ts";
 export * from "./dashboard.ts";
 export * from "./inventory.ts";
+export * from "./orders.ts";
+export * from "./requests.ts";

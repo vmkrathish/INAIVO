@@ -52,7 +52,10 @@ def test_account_creation_rules_by_role(client, world):
     assert client.post("/api/v1/users", headers=hdr(admin), json={**customer, "phone": "5" + str(uuid.uuid4().int)[:9], "shopName": None}).status_code == 422
     assert client.post("/api/v1/users", headers=hdr(admin), json={**staff, "phone": "4" + str(uuid.uuid4().int)[:9], "password": "short"}).status_code == 422
     assert client.get("/api/v1/users", headers=hdr(office)).status_code == 200
-    assert client.get("/api/v1/users", headers=hdr(sales)).status_code == 403 and client.get("/api/v1/users", headers=hdr(cust)).status_code == 403
+    assert client.get("/api/v1/users", headers=hdr(cust)).status_code == 403
+    seen = client.get("/api/v1/users", headers=hdr(sales))   # a salesman's People page is Customers only (his own route's customers)
+    assert seen.status_code == 200 and {u["role"] for u in seen.json()["items"]} <= {"CUSTOMER"}
+    assert {u["role"] for u in client.get("/api/v1/users", headers=hdr(office)).json()["items"]} == {"CUSTOMER"}
 
 
 def test_catalogue_presents_exactly_the_agreed_pricing_and_nothing_else(client, world):

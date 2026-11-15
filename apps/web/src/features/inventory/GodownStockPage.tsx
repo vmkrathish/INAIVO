@@ -47,7 +47,7 @@ export function GodownStockPage() {
                 <td className="num" data-label="Per case">{r.piecesPerCase ?? "—"}</td>
                 <td className="num" data-label="Cases">{r.cases}</td>
                 <td className="num" data-label="Loose">{r.loosePieces}</td>
-                <td className="num strong" data-label="Total pieces">{r.totalPieces.toLocaleString("en-IN")}{(r.pendingInwardPieces > 0 || r.pendingOutPieces > 0) && <div className="muted small">{r.pendingInwardPieces > 0 && `+${r.pendingInwardPieces} awaiting approval`}{r.pendingOutPieces > 0 && ` · ${r.pendingOutPieces} reserved for loading`}</div>}</td>
+                <td className="num strong" data-label="Total pieces">{r.totalPieces.toLocaleString("en-IN")}{(r.pendingInwardPieces > 0 || r.pendingOutPieces > 0) && <div className="muted small">{r.pendingInwardPieces > 0 && `+${r.pendingInwardPieces} awaiting approval`}{r.pendingOutPieces > 0 && ` · ${r.pendingOutPieces} reserved for loading`}</div>}{r.reservedPieces > 0 && <div className="muted small">{r.reservedPieces.toLocaleString("en-IN")} reserved for orders · {r.availablePieces.toLocaleString("en-IN")} available</div>}</td>
                 <td data-label="Status"><StockBadge status={r.status} /></td>
                 <td data-label="Last movement" className="muted">{formatDateTime(r.lastMovementAt)}</td>
                 <td data-label="Location">{r.location}</td>

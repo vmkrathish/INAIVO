@@ -29,3 +29,16 @@ def require(*perms: str, allow_pending_password_change: bool = False):
         return principal
 
     return dep
+
+
+def require_any(*perms: str):
+    """Allowed when the caller holds at least one of the permissions (for endpoints that serve reviewers and requesters differently)."""
+
+    def dep(principal: Principal = Depends(get_principal)) -> Principal:
+        if principal.must_change_password:
+            raise AppError(403, "PASSWORD_CHANGE_REQUIRED", "You must change your password before continuing")
+        if not any(p in principal.permissions for p in perms):
+            raise forbidden()
+        return principal
+
+    return dep

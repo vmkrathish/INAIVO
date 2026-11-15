@@ -14,7 +14,12 @@ import { ImagePicker } from "../../components/ImagePicker.tsx";
 type Values = z.input<typeof AgencyProfileIn>;
 const EMPTY: Values = { legalName: "", displayName: "", ownerName: "", gstin: "", addressLine1: "", addressLine2: "", locality: "", city: "", district: "", state: "", postalCode: "", countryCode: "IN", phone: "", email: "", invoicePrefix: "INV", invoiceFooter: "", timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true };
 
-export function AgencyPage() {
+import { AgencyCardPage } from "./AgencyCardPage.tsx";
+
+/** Administrator edits the profile; everyone else gets the read-only identity card (the server sends them nothing more). */
+export function AgencyPage() { return useCan()("agency:write") ? <AgencyAdminPage /> : <AgencyCardPage />; }
+
+function AgencyAdminPage() {
   const can = useCan(), admin = can("agency:write"), qc = useQueryClient(), toast = useToast();
   const q = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyProfile), retry: false });
   const p = q.data;
