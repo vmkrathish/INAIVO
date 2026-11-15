@@ -10,6 +10,9 @@
                                                   private file that is never printed, or typed at a prompt). Refuses once a password exists.
   python -m app.cli setup-agency --display-name N --owner-name O --admin-phone P
                                                   creates the agency profile with only what you supply (never overwrites)
+  python -m app.cli import-catalogue --admin-phone P [--dry-run]
+                                                  the 43 SRS Agency products as PENDING (idempotent); the [DEMO] products become INACTIVE.
+                                                  --dry-run does everything in a transaction and rolls it back
   python -m app.cli seed-demo --admin-phone P     idempotent demonstration data, created as that administrator through the approval workflows
   python -m app.cli import-catalogue --admin-phone P [--dry-run]
                                                   the 43 SRS Agency products as PENDING (idempotent); the [DEMO] products become INACTIVE.
