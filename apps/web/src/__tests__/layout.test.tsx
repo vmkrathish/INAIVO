@@ -6,7 +6,7 @@ import { Layout } from "../features/layout/Layout.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 
 /** The sidebar is permanent from 1024px up (no hamburger) and a drawer below it. matchMedia is scripted so each width is exercised. */
-const me = { id: "00000000-0000-4000-8000-000000000001", fullName: "Test Person", email: null, phone: "9000000000", role: "ADMIN" as const, permissions: ["user:read", "product:write"], mustChangePassword: false };
+const me = { id: "00000000-0000-4000-8000-000000000001", fullName: "Test Person", email: null, phone: "9000000000", role: "ADMIN" as const, permissions: ["user:read", "product:write", "inventory:read"], mustChangePassword: false };
 let width = 1280; const listeners = new Set<() => void>();
 const setWidth = (w: number) => { width = w; act(() => listeners.forEach(l => l())); };
 const matches = (q: string) => { const m = /min-width:\s*(\d+)px/.exec(q); return m ? width >= Number(m[1]) : false; };
@@ -71,5 +71,19 @@ describe("responsive sidebar", () => {
     for (const t of ["Overview", "Catalogue", "People", "Inventory", "Business Operations", "Administration"]) expect(screen.getByText(t)).toBeTruthy();
     expect(screen.getByRole("link", { name: /^Users/ }).classList.contains("active")).toBe(true);
     expect(side().querySelectorAll(".x-nav-item svg").length).toBeGreaterThan(10);
+  });
+
+  it("shows inventory links by permission: staff get the stock screens, a salesman only My Stock, a customer none", () => {
+    mount();
+    for (const l of ["Godown Stock", "Stock Inward", "Vehicles & Loading", "Stock Movements", "Damage & Adjustments", "Stock Reports"]) expect(screen.getByRole("link", { name: l })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "My Stock" })).toBeNull();
+    cleanup(); useAuth.setState({ user: { ...me, role: "SALESMAN" as never, permissions: ["stock:mine", "catalogue:read"] } });
+    mount();
+    expect(screen.getByRole("link", { name: "My Stock" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Godown Stock" })).toBeNull();
+    cleanup(); useAuth.setState({ user: { ...me, role: "CUSTOMER" as never, permissions: ["catalogue:read"] } });
+    mount();
+    expect(screen.queryByText("Inventory")).toBeNull();
+    expect(screen.queryByRole("link", { name: "My Stock" })).toBeNull();
   });
 });

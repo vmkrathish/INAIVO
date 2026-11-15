@@ -20,6 +20,13 @@ import { UserDetailPage } from "./features/users/UserDetailPage.tsx";
 import { UserFormPage } from "./features/users/UserFormPage.tsx";
 import { ApprovalsPage } from "./features/approvals/ApprovalsPage.tsx";
 import { AgencyPage } from "./features/agency/AgencyPage.tsx";
+import { GodownStockPage } from "./features/inventory/GodownStockPage.tsx";
+import { StockInwardPage } from "./features/inventory/StockInwardPage.tsx";
+import { VehiclesPage } from "./features/inventory/VehiclesPage.tsx";
+import { MovementsPage } from "./features/inventory/MovementsPage.tsx";
+import { AdjustmentsPage } from "./features/inventory/AdjustmentsPage.tsx";
+import { ReportsPage } from "./features/inventory/ReportsPage.tsx";
+import { MyStockPage } from "./features/inventory/MyStockPage.tsx";
 import { MyProfilePage } from "./features/auth/MyProfilePage.tsx";
 
 const MIN_SPLASH_MS = 450;
@@ -89,6 +96,13 @@ export function App() {
         <Route path="users/new" element={<UserFormPage />} />
         <Route path="users/:id" element={<UserDetailPage />} />
         <Route path="users/:id/edit" element={<UserFormPage />} />
+        <Route path="inventory/stock" element={<GodownStockPage />} />
+        <Route path="inventory/inwards" element={<StockInwardPage />} />
+        <Route path="inventory/vehicles" element={<VehiclesPage />} />
+        <Route path="inventory/movements" element={<MovementsPage />} />
+        <Route path="inventory/adjustments" element={<AdjustmentsPage />} />
+        <Route path="inventory/reports" element={<ReportsPage />} />
+        <Route path="my-stock" element={<MyStockPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="agency" element={<AgencyPage />} />
         <Route path="my-profile" element={<MyProfilePage />} />

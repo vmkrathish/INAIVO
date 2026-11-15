@@ -1,0 +1,194 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { GodownStockPage } from "../features/inventory/GodownStockPage.tsx";
+import { StockInwardPage } from "../features/inventory/StockInwardPage.tsx";
+import { MyStockPage } from "../features/inventory/MyStockPage.tsx";
+import { ProductsPage } from "../features/catalogue/ProductsPage.tsx";
+import { ToastProvider } from "../components/ui.tsx";
+import { useAuth } from "../lib/auth-store.ts";
+
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const ADMIN = { id: id(1), fullName: "Admin", email: null, phone: "9000000001", role: "ADMIN" as const, mustChangePassword: false, permissions: ["inventory:read", "inventory:write", "inventory:approve", "vehicle:manage", "catalogue:read", "product:write"] };
+const OFFICE = { ...ADMIN, id: id(2), role: "OFFICE_STAFF" as const, permissions: ["inventory:read", "inventory:write", "catalogue:read", "product:write"] };
+const SALES = { ...ADMIN, id: id(3), role: "SALESMAN" as const, permissions: ["stock:mine", "catalogue:read"] };
+const CUSTOMER = { ...ADMIN, id: id(4), role: "CUSTOMER" as const, permissions: ["catalogue:read"] };
+const mount = (ui: JSX.Element) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter>{ui}</MemoryRouter></ToastProvider></QueryClientProvider>);
+const as = (u: typeof ADMIN | typeof OFFICE | typeof SALES | typeof CUSTOMER) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: u });
+
+const row = (over: Record<string, unknown> = {}) => ({
+  productId: id(100), productCode: "P-100", productName: "Sample Soap", brand: "Acme", locationId: id(900), location: "Main Godown", piecesPerCase: 9, cases: 2, loosePieces: 3, totalPieces: 21, status: "IN_STOCK", lowStockAt: 9,
+  lastMovementAt: "2026-11-14T10:00:00Z", pendingInwardPieces: 0, pendingOutPieces: 0, reservedPieces: 0, damagedPieces: 0, availablePieces: 21, loadedPieces: 0, soldPieces: 0, returnedPieces: 0, openingPieces: 21, remainingPieces: 21, ...over,
+});
+const prod = (n: number, name: string, over: Record<string, unknown> = {}) => ({
+  id: id(n), productCode: `P${n}`, name, description: null, barcode: null, status: "APPROVED", categoryId: null, category: null, brandId: null, brand: null, manufacturerId: null, manufacturer: null, imageFileId: null,
+  piecesPerCase: 9, pieceMrp: "10.00", caseMrp: "90.00", retailerCasePrice: "80.00", priceEffectiveFrom: null, hsnCode: null, taxRate: "5.00", packaging: { piecesPerCase: 9, halfCasePieces: 5, quarterCasePieces: 3 },
+  pendingPrice: null, pendingChangeRequests: 0, rejectionReason: null, ...over,
+});
+const summary = { products: 2, outOfStock: 1, low: 0, totalPieces: 21 };
+const inward = (over: Record<string, unknown> = {}) => ({
+  id: id(500), inwardNumber: "GRN-2611-00001", status: "PENDING", inwardDate: "2026-11-14T10:00:00Z", notes: null, supplierInvoiceNumber: "INV-1", documentFileId: null, supplierId: null, supplier: "Sup", godownId: id(900), godown: "Main Godown",
+  submittedBy: id(2), submittedByName: "Office User", approvedBy: null, approvedByName: null, approvedAt: null, decisionNote: null,
+  items: [{ productId: id(100), productCode: "P-100", productName: "Sample Soap", piecesPerCase: 9, cases: 2, loosePieces: 3, totalPieces: 21, unitCost: "20.0000" }], ...over,
+});
+
+beforeEach(() => { cleanup(); as(ADMIN); });
+afterEach(() => vi.restoreAllMocks());
+
+describe("Godown stock", () => {
+  it("shows cases, loose pieces, total and status, and filters on the server", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+      urls.push(String(input));
+      return json({ items: [row(), row({ productId: id(101), productName: "Empty Item", cases: 0, loosePieces: 0, totalPieces: 0, status: "OUT_OF_STOCK" })], total: 2, summary });
+    });
+    mount(<GodownStockPage />);
+    const r = (await screen.findByText("Sample Soap")).closest("tr")!;
+    expect(within(r).getByText("In stock")).toBeTruthy();
+    expect(within(r).getByText("21")).toBeTruthy();
+    expect(within(r).getAllByText("2").length).toBeGreaterThan(0);
+    expect(screen.getByText("Out of stock", { selector: "span.x-badge" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Low/ }));
+    await waitFor(() => expect(urls.some(u => u.includes("status=LOW"))).toBe(true));
+  });
+
+  it("explains an empty godown and offers retry on an error", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ items: [], total: 0, summary: { products: 0, outOfStock: 0, low: 0, totalPieces: 0 } }));
+    mount(<GodownStockPage />);
+    expect(await screen.findByText("No stock yet")).toBeTruthy();
+    cleanup(); vi.restoreAllMocks();
+    let fail = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => (fail ? json({ code: "INTERNAL", message: "Boom" }, 500) : json({ items: [row()], total: 1, summary })));
+    mount(<GodownStockPage />);
+    const retry = await screen.findByRole("button", { name: /retry|try again/i });
+    fail = false; fireEvent.click(retry);
+    expect(await screen.findByText("Sample Soap")).toBeTruthy();
+  });
+});
+
+describe("Stock inward approval", () => {
+  const list = (items: unknown[]) => ({ items, total: items.length });
+  const rowOf = (o: Record<string, unknown> = {}) => ({ id: id(500), inwardNumber: "GRN-2611-00001", status: "PENDING", inwardDate: "2026-11-14T10:00:00Z", supplierInvoiceNumber: "INV-1", supplier: "Sup", submittedBy: id(2), submittedByName: "Office User", approvedAt: null, itemCount: 1, totalPieces: 21, ...o });
+
+  it("an administrator approves someone else's inward exactly once and the lists refresh", async () => {
+    const posts: string[] = []; let status = "PENDING";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const u = String(input);
+      if (init?.method === "POST" && u.includes("/decision")) { posts.push(String(init.body)); status = "APPROVED"; return json(inward({ status })); }
+      if (u.includes("/inventory/inwards/")) return json(inward({ status }));
+      return json(list([rowOf({ status })]));
+    });
+    mount(<StockInwardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "GRN-2611-00001" }));
+    const approve = await screen.findByRole("button", { name: /Approve and add to stock/ });
+    fireEvent.click(approve);
+    await waitFor(() => expect(posts).toEqual([JSON.stringify({ approve: true })]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Approve and add to stock/ })).toBeNull());
+    expect(posts.length).toBe(1);
+  });
+
+  it("an administrator cannot approve their own inward, and office staff never see an approve button", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => (String(input).includes("/inventory/inwards/") ? json(inward({ submittedBy: ADMIN.id, submittedByName: "Admin" })) : json(list([rowOf({ submittedBy: ADMIN.id })]))));
+    mount(<StockInwardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "GRN-2611-00001" }));
+    expect(await screen.findByText(/someone else must approve/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Approve and add to stock/ })).toBeNull();
+    cleanup(); as(OFFICE);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => (String(input).includes("/inventory/inwards/") ? json(inward()) : json(list([rowOf()]))));
+    mount(<StockInwardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "GRN-2611-00001" }));
+    await screen.findByText("Sample Soap");
+    expect(screen.queryByRole("button", { name: /Approve and add to stock/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+  });
+
+  it("a rejection needs a reason", async () => {
+    const posts: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const u = String(input);
+      if (init?.method === "POST") { posts.push(String(init.body)); return json(inward({ status: "REJECTED" })); }
+      return u.includes("/inventory/inwards/") ? json(inward()) : json(list([rowOf()]));
+    });
+    mount(<StockInwardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "GRN-2611-00001" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Reject this stock inward?" }));
+    const confirm = dialog.getByRole("button", { name: "Reject" });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText(/Reason/), { target: { value: "Wrong goods" } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(posts).toEqual([JSON.stringify({ approve: false, note: "Wrong goods" })]));
+  });
+
+  it("a new inward is checked before anything is sent, then sends cases and loose pieces", async () => {
+    as(OFFICE);
+    const posts: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const u = String(input);
+      if (init?.method === "POST" && u.endsWith("/inventory/inwards")) { posts.push(JSON.parse(String(init.body))); return json(inward(), 201); }
+      if (u.includes("/products")) return json([prod(100, "Sample Soap")]);
+      if (u.includes("/suppliers")) return json([]);
+      if (u.includes("/inventory/inwards/")) return json(inward());
+      return json(list([]));
+    });
+    mount(<StockInwardPage />);
+    fireEvent.click((await screen.findAllByRole("button", { name: /New stock inward/ }))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Submit for approval" }));
+    expect(await screen.findByText(/Choose a product for line 1/)).toBeTruthy();
+    expect(posts.length).toBe(0);
+    const select = await screen.findByLabelText("Product 1");
+    await waitFor(() => expect(within(select).getAllByRole("option").length).toBeGreaterThan(1));
+    fireEvent.change(select, { target: { value: id(100) } });
+    fireEvent.change(screen.getByLabelText("Cases"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Loose pieces"), { target: { value: "3" } });
+    expect(await screen.findByText(/21 pieces/)).toBeTruthy();   // 2 x 9 + 3
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    await waitFor(() => expect(posts.length).toBe(1));
+    expect(posts[0]).toMatchObject({ items: [{ productId: id(100), cases: 2, loose: 3 }] });
+  });
+});
+
+describe("Salesman My Stock", () => {
+  it("shows only the assigned vehicle's stock", async () => {
+    as(SALES);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({
+      vehicle: { id: id(700), vehicleName: "Tempo 1", registrationNumber: "TN 01 AA 1", locationId: id(901) },
+      items: [row({ location: "Vehicle TN 01 AA 1", loadedPieces: 21, soldPieces: 4, totalPieces: 17, cases: 1, loosePieces: 8, openingPieces: 0 })], summary, recent: [{ createdAt: "2026-11-14T10:00:00Z", movementType: "VEHICLE_LOAD_IN", quantityDeltaPieces: 21, productName: "Sample Soap" }],
+    }));
+    mount(<MyStockPage />);
+    expect(await screen.findByText(/Tempo 1/)).toBeTruthy();
+    expect(screen.getAllByText("Sample Soap").length).toBeGreaterThan(0);
+    expect(screen.getByText("Loaded onto vehicle")).toBeTruthy();
+  });
+
+  it("explains when no vehicle is assigned", async () => {
+    as(SALES);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ vehicle: null, items: [], summary: { products: 0, outOfStock: 0, low: 0, totalPieces: 0 }, recent: [] }));
+    mount(<MyStockPage />);
+    expect(await screen.findByText("No vehicle assigned")).toBeTruthy();
+  });
+});
+
+describe("Customer availability", () => {
+  it("shows Available or Out of stock and never a quantity", async () => {
+    as(CUSTOMER);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => (String(input).includes("/inventory/availability")
+      ? json([{ productId: id(1), status: "AVAILABLE" }, { productId: id(2), status: "OUT_OF_STOCK" }]) : json([prod(1, "Soap"), prod(2, "Shampoo")])));
+    mount(<ProductsPage />);
+    await screen.findByText("Soap");
+    expect(await screen.findByText("Available")).toBeTruthy();
+    expect(screen.getByText("Out of stock")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/pieces in|on hand|available pieces/i);
+  });
+
+  it("staff do not call the availability endpoint", async () => {
+    as(OFFICE);
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => { urls.push(String(input)); return json([]); });
+    mount(<ProductsPage />);
+    await screen.findByText(/No products yet|No products match/);
+    expect(urls.some(u => u.includes("/inventory/availability"))).toBe(false);
+  });
+});

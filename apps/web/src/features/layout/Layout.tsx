@@ -16,12 +16,15 @@ const NAV: { title: string; items: Item[] }[] = [
     { to: "/manufacturers", label: "Manufacturers", icon: "factory" }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
   { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:read" }, { to: "/office-staff", label: "Office Staff", icon: "briefcase", perm: "user:read" },
     { to: "/salesmen", label: "Salesmen", icon: "truck", perm: "user:read" }, { to: "/customers", label: "Customers", icon: "store", perm: "user:read" }] },
-  { title: "Inventory", items: [{ label: "Godown Stock", icon: "warehouse" }, { label: "Stock Inward", icon: "inbox" }, { label: "Stock Movements", icon: "repeat" }, { label: "Vehicles", icon: "truck" }] },
+  { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
+    { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },
+    { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
+    { to: "/my-stock", label: "My Stock", icon: "warehouse", perm: "stock:mine" }] },
   { title: "Business Operations", items: [{ label: "Orders", icon: "cart" }, { label: "Invoices", icon: "file" }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { label: "Returns", icon: "undo" }] },
   { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/agency", label: "Agency Profile", icon: "building" }, { to: "/my-profile", label: "My Profile", icon: "user" }, { label: "Settings", icon: "sliders" }] },
 ];
 const TITLES: [string, string][] = [["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
-  ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/approvals", "Approvals"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
+  ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
 
 export function Layout() {
   const user = useAuth(s => s.user)!, clear = useAuth(s => s.clear);

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { z } from "zod";
-import { MasterOut, Product } from "@inaivo/contracts";
+import { Availability, MasterOut, Product } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { money } from "../../lib/format.ts";
@@ -20,6 +20,10 @@ export function ProductsPage() {
     queryFn: () => api(`/products?${new URLSearchParams({ ...(staff ? { status } : {}), ...(debounced ? { search: debounced } : {}), ...(category ? { categoryId: category } : {}) })}`, {}, z.array(Product)),
   });
   const list = q.data ?? [];
+  // Customers and salesmen see only "Available" / "Out of stock": never quantities, costs or locations. Refreshed so a sold-out item does not look orderable.
+  const showAvail = !can("inventory:read");
+  const avail = useQuery({ queryKey: ["inventory", "availability"], enabled: showAvail, queryFn: () => api("/inventory/availability", {}, z.array(Availability)), refetchInterval: 60_000, refetchOnWindowFocus: true, staleTime: 10_000 });
+  const availOf = new Map((avail.data ?? []).map(a => [a.productId, a.status]));
   const filtered = !!debounced || !!category || status !== (staff ? "ALL" : "APPROVED");
   return (
     <>
@@ -46,6 +50,7 @@ export function ProductsPage() {
                   </div>
                   <StatusBadge status={p.status} />
                 </div>
+                {showAvail && availOf.has(p.id) && <div className="x-pcard-avail"><Badge tone={availOf.get(p.id) === "AVAILABLE" ? "success" : "danger"}>{availOf.get(p.id) === "AVAILABLE" ? "Available" : "Out of stock"}</Badge></div>}
                 <dl className="x-pcard-prices">
                   <div><dt>Pieces / case</dt><dd>{p.piecesPerCase ?? "—"}</dd></div>
                   <div><dt>Piece MRP</dt><dd>{p.pieceMrp ? money(p.pieceMrp) : "—"}</dd></div>

@@ -62,12 +62,17 @@ def migrated():
     # Imported (retailer-price-less) rows from the previous run block the 0010 downgrade by design; prices are never deleted in production, only here.
     _run_sql("do $$ begin if to_regclass('public.product_prices') is not null then alter table product_prices disable trigger trg_no_delete; "
              "delete from product_prices where full_case_price is null; alter table product_prices enable trigger trg_no_delete; end if; end $$")
+    _run_sql("drop function if exists inventory_sellable(uuid[]); drop function if exists inventory_decide_adjustment(uuid, boolean, text); "
+             "drop function if exists inventory_decide_load(uuid, boolean, text); drop function if exists inventory_decide_inward(uuid, boolean, text); "
+             "drop function if exists inv_post(uuid, uuid, text, bigint, text, uuid, numeric, uuid, text); drop sequence if exists seq_adjustment, seq_vehicle_load, seq_inward; "
+             "drop table if exists stock_adjustments")   # 0012 lives outside alembic's chain too
     command.downgrade(cfg, "base")  # exercises the downgrade path on every run
     command.upgrade(cfg, "head")
     if os.environ.get("INAIVO_TEST_LIVE_SCHEMA") != "1":  # =1 mimics production today (0006 + 0010 only): used to prove the code degrades, see docs
         _run_sql(open(_FEATURE_SQL, encoding="utf-8").read())
         _run_sql(open(_IDENTITY_SQL, encoding="utf-8").read())
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0011_agency_address_detail.up.sql"), encoding="utf-8").read())  # village/locality + district
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0012_inventory.up.sql"), encoding="utf-8").read())  # centralised inventory (Phase 1)
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

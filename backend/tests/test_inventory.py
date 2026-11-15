@@ -1,0 +1,272 @@
+"""Inventory phase 1 on the disposable test database: inward + approval, vehicle loading, adjustments, ledger integrity, role boundaries.
+Scenarios follow the specification: A (inward), B (vehicle loading), F (insufficient stock). Nothing here touches Supabase."""
+import uuid
+
+from tests.conftest import hdr, login, osql
+
+API = "/api/v1/inventory"
+
+
+def H(client, world, who):
+    return hdr(login(client, world.users[who])["accessToken"])
+
+
+def inward(client, world, who="office", cases=2, loose=3, product=None, **kw):
+    body = {"items": [{"productId": str(product or world.product), "cases": cases, "loose": loose, "unitCost": 20}], **kw}
+    return client.post(f"{API}/inwards", headers=H(client, world, who), json=body)
+
+
+def bal(location, product):
+    r = osql("select coalesce(sum(quantity_pieces), 0) from stock_balances where stock_location_id = :l and product_id = :p", l=location, p=product)
+    return int(r[0][0])
+
+
+def stocked(client, world, pieces=100):
+    """Approve an inward through the API so the godown holds `pieces` of the world's product."""
+    cases, loose = divmod(pieces, 9)
+    r = inward(client, world, cases=cases, loose=loose)
+    assert r.status_code == 201, r.text
+    d = client.post(f"{API}/inwards/{r.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert d.status_code == 200, d.text
+    assert bal(world.godown, world.product) == pieces
+
+
+# ---- Scenario A: stock inward --------------------------------------------------------------------------------------------------------------------------------
+
+def test_inward_is_pending_until_an_administrator_approves_once(client, world):
+    r = inward(client, world, supplierInvoiceNumber="INV-77")
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["status"] == "PENDING" and d["inwardNumber"].startswith("GRN-")
+    assert d["items"][0]["totalPieces"] == 2 * 9 + 3 and d["items"][0]["cases"] == 2 and d["items"][0]["loosePieces"] == 3
+    assert bal(world.godown, world.product) == 0  # nothing moves before approval
+
+    assert client.post(f"{API}/inwards/{d['id']}/decision", headers=H(client, world, "office"), json={"approve": True}).status_code == 403  # office cannot approve
+    ok = client.post(f"{API}/inwards/{d['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert ok.status_code == 200 and ok.json()["status"] == "APPROVED"
+    assert bal(world.godown, world.product) == 21
+    again = client.post(f"{API}/inwards/{d['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert again.status_code == 409 and bal(world.godown, world.product) == 21  # never double-posted
+    assert osql("select count(*) from stock_movements where reference_id = :i and movement_type = 'INWARD_APPROVED'", i=d["id"])[0][0] == 1
+
+    row = next(x for x in client.get(f"{API}/stock", headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
+    assert (row["cases"], row["loosePieces"], row["totalPieces"], row["status"]) == (2, 3, 21, "IN_STOCK")
+    assert row["lastMovementAt"] is not None
+
+
+def test_admin_cannot_approve_an_inward_they_submitted(client, world):
+    r = inward(client, world, who="admin")
+    assert r.status_code == 201
+    d = client.post(f"{API}/inwards/{r.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert d.status_code == 403 and bal(world.godown, world.product) == 0
+
+
+def test_rejection_needs_a_reason_and_posts_nothing(client, world):
+    iid = inward(client, world).json()["id"]
+    assert client.post(f"{API}/inwards/{iid}/decision", headers=H(client, world, "admin"), json={"approve": False}).status_code == 400
+    r = client.post(f"{API}/inwards/{iid}/decision", headers=H(client, world, "admin"), json={"approve": False, "note": "Wrong goods"})
+    assert r.status_code == 200 and r.json()["status"] == "REJECTED" and bal(world.godown, world.product) == 0
+
+
+def test_inward_validation(client, world):
+    assert inward(client, world, cases=0, loose=0).status_code == 422
+    assert client.post(f"{API}/inwards", headers=H(client, world, "office"), json={"items": []}).status_code == 422
+    dup = {"items": [{"productId": str(world.product), "cases": 1}, {"productId": str(world.product), "loose": 2}]}
+    assert client.post(f"{API}/inwards", headers=H(client, world, "office"), json=dup).status_code == 422
+    pending = world.new_product(approved=False)
+    assert inward(client, world, product=pending).status_code == 400  # only approved products hold stock
+    assert inward(client, world, product=uuid.uuid4()).status_code == 400
+
+
+def test_duplicate_supplier_invoice_is_refused(client, world):
+    sup = osql("insert into suppliers (name) values (:n) returning id", n="Sup " + world.s)[0][0]
+    assert inward(client, world, supplierId=str(sup), supplierInvoiceNumber="A-1").status_code == 201
+    assert inward(client, world, supplierId=str(sup), supplierInvoiceNumber="a-1").status_code == 409
+
+
+def test_multi_product_inward(client, world):
+    p2 = world.new_product(per_case=12)
+    body = {"items": [{"productId": str(world.product), "cases": 1}, {"productId": str(p2), "cases": 2, "loose": 5}]}
+    r = client.post(f"{API}/inwards", headers=H(client, world, "office"), json=body)
+    assert r.status_code == 201 and {i["totalPieces"] for i in r.json()["items"]} == {9, 29}
+    client.post(f"{API}/inwards/{r.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert bal(world.godown, world.product) == 9 and bal(world.godown, p2) == 29
+
+
+# ---- Scenario B: vehicle loading ------------------------------------------------------------------------------------------------------------------------------
+
+def load(client, world, who, pieces_cases=1, loose=0, direction="LOAD"):
+    return client.post(f"{API}/loads", headers=H(client, world, who), json={"vehicleId": str(world.vehicle), "direction": direction,
+                                                                           "items": [{"productId": str(world.product), "cases": pieces_cases, "loose": loose}]})
+
+
+def test_admin_load_moves_stock_godown_to_vehicle_and_salesman_sees_only_their_vehicle(client, world):
+    stocked(client, world, 100)
+    r = load(client, world, "admin", pieces_cases=2, loose=1)  # 19 pieces
+    assert r.status_code == 201 and r.json()["status"] == "APPROVED", r.text
+    assert bal(world.godown, world.product) == 81 and bal(world.vloc, world.product) == 19
+    ms = osql("select movement_type, quantity_delta_pieces from stock_movements where reference_id = :i order by movement_type", i=r.json()["id"])
+    assert {(m[0], m[1]) for m in ms} == {("VEHICLE_LOAD_OUT", -19), ("VEHICLE_LOAD_IN", 19)}
+
+    mine = client.get(f"{API}/my-stock", headers=H(client, world, "salesman")).json()
+    assert mine["vehicle"]["id"] == str(world.vehicle)
+    item = next(x for x in mine["items"] if x["productId"] == str(world.product))
+    assert (item["cases"], item["loosePieces"], item["totalPieces"], item["loadedPieces"], item["soldPieces"], item["remainingPieces"]) == (2, 1, 19, 19, 0, 19)
+    assert client.get(f"{API}/stock", headers=H(client, world, "salesman")).status_code == 403  # the godown is not theirs to browse
+    assert client.get(f"{API}/movements", headers=H(client, world, "salesman")).status_code == 403
+
+
+def test_office_load_waits_for_admin_and_unload_returns_stock(client, world):
+    stocked(client, world, 50)
+    r = load(client, world, "office", pieces_cases=1)
+    assert r.status_code == 201 and r.json()["status"] == "PENDING" and bal(world.vloc, world.product) == 0
+    assert client.post(f"{API}/loads/{r.json()['id']}/decision", headers=H(client, world, "office"), json={"approve": True}).status_code == 403
+    a = client.post(f"{API}/loads/{r.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert a.status_code == 200 and bal(world.vloc, world.product) == 9 and bal(world.godown, world.product) == 41
+    assert client.post(f"{API}/loads/{r.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True}).status_code == 409
+    un = load(client, world, "admin", pieces_cases=0, loose=4, direction="UNLOAD")
+    assert un.status_code == 201 and bal(world.vloc, world.product) == 5 and bal(world.godown, world.product) == 45
+
+
+def test_load_needs_an_assigned_salesman_and_an_active_vehicle(client, world):
+    stocked(client, world, 20)
+    osql("update vehicle_assignments set assigned_to = now() where vehicle_id = :v", v=world.vehicle)
+    assert load(client, world, "admin").status_code == 400
+
+
+# ---- Scenario F: insufficient stock ---------------------------------------------------------------------------------------------------------------------------
+
+def test_cannot_load_more_than_the_godown_holds_and_pending_requests_count(client, world):
+    stocked(client, world, 20)
+    over = load(client, world, "admin", pieces_cases=3)  # 27 > 20
+    assert over.status_code == 409 and over.json()["code"] == "INSUFFICIENT_STOCK"
+    assert bal(world.godown, world.product) == 20 and bal(world.vloc, world.product) == 0
+    first = load(client, world, "office", pieces_cases=2)  # 18 pending
+    assert first.status_code == 201
+    second = load(client, world, "office", pieces_cases=1)  # 9 more would exceed what is left once the first is approved
+    assert second.status_code == 409
+
+
+def test_database_refuses_negative_stock_even_if_the_check_is_bypassed(client, world):
+    stocked(client, world, 10)
+    r = load(client, world, "office", pieces_cases=1)
+    assert r.status_code == 201
+    # a legitimate approved shortage drains the godown while the load request is still waiting: approving the load must then be refused
+    sa = client.post(f"{API}/adjustments", headers=H(client, world, "office"), json={"locationId": str(world.godown), "productId": str(world.product), "kind": "SHORTAGE", "loose": 7, "reason": "Count short"})
+    assert client.post(f"{API}/adjustments/{sa.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True}).status_code == 200
+    a = client.post(f"{API}/loads/{r.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert a.status_code == 409 and a.json()["code"] == "INSUFFICIENT_STOCK"
+    assert bal(world.godown, world.product) == 3 and bal(world.vloc, world.product) == 0
+    assert client.get(f"{API}/loads/{r.json()['id']}", headers=H(client, world, "admin")).json()["status"] == "PENDING"
+
+
+# ---- adjustments, damage, shortage ---------------------------------------------------------------------------------------------------------------------------
+
+def test_damage_adjustment_is_approved_once_and_hits_the_ledger(client, world):
+    stocked(client, world, 30)
+    r = client.post(f"{API}/adjustments", headers=H(client, world, "office"),
+                    json={"locationId": str(world.godown), "productId": str(world.product), "kind": "DAMAGE", "cases": 0, "loose": 4, "reason": "Water damage"})
+    assert r.status_code == 201 and r.json()["status"] == "PENDING" and bal(world.godown, world.product) == 30
+    aid = r.json()["id"]
+    assert client.post(f"{API}/adjustments/{aid}/decision", headers=H(client, world, "office"), json={"approve": True}).status_code == 403
+    assert client.post(f"{API}/adjustments/{aid}/decision", headers=H(client, world, "admin"), json={"approve": True}).status_code == 200
+    assert bal(world.godown, world.product) == 26
+    assert client.post(f"{API}/adjustments/{aid}/decision", headers=H(client, world, "admin"), json={"approve": True}).status_code == 409
+    assert bal(world.godown, world.product) == 26
+    mv = client.get(f"{API}/movements", params={"type": "DAMAGE_WRITE_OFF"}, headers=H(client, world, "admin")).json()
+    assert mv["total"] == 1 and mv["items"][0]["quantityDeltaPieces"] == -4
+
+
+def test_cannot_remove_more_than_exists(client, world):
+    stocked(client, world, 5)
+    r = client.post(f"{API}/adjustments", headers=H(client, world, "office"),
+                    json={"locationId": str(world.godown), "productId": str(world.product), "kind": "SHORTAGE", "cases": 1, "loose": 0, "reason": "Count short"})
+    assert r.status_code == 409
+
+
+# ---- ledger integrity, reports, availability -------------------------------------------------------------------------------------------------------------------
+
+def test_ledger_and_balances_reconcile_after_a_mixed_day(client, world):
+    stocked(client, world, 60)
+    load(client, world, "admin", pieces_cases=2)
+    client.post(f"{API}/adjustments", headers=H(client, world, "office"), json={"locationId": str(world.godown), "productId": str(world.product), "kind": "DAMAGE", "loose": 2, "reason": "Broken"})
+    aid = client.get(f"{API}/adjustments", params={"status": "PENDING"}, headers=H(client, world, "admin")).json()["items"][0]["id"]
+    client.post(f"{API}/adjustments/{aid}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    rec = client.get(f"{API}/reconciliation", headers=H(client, world, "admin")).json()
+    mine = {str(world.godown), str(world.vloc)}
+    assert rec["checked"] > 0 and not [m for m in rec["mismatches"] if m["locationId"] in mine]
+    assert client.get(f"{API}/reconciliation", headers=H(client, world, "office")).status_code == 403
+    rows = client.get(f"{API}/reports/products", headers=H(client, world, "office")).json()
+    row = next(x for x in rows if x["productId"] == str(world.product))
+    assert (row["godownPieces"], row["vehiclePieces"], row["totalPieces"], row["damagedPieces"]) == (40, 18, 58, 2)
+    sm = client.get(f"{API}/reports/salesmen", headers=H(client, world, "admin")).json()
+    mine = next(x for x in sm if x["vehicleId"] == str(world.vehicle))
+    assert mine["salesmanName"] == "Sales User" and mine["heldPieces"] == 18 and mine["loadedPieces"] == 18
+
+
+def test_ledger_cannot_be_edited_or_forged_by_the_application_role(client, world):
+    from tests.conftest import app_conn, run
+    from sqlalchemy.exc import DBAPIError
+    stocked(client, world, 10)
+    for sql in ("update stock_movements set quantity_delta_pieces = 999", "delete from stock_movements",
+                f"update stock_balances set quantity_pieces = 999 where product_id = '{world.product}'",
+                f"insert into stock_movements (product_id, stock_location_id, movement_type, quantity_delta_pieces, reference_type, created_by) values ('{world.product}', '{world.godown}', 'INWARD_APPROVED', 50, 'X', '{world.admin}')",
+                f"insert into stock_movements (product_id, stock_location_id, movement_type, quantity_delta_pieces, reference_type, created_by) values ('{world.product}', '{world.godown}', 'CORRECTION_ADD', 50, 'X', '{world.admin}')"):
+        with app_conn(**world.admin_ctx()) as c:
+            try:
+                run(c, sql)
+                raise AssertionError(f"should have been refused: {sql}")
+            except DBAPIError:
+                pass
+    assert bal(world.godown, world.product) == 10
+
+
+def test_customer_sees_availability_only_and_no_inventory_endpoints(client, world):
+    cust = hdr(login(client, world.users["cust_user1"])["accessToken"])
+    r = client.get(f"{API}/availability", headers=cust)
+    assert r.status_code == 200
+    mine = next(x for x in r.json() if x["productId"] == str(world.product))
+    assert mine == {"productId": str(world.product), "status": "OUT_OF_STOCK"}
+    stocked(client, world, 12)
+    after = next(x for x in client.get(f"{API}/availability", headers=cust).json() if x["productId"] == str(world.product))
+    assert after == {"productId": str(world.product), "status": "AVAILABLE"}  # status only: no quantity, cost or location key exists
+    for path in ("/stock", "/movements", "/inwards", "/vehicles", "/loads", "/adjustments", "/reports/products", "/my-stock", "/reconciliation", "/locations"):
+        assert client.get(API + path, headers=cust).status_code == 403, path
+    assert client.post(f"{API}/inwards", headers=cust, json={"items": [{"productId": str(world.product), "cases": 1}]}).status_code == 403
+
+
+def test_salesman_cannot_use_staff_inventory_endpoints(client, world):
+    sm = H(client, world, "salesman")
+    assert client.post(f"{API}/inwards", headers=sm, json={"items": [{"productId": str(world.product), "cases": 1}]}).status_code == 403
+    assert client.post(f"{API}/loads", headers=sm, json={"vehicleId": str(world.vehicle), "items": [{"productId": str(world.product), "cases": 1}]}).status_code == 403
+    assert client.post(f"{API}/inwards/{uuid.uuid4()}/decision", headers=sm, json={"approve": True}).status_code == 403
+    assert client.get(f"{API}/inwards", headers=sm).status_code == 403
+
+
+def test_unauthenticated_access_is_refused(client):
+    assert client.get(f"{API}/stock").status_code == 401
+    assert client.get(f"{API}/availability").status_code == 401
+
+
+def test_vehicle_management_is_admin_only_and_assignment_rules(client, world):
+    adm, off = H(client, world, "admin"), H(client, world, "office")
+    r = client.post(f"{API}/vehicles", headers=adm, json={"registrationNumber": "tn 99 zz 1234", "vehicleName": "Van 2"})
+    assert r.status_code == 201 and r.json()["registrationNumber"] == "TN 99 ZZ 1234" and r.json()["locationId"]
+    assert client.post(f"{API}/vehicles", headers=adm, json={"registrationNumber": "TN 99 ZZ 1234", "vehicleName": "Dup"}).status_code == 409
+    assert client.post(f"{API}/vehicles", headers=off, json={"registrationNumber": "TN 11 AA 1", "vehicleName": "X"}).status_code == 403
+    vid = r.json()["id"]
+    assert client.put(f"{API}/vehicles/{vid}/salesman", headers=adm, json={"salesmanId": str(world.salesman)}).status_code == 409  # already drives the test vehicle
+    assert client.put(f"{API}/vehicles/{vid}/salesman", headers=adm, json={"salesmanId": str(world.office)}).status_code == 400  # not a salesman
+    assert client.get(f"{API}/vehicles", headers=off).status_code == 200
+
+
+def test_stock_status_and_low_threshold(client, world):
+    stocked(client, world, 50)
+    adm = H(client, world, "admin")
+    def status():
+        return next(x for x in client.get(f"{API}/stock", headers=adm).json()["items"] if x["productId"] == str(world.product))["status"]
+    assert status() == "IN_STOCK"  # 50 > one case (9)
+    assert client.put(f"{API}/products/{world.product}/low-stock", headers=adm, json={"pieces": 60}).status_code == 204
+    assert status() == "LOW"
+    flt = client.get(f"{API}/stock", params={"status": "LOW", "search": "Sample"}, headers=adm).json()
+    assert any(x["productId"] == str(world.product) for x in flt["items"]) and flt["summary"]["low"] >= 1
