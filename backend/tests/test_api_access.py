@@ -9,7 +9,7 @@ from tests.fake_storage import Fake
 from tests.conftest import PW, hdr, login, osql
 
 PROFILE = {"legalName": "Test Legal Name", "displayName": "Test Agency", "gstin": "33ABCDE1234F1Z5", "addressLine1": "1 Test Street", "city": "Test City",
-           "state": "Tamil Nadu", "postalCode": "600001", "phone": "9000000000", "email": "agency@example.com", "invoicePrefix": "SRS"}
+           "state": "Tamil Nadu", "postalCode": "600001", "phone": "9000000000", "email": "agency@example.com", "invoicePrefix": "SRS", "ownerName": "Test Owner", "district": "Salem"}
 
 
 def tok(client, world, who):

@@ -11,29 +11,29 @@ GSTIN = r"^[0-3][0-9][A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
 
 
 class AgencyProfileIn(CamelModel):
-    """Only the agency name is required. Everything else may be left empty until the agency supplies it (nothing is invented), but whatever IS
-    provided must be valid: a GSTIN in the standard format, a 10-digit phone number, a real e-mail address, a 6-digit PIN code."""
+    """Required: agency name, proprietor, GSTIN (15 characters, standard format), phone (10 digits), e-mail, address line 1, district, state, PIN code
+    (6 digits for India) and country. Optional: legal name, address line 2, invoice footer. Enforced here, never only in the apps."""
     legal_name: str = Field(default="", max_length=200)
     display_name: str = Field(min_length=1, max_length=200)
-    owner_name: str | None = Field(default=None, max_length=150)
-    gstin: str | None = None
-    address_line1: str = Field(default="", max_length=500)
+    owner_name: str = Field(max_length=150)
+    gstin: str
+    address_line1: str = Field(max_length=500)
     address_line2: str | None = Field(default=None, max_length=500)
     locality: str | None = Field(default=None, max_length=150, description="Village / locality (needs migration 0011)")
     city: str = Field(default="", max_length=100)
-    district: str | None = Field(default=None, max_length=100, description="District (needs migration 0011)")
-    state: str = Field(default="", max_length=100)
+    district: str = Field(max_length=100, description="District (needs migration 0011)")
+    state: str = Field(max_length=100)
     country_code: str = Field(default="IN", min_length=2, max_length=2)
-    postal_code: str = Field(default="", max_length=15)
-    phone: str = Field(default="", max_length=20)
-    email: str = Field(default="", max_length=255)
+    postal_code: str = Field(max_length=15)
+    phone: str = Field(max_length=20)
+    email: str = Field(max_length=255)
     invoice_prefix: str = Field(default="INV", min_length=1, max_length=10)
     invoice_footer: str | None = Field(default=None, max_length=2000)
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
     currency_code: str = Field(default="INR", min_length=3, max_length=3)
     tax_enabled: bool = True
 
-    @field_validator("legal_name", "address_line1", "city", "state", "country_code", "currency_code", "timezone", mode="before")
+    @field_validator("legal_name", "city", "country_code", "currency_code", "timezone", mode="before")
     @classmethod
     def _trim(cls, v):
         return trimmed(v)
@@ -43,29 +43,58 @@ class AgencyProfileIn(CamelModel):
     def _name(cls, v):
         return required_text(v, "The agency name")
 
-    @field_validator("owner_name", "address_line2", "locality", "district", "invoice_footer", mode="before")
+    @field_validator("address_line2", "locality", "invoice_footer", mode="before")
     @classmethod
     def _optional_text(cls, v):
         return blank_to_none(v)
 
+    @field_validator("owner_name", mode="before")
+    @classmethod
+    def _owner(cls, v):
+        return required_text(v, "The proprietor name")
+
+    @field_validator("address_line1", mode="before")
+    @classmethod
+    def _addr(cls, v):
+        return required_text(v, "Address line 1")
+
+    @field_validator("district", mode="before")
+    @classmethod
+    def _district(cls, v):
+        return required_text(v, "The district")
+
+    @field_validator("state", mode="before")
+    @classmethod
+    def _state(cls, v):
+        return required_text(v, "The state")
+
     @field_validator("gstin", mode="before")
     @classmethod
     def _gstin(cls, v):
-        return optional_gstin(v)
+        v = optional_gstin(v)
+        if v is None:
+            raise ValueError("The GSTIN is required")
+        return v
 
     @field_validator("phone", mode="before")
     @classmethod
     def _phone(cls, v):
         v = trimmed(v)
-        return "" if v in ("", None) else phone10(v)
+        if v in ("", None):
+            raise ValueError("The phone number is required")
+        return phone10(v)
 
     @field_validator("email", mode="before")
     @classmethod
     def _email(cls, v):
         v = trimmed(v)
-        if v:
+        if not v:
+            raise ValueError("The email address is required")
+        try:
             TypeAdapter(EmailStr).validate_python(v)
-        return v or ""
+        except Exception:
+            raise ValueError("Enter a valid email address")
+        return v
 
     @field_validator("invoice_prefix", mode="before")
     @classmethod
@@ -79,7 +108,9 @@ class AgencyProfileIn(CamelModel):
     @classmethod
     def _pin(cls, v, info):
         pin = trimmed(v) or ""
-        if pin:
+        if not pin:
+            raise ValueError("The PIN code is required")
+        if True:
             if str(info.data.get("country_code", "IN")).upper() == "IN":
                 pin6(pin)
             elif not re.fullmatch(r"[0-9A-Za-z -]{3,15}", pin):

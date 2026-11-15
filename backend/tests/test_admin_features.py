@@ -404,7 +404,7 @@ def test_agency_owner_name_round_trip(client, world):
     assert r.status_code == 200 and r.json()["ownerName"] == "M Kumar"
     assert client.get("/api/v1/agency/profile", headers=H(client, world, "salesman")).json()["ownerName"] == "M Kumar"
     assert client.put("/api/v1/agency/profile", headers=H(client, world, "office"), json={**PROFILE, "ownerName": "Hacker"}).status_code == 403
-    assert client.put("/api/v1/agency/profile", headers=admin, json=PROFILE).json()["ownerName"] == "M Kumar"  # omitting it leaves it alone
+    assert client.put("/api/v1/agency/profile", headers=admin, json={k: v for k, v in PROFILE.items() if k != "ownerName"}).status_code == 422  # required
 
 
 # ---- product images ---------------------------------------------------------------------------------------------------------------------------------------------

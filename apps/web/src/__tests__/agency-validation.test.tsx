@@ -39,11 +39,10 @@ describe("invoice number example", () => {
 });
 
 describe("form contracts", () => {
-  it("agency profile: only the name is required; valid optional fields pass, invalid ones are named", () => {
-    expect(AgencyProfileIn.safeParse({ displayName: "SRS Agency" }).success).toBe(true);
+  it("agency profile: mandatory fields are named when empty or invalid", () => {
     const bad = AgencyProfileIn.safeParse({ displayName: "  ", phone: "123", email: "x", gstin: "bad", postalCode: "12", invoicePrefix: "" });
     expect(bad.success).toBe(false);
-    if (!bad.success) expect(new Set(bad.error.issues.map(i => i.path[0]))).toEqual(new Set(["displayName", "phone", "email", "gstin", "postalCode", "invoicePrefix"]));
+    if (!bad.success) expect(new Set(bad.error.issues.map(i => i.path[0]))).toEqual(new Set(["displayName", "ownerName", "addressLine1", "district", "state", "phone", "email", "gstin", "postalCode", "invoicePrefix"]));
   });
   it("user form: phone must be exactly 10 digits", () => {
     const base = { role: "OFFICE_STAFF", fullName: "A Person" } as const;
@@ -105,17 +104,22 @@ describe("agency profile page", () => {
     expect((screen.getByLabelText(/Phone number/) as HTMLInputElement).value).toBe("12345");   // and nothing typed was lost
   });
 
-  it("saves valid values (GSTIN upper-cased, optional blanks sent as null)", async () => {
+  it("saves valid values (GSTIN upper-cased, Address line 2 and footer sent as null)", async () => {
     mount();
     const name = await screen.findByLabelText(/Agency name/);
+    await new Promise(r => setTimeout(r, 100));   // let the loaded profile finish filling the form before typing over it
     fireEvent.change(name, { target: { value: "SRS Agency" } });
     fireEvent.change(screen.getByLabelText(/Phone number/), { target: { value: "9865882977" } });
     fireEvent.change(screen.getByLabelText(/GSTIN/), { target: { value: "33abcde1234f1z5" } });
     fireEvent.change(screen.getByLabelText(/PIN code/), { target: { value: "606202" } });
+    fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: "a@b.in" } });
+    fireEvent.change(screen.getByLabelText(/Address line 1/), { target: { value: "1 Street" } });
+    fireEvent.change(screen.getByLabelText(/District/), { target: { value: "Salem" } });
+    fireEvent.change(screen.getByLabelText(/^State/), { target: { value: "Tamil Nadu" } });
     fireEvent.change(screen.getByLabelText(/Invoice number prefix/), { target: { value: "srs" } });
     fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).toMatchObject({ displayName: "SRS Agency", phone: "9865882977", gstin: "33ABCDE1234F1Z5", postalCode: "606202", district: null });
+    expect(puts[0]).toMatchObject({ displayName: "SRS Agency", phone: "9865882977", gstin: "33ABCDE1234F1Z5", postalCode: "606202", district: "Salem", addressLine2: null, invoiceFooter: null });
     expect(puts[0]).not.toHaveProperty("city"); expect(puts[0]).not.toHaveProperty("locality");   // not edited here: the server keeps what is stored
   });
 });

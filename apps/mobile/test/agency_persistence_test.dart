@@ -1,3 +1,4 @@
+import 'agency_finders.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -14,7 +15,7 @@ const admin = AuthUser(id: '1', fullName: 'M Kumar', role: 'ADMIN', phone: '9865
 /// A stand-in server that actually keeps the agency profile, so a save followed by a fresh screen proves the value persists.
 class AgencyServer implements HttpClientAdapter {
   Map<String, dynamic> stored = {
-    'legalName': 'SRS Agency', 'displayName': 'SRS Agency', 'ownerName': 'M Kumar', 'gstin': null, 'addressLine1': 'D.no 101, Vayakkadhu', 'addressLine2': null, 'locality': null, 'district': null,
+    'legalName': 'SRS Agency', 'displayName': 'SRS Agency', 'ownerName': 'M Kumar', 'gstin': '33BBUPK9981Q1ZC', 'addressLine1': 'D.no 101, Vayakkadhu', 'addressLine2': null, 'locality': null, 'district': null,
     'city': 'Salem', 'state': 'Tamil Nadu', 'postalCode': '637301', 'countryCode': 'IN', 'phone': '9865882977', 'email': 'srsagenciesandco@gmail.com',
     'invoicePrefix': 'INV', 'invoiceFooter': null, 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'taxEnabled': true, 'logoFileId': null,
   };
@@ -44,16 +45,16 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Finder field(String label) => find.widgetWithText(TextFormField, label);
+  Finder field(String label) => agencyField(label);
   String text(WidgetTester t, String label) => t.widget<TextFormField>(field(label)).controller!.text;
 
   testWidgets('saved agency values load, a change is saved, and it is still there after reopening', (t) async {
     final s = AgencyServer();
     await open(t, s);
-    expect(text(t, 'Proprietor name'), 'M Kumar');
-    expect(text(t, 'Phone'), '9865882977');
-    expect(text(t, 'PIN code'), '637301');
-    await t.ensureVisible(field('District')); await t.enterText(field('District'), 'Salem');
+    expect(text(t, 'Proprietor name *'), 'M Kumar');
+    expect(text(t, 'Phone *'), '9865882977');
+    expect(text(t, 'PIN code *'), '637301');
+    await t.ensureVisible(field('District *')); await t.enterText(field('District *'), 'Salem');
     await t.ensureVisible(field('Invoice number prefix *')); await t.enterText(field('Invoice number prefix *'), 'srs');
     for (var i = 0; i < 4; i++) { final page = t.state<ScrollableState>(find.byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.vertical).first); page.position.jumpTo(page.position.maxScrollExtent); await t.pump(); }
     await t.pumpAndSettle();
@@ -66,7 +67,7 @@ void main() {
     expect(s.stored['postalCode'], '637301');
 
     await open(t, s);                                            // reopen
-    expect(text(t, 'District'), 'Salem');
+    expect(text(t, 'District *'), 'Salem');
     expect(text(t, 'Invoice number prefix *'), 'SRS');
     await t.ensureVisible(find.byKey(const ValueKey('invoice-preview-value')));
     expect((t.widget<Text>(find.byKey(const ValueKey('invoice-preview-value')))).data, 'SRS-000123');

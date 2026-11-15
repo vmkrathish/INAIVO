@@ -111,8 +111,8 @@ def test_a_profile_with_blank_unknown_fields_can_still_be_read(client, world):
         r = client.get("/api/v1/agency/profile", headers=hdr(admin))
         assert r.status_code == 200, r.text  # used to fail response validation: the OUTPUT re-applied the strict INPUT rules
         assert r.json()["addressLine1"] == "" and r.json()["city"] == "" and r.json()["displayName"] == PROFILE["displayName"]
-        # a partly-filled profile can be saved (unknown fields stay empty), but anything that IS provided must be valid
-        assert client.put("/api/v1/agency/profile", headers=hdr(admin), json={"displayName": "Only a name"}).status_code == 200
+        # the mandatory fields are enforced on save, and whatever is provided must be valid
+        assert client.put("/api/v1/agency/profile", headers=hdr(admin), json={"displayName": "Only a name"}).status_code == 422
         assert client.put("/api/v1/agency/profile", headers=hdr(admin), json={"displayName": "x", "phone": "123"}).status_code == 422
         assert client.put("/api/v1/agency/profile", headers=hdr(admin), json={"displayName": "x", "email": "not-an-email"}).status_code == 422
         assert client.put("/api/v1/agency/profile", headers=hdr(admin), json={"displayName": ""}).status_code == 422

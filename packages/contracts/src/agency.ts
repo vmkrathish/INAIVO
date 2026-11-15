@@ -1,14 +1,16 @@
 import { z } from "zod";
 import { EMAIL_MESSAGE, GSTIN_MESSAGE, PHONE_MESSAGE, PIN_MESSAGE, PREFIX_MESSAGE } from "./common.ts";
-/** Only the display name is required. Anything left empty stays empty (nothing is invented), but whatever is provided must be valid. */
+/** Mandatory: agency name, proprietor, GSTIN (15 characters), phone (10 digits), e-mail, address line 1, district, state, PIN (6 digits) and country.
+ *  Optional: legal name, address line 2, invoice footer. The server enforces the same rules again. */
+const req = (label: string, max: number) => z.string().trim().min(1, `Enter ${label}`).max(max);
 export const AgencyProfileIn = z.object({
-  legalName: z.string().max(200).default(""), displayName: z.string().trim().min(1, "Enter the agency name").max(200), ownerName: z.string().max(150).nullable().optional(),
-  gstin: z.string().trim().refine(v => v === "" || /^[0-3][0-9][A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v.toUpperCase()), GSTIN_MESSAGE).nullable().optional(),  // empty = not provided
-  addressLine1: z.string().max(500).default(""), addressLine2: z.string().max(500).nullable().optional(),
-  locality: z.string().max(150).nullable().optional(), city: z.string().max(100).default(""), district: z.string().max(100).nullable().optional(), state: z.string().max(100).default(""),
-  postalCode: z.string().trim().refine(v => v === "" || /^[0-9]{6}$/.test(v), PIN_MESSAGE).default(""), countryCode: z.string().length(2).default("IN"),
-  phone: z.string().trim().refine(v => v === "" || /^[0-9]{10}$/.test(v), PHONE_MESSAGE).default(""),
-  email: z.string().trim().refine(v => v === "" || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v), EMAIL_MESSAGE).default(""),
+  legalName: z.string().max(200).default(""), displayName: z.string().trim().min(1, "Enter the agency name").max(200), ownerName: req("the proprietor name", 150),
+  gstin: z.string().trim().min(1, "Enter the GSTIN").refine(v => /^[0-3][0-9][A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v.toUpperCase()), GSTIN_MESSAGE),
+  addressLine1: req("address line 1", 500), addressLine2: z.string().max(500).nullable().optional(),
+  locality: z.string().max(150).nullable().optional(), city: z.string().max(100).default(""), district: req("the district", 100), state: req("the state", 100),
+  postalCode: z.string().trim().min(1, "Enter the PIN code").regex(/^[0-9]{6}$/, PIN_MESSAGE), countryCode: z.string().length(2, "Select the country").default("IN"),
+  phone: z.string().trim().min(1, "Enter the phone number").regex(/^[0-9]{10}$/, PHONE_MESSAGE),
+  email: z.string().trim().min(1, "Enter the email address").regex(/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, EMAIL_MESSAGE),
   invoicePrefix: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9/-]{0,9}$/, PREFIX_MESSAGE).default("INV"), invoiceFooter: z.string().max(2000).nullable().optional(),
   timezone: z.string().max(64).default("Asia/Kolkata"), currencyCode: z.string().length(3).default("INR"), taxEnabled: z.boolean().default(true),
 });

@@ -7,7 +7,7 @@ import pytest
 from tests.conftest import hdr, login, osql
 
 PW = "a-Fresh-and-long-passphrase-9"
-PROFILE = {"legalName": "", "displayName": "Test Agency", "addressLine1": "1 Test Street", "city": "Test City", "state": "Tamil Nadu", "postalCode": "600001",
+PROFILE = {"legalName": "", "gstin": "33ABCDE1234F1Z5", "ownerName": "Test Owner", "district": "Salem", "displayName": "Test Agency", "addressLine1": "1 Test Street", "city": "Test City", "state": "Tamil Nadu", "postalCode": "600001",
            "phone": "9000000000", "email": "agency@example.com", "invoicePrefix": "SRS"}
 LIVE = os.environ.get("INAIVO_TEST_LIVE_SCHEMA") == "1"
 
@@ -52,11 +52,22 @@ def test_agency_phone_email_gstin_pin_when_supplied(client, world):
     assert got["gstin"] == "33ABCDE1234F1Z5" and got["phone"] == "9000000001"
 
 
+@pytest.mark.parametrize("key,empty", [("displayName", ""), ("ownerName", "  "), ("gstin", ""), ("gstin", None), ("phone", ""), ("email", ""), ("addressLine1", " "),
+                                       ("district", ""), ("district", None), ("state", ""), ("postalCode", ""), ("countryCode", "")])
+def test_agency_mandatory_fields_are_enforced_by_the_server(client, world, key, empty):
+    assert key in fields(put(client, world, **{key: empty}))
+
+
+def test_agency_mandatory_fields_missing_entirely_are_refused(client, world):
+    r = client.put("/api/v1/agency/profile", headers=admin(client, world), json={"displayName": "Only a name"})
+    assert {"ownerName", "gstin", "addressLine1", "district", "state", "postalCode", "phone", "email"} <= set(fields(r))
+
+
 def test_agency_optional_fields_may_be_left_empty(client, world):
-    r = put(client, world, phone="", email="", gstin=None, postalCode="", ownerName="   ")
+    r = put(client, world, legalName="", addressLine2=None, invoiceFooter=None)
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["gstin"] is None and got["phone"] == "" and got["email"] == ""
+    assert got["legalName"] == "" and got["addressLine2"] is None and got["invoiceFooter"] is None
 
 
 def test_invoice_prefix_rules(client, world):
@@ -73,9 +84,9 @@ def test_village_and_district_round_trip_and_blank_means_not_set(client, world):
     assert r.status_code == 200, r.text
     got = client.get("/api/v1/agency/profile", headers=admin(client, world)).json()
     assert got["locality"] == "Paranginatham" and got["district"] == "Kallakurichi"
-    assert put(client, world, locality="  ", district=None).status_code == 200
+    assert put(client, world, locality="  ").status_code == 200
     got = client.get("/api/v1/agency/profile", headers=admin(client, world)).json()
-    assert got["locality"] is None and got["district"] is None
+    assert got["locality"] is None and got["district"] == "Salem"
 
 
 @pytest.mark.skipif(not LIVE, reason="only meaningful before migration 0011")

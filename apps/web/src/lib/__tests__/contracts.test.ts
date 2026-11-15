@@ -6,13 +6,20 @@ const blankProfile = { legalName: "", displayName: "SRS Agency", ownerName: "M K
 
 describe("agency profile contract", () => {
   it("can be READ while unknown fields are blank (nothing is invented)", () => { expect(AgencyProfile.safeParse(blankProfile).success).toBe(true); });
-  it("can be SAVED with only the name, but whatever is provided must be valid", () => {
-    expect(AgencyProfileIn.safeParse({ displayName: "SRS Agency" }).success).toBe(true);
-    expect(AgencyProfileIn.safeParse({ displayName: "" }).success).toBe(false);
-    expect(AgencyProfileIn.safeParse({ displayName: "x", phone: "123" }).success).toBe(false);
-    expect(AgencyProfileIn.safeParse({ displayName: "x", email: "nope" }).success).toBe(false);
-    expect(AgencyProfileIn.safeParse({ displayName: "x", gstin: "BAD" }).success).toBe(false);
-    expect(AgencyProfileIn.safeParse({ displayName: "x", gstin: "33ABCDE1234F1Z5", phone: "9865882977", email: "a@b.in", postalCode: "600001" }).success).toBe(true);
+  const ok = { displayName: "SRS Agency", ownerName: "M Kumar", gstin: "33BBUPK9981Q1ZC", phone: "9865882977", email: "a@b.in", addressLine1: "1 Street", district: "Salem", state: "Tamil Nadu", postalCode: "637301", countryCode: "IN" };
+  it("needs every mandatory field, and what is provided must be valid; optional fields may stay empty", () => {
+    expect(AgencyProfileIn.safeParse(ok).success).toBe(true);
+    expect(AgencyProfileIn.safeParse({ ...ok, legalName: "", addressLine2: null, invoiceFooter: null }).success).toBe(true);
+    for (const k of ["displayName", "ownerName", "gstin", "phone", "email", "addressLine1", "district", "state", "postalCode"]) {
+      expect(AgencyProfileIn.safeParse({ ...ok, [k]: "" }).success).toBe(false);
+      expect(AgencyProfileIn.safeParse({ ...ok, [k]: "   " }).success).toBe(false);
+    }
+    expect(AgencyProfileIn.safeParse({ ...ok, countryCode: "" }).success).toBe(false);
+    expect(AgencyProfileIn.safeParse({ ...ok, phone: "123" }).success).toBe(false);
+    expect(AgencyProfileIn.safeParse({ ...ok, email: "nope" }).success).toBe(false);
+    expect(AgencyProfileIn.safeParse({ ...ok, gstin: "BAD" }).success).toBe(false);
+    expect(AgencyProfileIn.safeParse({ ...ok, gstin: "33BBUPK9981Q1Z" }).success).toBe(false);
+    expect(AgencyProfileIn.safeParse({ ...ok, postalCode: "12" }).success).toBe(false);
   });
 });
 

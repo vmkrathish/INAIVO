@@ -1,3 +1,4 @@
+import 'agency_finders.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -108,15 +109,15 @@ void main() {
       return rec;
     }
 
-    Finder field(String label) => find.widgetWithText(TextFormField, label);
+    Finder field(String label) => agencyField(label);
 
     testWidgets('shows every agency field', (t) async {
       await open(t);
-      for (final l in ['Agency name *', 'Proprietor name', 'GSTIN', 'Phone', 'Email', 'Address line 1', 'Address line 2', 'District', 'State', 'PIN code']) {
+      for (final l in ['Agency name *', 'Proprietor name *', 'GSTIN *', 'Phone *', 'Email *', 'Address line 1 *', 'Address line 2', 'District *', 'State *', 'PIN code *']) {
         await t.ensureVisible(field(l));
         expect(field(l), findsOneWidget, reason: l);
       }
-      expect(find.text('Country'), findsWidgets);
+      expect(find.textContaining('Country'), findsWidgets);
     });
 
     testWidgets('invoice example follows the prefix as it is typed', (t) async {
@@ -137,7 +138,7 @@ void main() {
     testWidgets('invalid phone, email, GSTIN and PIN block saving and show field errors', (t) async {
       final rec = await open(t);
       Future<void> type(String label, String v) async { await t.ensureVisible(field(label)); await t.enterText(field(label), v); await t.pump(); }
-      await type('Phone', '12345'); await type('Email', 'nope'); await type('GSTIN', '33ABC'); await type('PIN code', '123');
+      await type('Phone *', '12345'); await type('Email *', 'nope'); await type('GSTIN *', '33ABC'); await type('PIN code *', '123');
       await t.ensureVisible(find.text('Save profile'));
       await t.tap(find.text('Save profile')); await t.pumpAndSettle();
       expect(find.text(Rules.phoneMessage), findsOneWidget);
@@ -146,14 +147,14 @@ void main() {
       expect(find.text(Rules.pinMessage), findsOneWidget);
       expect(rec.writes, isEmpty);
       // what was typed is kept
-      expect(t.widget<TextFormField>(field('Phone')).controller!.text, '12345');
+      expect(t.widget<TextFormField>(field('Phone *')).controller!.text, '12345');
     });
 
     testWidgets('phone field accepts digits only, at most 10', (t) async {
       await open(t);
-      await t.ensureVisible(field('Phone'));
-      await t.enterText(field('Phone'), '98a76-54321 0999');
-      expect(t.widget<TextFormField>(field('Phone')).controller!.text, '9876543210');
+      await t.ensureVisible(field('Phone *'));
+      await t.enterText(field('Phone *'), '98a76-54321 0999');
+      expect(t.widget<TextFormField>(field('Phone *')).controller!.text, '9876543210');
     });
 
     testWidgets('blank agency name is refused', (t) async {
@@ -168,7 +169,8 @@ void main() {
     testWidgets('a valid form saves the entered values; blank optional fields are sent as null', (t) async {
       final rec = await open(t);
       Future<void> type(String label, String v) async { await t.ensureVisible(field(label)); await t.enterText(field(label), v); await t.pump(); }
-      await type('Phone', '9876543210'); await type('GSTIN', '33abcde1234f1z5'); await type('PIN code', '600001');
+      await type('Proprietor name *', 'M Kumar'); await type('Email *', 'a@b.in'); await type('District *', 'Salem');
+      await type('Phone *', '9876543210'); await type('GSTIN *', '33abcde1234f1z5'); await type('PIN code *', '600001');
       await t.ensureVisible(find.text('Save profile'));
       await t.tap(find.text('Save profile')); await t.pumpAndSettle();
       expect(rec.writes, hasLength(1));
@@ -177,16 +179,16 @@ void main() {
       expect(body['phone'], '9876543210');
       expect(body['postalCode'], '600001');
       expect(body.containsKey('locality'), isFalse); expect(body.containsKey('city'), isFalse);
-      expect(body['district'], isNull);
-      expect(body['email'], '');
+      expect(body['district'], 'Salem'); expect(body['addressLine2'], isNull); expect(body['invoiceFooter'], isNull);
+      expect(body['email'], 'a@b.in');
       expect(body['invoicePrefix'], 'INV');
     });
 
     testWidgets('district is disabled when the server cannot store it', (t) async {
       await open(t, detail: false);
-      await t.ensureVisible(field('District'));
+      await t.ensureVisible(field('District *'));
       expect(find.text('Village / locality'), findsNothing); expect(find.text('City'), findsNothing);
-      expect(t.widget<TextFormField>(field('District')).enabled, isFalse);
+      expect(t.widget<TextFormField>(field('District *')).enabled, isFalse);
     });
 
     testWidgets('no horizontal overflow at phone, tablet and desktop widths', (t) async {

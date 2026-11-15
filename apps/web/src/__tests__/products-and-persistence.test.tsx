@@ -69,7 +69,7 @@ describe("products screen: every state ends", () => {
 });
 
 describe("agency profile: save, reload, persistence", () => {
-  const base = { legalName: "SRS Agency", displayName: "SRS Agency", gstin: null, addressLine1: "D.no 101, Vayakkadhu", addressLine2: null, locality: null, city: "Salem", district: null, state: "Tamil Nadu", postalCode: "637301",
+  const base = { legalName: "SRS Agency", displayName: "SRS Agency", gstin: "33BBUPK9981Q1ZC", addressLine1: "D.no 101, Vayakkadhu", addressLine2: null, locality: null, city: "Salem", district: "Salem", state: "Tamil Nadu", postalCode: "637301",
     countryCode: "IN", phone: "9865882977", email: "srsagenciesandco@gmail.com", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true, ownerName: "M Kumar", logoFileId: null, updatedAt: "2026-11-14T00:00:00Z" };
   let stored: Record<string, unknown>;
   beforeEach(() => {
@@ -89,17 +89,17 @@ describe("agency profile: save, reload, persistence", () => {
     const owner = await screen.findByLabelText(/Proprietor name/) as HTMLInputElement;
     expect(owner.value).toBe("M Kumar");
     expect((screen.getByLabelText(/Phone number/) as HTMLInputElement).value).toBe("9865882977");
-    fireEvent.change(screen.getByLabelText(/District/), { target: { value: "Salem" } });
+    fireEvent.change(screen.getByLabelText(/District/), { target: { value: "Namakkal" } });
     fireEvent.change(screen.getByLabelText(/Invoice number prefix/), { target: { value: "srs" } });
     fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
-    await waitFor(() => expect(stored.district).toBe("Salem"));
+    await waitFor(() => expect(stored.district).toBe("Namakkal"));
     expect(stored.city).toBe("Salem");                                // City is no longer edited: the stored value is kept
     expect(stored.invoicePrefix).toBe("SRS");
     expect(stored.ownerName).toBe("M Kumar");                          // untouched values are kept
     first.unmount();                                                   // "reload": a brand-new page and cache
     mount();
     await screen.findByLabelText(/District/);
-    expect((screen.getByLabelText(/District/) as HTMLInputElement).value).toBe("Salem");
+    expect((screen.getByLabelText(/District/) as HTMLInputElement).value).toBe("Namakkal");
     expect((screen.getByLabelText(/Invoice number prefix/) as HTMLInputElement).value).toBe("SRS");
     expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toBe("SRS-000123");
   });

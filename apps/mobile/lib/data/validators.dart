@@ -22,6 +22,8 @@ class Rules {
   static String? optionalPhone(String? v) => _blank(v) ? null : (_phone.hasMatch(v!.trim()) ? null : phoneMessage);
   static String? pin(String? v) => _blank(v) ? 'Enter the PIN code' : (_pin.hasMatch(v!.trim()) ? null : pinMessage);
   static String? optionalPin(String? v) => _blank(v) ? null : (_pin.hasMatch(v!.trim()) ? null : pinMessage);
+  static String? gstin(String? v) => _blank(v) ? 'Enter the GSTIN' : (_gstin.hasMatch(v!.trim().toUpperCase()) ? null : gstinMessage);
+  static String? email(String? v) => _blank(v) ? 'Enter the email address' : (_email.hasMatch(v!.trim()) ? null : emailMessage);
   static String? optionalGstin(String? v) => _blank(v) ? null : (_gstin.hasMatch(v!.trim().toUpperCase()) ? null : gstinMessage);
   static String? optionalEmail(String? v) => _blank(v) ? null : (_email.hasMatch(v!.trim()) ? null : emailMessage);
   static String? invoicePrefix(String? v) => _blank(v) ? 'Enter an invoice number prefix' : (_prefix.hasMatch(v!.trim()) ? null : prefixMessage);

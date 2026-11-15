@@ -17,12 +17,12 @@ const EMPTY: Values = { legalName: "", displayName: "", ownerName: "", gstin: ""
 export function AgencyPage() {
   const can = useCan(), admin = can("agency:write"), qc = useQueryClient(), toast = useToast();
   const q = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyProfile), retry: false });
+  const p = q.data;
   const caps = useQuery({ queryKey: ["capabilities"], queryFn: () => api("/capabilities", {}, z.object({ agencyAddressDetail: z.boolean().optional() }).passthrough()), retry: false });
-  const detailOk = caps.data?.agencyAddressDetail === true;   // village / locality and district need a database update that may not be applied yet
+  const detailOk = caps.data?.agencyAddressDetail === true || (p != null && p.district !== undefined);   // village / locality and district need a database update that may not be applied yet
   const { register, handleSubmit, reset, setError, watch, formState: { errors, isDirty } } = useForm<Values>({ resolver: zodResolver(AgencyProfileIn), defaultValues: EMPTY, mode: "onTouched" });
   const prefix = watch("invoicePrefix") ?? "";
   const [file, setFile] = useState<File | null>(null);
-  const p = q.data;
   useEffect(() => { if (p) reset({ ...EMPTY, ...p, ownerName: p.ownerName ?? "", gstin: p.gstin ?? "", addressLine2: p.addressLine2 ?? "", locality: p.locality ?? "", district: p.district ?? "", invoiceFooter: p.invoiceFooter ?? "" }); }, [p, reset]);
   const notSet = q.isError && (q.error as { code?: string }).code === "PROFILE_NOT_CONFIGURED";
   const save = useMutation({
@@ -56,21 +56,21 @@ export function AgencyPage() {
           <form onSubmit={handleSubmit(v => save.mutate(v))} noValidate>
             <section className="x-form-section"><h3>Business</h3><div className="x-form-grid" style={{ marginTop: 14 }}>
               <Field label="Agency name" required disabled={dis} {...register("displayName")} error={errors.displayName?.message} />
-              <Field label="Proprietor name" disabled={dis} help="Optional." {...register("ownerName")} error={errors.ownerName?.message} />
+              <Field label="Proprietor name" required disabled={dis} {...register("ownerName")} error={errors.ownerName?.message} />
               <Field label="Legal name" disabled={dis} help="As registered. Optional; leave empty until confirmed." {...register("legalName")} error={errors.legalName?.message} />
-              <Field label="GSTIN / GST number" disabled={dis} autoCapitalize="characters" maxLength={15} placeholder="Enter GSTIN" help="Optional. 15 characters." {...register("gstin")} error={errors.gstin?.message} />
+              <Field label="GSTIN / GST number" required disabled={dis} autoCapitalize="characters" maxLength={15} placeholder="Enter GSTIN" help="15 characters." {...register("gstin")} error={errors.gstin?.message} />
             </div></section>
             <section className="x-form-section"><h3>Contact</h3><div className="x-form-grid" style={{ marginTop: 14 }}>
-              <Field label="Phone number" disabled={dis} inputMode="numeric" autoComplete="tel-national" help="Optional. Exactly 10 digits." {...register("phone")} error={errors.phone?.message} />
-              <Field label="Email address" type="email" disabled={dis} help="Optional." {...register("email")} error={errors.email?.message} />
+              <Field label="Phone number" required disabled={dis} inputMode="numeric" autoComplete="tel-national" help="Exactly 10 digits." {...register("phone")} error={errors.phone?.message} />
+              <Field label="Email address" type="email" required disabled={dis} {...register("email")} error={errors.email?.message} />
             </div></section>
             <section className="x-form-section"><h3>Address</h3><div className="x-form-grid" style={{ marginTop: 14 }}>
-              <div className="full"><Field label="Address line 1" disabled={dis} {...register("addressLine1")} error={errors.addressLine1?.message} /></div>
-              <div className="full"><Field label="Address line 2" disabled={dis} {...register("addressLine2")} error={errors.addressLine2?.message} /></div>
-              <Field label="District" disabled={dis || !detailOk} help="Optional." {...register("district")} error={errors.district?.message} />
-              <Field label="State" disabled={dis} {...register("state")} error={errors.state?.message} />
-              <Field label="PIN code" disabled={dis} inputMode="numeric" autoComplete="postal-code" help="Optional. Exactly 6 digits." {...register("postalCode")} error={errors.postalCode?.message} />
-              <Field label="Country" disabled {...register("countryCode")} help="India" />
+              <div className="full"><Field label="Address line 1" required disabled={dis} {...register("addressLine1")} error={errors.addressLine1?.message} /></div>
+              <div className="full"><Field label="Address line 2" disabled={dis} help="Optional." {...register("addressLine2")} error={errors.addressLine2?.message} /></div>
+              <Field label="District" required disabled={dis || !detailOk} {...register("district")} error={errors.district?.message} />
+              <Field label="State" required disabled={dis} {...register("state")} error={errors.state?.message} />
+              <Field label="PIN code" required disabled={dis} inputMode="numeric" autoComplete="postal-code" help="Exactly 6 digits." {...register("postalCode")} error={errors.postalCode?.message} />
+              <Field label="Country" required disabled {...register("countryCode")} help="India" />
             </div></section>
             <section className="x-form-section"><h3>Invoice settings</h3><div className="x-inv-stack">
               <div className="x-inv-block" data-testid="inv-prefix"><Field label="Invoice number prefix" required disabled={dis} maxLength={10} autoCapitalize="characters" help="1 to 10 letters, digits, - or /. Changes only the invoices you create from now on." {...register("invoicePrefix")} error={errors.invoicePrefix?.message} /></div>

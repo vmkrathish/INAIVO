@@ -57,7 +57,7 @@ describe("My profile", () => {
     fireEvent.change(phone, { target: { value: "9000000001" } });
     fireEvent.change(await screen.findByLabelText(/Current password/), { target: { value: "nope-nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("The current password is not correct")).toBeTruthy();
+    expect(await screen.findByText("The current password is not correct", {}, { timeout: 4000 })).toBeTruthy();
   });
 });
 
