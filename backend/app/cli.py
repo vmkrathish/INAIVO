@@ -11,6 +11,9 @@
   python -m app.cli setup-agency --display-name N --owner-name O --admin-phone P
                                                   creates the agency profile with only what you supply (never overwrites)
   python -m app.cli seed-demo --admin-phone P     idempotent demonstration data, created as that administrator through the approval workflows
+  python -m app.cli import-catalogue --admin-phone P [--dry-run]
+                                                  the 43 SRS Agency products as PENDING (idempotent); the [DEMO] products become INACTIVE.
+                                                  --dry-run does everything in a transaction and rolls it back
   python -m app.cli reset-password --phone P      owner connection: sets a new password (prompted), unlocks the account, ends its sessions
 """
 import getpass
@@ -27,9 +30,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import session_factory, set_context
+from app.catalogue_import import import_catalogue
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
-from app.security.passwords import hash_password
+from app.security.passwords import MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE, hash_password
 from app.storage.supabase import BUCKETS, PURPOSES, SupabaseStorage
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -50,8 +54,8 @@ TINY_PNG = _tiny_png()
 
 
 def create_admin(session: Session, full_name: str, phone: str, email: str | None, password: str, allow_additional: bool = False) -> Users:
-    if len(password) < 12:
-        raise ValueError("The administrator password must be at least 12 characters")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(PASSWORD_MIN_MESSAGE)
     if not re.fullmatch(r"[0-9+]{8,20}", phone):
         raise ValueError("Phone must be 8-20 digits (optionally starting with +)")
     if not allow_additional and session.scalar(select(func.count()).select_from(Users).where(Users.role == "ADMIN")):
@@ -70,7 +74,7 @@ def _cmd_create_admin(argv: list[str]) -> int:
     name = input("Full name: ").strip()
     phone = input("Phone (digits, optional leading +): ").strip()
     email = input("Email (optional): ").strip() or None
-    pw = getpass.getpass("Password (12+ characters): ")
+    pw = getpass.getpass(f"Password ({MIN_PASSWORD_LENGTH}+ characters): ")
     if pw != getpass.getpass("Repeat password: "):
         print("Passwords do not match")
         return 1
@@ -102,8 +106,8 @@ def set_initial_password(db: Session, phone: str, password: str, must_change: bo
 
 def reset_password(session: Session, phone: str, password: str) -> bool:
     """Owner connection. Sets a new password, clears any lock-out and ends every session of that account."""
-    if len(password) < 12:
-        raise ValueError("The password must be at least 12 characters")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(PASSWORD_MIN_MESSAGE)
     row = session.execute(text("update users set password_hash = :h, failed_login_count = 0, locked_until = null where phone = :p returning id"),
                           {"h": hash_password(password), "p": phone}).first()
     if row:
@@ -134,7 +138,7 @@ def _arg(argv: list[str], name: str, required: bool = True) -> str | None:
 
 def _cmd_set_initial_password(argv: list[str]) -> int:
     phone, target = _phone(_arg(argv, "--phone")), _arg(argv, "--generate-to", required=False)
-    temporary = "--temporary" in argv  # a password somebody else chose: shorter minimum, and the person MUST change it at first sign-in
+    temporary = "--temporary" in argv  # a password somebody else chose: the person MUST change it at first sign-in
     created: Path | None = None
     if target:
         path = Path(target).expanduser()
@@ -151,13 +155,12 @@ def _cmd_set_initial_password(argv: list[str]) -> int:
     elif "--password-stdin" in argv:
         password = sys.stdin.read().rstrip("\r\n")  # never a command-line argument, so it cannot appear in a process list or shell history
     else:
-        password = getpass.getpass("New password (12+ characters): ")
+        password = getpass.getpass(f"New password ({MIN_PASSWORD_LENGTH}+ characters): ")
         if password != getpass.getpass("Repeat password: "):
             print("The passwords do not match.")
             return 1
-    minimum = 8 if temporary else 12
-    if len(password) < minimum:
-        print(f"The password must be at least {minimum} characters.")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        print(PASSWORD_MIN_MESSAGE)
         if created:
             created.unlink(missing_ok=True)
         return 1
@@ -182,7 +185,7 @@ def _cmd_reset_password(argv: list[str]) -> int:
         print("MIGRATION_DATABASE_URL (the owner connection) is required.")
         return 2
     phone = _phone(_arg(argv, "--phone"))
-    pw = getpass.getpass("New password (12+ characters): ")
+    pw = getpass.getpass(f"New password ({MIN_PASSWORD_LENGTH}+ characters): ")
     if pw != getpass.getpass("Repeat password: "):
         print("Passwords do not match")
         return 1
@@ -215,6 +218,22 @@ def _cmd_seed_demo(argv: list[str]) -> int:
     finally:
         db.close()
     for k, v in counts.items():
+        print(f"{k:28s} {v}")
+    return 0
+
+
+def _cmd_import_catalogue(argv: list[str]) -> int:
+    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
+    try:
+        report = import_catalogue(db, admin)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
+    for k, v in report.items():
         print(f"{k:28s} {v}")
     return 0
 
@@ -393,6 +412,8 @@ def main(argv: list[str]) -> int:
         return _cmd_reset_password(argv)
     if cmd == "setup-agency":
         return _cmd_setup_agency(argv)
+    if cmd == "import-catalogue":
+        return _cmd_import_catalogue(argv)
     if cmd == "seed-demo":
         return _cmd_seed_demo(argv)
     if cmd == "ensure-buckets":

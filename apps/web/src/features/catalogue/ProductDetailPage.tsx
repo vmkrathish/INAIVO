@@ -8,13 +8,13 @@ import { useCan } from "../../lib/permissions.ts";
 import { formatDate, money } from "../../lib/format.ts";
 import { Banner, Button, Card, CardHead, ConfirmDialog, DemoTag, errorText, ErrorState, LinkButton, Modal, PageHeader, PageLoader, Skeleton, SkeletonRows, StatusBadge, Tabs, Thumb, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
-import { PriceHistoryModal, PriceModal } from "./PriceModals.tsx";
+import { PriceHistoryModal, PriceModal, RetailerPriceModal } from "./PriceModals.tsx";
 
 export function ProductDetailPage() {
   const { id } = useParams(), can = useCan(), qc = useQueryClient(), toast = useToast();
   const q = useQuery({ queryKey: ["product", id], queryFn: () => api(`/products/${id}`, {}, Product), retry: false });
   const [tab, setTab] = useState<"overview" | "history">("overview");
-  const [modal, setModal] = useState<null | "price" | "image" | "reject" | "rejectPrice" | "deactivate" | "history">(null);
+  const [modal, setModal] = useState<null | "price" | "image" | "reject" | "rejectPrice" | "deactivate" | "history" | "retailer">(null);
   const [file, setFile] = useState<File | null>(null);
   const refresh = () => { for (const k of ["product", "products", "prices", "approvals", "dashboard"]) qc.invalidateQueries({ queryKey: [k] }); };
   const act = useMutation({
@@ -42,8 +42,8 @@ export function ProductDetailPage() {
       {p.status === "PENDING" && <Banner tone="warn"><b>Waiting for approval.</b> Customers and salesmen cannot see this product until an administrator approves it.</Banner>}
       {p.status === "REJECTED" && <Banner tone="danger"><b>Rejected{p.rejectionReason ? `: ${p.rejectionReason}` : "."}</b> {staff && "Edit the product and it goes back for approval."}</Banner>}
       {staff && p.pendingChangeRequests > 0 && <Banner tone="info">{p.pendingChangeRequests} change{p.pendingChangeRequests > 1 ? "s are" : " is"} waiting for an administrator's approval.</Banner>}
-      {staff && p.pendingPrice && <Banner tone="warn"><div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}><div style={{ flex: 1 }}><b>A price change is waiting for approval:</b> piece MRP {p.pendingPrice.pieceMrp ? money(p.pendingPrice.pieceMrp) : "—"}, case MRP {p.pendingPrice.caseMrp ? money(p.pendingPrice.caseMrp) : "—"}, retailer price per case <b>{money(p.pendingPrice.retailerCasePrice)}</b>.</div>
-        {admin && <><Button sm variant="danger-outline" onClick={() => setModal("rejectPrice")}>Reject</Button><Button sm loading={act.isPending} onClick={() => act.mutate({ run: post(`/prices/${p.pendingPrice!.id}/approve`), ok: "Price approved and now in effect." })}>Approve price</Button></>}</div></Banner>}
+      {staff && p.pendingPrice && <Banner tone="warn"><div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}><div style={{ flex: 1 }}><b>A price change is waiting for approval:</b> piece MRP {p.pendingPrice.pieceMrp ? money(p.pendingPrice.pieceMrp) : "—"}, case MRP {p.pendingPrice.caseMrp ? money(p.pendingPrice.caseMrp) : "—"}, retailer price per case {p.pendingPrice.retailerCasePrice ? <b>{money(p.pendingPrice.retailerCasePrice)}</b> : <b>not entered yet (Pending retailer price)</b>}{staff && p.pendingPrice.distributorCasePrice ? <>, distributor price per case {money(p.pendingPrice.distributorCasePrice)}</> : null}.</div>
+        {admin && <><Button sm variant="danger-outline" onClick={() => setModal("rejectPrice")}>Reject</Button>{!p.pendingPrice.retailerCasePrice && <Button sm onClick={() => setModal("retailer")}>Set retailer price</Button>}<Button sm disabled={!p.pendingPrice.retailerCasePrice} loading={act.isPending} onClick={() => act.mutate({ run: post(`/prices/${p.pendingPrice!.id}/approve`), ok: "Price approved and now in effect." })}>Approve price</Button></>}</div></Banner>}
       <Card>
         <div className="x-hero">
           <Thumb fileId={p.imageFileId} name={p.name} size="lg" />
@@ -54,7 +54,8 @@ export function ProductDetailPage() {
               <div><div className="k">Pieces per case</div><div className="v">{p.piecesPerCase ?? "—"}</div></div>
               <div><div className="k">Individual piece MRP</div><div className="v">{p.pieceMrp ? money(p.pieceMrp) : "—"}</div></div>
               <div><div className="k">Total case MRP</div><div className="v">{p.caseMrp ? money(p.caseMrp) : "—"}</div><div className="h">piece MRP × pieces per case</div></div>
-              <div><div className="k">Retailer selling price / case</div><div className="v accent">{p.retailerCasePrice ? money(p.retailerCasePrice) : "—"}</div>{p.priceEffectiveFrom && <div className="h">in effect since {formatDate(p.priceEffectiveFrom)}</div>}</div>
+              <div><div className="k">Retailer selling price / case</div><div className="v accent">{p.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Pending retailer price</span>}</div>{p.priceEffectiveFrom && <div className="h">in effect since {formatDate(p.priceEffectiveFrom)}</div>}</div>
+              {staff && <div><div className="k">Distributor price / case</div><div className="v">{p.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</div><div className="h">internal; not a selling price</div></div>}
             </div>
             {!p.retailerCasePrice && <div className="muted small" style={{ marginTop: 10 }}>No approved price yet{p.pendingPrice ? " (one is waiting for approval)" : ""}.</div>}
           </div>
@@ -75,6 +76,7 @@ export function ProductDetailPage() {
       ) : <Card><PriceHistoryInline product={p} /></Card>}
 
       {modal === "price" && <PriceModal product={p} onClose={() => setModal(null)} />}
+      {modal === "retailer" && p.pendingPrice && <RetailerPriceModal priceId={p.pendingPrice.id} productId={p.id} productName={p.name} caseMrp={p.pendingPrice.caseMrp} onClose={() => setModal(null)} />}
       {modal === "history" && <PriceHistoryModal product={p} onClose={() => setModal(null)} />}
       {modal === "image" && <Modal title={p.imageFileId ? "Replace product image" : "Add product image"} onClose={() => { setModal(null); setFile(null); }}
         footer={<><Button variant="secondary" onClick={() => { setModal(null); setFile(null); }}>Cancel</Button><Button disabled={!file} loading={act.isPending} onClick={() => act.mutate({ run: async () => { const fid = await apiUpload(file!, "product_image"); await api(`/products/${p.id}/image`, { method: "PUT", body: JSON.stringify({ fileId: fid }) }, Product); },
@@ -94,13 +96,13 @@ export function ProductDetailPage() {
 
 function PriceHistoryInline({ product }: { product: z.infer<typeof Product> }) {
   const q = useQuery({ queryKey: ["prices", product.id], queryFn: () => api(`/products/${product.id}/prices`, {}, z.array(PriceHistory)) });
-  if (q.isLoading) return <SkeletonRows rows={3} />;
+  if (q.isLoading) return <SkeletonRows rows={3} onRetry={() => q.refetch()} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   return (
-    <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Proposed</th><th className="num">Piece MRP</th><th className="num">Case MRP</th><th className="num">Pieces / case</th><th className="num">Retailer price / case</th><th>Status</th><th>Proposed by</th><th>Approved by</th></tr></thead><tbody>
+    <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Proposed</th><th className="num">Piece MRP</th><th className="num">Case MRP</th><th className="num">Pieces / case</th><th className="num">Retailer price / case</th><th className="num">Distributor price / case</th><th>Status</th><th>Proposed by</th><th>Approved by</th></tr></thead><tbody>
       {q.data!.map(h => <tr key={h.id}><td className="lead">{formatDate(h.createdAt)}<div className="muted small">{h.approvalStatus === "APPROVED" ? `Effective ${formatDate(h.effectiveFrom)}${h.effectiveTo ? ` – ${formatDate(h.effectiveTo)}` : " onwards"}` : h.rejectionReason ? `Reason: ${h.rejectionReason}` : "Waiting for approval"}</div></td>
         <td className="num" data-label="Piece MRP">{h.pieceMrp ? money(h.pieceMrp) : "—"}</td><td className="num" data-label="Case MRP">{h.caseMrp ? money(h.caseMrp) : "—"}</td><td className="num" data-label="Pieces / case">{h.piecesPerCase ?? "—"}</td>
-        <td className="num strong" data-label="Retailer price / case">{money(h.retailerCasePrice)}</td><td data-label="Status"><StatusBadge status={h.approvalStatus} /></td><td data-label="Proposed by">{h.createdByName ?? "—"}</td><td data-label="Approved by">{h.approvedByName ?? "—"}</td></tr>)}
+        <td className="num strong" data-label="Retailer price / case">{h.retailerCasePrice ? money(h.retailerCasePrice) : <span className="muted">Pending</span>}</td><td className="num" data-label="Distributor price / case">{h.distributorCasePrice ? money(h.distributorCasePrice) : "—"}</td><td data-label="Status"><StatusBadge status={h.approvalStatus} /></td><td data-label="Proposed by">{h.createdByName ?? "—"}</td><td data-label="Approved by">{h.approvedByName ?? "—"}</td></tr>)}
     </tbody></table></div>
   );
 }

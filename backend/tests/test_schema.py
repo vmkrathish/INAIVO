@@ -3,7 +3,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tests.conftest import app_conn, osql, run
 
-EXPECTED_TABLES = 63  # 62 application tables + status_transitions
+EXPECTED_TABLES = 64  # 62 application tables + status_transitions + user_identities (proposed 0009, applied by the test setup)
 
 
 def test_schema_is_installed_and_single_agency():

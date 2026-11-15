@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
-import { UserDetail } from "@inaivo/contracts";
+import { PASSWORD_MIN_LENGTH, UserDetail } from "@inaivo/contracts";
 import { api, apiVoid, ApiError } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime, generatePassword, initials, money, ROLE_LABEL } from "../../lib/format.ts";
 import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, LinkButton, Modal, PageHeader, PageLoader, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
+
+const ShopLocationMap = lazy(() => import("../../components/map/ShopLocationMap.tsx"));
 
 export function UserDetailPage() {
   const { id } = useParams(), me = useAuth(s => s.user)!, can = useCan(), qc = useQueryClient(), toast = useToast();
@@ -35,14 +37,18 @@ export function UserDetailPage() {
         {u.customer && <Card><CardHead title="Shop" /><div className="x-card-pad"><dl className="x-dl">
           <dt>Shop name</dt><dd>{u.customer.shopName}</dd><dt>Owner</dt><dd>{u.customer.ownerName}</dd><dt>GSTIN</dt><dd>{u.customer.gstin ?? <span className="muted">Not provided</span>}</dd>
           <dt>Address</dt><dd>{u.customer.address}, {u.customer.city} {u.customer.postalCode}</dd><dt>Route</dt><dd>{u.customer.routeName ?? "—"}</dd><dt>Credit limit</dt><dd>{money(u.customer.creditLimit)}</dd></dl></div></Card>}
+        {u.customer && <Card><CardHead title="Shop location" sub={u.customer.latitude != null ? "Saved map pin" : undefined} action={canEdit ? <LinkButton to={`/users/${u.id}/edit`} variant="secondary" sm icon="edit">{u.customer.latitude != null ? "Change" : "Add"}</LinkButton> : undefined} /><div className="x-card-pad">
+          {u.customer.latitude != null && u.customer.longitude != null ? <div style={{ display: "grid", gap: 10 }}><Suspense fallback={<Skeleton h={260} />}><ShopLocationMap latitude={u.customer.latitude} longitude={u.customer.longitude} label={u.customer.shopName} /></Suspense>
+            <div className="small"><span className="muted">Latitude, longitude:</span> <code>{u.customer.latitude.toFixed(6)}, {u.customer.longitude.toFixed(6)}</code> · <a href={`https://www.openstreetmap.org/?mlat=${u.customer.latitude}&mlon=${u.customer.longitude}#map=17/${u.customer.latitude}/${u.customer.longitude}`} target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a></div></div>
+            : <div className="muted">No location saved for this shop yet.</div>}</div></Card>}
         {u.salesman && <Card><CardHead title="Assignments" sub="Where this salesman works" /><div className="x-card-pad"><dl className="x-dl">
-          <dt>Route</dt><dd>{u.salesman.routeName ?? <span className="muted">No route assigned</span>}</dd><dt>Vehicle</dt><dd>{u.salesman.vehicleRegistration ? `${u.salesman.vehicleRegistration} · ${u.salesman.vehicleName}` : <span className="muted">No vehicle assigned</span>}</dd></dl></div></Card>}
+          <dt>Route access</dt><dd>{u.salesman.routeMode === "ALL" ? <><Badge tone="info">All Routes</Badge> <span className="muted small">every active route{u.salesman.activeRouteCount != null ? ` (${u.salesman.activeRouteCount} now)` : ""}, including routes added later</span></> : u.salesman.routeName ? <><Badge>Specific route</Badge> {u.salesman.routeName} <span className="muted small">only</span></> : <span className="muted">No route assigned</span>}</dd><dt>Vehicle</dt><dd>{u.salesman.vehicleRegistration ? `${u.salesman.vehicleRegistration} · ${u.salesman.vehicleName}` : <span className="muted">No vehicle assigned</span>}</dd></dl></div></Card>}
       </div>
       {shown && <Card className=""><div className="x-card-pad"><Banner tone="success">Share this temporary password with {u.fullName} securely. It is shown once and they must change it when they sign in.</Banner><div style={{ display: "flex", gap: 10, alignItems: "center" }}><code style={{ fontSize: 18, letterSpacing: ".04em", background: "var(--surface-2)", padding: "8px 14px", borderRadius: 8 }}>{shown}</code><Button sm variant="secondary" icon="copy" onClick={() => navigator.clipboard?.writeText(shown).then(() => toast.success("Copied."))}>Copy</Button></div></div></Card>}
       {modal === "deactivate" && <ConfirmDialog title={`Deactivate ${u.fullName}?`} confirmLabel="Deactivate" danger busy={status.isPending} onClose={() => setModal(null)} onConfirm={() => status.mutate("INACTIVE")}><span>They will be signed out of every device immediately and will not be able to sign in again until you activate the account. Nothing is deleted.</span></ConfirmDialog>}
-      {modal === "reset" && <Modal title={`Reset password for ${u.fullName}`} onClose={() => setModal(null)} footer={<><Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button><Button loading={reset.isPending} disabled={pw.length < 10} onClick={() => reset.mutate()}>Reset password</Button></>}>
+      {modal === "reset" && <Modal title={`Reset password for ${u.fullName}`} onClose={() => setModal(null)} footer={<><Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button><Button loading={reset.isPending} disabled={pw.length < PASSWORD_MIN_LENGTH} onClick={() => reset.mutate()}>Reset password</Button></>}>
         <div style={{ display: "grid", gap: 14 }}><p style={{ margin: 0 }}>This signs them out everywhere and sets a temporary password they must change at next sign-in.</p>
-          <Field label="Temporary password" value={pw} onChange={e => setPw(e.target.value)} help="At least 10 characters. A strong one was generated for you." />
+          <Field label="Temporary password" value={pw} onChange={e => setPw(e.target.value)} help={`At least ${PASSWORD_MIN_LENGTH} characters. A strong one was generated for you.`} />
           <Button variant="secondary" sm icon="refresh" onClick={() => setPw(generatePassword())}>Generate another</Button></div></Modal>}
     </>
   );

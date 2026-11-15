@@ -7,3 +7,20 @@ To apply it after approval: copy `0007_function_search_path.{up,down}.sql` to `a
 (same shape as `0006_admin_features.py`, `down_revision = "0006"`), then `alembic upgrade head`.
 
 Local test run with it applied: `INAIVO_TEST_PROPOSED=1 pytest`.
+
+
+## 0008_route_scope_and_shop_location (proposed; waiting for the owner's approval)
+
+Adds `salesman_route_assignments.assignment_mode` (`ALL` / `SPECIFIC`, `route_id` nullable only for `ALL`), the `app_salesman_has_route()` helper,
+an `ALL`-aware `app_salesman_has_customer()` (same signature, same RLS policies), and optional `customers.latitude / longitude` (`numeric(9,6)`).
+It is independent of 0007 (apply either, in either order). When applying, copy the `.up/.down.sql` files to `alembic/sql/`, add `alembic/versions/0008_...py`
+(same shape as `0006_admin_features.py`; `down_revision` is the current head, `"0006"` or `"0007"`), then `alembic upgrade head`.
+**Apply the migration before deploying the application code that uses it.** The test suite always applies it (see `tests/conftest.py`).
+
+
+## 0010_distributor_price (applied 2026-11-14; now a normal Alembic revision, `down_revision = "0006"`)
+
+Adds `product_prices.distributor_case_price`, makes the retailer price nullable ("Pending retailer price"), guards approval and the case-MRP ceiling, adds `set_retailer_price()`.
+It lives in `alembic/sql/` and `alembic/versions/0010_distributor_price.py`. Any of 0007/0008/0009, when approved, chains after it (`down_revision = "0010"`).
+Rollback refuses while a price row has no retailer price: first `scripts/rollback_catalogue_import.sql`. Dropping the column discards stored distributor prices.
+Catalogue import: `python -m app.cli import-catalogue --admin-phone P [--dry-run]`; checks: `scripts/verify_catalogue_import.sql`, `scripts/catalogue_import_fingerprint.sql`.

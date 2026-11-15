@@ -33,9 +33,9 @@ export const Card = ({ children, className = "" }: { children: ReactNode; classN
 export function CardHead({ title, sub, action }: { title: ReactNode; sub?: ReactNode; action?: ReactNode }) {
   return <div className="x-card-head"><div><h2>{title}</h2>{sub && <div className="sub">{sub}</div>}</div>{action}</div>;
 }
-export function StatCard({ label, value, hint, icon, tone = "", to }: { label: string; value: ReactNode; hint?: ReactNode; icon: string; tone?: "" | "warn" | "info" | "danger"; to?: string }) {
+export function StatCard({ label, value, hint, icon, tone = "", to }: { label: string; value: ReactNode; hint?: ReactNode; icon: string; tone?: "" | "warn" | "info" | "danger" | "teal" | "violet" | "amber" | "rose" | "slate"; to?: string }) {
   const body = <><div className={`x-stat-icon ${tone}`}><Icon name={icon} /></div><div><div className="x-stat-label">{label}</div><div className="x-stat-value">{value}</div>{hint && <div className="x-stat-hint">{hint}</div>}</div></>;
-  return to ? <Link to={to} className="x-card x-stat">{body}</Link> : <div className="x-card x-stat">{body}</div>;
+  return to ? <Link to={to} className={`x-card x-stat t-${tone || "green"}`}>{body}</Link> : <div className={`x-card x-stat t-${tone || "green"}`}>{body}</div>;
 }
 export function Banner({ tone = "info", children }: { tone?: "info" | "warn" | "danger" | "success"; children: ReactNode }) {
   return <div className={`x-banner ${tone}`} role={tone === "danger" ? "alert" : undefined}><Icon name={tone === "success" ? "check" : "alert"} />{<div>{children}</div>}</div>;
@@ -52,7 +52,7 @@ export const DemoTag = () => <span className="x-tag" title="Demonstration record
 
 /* ---- states ---- */
 export const Skeleton = ({ h = 16, w = "100%", r }: { h?: number; w?: number | string; r?: number }) => <div className="x-skel" style={{ height: h, width: w, borderRadius: r }} />;
-export function SkeletonRows({ rows: _rows = 5 }: { rows?: number }) { return <PageLoader compact label="Loading" />; }
+export function SkeletonRows({ rows: _rows = 5, onRetry }: { rows?: number; onRetry?: () => void }) { return <PageLoader compact label="Loading" onRetry={onRetry} />; }
 export function EmptyState({ icon = "package", title, children, action }: { icon?: string; title: string; children?: ReactNode; action?: ReactNode }) {
   return <div className="x-empty"><div className="icon"><Icon name={icon} /></div><h3>{title}</h3>{children && <p>{children}</p>}{action}</div>;
 }
@@ -107,7 +107,7 @@ export const TextareaField = forwardRef<HTMLTextAreaElement, AreaProps>(function
   return <div className="x-field"><label htmlFor={tid}>{label}</label><textarea className="x-textarea" id={tid} ref={ref} {...rest} />{error ? <small className="x-err">{error}</small> : help ? <small className="x-help">{help}</small> : null}</div>;
 });
 export function Segmented<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[] }) {
-  return <div className="x-seg" role="group">{options.map(o => <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>{o.label}{o.count !== undefined && <span className="n">{o.count}</span>}</button>)}</div>;
+  return <div className="x-seg" role="group">{options.map(o => <button key={o.value} type="button" data-v={o.value} aria-pressed={value === o.value} onClick={() => onChange(o.value)}>{o.label}{o.count !== undefined && <span className="n">{o.count}</span>}</button>)}</div>;
 }
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: string }[] }) {
   return <div className="x-tabs" role="tablist">{tabs.map(t => <button key={t.value} role="tab" aria-selected={value === t.value} onClick={() => onChange(t.value)}>{t.label}</button>)}</div>;

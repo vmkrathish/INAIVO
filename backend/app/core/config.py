@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     access_ttl_minutes: int = 15
     refresh_ttl_days: int = 30
 
+    # Google sign-in (through Firebase Authentication). The project id is public, not a secret; no service-account key is needed to verify tokens.
+    firebase_project_id: str | None = None
+
     cors_origins: str = "http://localhost:5173,http://localhost:5174"  # web app (Vite) and Flutter web (flutter run --web-port 5174)
     rate_limit_enabled: bool = True
     login_max_failures: int = 5

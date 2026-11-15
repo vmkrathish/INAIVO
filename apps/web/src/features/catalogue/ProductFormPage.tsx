@@ -24,7 +24,7 @@ export function ProductFormPage() {
   const [file, setFile] = useState<File | null>(null), [approveNow, setApproveNow] = useState(false);
   const p = existing.data;
   useEffect(() => { if (p) reset({ productCode: p.productCode, name: p.name, description: p.description ?? "", barcode: p.barcode ?? "", categoryId: p.categoryId ?? "", brandId: p.brandId ?? "", manufacturerId: p.manufacturerId ?? "",
-    piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pieceMrp ?? "0", retailerCasePrice: p.retailerCasePrice ?? "0" }); }, [p, reset]);
+    piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pieceMrp ?? "0", retailerCasePrice: p.retailerCasePrice ?? "", distributorCasePrice: p.distributorCasePrice ?? "" }); }, [p, reset]);
 
   const v = watch();
   const ppc = Number(v.piecesPerCase), half = num(v.halfCasePieces), quarter = num(v.quarterCasePieces);
@@ -44,7 +44,7 @@ export function ProductFormPage() {
       let pid = id;
       if (!editing) {
         const created = await api("/products", { method: "POST", body: JSON.stringify({ productCode: f.productCode.trim(), name: f.name.trim(), description: f.description?.trim() || null, barcode: f.barcode?.trim() || null, categoryId: f.categoryId,
-          brandId: f.brandId || null, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice, approveNow: admin && approveNow }) }, Product);
+          brandId: f.brandId || null, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice || null, distributorCasePrice: f.distributorCasePrice || null, approveNow: admin && approveNow && !!f.retailerCasePrice }) }, Product);
         pid = created.id;
       } else if (p) {
         const body: Record<string, unknown> = {};
@@ -101,18 +101,19 @@ export function ProductFormPage() {
             <section className="x-form-section"><h3>Pricing</h3><div className="sub">Amounts are exact decimals. No tax is assumed; configure tax separately when it is verified.</div>
               <div className="x-form-grid">
                 <Field label="Individual piece MRP" required prefix="₹" inputMode="decimal" {...register("pieceMrp")} error={errors.pieceMrp?.message} />
-                <Field label="Retailer selling price per case" required prefix="₹" inputMode="decimal" {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
+                <Field label="Retailer selling price per case (optional)" prefix="₹" inputMode="decimal" help="Leave empty if not decided yet: an administrator enters it before the price can be approved." {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
+                <Field label="Distributor price per case (optional)" prefix="₹" inputMode="decimal" help="Internal: never shown to retailers and never used as a selling price." {...register("distributorCasePrice")} error={errors.distributorCasePrice?.message} />
               </div>
               <dl className="x-dl" style={{ background: "var(--surface-2)", padding: 14, borderRadius: 10, marginTop: 16 }}><dt>Total case MRP</dt><dd>{caseMrp ? money(caseMrp) : "—"} <span className="muted small">= piece MRP × pieces per case</span></dd></dl>
             </section>
           ) : <section className="x-form-section"><h3>Pricing</h3><div className="sub">Prices change through the approval workflow so every version is kept. Use <b>Propose price</b> on the product page.</div>
-            <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : "—"}</dd></dl></section>}
+            <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Pending retailer price</span>}</dd><dt>Distributor price per case</dt><dd>{p?.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</dd></dl></section>}
           <section className="x-form-section"><h3>Product image</h3><div className="sub">Stored privately and shown through a short-lived secure link.</div>
             <ImagePicker file={file} onFile={setFile} currentFileId={p?.imageFileId} name={v.name || "product"} maxMb={3} /></section>
           <div className="x-form-foot">
             {!editing && admin && <label className="x-check" style={{ marginRight: "auto" }}><input type="checkbox" checked={approveNow} onChange={e => setApproveNow(e.target.checked)} /><span>Approve immediately</span></label>}
             <Button type="button" variant="secondary" onClick={() => nav(editing && p ? `/products/${p.id}` : "/products")}>Cancel</Button>
-            <Button type="submit" loading={dis} disabled={!!packError || !!priceError}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
+            <Button type="submit" loading={dis} disabled={!!packError || !!priceError || (approveNow && !v.retailerCasePrice)}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
           </div>
         </form>
       </Card>

@@ -31,6 +31,12 @@ class ApiFailure implements Exception {
   }
 
   /// Message for the sign-in form.
+  /// Message for a failed Continue with Google: 401 means the Google proof was rejected, not a wrong password.
+  String get googleMessage => switch (kind) {
+    FailureKind.unauthorized => 'The Google sign-in could not be verified. Please try again.',
+    _ => message,
+  };
+
   String get signInMessage => switch (kind) {
     FailureKind.unauthorized => 'That phone number, email or password is not correct.',
     _ => message,

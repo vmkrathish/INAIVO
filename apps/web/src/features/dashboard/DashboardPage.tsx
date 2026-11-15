@@ -25,14 +25,14 @@ export function DashboardPage() {
       {d && d.approvals.total > 0 && can("product:approve") && <Banner tone="warn"><b>{d.approvals.total} {d.approvals.total === 1 ? "item is" : "items are"} waiting for approval.</b> <Link to="/approvals">Review them now</Link></Banner>}
       <div className="x-grid stats" style={{ marginBottom: 18 }}>
         {!d ? Array.from({ length: 8 }, (_, i) => <div key={i} className="x-card x-card-pad"><Skeleton h={14} w="50%" /><div style={{ height: 10 }} /><Skeleton h={28} w="35%" /></div>) : <>
-          <StatCard label="Total products" value={d.products.total} icon="package" to="/products" hint={`${d.products.pending} pending · ${d.products.inactive} inactive`} />
+          <StatCard label="Total products" value={d.products.total} icon="package" tone="teal" to="/products" hint={`${d.products.pending} pending · ${d.products.inactive} inactive`} />
           <StatCard label="Active products" value={d.products.approved} icon="check" to="/products" hint="Approved and on sale" />
-          <StatCard label="Customers" value={d.people.customers} icon="store" tone="info" to="/customers" hint="Active shops" />
+          <StatCard label="Customers" value={d.people.customers} icon="store" tone="violet" to="/customers" hint="Active shops" />
           <StatCard label="Office staff" value={d.people.officeStaff} icon="briefcase" tone="info" to="/office-staff" hint="Active accounts" />
-          <StatCard label="Salesmen" value={d.people.salesmen} icon="truck" tone="info" to="/salesmen" hint="Active accounts" />
-          <StatCard label="Godown stock" value={d.stock.godownPieces.toLocaleString("en-IN")} icon="warehouse" hint="Pieces on hand" />
-          <StatCard label="Low-stock products" value={d.stock.lowStockCount} icon="alert" tone={d.stock.lowStockCount ? "warn" : ""} hint={`Under ${d.stock.lowStockThresholdCases} cases in the godown`} />
-          <StatCard label="Pending approvals" value={d.approvals.total} icon="clock" tone={d.approvals.total ? "warn" : ""} to="/approvals" hint={`${d.approvals.products} products · ${d.approvals.prices} prices · ${d.approvals.changeRequests} changes`} />
+          <StatCard label="Salesmen" value={d.people.salesmen} icon="truck" tone="rose" to="/salesmen" hint="Active accounts" />
+          <StatCard label="Godown stock" value={d.stock.godownPieces.toLocaleString("en-IN")} icon="warehouse" tone="slate" hint="Pieces on hand" />
+          <StatCard label="Low-stock products" value={d.stock.lowStockCount} icon="alert" tone={d.stock.lowStockCount ? "warn" : "amber"} hint={`Under ${d.stock.lowStockThresholdCases} cases in the godown`} />
+          <StatCard label="Pending approvals" value={d.approvals.total} icon="clock" tone={d.approvals.total ? "warn" : "amber"} to="/approvals" hint={`${d.approvals.products} products · ${d.approvals.prices} prices · ${d.approvals.changeRequests} changes`} />
         </>}
       </div>
       <div className="x-grid main-side">

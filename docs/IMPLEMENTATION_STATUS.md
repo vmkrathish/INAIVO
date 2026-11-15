@@ -43,3 +43,14 @@ Orders, stock-inward and approval endpoints, wallet/returns endpoints, shop stoc
 
 ## Known issues / open decisions
 See `docs/DATABASE.md` (decisions for the owner) and `docs/SECURITY.md` (remaining risks).
+
+## Google sign-in (14 November 2026) — implemented, NOT yet verified live
+- Code complete for backend, React and Flutter (web + Android): `POST /auth/google`, `docs/GOOGLE_SIGNIN.md`. INAIVO's own sessions and roles are kept; Firebase supplies only the verified Google identity.
+- Backend rules tested on real PostgreSQL with Google's library mocked (`test_google_signin.py`); client flows tested with Firebase mocked (React and Flutter).
+- Needs approval/action before use: migration 0009 `user_identities` (proposed, not applied), `FIREBASE_PROJECT_ID` on the backend, Firebase console setup for `inaivo-2006` (Google provider, authorized domains, Web and Android apps with SHA fingerprints), `google-services.json`, and a real Google sign-in test.
+
+## Deferred requirement: push notifications (Firebase Cloud Messaging) — NOT started
+- FCM for Android, Web and later iOS.
+- Notification types: booking, order, payment, chat, reminder, system.
+- Notification history with read/unread state and unread counts, deep links into the relevant screen, and multi-device token management (one person, several devices; tokens move on account switch and are removed on logout).
+- Architecture already compatible: `device_tokens` table and `claim_device_token()`, `POST/DELETE /auth/devices`, `outbox_events` and the worker, `notifications` table, optional `requirements-fcm.txt` (`firebase-admin`). The Firebase client packages are in the Flutter app but unused, and the Android build removes their notification permissions until this phase.

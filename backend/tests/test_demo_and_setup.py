@@ -160,6 +160,15 @@ def test_initial_password_is_one_time_private_and_never_printed(client, tmp_path
     assert out.read_text().strip() == password and login(client, phone, password)["user"]["role"] == "ADMIN"
 
 
+def test_cli_reset_accepts_six_characters_and_rejects_five(client, world):
+    phone = world.users["office"]
+    with Session(_owner) as s:
+        with pytest.raises(ValueError, match="Password must contain at least 6 characters."):
+            cli.reset_password(s, phone, "12345")
+        assert cli.reset_password(s, phone, "srs@2006") is True
+    assert login(client, phone, "srs@2006")["user"]["role"] == "OFFICE_STAFF"
+
+
 def test_reset_password_unlocks_ends_sessions_and_enforces_length(client, world):
     phone = world.users["office"]
     old = login(client, phone)

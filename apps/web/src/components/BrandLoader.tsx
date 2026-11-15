@@ -16,12 +16,13 @@ export function BrandLoader({ size = 72, label, wordmark = false, tone = "light"
 }
 
 /** Page-level wait. Appears after a short delay so quick loads do not flash, and never stays on screen forever: after `slowAfterMs` it says it is taking long. */
-export function PageLoader({ label = "Loading", compact = false, slowAfterMs = 12000 }: { label?: string; compact?: boolean; slowAfterMs?: number }) {
-  const [visible, setVisible] = useState(false), [slow, setSlow] = useState(false);
-  useEffect(() => { const a = setTimeout(() => setVisible(true), 120), b = setTimeout(() => setSlow(true), slowAfterMs); return () => { clearTimeout(a); clearTimeout(b); }; }, [slowAfterMs]);
+export function PageLoader({ label = "Loading", compact = false, slowAfterMs = 6000, onRetry }: { label?: string; compact?: boolean; slowAfterMs?: number; onRetry?: () => void }) {
+  const [visible, setVisible] = useState(false), [slow, setSlow] = useState(false), [stuck, setStuck] = useState(false);
+  useEffect(() => { const a = setTimeout(() => setVisible(true), 120), b = setTimeout(() => setSlow(true), slowAfterMs), c = setTimeout(() => setStuck(true), slowAfterMs * 3); return () => { clearTimeout(a); clearTimeout(b); clearTimeout(c); }; }, [slowAfterMs]);
   return (
     <div className={`x-pageloader${compact ? " compact" : ""}`} style={{ opacity: visible ? 1 : 0 }}>
-      <BrandLoader size={compact ? 52 : 72} label={slow ? "Still working. This is taking longer than usual." : `${label}…`} />
+      <BrandLoader size={compact ? 52 : 72} label={stuck ? "Still waiting for the server. It may be waking up after being idle." : slow ? "This is taking longer than usual. The server may be waking up…" : `${label}…`} />
+      {stuck && onRetry && <button type="button" className="x-btn" style={{ marginTop: 14 }} onClick={onRetry}>Try again</button>}
     </div>
   );
 }

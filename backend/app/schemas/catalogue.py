@@ -1,3 +1,6 @@
+from typing import Annotated
+
+from pydantic import StringConstraints
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
@@ -20,7 +23,8 @@ class PendingPriceOut(CamelModel):
     id: UUID
     piece_mrp: Decimal | None
     case_mrp: Decimal | None
-    retailer_case_price: Decimal
+    retailer_case_price: Decimal | None  # None = "Pending retailer price": an administrator has not entered it yet
+    distributor_case_price: Decimal | None = None  # staff only
     created_at: datetime
 
 
@@ -44,6 +48,7 @@ class ProductOut(CamelModel):
     piece_mrp: Decimal | None
     case_mrp: Decimal | None
     retailer_case_price: Decimal | None
+    distributor_case_price: Decimal | None = None  # staff only: the key is absent from retailer / customer / salesman responses
     price_effective_from: datetime | None
     hsn_code: str | None
     tax_rate: Decimal
@@ -65,7 +70,8 @@ class PriceHistoryOut(CamelModel):
     id: UUID
     piece_mrp: Decimal | None
     case_mrp: Decimal | None
-    retailer_case_price: Decimal
+    retailer_case_price: Decimal | None
+    distributor_case_price: Decimal | None = None
     pieces_per_case: int | None
     approval_status: str
     effective_from: datetime
@@ -83,9 +89,13 @@ def _money(v: Decimal) -> Decimal:
     return v
 
 
+def _money_opt(v):
+    return v if v is None else _money(v)
+
+
 class ProductCreate(CamelModel):
-    product_code: str = Field(min_length=2, max_length=60, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
-    name: str = Field(min_length=1, max_length=200)
+    product_code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]   # spaces alone are not a name
     description: str | None = Field(default=None, max_length=2000)
     barcode: str | None = Field(default=None, max_length=100)
     category_id: UUID
@@ -95,10 +105,11 @@ class ProductCreate(CamelModel):
     half_case_pieces: int | None = Field(default=None, ge=1)
     quarter_case_pieces: int | None = Field(default=None, ge=1)
     piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
-    retailer_case_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    retailer_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)  # optional: an administrator can enter it later
+    distributor_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     approve_now: bool = False
 
-    _m1 = field_validator("piece_mrp", "retailer_case_price")(_money)
+    _m1 = field_validator("piece_mrp", "retailer_case_price", "distributor_case_price")(_money_opt)
 
     @field_validator("barcode", "description", mode="before")
     @classmethod
@@ -107,7 +118,7 @@ class ProductCreate(CamelModel):
 
 
 class ProductUpdate(CamelModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
     description: str | None = Field(default=None, max_length=2000)
     barcode: str | None = Field(default=None, max_length=100)
     category_id: UUID | None = None
@@ -127,14 +138,21 @@ class PackagingUpdate(CamelModel):
 
 class PriceProposal(CamelModel):
     piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
-    retailer_case_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    retailer_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    distributor_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     approve_now: bool = False
 
-    _m1 = field_validator("piece_mrp", "retailer_case_price")(_money)
+    _m1 = field_validator("piece_mrp", "retailer_case_price", "distributor_case_price")(_money_opt)
+
+
+class RetailerPriceIn(CamelModel):
+    retailer_case_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+
+    _m1 = field_validator("retailer_case_price")(_money)
 
 
 class RejectRequest(CamelModel):
-    reason: str = Field(min_length=3, max_length=500)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
 
 
 class SetImageRequest(CamelModel):
@@ -187,7 +205,8 @@ class ApprovalPrice(CamelModel):
     product_name: str
     piece_mrp: Decimal | None
     case_mrp: Decimal | None
-    retailer_case_price: Decimal
+    retailer_case_price: Decimal | None
+    distributor_case_price: Decimal | None = None
     current_retailer_case_price: Decimal | None
     created_by_name: str | None
     created_at: datetime

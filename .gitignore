@@ -21,3 +21,10 @@ apps/mobile/.dart_tool
 apps/mobile/build
 apps/mobile/android/.gradle
 apps/mobile/ios/Pods
+
+# Generated / machine-specific
+*.tsbuildinfo
+.flutter-plugins-dependencies
+.flutter-plugins
+apps/mobile/.dart_tool
+Claude outputs/

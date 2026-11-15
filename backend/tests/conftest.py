@@ -38,13 +38,36 @@ def _alembic() -> Config:
 
 PROPOSED = os.environ.get("INAIVO_TEST_PROPOSED") == "1"  # also apply the proposed (not yet live) migration 0006
 _PROPOSED_SQL = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed", "0007_function_search_path.up.sql")
+_PROPOSED_DIR = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed")
+# 0008 (route scope ALL/SPECIFIC and shop coordinates) is what the application code under test needs, so the suite always applies it. It is still only
+# *proposed*: not in alembic/versions/, so `alembic upgrade head` against the live project cannot apply it before the owner approves.
+_FEATURE_SQL = os.path.join(_PROPOSED_DIR, "0008_route_scope_and_shop_location.up.sql")
+_IDENTITY_SQL = os.path.join(_PROPOSED_DIR, "0009_user_identities.up.sql")  # Google sign-in links; also proposed only
+
+
+def _run_sql(sql: str) -> None:
+    raw = _owner.raw_connection()
+    try:
+        raw.cursor().execute(sql)
+        raw.commit()
+    finally:
+        raw.close()
 
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated():
     cfg = _alembic()
+    _run_sql("drop table if exists user_identities")
+    _run_sql("drop function if exists app_salesman_has_route(uuid)")  # 0008 lives outside alembic's chain: remove what a previous run left behind
+    # Imported (retailer-price-less) rows from the previous run block the 0010 downgrade by design; prices are never deleted in production, only here.
+    _run_sql("do $$ begin if to_regclass('public.product_prices') is not null then alter table product_prices disable trigger trg_no_delete; "
+             "delete from product_prices where full_case_price is null; alter table product_prices enable trigger trg_no_delete; end if; end $$")
     command.downgrade(cfg, "base")  # exercises the downgrade path on every run
     command.upgrade(cfg, "head")
+    if os.environ.get("INAIVO_TEST_LIVE_SCHEMA") != "1":  # =1 mimics production today (0006 + 0010 only): used to prove the code degrades, see docs
+        _run_sql(open(_FEATURE_SQL, encoding="utf-8").read())
+        _run_sql(open(_IDENTITY_SQL, encoding="utf-8").read())
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0011_agency_address_detail.up.sql"), encoding="utf-8").read())  # village/locality + district
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

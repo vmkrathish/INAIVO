@@ -1,6 +1,4 @@
-import { useToast } from "./ui.tsx";
-
-/** Official four-colour Google "G" mark. Google sign-in is not activated: the button only says so. No OAuth client exists and nothing is sent anywhere. */
+/** Official four-colour Google "G" mark. */
 export function GoogleMark({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
@@ -12,7 +10,10 @@ export function GoogleMark({ size = 18 }: { size?: number }) {
   );
 }
 
-export function GoogleButton() {
-  const toast = useToast();
-  return <button type="button" className="x-google" onClick={() => toast.success("Google sign-in is coming soon.")}><GoogleMark />Continue with Google</button>;
+export function GoogleButton({ onClick, loading = false, disabled = false }: { onClick: () => void; loading?: boolean; disabled?: boolean }) {
+  return (
+    <button type="button" className="x-google" onClick={onClick} disabled={disabled || loading} aria-busy={loading}>
+      <GoogleMark />{loading ? "Connecting to Google" : "Continue with Google"}
+    </button>
+  );
 }

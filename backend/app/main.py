@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.context import client_ip_var, request_id_var
 from app.core.db import engine
 from app.core.logging import configure_logging
+from app.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE
 
 log = logging.getLogger("inaivo.http")
 
@@ -83,9 +84,22 @@ def create_app() -> FastAPI:
             return _error(exc.status_code, d["code"], d["message"])
         return _error(exc.status_code, "HTTP_ERROR", str(d))
 
+    def _field_message(e: dict) -> str:
+        """A sentence a person can act on, per field. Never includes the submitted value."""
+        name = str(e["loc"][-1]) if e.get("loc") else ""
+        kind = e.get("type", "")
+        is_new = name in ("new_password", "newPassword") or (name == "password" and (e.get("ctx") or {}).get("min_length") == MIN_PASSWORD_LENGTH)  # the sign-in "password" (min 1) is not a new password
+        if is_new and kind == "string_too_short":
+            return PASSWORD_MIN_MESSAGE
+        if is_new and kind == "string_too_long":
+            return f"Password must be at most {MAX_PASSWORD_LENGTH} characters."
+        if name in ("current_password", "currentPassword") and kind in ("string_too_short", "missing"):
+            return "Enter your current password."
+        return e["msg"].removeprefix("Value error, ")  # our own rules are written for people; strip pydantic's prefix
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
-        fields = [{"field": ".".join(str(x) for x in e["loc"][1:]), "message": e["msg"]} for e in exc.errors()]  # never echo input
+        fields = [{"field": ".".join(str(x) for x in e["loc"][1:]), "message": _field_message(e)} for e in exc.errors()]  # never echo input
         r = _error(422, "VALIDATION_ERROR", "Some fields are not valid")
         r.body = JSONResponse({"code": "VALIDATION_ERROR", "message": "Some fields are not valid", "fields": fields,
                                "requestId": request_id_var.get()}, status_code=422).body

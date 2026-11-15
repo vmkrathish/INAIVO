@@ -34,37 +34,43 @@ def build_views(db: Session, products: list[Products], principal: Principal) -> 
     for o in db.scalars(select(ProductPackagingOptions).where(ProductPackagingOptions.product_id.in_(ids), ProductPackagingOptions.active.is_(True))):
         opts.setdefault(o.product_id, {})[o.unit_code] = o.piece_quantity
     cur = {r.product_id: r for r in db.execute(text(
-        "select distinct on (product_id) product_id, full_case_price, piece_mrp, pieces_per_case, effective_from from product_prices "
+        "select distinct on (product_id) product_id, full_case_price, distributor_case_price, piece_mrp, pieces_per_case, effective_from from product_prices "
         "where product_id = any(:ids) and approval_status = 'APPROVED' and effective_from <= now() and (effective_to is null or effective_to > now()) "
         "order by product_id, effective_from desc"), {"ids": ids})}
     pending, change_counts = {}, {}
     if principal.has("product:write"):
         pending = {r.product_id: r for r in db.execute(text(
-            "select distinct on (product_id) id, product_id, full_case_price, piece_mrp, pieces_per_case, created_at from product_prices "
+            "select distinct on (product_id) id, product_id, full_case_price, distributor_case_price, piece_mrp, pieces_per_case, created_at from product_prices "
             "where product_id = any(:ids) and approval_status = 'PENDING' order by product_id, created_at desc"), {"ids": ids})}
         change_counts = {r[0]: r[1] for r in db.execute(text("select product_id, count(*) from product_change_requests where status = 'PENDING' and product_id = any(:ids) group by 1"), {"ids": ids})}
+    staff = principal.has("product:write")  # the distributor price is staff-only (administrator and office staff)
     out = []
     for p in products:
         o = opts.get(p.id, {})
         ppc = o.get("CASE")
         c = cur.get(p.id)
         pend = pending.get(p.id)
+        # Staff looking at a product that has no approved price yet (a freshly imported one) see its pending MRP figures; the retailer price stays empty.
+        shown = c if c is not None else (pend if staff else None)
         out.append({
             "id": p.id, "product_code": p.product_code, "name": p.name, "description": p.description, "barcode": p.barcode, "status": p.status.value,
             "category_id": p.category_id, "category": cats.get(p.category_id), "brand_id": p.brand_id, "brand": brands.get(p.brand_id),
             "manufacturer_id": p.manufacturer_id, "manufacturer": makers.get(p.manufacturer_id), "image_file_id": p.image_file_id,
             "pieces_per_case": ppc,
-            "piece_mrp": c.piece_mrp if c else None,
-            "case_mrp": q2(c.piece_mrp * (c.pieces_per_case or ppc)) if c and c.piece_mrp is not None and (c.pieces_per_case or ppc) else None,
+            "piece_mrp": shown.piece_mrp if shown else None,
+            "case_mrp": q2(shown.piece_mrp * (shown.pieces_per_case or ppc)) if shown and shown.piece_mrp is not None and (shown.pieces_per_case or ppc) else None,
             "retailer_case_price": c.full_case_price if c else None,
             "price_effective_from": c.effective_from if c else None,
             "hsn_code": p.hsn_code, "tax_rate": p.tax_rate,
             "packaging": {"pieces_per_case": ppc, "half_case_pieces": o.get("HALF_CASE"), "quarter_case_pieces": o.get("QUARTER_CASE")},
-            "pending_price": {"id": pend.id, "piece_mrp": pend.piece_mrp, "retailer_case_price": pend.full_case_price, "created_at": pend.created_at,
+            "pending_price": {"id": pend.id, "piece_mrp": pend.piece_mrp, "retailer_case_price": pend.full_case_price, "distributor_case_price": pend.distributor_case_price,
+                              "created_at": pend.created_at,
                               "case_mrp": q2(pend.piece_mrp * (pend.pieces_per_case or ppc)) if pend.piece_mrp is not None and (pend.pieces_per_case or ppc) else None} if pend else None,
             "pending_change_requests": change_counts.get(p.id, 0),
             "rejection_reason": p.rejection_reason,
         })
+        if staff:
+            out[-1]["distributor_case_price"] = shown.distributor_case_price if shown else None
     return out
 
 
@@ -115,10 +121,10 @@ def price_history(db: Session, product_id: UUID) -> list[dict]:
     ppc = db.scalar(select(ProductPackagingOptions.piece_quantity).where(ProductPackagingOptions.product_id == product_id, ProductPackagingOptions.unit_code == "CASE",
                                                                          ProductPackagingOptions.active.is_(True)))
     rows = db.execute(text(
-        "select p.id, p.piece_mrp, p.full_case_price, p.pieces_per_case, p.approval_status::text as approval_status, p.effective_from, p.effective_to, p.created_at, p.approved_at, p.rejection_reason, "
+        "select p.id, p.piece_mrp, p.full_case_price, p.distributor_case_price, p.pieces_per_case, p.approval_status::text as approval_status, p.effective_from, p.effective_to, p.created_at, p.approved_at, p.rejection_reason, "
         "cu.full_name as created_by_name, au.full_name as approved_by_name from product_prices p left join users cu on cu.id = p.created_by left join users au on au.id = p.approved_by "
         "where p.product_id = :p order by p.created_at desc"), {"p": product_id}).mappings().all()
-    return [{"id": r["id"], "piece_mrp": r["piece_mrp"], "retailer_case_price": r["full_case_price"], "pieces_per_case": r["pieces_per_case"],
+    return [{"id": r["id"], "piece_mrp": r["piece_mrp"], "retailer_case_price": r["full_case_price"], "distributor_case_price": r["distributor_case_price"], "pieces_per_case": r["pieces_per_case"],
              "case_mrp": q2(r["piece_mrp"] * (r["pieces_per_case"] or ppc)) if r["piece_mrp"] is not None and (r["pieces_per_case"] or ppc) else None,
              "approval_status": r["approval_status"], "effective_from": r["effective_from"], "effective_to": r["effective_to"], "created_by_name": r["created_by_name"],
              "approved_by_name": r["approved_by_name"], "created_at": r["created_at"], "approved_at": r["approved_at"], "rejection_reason": r["rejection_reason"]} for r in rows]

@@ -12,13 +12,19 @@ class AuthUser {
   final String role;
   final String phone;
   final bool mustChangePassword;
-  const AuthUser({required this.id, this.email, required this.fullName, required this.role, required this.phone, this.mustChangePassword = false});
+  /// What the server says this account may do; the screens and the menu follow it (the server still enforces every call).
+  final List<String> permissions;
+  const AuthUser({required this.id, this.email, required this.fullName, required this.role, required this.phone, this.mustChangePassword = false, this.permissions = const []});
+  bool can(String p) => permissions.contains(p);
   factory AuthUser.fromJson(Map<String, dynamic> j) => AuthUser(
-    id: j['id'], email: j['email'], fullName: j['fullName'], role: j['role'], phone: j['phone'], mustChangePassword: j['mustChangePassword'] == true);
+    id: j['id'], email: j['email'], fullName: j['fullName'], role: j['role'], phone: j['phone'], mustChangePassword: j['mustChangePassword'] == true,
+    permissions: (j['permissions'] as List? ?? const []).cast<String>());
 }
 
 abstract class AuthApi {
   Future<AuthUser> signIn(String identifier, String password);
+  /// Continue with Google: the backend verifies the Firebase ID token and signs in an EXISTING INAIVO account only.
+  Future<AuthUser> signInWithGoogle(String idToken);
   /// Verifies a saved session. Returns null only when the server says the session is no longer valid. Throws [ApiFailure] when the server cannot be reached.
   Future<AuthUser?> restore();
   Future<void> signOut();
@@ -36,6 +42,15 @@ class AuthRepository implements AuthApi {
   Future<AuthUser> signIn(String identifier, String password) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>('/auth/login', data: {'identifier': identifier, 'password': password});
+      await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
+      return AuthUser.fromJson(res.data!['user']);
+    } catch (e) { throw ApiFailure.from(e); }
+  }
+
+  @override
+  Future<AuthUser> signInWithGoogle(String idToken) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>('/auth/google', data: {'idToken': idToken});
       await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
       return AuthUser.fromJson(res.data!['user']);
     } catch (e) { throw ApiFailure.from(e); }
@@ -96,7 +111,7 @@ class SessionNotifier extends StateNotifier<SessionState> {
     SessionState next;
     try {
       final u = await _repo.restore();
-      next = (u == null || u.mustChangePassword) ? const SessionState(SessionStatus.signedOut) : SessionState(SessionStatus.signedIn, u);
+      next = u == null ? const SessionState(SessionStatus.signedOut) : SessionState(SessionStatus.signedIn, u);   // a temporary password is handled by the forced change-password step, not by sending the person to the web app
     } catch (_) {
       next = const SessionState(SessionStatus.offline);   // the saved session is kept; Retry tries again
     }
@@ -107,14 +122,21 @@ class SessionNotifier extends StateNotifier<SessionState> {
 
   Future<void> signIn(String identifier, String password) async {
     final u = await _repo.signIn(identifier, password);
-    if (u.mustChangePassword) {
-      await _repo.signOut();
-      throw const ApiFailure(FailureKind.other, 'Your administrator set a temporary password. Please change it in the INAIVO web app first, then sign in here.');
-    }
     state = SessionState(SessionStatus.signedIn, u);
   }
 
-  Future<void> signOut() async { await _repo.signOut(); state = const SessionState(SessionStatus.signedOut); }
+  Future<void> signInWithGoogle(String idToken) async {
+    final u = await _repo.signInWithGoogle(idToken);
+    state = SessionState(SessionStatus.signedIn, u);
+  }
+
+  /// After the user edits their own profile: keep the session, replace the user so every screen shows the saved values.
+  void updateUser(AuthUser u) { if (mounted && state.status == SessionStatus.signedIn) state = SessionState(SessionStatus.signedIn, u); }
+
+  Future<void> signOut() async { await _repo.signOut(); if (mounted) state = const SessionState(SessionStatus.signedOut); }
+
+  /// The server rejected the session (and a refresh could not rescue it).
+  void expired() { if (state.status == SessionStatus.signedIn) state = const SessionState(SessionStatus.signedOut); }
 }
 
 final sessionProvider = StateNotifierProvider<SessionNotifier, SessionState>((ref) => SessionNotifier(ref.watch(authRepoProvider)));

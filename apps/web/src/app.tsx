@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { UserOut } from "@inaivo/contracts";
-import { api, ApiError, NETWORK_MESSAGE } from "./lib/api.ts";
-import { isSessionVerified, markSessionVerified } from "./lib/session.ts";
+import { NETWORK_MESSAGE } from "./lib/api.ts";
+import { checkSession, isSessionVerified } from "./lib/session.ts";
 import { Splash } from "./components/BrandLoader.tsx";
 import { Button } from "./components/ui.tsx";
 import { ForgotPasswordPage } from "./features/auth/ForgotPasswordPage.tsx";
@@ -21,38 +20,47 @@ import { UserDetailPage } from "./features/users/UserDetailPage.tsx";
 import { UserFormPage } from "./features/users/UserFormPage.tsx";
 import { ApprovalsPage } from "./features/approvals/ApprovalsPage.tsx";
 import { AgencyPage } from "./features/agency/AgencyPage.tsx";
+import { MyProfilePage } from "./features/auth/MyProfilePage.tsx";
 
 const MIN_SPLASH_MS = 450;
 
-/** Start-up session check. A saved session is verified with /auth/me (refreshing the token if needed). A temporary network failure keeps the saved
- *  session and offers Retry; only a real "no longer valid" answer from the server sends the person to sign in. */
-function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; retry: () => void } {
-  const token = useAuth(s => s.accessToken), setUser = useAuth(s => s.setUser);
+/** Start-up session check. A saved session is verified with /auth/me (refreshing the token if needed) by one shared, time-limited check (lib/session.ts).
+ *  A temporary network failure or timeout keeps the saved session and offers Retry; only a real "no longer valid" answer clears it and sends the person to sign in. */
+function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; message: string; retry: () => void } {
+  const token = useAuth(s => s.accessToken);
   const [state, setState] = useState<"checking" | "ok" | "offline" | "none">(!token ? "none" : isSessionVerified() ? "ok" : "checking");
+  const [message, setMessage] = useState(NETWORK_MESSAGE);
   const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt(a => a + 1), []);
   useEffect(() => {
     if (!token) { setState("none"); return; }
     if (isSessionVerified()) { setState("ok"); return; }
     let live = true; const started = Date.now(); setState("checking");
-    api("/auth/me", {}, UserOut).then(u => { setUser(u); return true; }).catch((e: unknown) => {
-      if (e instanceof ApiError && (e.isNetwork || e.status >= 500 || e.status === 429)) return "offline" as const;
-      return e instanceof ApiError && e.status === 403 ? true : false;   // 403 = must change password: the session is fine
-    }).then(r => {
+    checkSession().catch(() => ({ status: "offline", message: NETWORK_MESSAGE }) as const).then(r => {
       const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - started));
-      setTimeout(() => { if (!live) return; if (r === "offline") setState("offline"); else if (r) { markSessionVerified(); setState("ok"); } else setState("none"); }, wait);
+      setTimeout(() => {
+        if (!live) return;
+        if (r.status === "offline") { setMessage(r.message); setState("offline"); } else setState(r.status === "ok" ? "ok" : "none");
+      }, wait);
     });
     return () => { live = false; };
-  }, [token, attempt, setUser]);
-  return { state, retry: useCallback(() => setAttempt(a => a + 1), []) };
+  }, [token, attempt]);
+  useEffect(() => {   // the connection came back while the Retry screen was showing
+    if (state !== "offline") return;
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [state, retry]);
+  return { state, message, retry };
 }
 
 /** Signed in, and not stuck on a temporary password: otherwise the only place to go is the change-password page. */
 function Protected() {
-  const user = useAuth(s => s.user), loc = useLocation(), { state, retry } = useSessionCheck();
+  const user = useAuth(s => s.user), loc = useLocation(), { state, message, retry } = useSessionCheck();
   if (state === "checking") return <Splash message="Checking your session" />;
   if (state === "offline") return (
     <div className="x-splash"><div className="x-splash-lockup"><img src="/brand/inaivo-logo-128.png" alt="INAIVO" width={72} height={72} /><div className="x-splash-name">INAIVO</div></div>
-      <div className="x-splash-offline" role="alert"><p>{NETWORK_MESSAGE}</p><Button onClick={retry} icon="refresh">Retry</Button></div></div>
+      <div className="x-splash-offline" role="alert"><p>{message}</p><Button onClick={retry} icon="refresh">Retry</Button>
+        <button className="x-btn ghost sm" style={{ color: "#8fb095" }} onClick={() => useAuth.getState().clear()}>Sign in again</button></div></div>
   );
   if (state === "none" || !user) return <Navigate to="/sign-in" replace />;
   if (user.mustChangePassword && loc.pathname !== "/change-password") return <Navigate to="/change-password" replace />;
@@ -83,6 +91,7 @@ export function App() {
         <Route path="users/:id/edit" element={<UserFormPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="agency" element={<AgencyPage />} />
+        <Route path="my-profile" element={<MyProfilePage />} />
         <Route path="change-password" element={<ChangePasswordPage />} />
         <Route path="settings/profile" element={<Navigate to="/agency" replace />} />
       </Route>

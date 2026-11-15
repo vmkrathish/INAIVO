@@ -1,0 +1,60 @@
+import { useEffect, useRef } from "react";
+import { useForm } from "react-hook-form";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { MyProfileIn, UserOut, optionalEmailError, phoneError, requiredError } from "@inaivo/contracts";
+import { api, ApiError } from "../../lib/api.ts";
+import { useAuth } from "../../lib/auth-store.ts";
+import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, PageHeader, PageLoader, useToast } from "../../components/ui.tsx";
+
+type Values = { fullName: string; phone: string; email: string; currentPassword: string };
+const ROLE_LABEL: Record<string, string> = { ADMIN: "Administrator", OFFICE_STAFF: "Office staff", SALESMAN: "Salesman", CUSTOMER: "Customer" };
+
+/** The signed-in person's OWN account (name, phone, email). Not the agency's business profile, which is under Agency Profile.
+ *  The values are read from the server (/auth/me), saved with PATCH /auth/me, and the header updates from the saved result. */
+export function MyProfilePage() {
+  const stored = useAuth(s => s.user), setUser = useAuth(s => s.setUser), toast = useToast();
+  const q = useQuery({ queryKey: ["me"], queryFn: () => api("/auth/me", {}, UserOut), staleTime: 0, gcTime: 0 });
+  const me = q.data ?? null;
+  const { register, handleSubmit, reset, setError, watch, formState: { errors, isDirty } } = useForm<Values>({ mode: "onTouched", defaultValues: { fullName: stored?.fullName ?? "", phone: stored?.phone ?? "", email: stored?.email ?? "", currentPassword: "" } });
+  const dirtyRef = useRef(false); dirtyRef.current = isDirty;   // never overwrite what the person is typing with a late response
+  useEffect(() => { if (me && !dirtyRef.current) reset({ fullName: me.fullName, phone: me.phone, email: me.email ?? "", currentPassword: "" }); }, [me, reset]);
+
+  const signinChanged = !!me && (watch("phone").trim() !== me.phone || watch("email").trim().toLowerCase() !== (me.email ?? "").toLowerCase());
+  const mut = useMutation({
+    mutationFn: (v: Values) => {
+      const body = MyProfileIn.parse({ fullName: v.fullName, phone: v.phone, email: v.email.trim() === "" ? null : v.email, currentPassword: v.currentPassword === "" ? undefined : v.currentPassword });
+      return api("/auth/me", { method: "PATCH", body: JSON.stringify(body) }, UserOut);
+    },
+    onSuccess: (saved) => { setUser(saved); q.refetch(); reset({ fullName: saved.fullName, phone: saved.phone, email: saved.email ?? "", currentPassword: "" }); toast.success("Your profile was updated."); },
+    onError: (e) => {
+      if (!(e instanceof ApiError)) return;
+      if (e.code === "WRONG_PASSWORD" || e.code === "PASSWORD_REQUIRED") setError("currentPassword", { type: "server", message: e.message });
+      else if (e.code === "PHONE_IN_USE") setError("phone", { type: "server", message: e.message });
+      else if (e.code === "EMAIL_IN_USE") setError("email", { type: "server", message: e.message });
+      else if (e.code === "VALIDATION_ERROR" && Array.isArray(e.details)) (e.details as { field?: string; message?: string }[]).forEach(d => { if (d.field && d.message && ["fullName", "phone", "email"].includes(d.field)) setError(d.field as "phone", { type: "server", message: d.message }); });
+    },
+  });
+
+  if (q.isLoading && !stored) return <PageLoader label="Loading your profile" />;
+  if (q.isError && !me) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  const role = (me ?? stored)?.role ?? "";
+  const generalError = mut.error instanceof ApiError && !["WRONG_PASSWORD", "PASSWORD_REQUIRED", "PHONE_IN_USE", "EMAIL_IN_USE", "VALIDATION_ERROR"].includes(mut.error.code ?? "") ? errorText(mut.error) : null;
+  return (
+    <div style={{ maxWidth: 720 }}>
+      <PageHeader title="My profile" subtitle="Your own sign-in details. The agency's business details are under Agency Profile." />
+      <Card>
+        <CardHead title="Personal details" sub={`${ROLE_LABEL[role] ?? role} account. Your role and permissions are managed by an administrator.`} />
+        <form noValidate onSubmit={handleSubmit(v => mut.mutate(v))}>
+          <div className="x-form-section" style={{ display: "grid", gap: 16 }}>
+            <Field label="Full name" required autoComplete="name" {...register("fullName", { validate: v => requiredError(v, "Enter your full name") ?? true })} error={errors.fullName?.message} />
+            <Field label="Phone number" required inputMode="numeric" maxLength={10} autoComplete="tel" help="10 digits. This is also your sign-in." {...register("phone", { validate: v => phoneError(v) ?? true })} error={errors.phone?.message} />
+            <Field label="Email address" type="email" autoComplete="email" help="Optional. You can also sign in with it." {...register("email", { validate: v => optionalEmailError(v) ?? true })} error={errors.email?.message} />
+            {signinChanged && <Field label="Current password" required type="password" autoComplete="current-password" help="Needed to change your phone number or email, because they are how you sign in." {...register("currentPassword", { validate: v => (v.trim() === "" ? "Enter your current password to confirm this change" : true) })} error={errors.currentPassword?.message} />}
+            {generalError && <Banner tone="danger">{generalError}</Banner>}
+          </div>
+          <div className="x-form-foot"><Button type="submit" loading={mut.isPending} disabled={!isDirty}>Save changes</Button></div>
+        </form>
+      </Card>
+    </div>
+  );
+}

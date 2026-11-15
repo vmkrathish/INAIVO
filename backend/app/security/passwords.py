@@ -1,6 +1,11 @@
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
+# The one password-length policy for the whole backend (API schemas and the command line). Length is the only complexity rule on purpose.
+MIN_PASSWORD_LENGTH = 6
+MAX_PASSWORD_LENGTH = 128
+PASSWORD_MIN_MESSAGE = f"Password must contain at least {MIN_PASSWORD_LENGTH} characters."
+
 _ph = PasswordHasher()  # Argon2id with library defaults (RFC 9106 low-memory profile)
 DUMMY_HASH = _ph.hash("timing-equaliser-not-a-real-password")
 

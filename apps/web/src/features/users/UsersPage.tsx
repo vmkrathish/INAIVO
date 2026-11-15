@@ -31,7 +31,7 @@ export function UsersPage({ role }: { role?: "OFFICE_STAFF" | "SALESMAN" | "CUST
           {!role && <Segmented value={filter} onChange={v => { setFilter(v); setOffset(0); }} options={[{ value: "", label: "All", count: total }, { value: "ADMIN", label: "Administrators", count: counts.ADMIN ?? 0 }, { value: "OFFICE_STAFF", label: "Office staff", count: counts.OFFICE_STAFF ?? 0 }, { value: "SALESMAN", label: "Salesmen", count: counts.SALESMAN ?? 0 }, { value: "CUSTOMER", label: "Customers", count: counts.CUSTOMER ?? 0 }]} />}
           <div style={{ minWidth: 150, marginLeft: "auto" }}><SelectField label="" aria-label="Filter by status" value={status} onChange={e => { setStatus(e.target.value); setOffset(0); }} placeholder="Any status" options={[{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }, { value: "SUSPENDED", label: "Suspended" }]} /></div>
         </div>
-        {q.isLoading ? <SkeletonRows /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.data!.items.length === 0 ? (
+        {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.data!.items.length === 0 ? (
           <EmptyState icon="users" title={debounced || status ? "No one matches" : "No one here yet"} action={!debounced && !status && canCreate ? <LinkButton to={`/users/new${role ? `?role=${role}` : ""}`} icon="plus">Create the first one</LinkButton> : undefined}>{debounced || status ? "Try a different search or filter." : "Accounts you create appear here."}</EmptyState>
         ) : (
           <div className="x-table-wrap"><table className="x-table cards">

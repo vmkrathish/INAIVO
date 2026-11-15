@@ -3,13 +3,15 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text, update
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.audit.service import audit
 from app.core.config import get_settings
 from app.core.db import set_context
-from app.core.errors import AppError, bad_request, unauthorized
+from app.core.errors import AppError, bad_request, conflict, unauthorized
 from app.models import DeviceTokens, RefreshTokens, Users
+from app.security.google import verify_google_id_token
 from app.security.passwords import DUMMY_HASH, hash_password, needs_rehash, verify_password
 from app.security.permissions import ROLE_PERMISSIONS, Role
 from app.security.principal import Principal
@@ -78,6 +80,51 @@ def login(db: Session, identifier: str, password: str, device_label: str | None)
     return out
 
 
+def google_login(db: Session, id_token: str, device_label: str | None) -> dict:
+    """Continue with Google. Only an existing, active INAIVO account can sign in: nothing is created, and no role is granted here.
+
+    The verified Google subject is the account key once linked. The first time, the account is found by its verified email and linked.
+    """
+    ident = verify_google_id_token(id_token)
+    set_context(db, auth=True)
+    now = _now()
+    try:
+        linked = db.execute(text("select user_id from user_identities where provider = 'google' and subject = :s"), {"s": ident.subject}).scalar()
+    except ProgrammingError:  # migration 0009 not applied yet
+        db.rollback()
+        raise AppError(503, "GOOGLE_NOT_READY", "Google sign-in is not available yet. Use your phone or email and password.")
+    first_link = linked is None
+    user = db.get(Users, linked) if linked else db.scalar(select(Users).where(Users.email == ident.email))
+    if user is None:
+        audit(db, actor_id=None, action="auth.google_rejected", entity_type="user", detail={"reason": "no_matching_account"})
+        db.commit()
+        raise AppError(403, "GOOGLE_ACCOUNT_NOT_AUTHORIZED", "No INAIVO account is registered for this Google email. Ask your administrator to add it.")
+    if user.status.value != "ACTIVE":
+        audit(db, actor_id=user.id, action="auth.google_rejected", entity_type="user", entity_id=user.id, detail={"reason": "inactive"})
+        db.commit()
+        raise AppError(403, "GOOGLE_ACCOUNT_NOT_AUTHORIZED", "This INAIVO account is not active. Contact your administrator.")
+    if user.locked_until and user.locked_until > now:
+        raise AppError(429, "ACCOUNT_LOCKED", "Too many failed attempts. Try again later.")
+    if first_link:
+        other = db.execute(text("select 1 from user_identities where user_id = :u and provider = 'google'"), {"u": user.id}).scalar()
+        if other:
+            audit(db, actor_id=user.id, action="auth.google_rejected", entity_type="user", entity_id=user.id, detail={"reason": "different_google_account"})
+            db.commit()
+            raise AppError(409, "GOOGLE_ACCOUNT_CONFLICT", "This INAIVO account is already linked to a different Google account.")
+        if user.must_change_password:
+            raise AppError(403, "GOOGLE_PASSWORD_SETUP_REQUIRED", "Sign in once with your temporary password and choose a new one, then you can use Google.")
+        db.execute(text("insert into user_identities (user_id, provider, subject, email) values (:u, 'google', :s, :e)"), {"u": user.id, "s": ident.subject, "e": ident.email})
+        audit(db, actor_id=user.id, action="auth.google_linked", entity_type="user", entity_id=user.id)
+    else:
+        db.execute(text("update user_identities set last_login_at = :n where provider = 'google' and subject = :s"), {"n": now, "s": ident.subject})
+    user.failed_login_count, user.last_login_at = 0, now
+    out = _issue(db, user, uuid.uuid4(), {"label": device_label, "via": "google"} if device_label else {"via": "google"})
+    audit(db, actor_id=user.id, action="auth.google_login", entity_type="user", entity_id=user.id)
+    db.commit()
+    out.pop("_row")
+    return out
+
+
 def refresh(db: Session, token: str) -> dict:
     set_context(db, auth=True)
     row = db.scalar(select(RefreshTokens).where(RefreshTokens.token_hash == hash_token(token)).with_for_update())
@@ -141,3 +188,34 @@ def change_password(db: Session, principal, current: str, new: str) -> None:
     db.execute(text("select revoke_user_sessions(:u, :f)"), {"u": principal.user_id, "f": principal.family_id})  # every other device must sign in again
     audit(db, actor_id=principal.user_id, action="auth.password_changed", entity_type="user", entity_id=principal.user_id)
     db.commit()
+
+
+def update_my_profile(db: Session, principal, full_name: str, phone: str, email: str | None, current_password: str | None) -> dict:
+    """The signed-in person edits their own name, phone and email. The account comes from the session, never from the request, so nobody can edit another account here.
+    Phone and email are how a person signs in, so changing either needs the current password. Role, status, permissions and the password itself are never touched."""
+    user = db.get(Users, principal.user_id)
+    if user is None:
+        raise unauthorized("Account not found")
+    new_email = email.lower() if email else None
+    changes_signin = phone != user.phone or new_email != (user.email.lower() if user.email else None)
+    if changes_signin:
+        if not current_password:
+            raise bad_request("PASSWORD_REQUIRED", "Enter your current password to change your phone number or email address")
+        if not verify_password(user.password_hash, current_password):
+            raise bad_request("WRONG_PASSWORD", "The current password is not correct")
+    if phone != user.phone and db.scalar(select(Users.id).where(Users.phone == phone, Users.id != user.id)):
+        raise conflict("PHONE_IN_USE", "This phone number is already used by another account")
+    if new_email and db.scalar(select(Users.id).where(Users.email == new_email, Users.id != user.id)):
+        raise conflict("EMAIL_IN_USE", "This email address is already used by another account")
+    before = {"full_name": user.full_name, "phone": user.phone, "email": user.email}
+    user.full_name, user.phone, user.email = full_name, phone, new_email
+    user.updated_by = user.id
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise conflict("PROFILE_CONFLICT", "That phone number or email address is already used by another account")
+    audit(db, actor_id=principal.user_id, action="auth.profile_updated", entity_type="user", entity_id=principal.user_id,
+          detail={"changed": [k for k, old in before.items() if old != {"full_name": full_name, "phone": phone, "email": new_email}[k]]})
+    db.commit()
+    return user_payload(user)

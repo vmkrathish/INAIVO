@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inaivo/data/api_failure.dart';
 import 'package:inaivo/data/auth_repository.dart';
+import 'package:inaivo/data/google_identity.dart';
 import 'package:inaivo/data/identifier.dart';
+import 'package:inaivo/data/password_policy.dart';
 import 'package:inaivo/features/auth/forgot_password_screen.dart';
 import 'package:inaivo/features/auth/sign_in_screen.dart';
 import 'package:inaivo/widgets/brand_loader.dart';
@@ -12,6 +14,8 @@ import 'package:inaivo/widgets/brand_loader.dart';
 class FakeAuth implements AuthApi {
   Object? signInError; int signInCalls = 0; AuthUser? restored; Object? restoreError;
   @override Future<AuthUser> signIn(String i, String p) async { signInCalls++; if (signInError != null) throw signInError!; return const AuthUser(id: '1', fullName: 'M Kumar', role: 'ADMIN', phone: '9865882977'); }
+  Object? googleError; int googleCalls = 0; String? googleToken;
+  @override Future<AuthUser> signInWithGoogle(String t) async { googleCalls++; googleToken = t; if (googleError != null) throw googleError!; return const AuthUser(id: '1', fullName: 'M Kumar', role: 'ADMIN', phone: '9865882977'); }
   @override Future<AuthUser?> restore() async { if (restoreError != null) throw restoreError!; return restored; }
   @override Future<void> signOut() async {}
 }
@@ -34,6 +38,13 @@ void main() {
     expect(validateIdentifier(''), contains('Enter'));
     expect(validateIdentifier('12345'), contains('10-digit'));
     expect(validateIdentifier('a@b'), contains('valid email'));
+  });
+
+  test('password policy: 6 characters, nothing else', () {
+    expect(passwordMinMessage, 'Password must contain at least 6 characters.');
+    for (final ok in ['srs@2006', 'abcdef', '123456', 'ALLCAPS']) { expect(validateNewPassword(ok), isNull); }
+    expect(validateNewPassword('12345'), passwordMinMessage);
+    expect(validateNewPassword(''), passwordMinMessage);
   });
 
   test('wrong password and unreachable server give different messages', () {
@@ -79,14 +90,61 @@ void main() {
     expect(fake.signInCalls, 2);
   });
 
-  testWidgets('Google button only shows the coming-soon message', (t) async {
+  Widget googleHost(FakeAuth fake, Future<String> Function() token) {
+    final router = GoRouter(routes: [GoRoute(path: '/', builder: (_, __) => const SignInScreen())]);
+    return ProviderScope(overrides: [authRepoProvider.overrideWithValue(fake), googleTokenProvider.overrideWithValue(token)],
+      child: MaterialApp.router(routerConfig: router, theme: ThemeData(useMaterial3: true)));
+  }
+
+  Future<void> tapGoogle(WidgetTester t) async {
     t.view.physicalSize = const Size(1200, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
-    final fake = FakeAuth();
-    await t.pumpWidget(host(fake, const SignInScreen())); await t.pumpAndSettle();
     await t.ensureVisible(find.text('Continue with Google'));
-    await t.tap(find.text('Continue with Google')); await t.pump();
-    expect(find.text('Google sign-in is coming soon.'), findsOneWidget);
-    expect(fake.signInCalls, 0);
+    await t.tap(find.text('Continue with Google')); await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 1));   // lets the session check's minimum-splash timer finish
+  }
+
+  testWidgets('Google: the Firebase token goes to the INAIVO backend and starts an INAIVO session', (t) async {
+    final fake = FakeAuth();
+    await t.pumpWidget(googleHost(fake, () async => 'firebase-id-token')); await t.pumpAndSettle();
+    await tapGoogle(t);
+    expect(fake.googleCalls, 1);
+    expect(fake.googleToken, 'firebase-id-token');
+    expect(fake.signInCalls, 0);   // password sign-in is a separate path
+  });
+
+  testWidgets('Google: a cancelled window is a quiet note, not an error, and calls no server', (t) async {
+    final fake = FakeAuth();
+    await t.pumpWidget(googleHost(fake, () async => throw const GoogleSignInFailure(GoogleFailureKind.cancelled, 'Google sign-in was cancelled.'))); await t.pumpAndSettle();
+    await tapGoogle(t);
+    expect(find.text('Google sign-in was cancelled.'), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline), findsNothing);
+    expect(fake.googleCalls, 0);
+  });
+
+  testWidgets('Google: an account that is not an INAIVO user shows the server reason', (t) async {
+    final fake = FakeAuth()..googleError = const ApiFailure(FailureKind.other, 'No INAIVO account is registered for this Google email. Ask your administrator to add it.', code: 'GOOGLE_ACCOUNT_NOT_AUTHORIZED');
+    await t.pumpWidget(googleHost(fake, () async => 'firebase-id-token')); await t.pumpAndSettle();
+    await tapGoogle(t);
+    expect(find.textContaining('No INAIVO account is registered'), findsOneWidget);
+  });
+
+  testWidgets('Google: a rejected token is not reported as a wrong password; an app without Firebase setup says so', (t) async {
+    final fake = FakeAuth()..googleError = const ApiFailure(FailureKind.unauthorized, 'x');
+    await t.pumpWidget(googleHost(fake, () async => 'firebase-id-token')); await t.pumpAndSettle();
+    await tapGoogle(t);
+    expect(find.textContaining('could not be verified'), findsOneWidget);
+    expect(find.textContaining('not correct'), findsNothing);
+    await t.pumpWidget(googleHost(FakeAuth(), () async => throw const GoogleSignInFailure(GoogleFailureKind.notConfigured, 'Google sign-in is not set up for this app yet.'))); await t.pumpAndSettle();
+    await tapGoogle(t);
+    expect(find.text('Google sign-in is not set up for this app yet.'), findsOneWidget);
+  });
+
+  test('Firebase error codes become plain messages', () {
+    expect(mapFirebaseAuthCode('popup-closed-by-user').kind, GoogleFailureKind.cancelled);
+    expect(mapFirebaseAuthCode('web-context-canceled').kind, GoogleFailureKind.cancelled);
+    expect(mapFirebaseAuthCode('popup-blocked').kind, GoogleFailureKind.popupBlocked);
+    expect(mapFirebaseAuthCode('network-request-failed').kind, GoogleFailureKind.network);
+    expect(mapFirebaseAuthCode('internal-error').kind, GoogleFailureKind.failed);
   });
 
   testWidgets('forgot password: validates, then says it is not activated', (t) async {

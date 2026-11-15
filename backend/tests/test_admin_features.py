@@ -292,6 +292,72 @@ def test_a_temporary_password_must_be_changed_before_anything_else_works(client,
     assert osql("select password_changed_at is not null and not must_change_password from users where id = :i", i=uid)[0][0] is True
 
 
+def test_password_policy_is_six_characters_in_every_flow(client, world):
+    """Length 6 is the only length rule: no upper/lower/digit/symbol requirements, and `srs@2006` is fine. Same rule for create, forced change, normal change and admin reset."""
+    admin = H(client, world, "admin")
+    mk = lambda ph, pw: client.post("/api/v1/users", headers=admin, json={"fullName": "Pol Icy", "phone": ph, "password": pw, "role": "OFFICE_STAFF"})
+    assert mk(phone(), "ab123").status_code == 422          # 5 characters: refused
+    assert mk(phone(), "ab12c#").status_code == 201         # exactly 6: accepted
+    p = phone()
+    uid = mk(p, "srs@2006").json()["id"]                    # the temporary password from the requirement
+    first = login(client, p, "srs@2006")
+    assert first["user"]["mustChangePassword"] is True
+    h, change = hdr(first["accessToken"]), "/api/v1/auth/change-password"
+    assert client.post(change, headers=h, json={"currentPassword": "srs@2006", "newPassword": "qw12e"}).status_code == 422       # forced change: 5 refused
+    assert client.post(change, headers=h, json={"currentPassword": "srs@2006", "newPassword": "qw12e!"}).status_code == 204       # forced change: 6 accepted
+    assert client.post(change, headers=h, json={"currentPassword": "qw12e!", "newPassword": "12345"}).status_code == 422          # normal change: 5 refused
+    assert client.post(change, headers=h, json={"currentPassword": "qw12e!", "newPassword": "srs@2006"}).status_code == 204       # normal change: srs@2006 accepted
+    reset = f"/api/v1/users/{uid}/reset-password"
+    assert client.post(reset, headers=admin, json={"newPassword": "12345"}).status_code == 422                                     # admin reset: 5 refused
+    assert client.post(reset, headers=admin, json={"newPassword": "zx98c@"}).status_code == 204                                    # admin reset: 6 accepted
+    assert login(client, p, "zx98c@")["user"]["mustChangePassword"] is True
+    assert osql("select split_part(password_hash, '$', 2) from users where id = :i", i=uid)[0][0] == "argon2id"                    # hashing unchanged
+
+
+def test_the_published_api_schema_says_six_to_128_for_every_new_password(client):
+    """Regression: the browser once showed "String should have at least 12 characters" because a stale server still ran the old schema. The live schema is the source of truth."""
+    schemas = client.get("/api/openapi.json").json()["components"]["schemas"]
+    for schema, field in (("ChangePasswordRequest", "newPassword"), ("ResetPasswordRequest", "newPassword"), ("CreateUserRequest", "password")):
+        prop = schemas[schema]["properties"][field]
+        assert (prop["minLength"], prop["maxLength"]) == (6, 128), (schema, field, prop)
+    assert schemas["ChangePasswordRequest"]["properties"]["currentPassword"]["minLength"] == 1   # current-password verification untouched
+
+
+def test_eight_characters_pass_and_five_fail_on_the_change_password_endpoint(client, world):
+    """`srs@2006` (8 characters) is accepted as a new password, 5 characters are refused, and the stored hash is Argon2id."""
+    p = phone()
+    assert client.post("/api/v1/users", headers=H(client, world, "admin"), json={"fullName": "Eight Chars", "phone": p, "password": "temp-pass-1", "role": "OFFICE_STAFF"}).status_code == 201
+    h, change = hdr(login(client, p, "temp-pass-1")["accessToken"]), "/api/v1/auth/change-password"
+    five = client.post(change, headers=h, json={"currentPassword": "temp-pass-1", "newPassword": "srs@2"})
+    assert five.status_code == 422 and {"field": "newPassword", "message": "Password must contain at least 6 characters."} in five.json()["fields"]
+    assert client.post(change, headers=h, json={"currentPassword": "wrong-current", "newPassword": "srs@2006"}).status_code == 400   # still verified first
+    assert client.post(change, headers=h, json={"currentPassword": "temp-pass-1", "newPassword": "srs@2006"}).status_code == 204
+    assert login(client, p, "srs@2006")["user"]["mustChangePassword"] is False
+    assert osql("select split_part(password_hash, '$', 2) from users where phone = :p", p=p)[0][0] == "argon2id"
+
+
+def test_change_password_refusals_name_the_field_that_failed(client, world):
+    """Regression: the form once showed only "Some fields are not valid". Every refusal now says which field and why, without echoing any password."""
+    p = phone()
+    admin = H(client, world, "admin")
+    assert client.post("/api/v1/users", headers=admin, json={"fullName": "Fld Err", "phone": p, "password": "srs@2006", "role": "OFFICE_STAFF"}).status_code == 201
+    h, change = hdr(login(client, p, "srs@2006")["accessToken"]), "/api/v1/auth/change-password"
+    r = client.post(change, headers=h, json={"currentPassword": "srs@2006", "newPassword": "12345"})
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+    assert {"field": "newPassword", "message": "Password must contain at least 6 characters."} in r.json()["fields"]
+    assert "12345" not in r.text and "srs@2006" not in r.text
+    r = client.post(change, headers=h, json={"currentPassword": "", "newPassword": "srs@2006"})
+    assert {"field": "currentPassword", "message": "Enter your current password."} in r.json()["fields"]
+    r = client.post(change, headers=h, json={"currentPassword": "not-it-at-all", "newPassword": "qw12e!"})
+    assert r.status_code == 400 and r.json()["code"] == "WRONG_PASSWORD"                         # current password is still verified first
+    r = client.post(change, headers=h, json={"currentPassword": "srs@2006", "newPassword": "srs@2006"})
+    assert r.status_code == 400 and r.json()["code"] == "PASSWORD_UNCHANGED"
+    assert client.post(change, headers=h, json={"currentPassword": "srs@2006", "newPassword": "srs@2007"}).status_code == 204   # forced change completes
+    assert login(client, p, "srs@2007")["user"]["mustChangePassword"] is False
+    r = client.post("/api/v1/auth/login", json={"identifier": p, "password": ""})                 # the sign-in "password" must not get the new-password sentence
+    assert r.status_code == 422 and all(f["message"] != "Password must contain at least 6 characters." for f in r.json()["fields"])
+
+
 def test_admin_reset_makes_the_new_password_temporary_and_ends_sessions(client, world):
     admin = H(client, world, "admin")
     p = world.users["office"]

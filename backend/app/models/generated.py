@@ -547,6 +547,9 @@ class Customers(Base):
     route_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     updated_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    latitude: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(9, 6))   # optional shop location (migration 0008); NULL = not set
+    longitude: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(9, 6))
+    location_updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
     invoices: Mapped[list['Invoices']] = relationship('Invoices', back_populates='customer')
     users: Mapped[Optional['Users']] = relationship('Users', foreign_keys=[created_by], back_populates='customers_created_by')
@@ -737,12 +740,13 @@ class SalesmanRouteAssignments(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
     salesman_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
-    route_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     effective_from: Mapped[datetime.date] = mapped_column(Date, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+    assignment_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'SPECIFIC'"))   # 'ALL' (route_id NULL) or 'SPECIFIC' (migration 0008)
+    route_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     effective_to: Mapped[Optional[datetime.date]] = mapped_column(Date)
 
-    route: Mapped['Routes'] = relationship('Routes', back_populates='salesman_route_assignments')
+    route: Mapped[Optional['Routes']] = relationship('Routes', back_populates='salesman_route_assignments')
     salesman: Mapped['Users'] = relationship('Users', back_populates='salesman_route_assignments')
 
 

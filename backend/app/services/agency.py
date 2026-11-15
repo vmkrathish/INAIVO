@@ -1,3 +1,4 @@
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.audit.service import audit
@@ -14,13 +15,34 @@ def get_profile(db: Session) -> AgencyProfile:
     return p
 
 
+_EXTRA = ("locality", "district")  # village / locality and district: columns added by the proposed migration 0011
+
+
+def extra_columns_supported(db: Session) -> bool:
+    """True once migration 0011 is applied. Until then the two fields are simply not stored (reads give null, a non-empty write is refused)."""
+    return bool(db.execute(text("select count(*) = 2 from information_schema.columns where table_schema = 'public' and table_name = 'agency_profile' "
+                                "and column_name in ('locality', 'district')")).scalar())
+
+
 def profile_payload(db: Session, p: AgencyProfile) -> dict:
-    return {k: getattr(p, k) for k in AgencyProfileOut.model_fields}
+    out = {k: getattr(p, k, None) for k in AgencyProfileOut.model_fields if k not in _EXTRA}
+    extra = {"locality": None, "district": None}
+    if extra_columns_supported(db):
+        row = db.execute(text("select locality, district from agency_profile where id = 1")).first()
+        if row is not None:
+            extra = {"locality": row[0], "district": row[1]}
+    return {**out, **extra}
 
 
 def upsert_profile(db: Session, principal: Principal, req) -> AgencyProfile:
     p = db.get(AgencyProfile, 1)
     data = req.model_dump()
+    extra = {k: data.pop(k) for k in _EXTRA}
+    supported = extra_columns_supported(db)
+    if not supported and any(v for k, v in extra.items() if k in req.model_fields_set):
+        raise bad_request("ADDRESS_DETAIL_NOT_AVAILABLE", "Village / locality and district cannot be saved yet: the database update that adds them has not been applied")
+    if "city" not in req.model_fields_set:
+        data.pop("city")  # the apps no longer edit City: omitted means "leave as it is"
     if "owner_name" not in req.model_fields_set:
         data.pop("owner_name")  # omitted means "leave as it is", not "erase"
     elif data["owner_name"] is not None:
@@ -32,6 +54,11 @@ def upsert_profile(db: Session, principal: Principal, req) -> AgencyProfile:
         for k, v in data.items():
             setattr(p, k, v)
         p.updated_by = principal.user_id
+    if supported:
+        db.flush()
+        for k in _EXTRA:
+            if k in req.model_fields_set:
+                db.execute(text(f"update agency_profile set {k} = :v where id = 1"), {"v": extra[k]})  # column name is from the fixed tuple above
     audit(db, actor_id=principal.user_id, action="agency.profile_saved", entity_type="agency_profile", detail={"fields": sorted(data)})
     db.commit()
     return p

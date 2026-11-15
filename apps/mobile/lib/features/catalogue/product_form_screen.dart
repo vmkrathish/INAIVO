@@ -1,0 +1,143 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../data/api_client.dart';
+import '../../data/auth_repository.dart';
+import '../../design/tokens.g.dart';
+import '../../widgets/kit.dart';
+import 'catalogue_api.dart';
+
+/// Add or edit a product. The requests are the ones the web form sends: POST /products, then PATCH (changed fields only), PUT packaging and PUT image.
+class ProductFormScreen extends ConsumerStatefulWidget {
+  final String? id;
+  const ProductFormScreen({super.key, this.id});
+  @override ConsumerState<ProductFormScreen> createState() => _ProductFormScreenState();
+}
+
+class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
+  final _form = GlobalKey<FormState>();
+  final _code = TextEditingController(), _name = TextEditingController(), _desc = TextEditingController(), _barcode = TextEditingController(),
+    _ppc = TextEditingController(), _half = TextEditingController(), _quarter = TextEditingController(), _mrp = TextEditingController(), _retail = TextEditingController(), _dist = TextEditingController();
+  String? _category, _brand, _maker;
+  bool _approveNow = false, _busy = false, _loaded = false; String? _error; PickedFile? _image;
+  Map<String, dynamic>? _orig;
+
+  @override void dispose() { for (final c in [_code, _name, _desc, _barcode, _ppc, _half, _quarter, _mrp, _retail, _dist]) { c.dispose(); } super.dispose(); }
+
+  void _fill(Map<String, dynamic> p) {
+    if (_loaded) return;
+    _loaded = true; _orig = p;
+    _code.text = '${p['productCode']}'; _name.text = '${p['name']}'; _desc.text = '${p['description'] ?? ''}'; _barcode.text = '${p['barcode'] ?? ''}';
+    final pk = (p['packaging'] as Map?)?.cast<String, dynamic>() ?? const {};
+    _ppc.text = '${pk['piecesPerCase'] ?? ''}'; _half.text = '${pk['halfCasePieces'] ?? ''}'; _quarter.text = '${pk['quarterCasePieces'] ?? ''}';
+    _category = p['categoryId'] as String?; _brand = p['brandId'] as String?; _maker = p['manufacturerId'] as String?;
+  }
+
+  int? _int(String s) => s.trim().isEmpty ? null : int.tryParse(s.trim());
+
+  Future<void> _save(bool admin) async {
+    if (!_form.currentState!.validate()) return;
+    setState(() { _busy = true; _error = null; });
+    final api = ref.read(apiProvider), editing = widget.id != null;
+    try {
+      var pid = widget.id;
+      if (!editing) {
+        final created = await api.post('/products', {
+          'productCode': _code.text.trim(), 'name': _name.text.trim(), 'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(), 'barcode': _barcode.text.trim().isEmpty ? null : _barcode.text.trim(),
+          'categoryId': _category, 'brandId': _brand, 'manufacturerId': _maker, 'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text),
+          'pieceMrp': _mrp.text.trim(), 'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'distributorCasePrice': _dist.text.trim().isEmpty ? null : _dist.text.trim(),
+          'approveNow': admin && _approveNow && _retail.text.trim().isNotEmpty,
+        }) as Map<String, dynamic>;
+        pid = created['id'] as String;
+      } else {
+        final p = _orig!, body = <String, dynamic>{};
+        if (_name.text.trim() != p['name']) body['name'] = _name.text.trim();
+        if (_desc.text.trim() != (p['description'] ?? '')) body['description'] = _desc.text.trim().isEmpty ? null : _desc.text.trim();
+        if (_barcode.text.trim() != (p['barcode'] ?? '')) { if (_barcode.text.trim().isEmpty) { body['clearBarcode'] = true; } else { body['barcode'] = _barcode.text.trim(); } }
+        if (_category != p['categoryId']) body['categoryId'] = _category;
+        if ((_brand ?? '') != (p['brandId'] ?? '')) { if (_brand == null) { body['clearBrand'] = true; } else { body['brandId'] = _brand; } }
+        if ((_maker ?? '') != (p['manufacturerId'] ?? '')) { if (_maker == null) { body['clearManufacturer'] = true; } else { body['manufacturerId'] = _maker; } }
+        if (body.isNotEmpty) await api.patch('/products/$pid', body);
+        final pk = (p['packaging'] as Map?)?.cast<String, dynamic>() ?? const {};
+        if (admin && (int.parse(_ppc.text.trim()) != (pk['piecesPerCase'] ?? 0) || _int(_half.text) != pk['halfCasePieces'] || _int(_quarter.text) != pk['quarterCasePieces'])) {
+          await api.put('/products/$pid/packaging', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text)});
+        }
+      }
+      if (_image != null && pid != null) {
+        final fid = await uploadFile(api, 'product_image', _image!);
+        await api.put('/products/$pid/image', {'fileId': fid});
+      }
+      refreshCatalogue(ref, productId: pid);
+      if (!mounted) return;
+      final byOffice = editing && !admin && _orig!['status'] != 'PENDING' && _orig!['status'] != 'REJECTED';
+      notify(context, editing ? (byOffice ? 'Changes submitted for approval.' : 'Product saved.') : (admin && _approveNow ? 'Product added and approved.' : 'Product added and sent for approval.'));
+      context.go('/products/$pid');
+    } catch (e) { if (mounted) setState(() { _busy = false; _error = failureText(e); }); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = ref.watch(authUserProvider)!, admin = me.can('product:approve'), editing = widget.id != null;
+    if (!me.can('product:write')) return const PageScaffold(title: 'Product', child: EmptyState(title: 'Not available', body: 'Only administrators and office staff can add or edit products.', icon: Icons.lock_outline));
+    final existing = editing ? ref.watch(productProvider(widget.id!)) : null;
+    if (existing?.valueOrNull != null) _fill(existing!.value!);
+    final cats = ref.watch(mastersProvider('categories')), brands = ref.watch(mastersProvider('brands')), makers = ref.watch(mastersProvider('manufacturers'));
+    List<DropdownMenuItem<String>> items(AsyncValue<List<Map<String, dynamic>>> a, String? keep) => [for (final m in a.valueOrNull ?? const <Map<String, dynamic>>[])
+      if (m['active'] == true || m['id'] == keep) DropdownMenuItem(value: m['id'] as String, child: Text(m['name'] as String, overflow: TextOverflow.ellipsis))];
+    String? req(String? v, String m) => (v == null || v.trim().isEmpty) ? m : null;
+    String? optInt(String? v) => (v == null || v.trim().isEmpty || (int.tryParse(v.trim()) ?? 0) > 0) ? null : 'Whole pieces only';
+    Widget field(Widget w) => w;
+    final body = Form(key: _form, autovalidateMode: AutovalidateMode.onUserInteraction, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SectionCard(title: 'Product', child: ResponsiveGrid(maxColumns: 2, children: [
+        field(TextFormField(controller: _code, enabled: !editing, decoration: deco('Product code (SKU)', help: editing ? 'The code cannot be changed.' : 'Letters, digits and . _ / - only'), validator: (v) {
+          if (editing) return null;
+          if (v == null || v.trim().length < 2) return 'Enter a product code';
+          return RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\/-]*$').hasMatch(v.trim()) ? null : 'Letters, digits and . _ / - only';
+        })),
+        field(TextFormField(controller: _name, decoration: deco('Product name'), validator: (v) => req(v, 'Enter the product name'))),
+        field(DropdownButtonFormField<String>(initialValue: items(cats, _category).any((e) => e.value == _category) ? _category : null, isExpanded: true, decoration: deco('Category'), items: items(cats, _category),
+          onChanged: (v) => setState(() => _category = v), validator: (v) => v == null ? 'Choose a category' : null)),
+        field(DropdownButtonFormField<String?>(initialValue: items(brands, _brand).any((e) => e.value == _brand) ? _brand : null, isExpanded: true, decoration: deco('Brand (optional)'),
+          items: [const DropdownMenuItem<String?>(value: null, child: Text('No brand')), ...items(brands, _brand)], onChanged: (v) => setState(() => _brand = v))),
+        field(DropdownButtonFormField<String?>(initialValue: items(makers, _maker).any((e) => e.value == _maker) ? _maker : null, isExpanded: true, decoration: deco('Manufacturer (optional)'),
+          items: [const DropdownMenuItem<String?>(value: null, child: Text('No manufacturer')), ...items(makers, _maker)], onChanged: (v) => setState(() => _maker = v))),
+        field(TextFormField(controller: _barcode, decoration: deco('Barcode (optional)'))),
+      ])),
+      const SizedBox(height: 12),
+      TextFormField(controller: _desc, maxLines: 3, maxLength: 2000, decoration: deco('Description (optional)')),
+      const SizedBox(height: 12),
+      SectionCard(title: 'Packaging and price', subtitle: editing ? 'Prices change through the Propose price action so they can be approved.' : 'The first price. An administrator can approve it straight away.', child: ResponsiveGrid(maxColumns: 2, children: [
+        field(TextFormField(controller: _ppc, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Pieces per case', help: editing && !admin ? 'Only an administrator can change packaging.' : null),
+          validator: (v) { final n = int.tryParse((v ?? '').trim()); return n == null || n < 1 ? 'At least 1 whole piece' : (n > 100000 ? 'Too large' : null); })),
+        field(TextFormField(controller: _half, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Half-case pieces (optional)'), validator: optInt)),
+        field(TextFormField(controller: _quarter, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Quarter-case pieces (optional)'), validator: optInt)),
+        if (!editing) field(TextFormField(controller: _mrp, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: deco('Individual piece MRP', prefix: '₹ '), validator: validateMoney)),
+        if (!editing) field(TextFormField(controller: _retail, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
+          decoration: deco('Retailer selling price per case (optional)', prefix: '₹ ', help: 'Leave empty if not decided: an administrator enters it before the price can be approved.'), validator: validateMoneyOptional)),
+        if (!editing) field(TextFormField(controller: _dist, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: deco('Distributor price per case (optional)', prefix: '₹ ', help: 'Internal: never shown to retailers, never a selling price.'), validator: validateMoneyOptional)),
+      ])),
+      const SizedBox(height: 12),
+      SectionCard(title: 'Image', child: Row(children: [
+        if (_image != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(_image!.bytes, width: 64, height: 64, fit: BoxFit.cover))
+        else StoredImage(fileId: _orig?['imageFileId'] as String?, name: _name.text.isEmpty ? 'Product' : _name.text, size: 64),
+        const SizedBox(width: 14),
+        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () async { final f = await pickImage(); if (f != null) setState(() => _image = f); }, icon: const Icon(Icons.image_outlined), label: Text(_image == null ? 'Choose image' : 'Choose another')),
+        if (_image != null) Flexible(child: Padding(padding: const EdgeInsets.only(left: 12), child: Text(_image!.name, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted)))),
+      ])),
+      if (admin && !editing && _retail.text.trim().isNotEmpty) CheckboxListTile(contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, value: _approveNow, onChanged: (v) => setState(() => _approveNow = v ?? false),
+        title: const Text('Approve immediately'), subtitle: const Text('Skip the approval queue. The product and its price go live now.')),
+      if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
+      const SizedBox(height: 16),
+      Wrap(spacing: 10, runSpacing: 10, children: [
+        FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(150, 48)), onPressed: _busy ? null : () => _save(admin), child: Text(_busy ? 'Saving…' : (editing ? 'Save changes' : 'Add product'))),
+        OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(110, 48)), onPressed: _busy ? null : () => context.go(editing ? '/products/${widget.id}' : '/products'), child: const Text('Cancel')),
+      ]),
+    ]));
+    return PageScaffold(
+      title: editing ? 'Edit product' : 'Add product',
+      subtitle: editing && !admin ? 'Your changes are sent to an administrator for approval.' : 'Every product is approved before customers and salesmen can see it.',
+      child: existing != null && existing.isLoading ? const LoadingPanel(label: 'Loading product') : existing != null && existing.hasError ? ErrorPanel(existing.error!, onRetry: () => ref.invalidate(productProvider(widget.id!))) : body,
+    );
+  }
+}

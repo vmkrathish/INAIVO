@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_principal, require
 from app.core.db import get_db
 from app.core.ratelimit import rate_limit
-from app.schemas.auth import ChangePasswordRequest, LoginRequest, LoginResponse, RefreshRequest, RegisterDeviceRequest, UserOut
+from app.schemas.auth import ChangePasswordRequest, MyProfileUpdate, GoogleLoginRequest, LoginRequest, LoginResponse, RefreshRequest, RegisterDeviceRequest, UserOut
 from app.security.permissions import ROLE_PERMISSIONS, Role
 from app.security.principal import Principal
 from app.services import auth as svc
@@ -15,6 +15,11 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post("/login", response_model=LoginResponse, dependencies=[Depends(rate_limit("login", 10))])
 def login(body: LoginRequest, db: Session = Depends(get_db)):
     return svc.login(db, body.identifier, body.password, body.device_label)
+
+
+@router.post("/google", response_model=LoginResponse, dependencies=[Depends(rate_limit("google", 10))])
+def google_login(body: GoogleLoginRequest, db: Session = Depends(get_db)):
+    return svc.google_login(db, body.id_token, body.device_label)
 
 
 @router.post("/refresh", response_model=LoginResponse, dependencies=[Depends(rate_limit("refresh", 30))])
@@ -40,6 +45,12 @@ def me(principal: Principal = Depends(require(allow_pending_password_change=True
 
     u = db.get(Users, principal.user_id)
     return svc.user_payload(u)
+
+
+@router.patch("/me", response_model=UserOut, dependencies=[Depends(rate_limit("my-profile", 20))])
+def update_me(body: MyProfileUpdate, principal: Principal = Depends(require()), db: Session = Depends(get_db)):
+    """Edit your own name, phone and email. The account is the signed-in one; it cannot be chosen by the caller."""
+    return svc.update_my_profile(db, principal, body.full_name, body.phone, body.email, body.current_password)
 
 
 @router.post("/devices", status_code=204)

@@ -1,0 +1,141 @@
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../data/api_client.dart';
+import '../../data/auth_repository.dart';
+import '../../data/capabilities.dart';
+import '../../data/password_policy.dart';
+import '../../design/tokens.g.dart';
+import '../../widgets/kit.dart';
+import '../../widgets/shop_map.dart';
+import '../shell/app_shell.dart' show roleLabel;
+import 'users_screen.dart' show usersProvider;
+
+final userDetailProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/users/$id'));
+
+/// A readable temporary password with no look-alike characters (same alphabet as the web app).
+String generatePassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  final r = Random.secure();
+  return List.generate(16, (_) => chars[r.nextInt(chars.length)]).join();
+}
+
+class UserDetailScreen extends ConsumerStatefulWidget {
+  final String id;
+  const UserDetailScreen({super.key, required this.id});
+  @override ConsumerState<UserDetailScreen> createState() => _UserDetailScreenState();
+}
+
+class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
+  bool _busy = false;
+  String? _shownPassword;
+
+  void _refresh() { ref.invalidate(userDetailProvider(widget.id)); ref.invalidate(usersProvider); }   // invalidating the family drops every cached list page
+
+  Future<void> _setStatus(String status) async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiProvider).patch('/users/${widget.id}', {'status': status});
+      _refresh();
+      if (mounted) notify(context, status == 'ACTIVE' ? 'Account activated.' : 'Account deactivated and signed out everywhere.');
+    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _reset(String name) async {
+    final pw = TextEditingController(text: generatePassword());
+    String? error;
+    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
+      title: Text('Reset password for $name'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('This signs them out everywhere and sets a temporary password they must change at next sign-in.'), const SizedBox(height: 14),
+        TextField(controller: pw, decoration: deco('Temporary password', help: 'At least $minPasswordLength characters. A strong one was generated for you.').copyWith(errorText: error)),
+        TextButton.icon(onPressed: () => set(() => pw.text = generatePassword()), icon: const Icon(Icons.refresh), label: const Text('Generate another')),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () { final e = validateNewPassword(pw.text); if (e != null) { set(() => error = e); } else { Navigator.pop(c, true); } }, child: const Text('Reset password'))],
+    )));
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiProvider).post('/users/${widget.id}/reset-password', {'newPassword': pw.text});
+      setState(() => _shownPassword = pw.text);
+      _refresh();
+      if (mounted) notify(context, 'Password reset. The person must change it at next sign-in.');
+    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = ref.watch(authUserProvider)!;
+    final q = ref.watch(userDetailProvider(widget.id));
+    final shopMaps = ref.watch(capabilitiesProvider).valueOrNull?.shopLocation ?? false;   // an older server has no coordinates, so the card (and its Add button) is not shown
+    return q.when(
+      loading: () => const LoadingPanel(label: 'Loading user'),
+      error: (e, _) => ErrorPanel(e, onRetry: () => ref.invalidate(userDetailProvider(widget.id))),
+      data: (u) {
+        final role = u['role'] as String, self = u['id'] == me.id, active = u['status'] == 'ACTIVE';
+        final canEdit = me.can('user:update') || (role == 'CUSTOMER' && me.can('user:update:customer'));
+        final shop = u['shopName'] as String?, c = (u['customer'] as Map?)?.cast<String, dynamic>(), s = (u['salesman'] as Map?)?.cast<String, dynamic>();
+        final title = shop ?? u['fullName'] as String;
+        final actions = <Widget>[
+          if (canEdit) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/${u['id']}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+          if (me.can('user:reset-password') && !self) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _reset(u['fullName'] as String), icon: const Icon(Icons.key_outlined), label: const Text('Reset password')),
+          if (canEdit && !self) active
+            ? OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44), foregroundColor: InaivoColors.brick, side: const BorderSide(color: InaivoColors.brick)), onPressed: _busy ? null : () async {
+                if (await confirmDialog(context, title: 'Deactivate ${u['fullName']}?', body: 'They will be signed out of every device immediately and will not be able to sign in again until you activate the account. Nothing is deleted.', confirm: 'Deactivate', danger: true)) _setStatus('INACTIVE'); }, child: const Text('Deactivate'))
+            : FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _setStatus('ACTIVE'), child: const Text('Activate')),
+        ];
+        final account = SectionCard(title: 'Account', child: FactList([
+          ('Full name', txt(u['fullName'])), ('Phone (sign-in)', txt(u['phone'])), ('Email', txt(u['email'])), ('Role', txt(roleLabel(role))), ('Created', txt(dateText(u['createdAt']))),
+          ('Last sign-in', txt(u['lastLoginAt'] == null ? 'Never' : dateText(u['lastLoginAt'], time: true))),
+          ('Password', u['mustChangePassword'] == true ? const Align(alignment: Alignment.centerLeft, child: StatusChip('Temporary: must be changed at next sign-in', tone: Tone.wait)) : txt(u['passwordChangedAt'] != null ? 'Changed ${dateText(u['passwordChangedAt'])}' : 'Set')),
+        ]));
+        final cards = <Widget>[account];
+        if (c != null) {
+          cards.add(SectionCard(title: 'Shop', child: FactList([
+            ('Shop name', txt(c['shopName'])), ('Owner', txt(c['ownerName'])), ('GSTIN', txt(c['gstin'], empty: 'Not provided')),
+            ('Address', txt('${c['address']}, ${c['city']} ${c['postalCode']}')), ('Route', txt(c['routeName'])), ('Credit limit', txt(money(c['creditLimit']))),
+          ])));
+          final lat = (c['latitude'] as num?)?.toDouble(), lng = (c['longitude'] as num?)?.toDouble();
+          if (shopMaps || lat != null) { cards.add(SectionCard(title: 'Shop location', subtitle: lat != null ? 'Saved map pin' : null,
+            trailing: canEdit ? TextButton(onPressed: () => context.go('/users/${u['id']}/edit'), child: Text(lat != null ? 'Change' : 'Add')) : null,
+            child: lat != null && lng != null
+              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ShopLocationMap(latitude: lat, longitude: lng), const SizedBox(height: 10),
+                  Text.rich(TextSpan(children: [const TextSpan(text: 'Latitude, longitude: ', style: TextStyle(color: InaivoColors.inkMuted)), TextSpan(text: '${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}', style: const TextStyle(fontFamily: 'monospace'))]), style: const TextStyle(fontSize: 13))])
+              : const Text('No location saved for this shop yet.', style: TextStyle(color: InaivoColors.inkMuted)))); }
+        }
+        if (s != null) {
+          final mode = (s['routeMode'] as String?) ?? (s['routeId'] != null ? 'SPECIFIC' : 'NONE'), count = s['activeRouteCount'];
+          cards.add(SectionCard(title: 'Assignments', subtitle: 'Where this salesman works', child: FactList([
+            ('Route access', mode == 'ALL'
+              ? Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [const StatusChip('All Routes', tone: Tone.info), Text('every active route${count != null ? ' ($count now)' : ''}, including routes added later', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])
+              : s['routeName'] != null
+                ? Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [const StatusChip('Specific route'), Text('${s['routeName']}'), const Text('only', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])
+                : const Text('No route assigned', style: TextStyle(color: InaivoColors.inkMuted))),
+            ('Vehicle', s['vehicleRegistration'] != null ? txt('${s['vehicleRegistration']} · ${s['vehicleName']}') : const Text('No vehicle assigned', style: TextStyle(color: InaivoColors.inkMuted))),
+          ])));
+        }
+        return PageScaffold(
+          title: title, actions: actions,
+          subtitle: [roleLabel(role), if (!active) (u['status'] as String).toLowerCase(), if (self) 'this is you'].join('  ·  '),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (!active) Padding(padding: const EdgeInsets.only(bottom: 14), child: Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)),
+              child: Text('This account is ${(u['status'] as String).toLowerCase()}. The person cannot sign in.', style: const TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w600)))),
+            ResponsiveGrid(maxColumns: 2, gap: 16, children: cards),
+            if (_shownPassword != null) Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Share this temporary password with ${u['fullName']} securely. It is shown once and they must change it when they sign in.', style: const TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8), decoration: BoxDecoration(color: InaivoColors.sunk, borderRadius: BorderRadius.circular(8)), child: SelectableText(_shownPassword!, style: const TextStyle(fontSize: 18, fontFamily: 'monospace', letterSpacing: .8))),
+                OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () async { await Clipboard.setData(ClipboardData(text: _shownPassword!)); if (context.mounted) notify(context, 'Copied.'); }, icon: const Icon(Icons.copy), label: const Text('Copy'))]),
+            ]))),
+          ]),
+        );
+      },
+    );
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AgencyProfile, AgencyProfileIn, Product, ProductForm, UserForm } from "@inaivo/contracts";
+import { AgencyProfile, AgencyProfileIn, ChangePasswordRequest, PASSWORD_MIN_LENGTH, PASSWORD_MIN_MESSAGE, Product, ProductForm, UserForm } from "@inaivo/contracts";
 
 const blankProfile = { legalName: "", displayName: "SRS Agency", ownerName: "M Kumar", gstin: null, addressLine1: "", addressLine2: null, city: "", state: "", postalCode: "", countryCode: "IN",
   phone: "", email: "", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true, logoFileId: null, updatedAt: "2026-11-14T10:00:00Z" };
@@ -45,8 +45,38 @@ describe("form contracts", () => {
     expect(ProductForm.safeParse({ ...f, piecesPerCase: 0 }).success).toBe(false);
     expect(ProductForm.safeParse({ ...f, productCode: "bad code!" }).success).toBe(false);
   });
+  it("retailer and distributor prices are optional, separate and checked as amounts", () => {
+    const { retailerCasePrice: _omit, ...noRetail } = f;
+    expect(ProductForm.safeParse(noRetail).success).toBe(true);
+    expect(ProductForm.safeParse({ ...noRetail, retailerCasePrice: "", distributorCasePrice: "300" }).success).toBe(true);
+    expect(ProductForm.safeParse({ ...f, distributorCasePrice: "300.123" }).success).toBe(false);
+  });
+  it("a product with no retailer price yet is valid, and the distributor price key is optional (absent for non-staff)", () => {
+    const pending = { ...product, status: "PENDING", retailerCasePrice: null, pendingPrice: { id: "00000000-0000-4000-8000-000000000009", pieceMrp: "40.00", caseMrp: "400.00", retailerCasePrice: null, distributorCasePrice: "300.00", createdAt: "2026-01-01T00:00:00Z" } };
+    expect(Product.safeParse(pending).success).toBe(true);
+    expect("distributorCasePrice" in Product.parse(product)).toBe(false);
+    expect(Product.parse({ ...pending, distributorCasePrice: "300.00" }).distributorCasePrice).toBe("300.00");
+  });
   it("user form: phone is the sign-in, so it is checked", () => {
     const u = { role: "OFFICE_STAFF", fullName: "A B", phone: "9865882977", password: "long-enough-1" };
     expect(UserForm.safeParse(u).success).toBe(true); expect(UserForm.safeParse({ ...u, phone: "12" }).success).toBe(false); expect(UserForm.safeParse({ ...u, role: "GOD" }).success).toBe(false);
+  });
+});
+
+describe("password policy", () => {
+  const change = (newPassword: string) => ChangePasswordRequest.safeParse({ currentPassword: "x", newPassword });
+  const messages = (r: { success: boolean; error?: { issues: { message: string; path: (string | number)[] }[] } }) => (r.error?.issues ?? []).map(i => i.message);
+  it("is six characters, with the agreed message", () => {
+    expect(PASSWORD_MIN_LENGTH).toBe(6);
+    expect(PASSWORD_MIN_MESSAGE).toBe("Password must contain at least 6 characters.");
+  });
+  it("allows srs@2006 and any six characters, with no class requirements", () => {
+    for (const ok of ["srs@2006", "abcdef", "123456", "ALLCAPS"]) expect(change(ok).success).toBe(true);
+  });
+  it("refuses five characters with the agreed message, for a change and for a new user's temporary password", () => {
+    expect(messages(change("12345"))).toContain(PASSWORD_MIN_MESSAGE);
+    const user = UserForm.safeParse({ role: "ADMIN", fullName: "A", phone: "9000000001", password: "12345" });
+    expect(messages(user as never)).toContain(PASSWORD_MIN_MESSAGE);
+    expect(UserForm.safeParse({ role: "ADMIN", fullName: "A", phone: "9000000001", password: "srs@2006" }).success).toBe(true);
   });
 });

@@ -59,7 +59,7 @@ def test_admin_bootstrap_is_one_time_and_strict(world):
     with Session(engine) as s:
         with pytest.raises(RuntimeError, match="already exists"):
             create_admin(s, "Another", "9876543210", None, "a-very-long-password-1")
-        with pytest.raises(ValueError, match="12 characters"):
+        with pytest.raises(ValueError, match="at least 6 characters"):
             create_admin(s, "Another", "9876543210", None, "short", allow_additional=True)
         with pytest.raises(ValueError, match="Phone"):
             create_admin(s, "Another", "abc", None, "a-very-long-password-1", allow_additional=True)
