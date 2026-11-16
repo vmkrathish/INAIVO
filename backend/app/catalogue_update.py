@@ -49,6 +49,7 @@ NEW_SKUS = [
 
 # Production Catalogue Update (16 Nov 2026). No case/box quantity or price could be verified from a reliable source for any of
 # these, so every one is created PENDING with a Piece option only and no price row; the agency confirms quantities and rates.
+# (Maaza 135ml was later confirmed by the owner as Tetra Pak, 40 per case; production was corrected in place by correct_maaza_135.)
 # Bovonto and Vibro brands have no verified manufacturer in this catalogue, so manufacturer stays unset rather than guessed.
 NEW_SKUS_2 = [
     NewSku("BOV-300ML", "Bovonto 300ml", "", "Case", None, new_brand="Bovonto", category_name="Soft Drinks"),
@@ -56,7 +57,7 @@ NEW_SKUS_2 = [
     NewSku("BOV-1.5L", "Bovonto 1.5L", "", "Case", None, new_brand="Bovonto", category_name="Soft Drinks"),
     NewSku("VIB-300ML", "Vibro 300ml", "", "Case", None, new_brand="Vibro", category_name="Soft Drinks"),
     NewSku("VIB-500ML", "Vibro 500ml", "", "Case", None, new_brand="Vibro", category_name="Soft Drinks"),
-    NewSku("MAZ-MANGO-135ML-PETBOX", "Maaza Mango 135ml PET Box", "MAZ-MANGO-250ML", "Box", None),
+    NewSku("MAZ-MANGO-135ML-TETRAPAK", "Maaza Mango 135ml Tetra Pak", "MAZ-MANGO-250ML", "Case", 40),
 ]
 
 
@@ -114,6 +115,32 @@ def update_catalogue(db: Session, admin_id: UUID) -> dict:
     audit(db, actor_id=admin_id, action="catalogue.updated", entity_type="product", detail={k: v for k, v in r.items() if v})
     return r
 
+TETRA_DESC = "Packaging: Tetra Pak (not PET or glass bottle). 40 pieces per case."
+
+
+def correct_maaza_135(db: Session, admin_id: UUID) -> dict:
+    """Corrects the existing PET Box product in place (same id, brand, audit history, status): Tetra Pak, 40 pieces per case.
+    No price row is touched or created: which price type the agency's Rs 280 case rate is has not been confirmed."""
+    old, new = "MAZ-MANGO-135ML-PETBOX", "MAZ-MANGO-135ML-TETRAPAK"
+    row = db.execute(text("select id, status::text from products where product_code = :c"), {"c": old}).first()
+    done = db.execute(text("select id, status::text from products where product_code = :c"), {"c": new}).first()
+    if row is None and done is None:
+        raise RuntimeError(f"{old}: product not found")
+    if row is not None and done is not None:
+        raise RuntimeError(f"both {old} and {new} exist; resolve the duplicate manually")
+    pid = (row or done)[0]
+    if row is not None:
+        db.execute(text("update products set product_code = :n, name = 'Maaza Mango 135ml Tetra Pak', description = :d, updated_by = :a where id = :p"),
+                   {"n": new, "d": TETRA_DESC, "a": admin_id, "p": pid})
+    have = db.execute(text("select id, piece_quantity from product_packaging_options where product_id = :p and unit_code = 'CASE'"), {"p": pid}).first()
+    if have is None:
+        db.execute(text("insert into product_packaging_options (product_id, unit_code, display_name, piece_quantity) values (:p, 'CASE', 'Case', 40)"), {"p": pid})
+    elif have[1] != 40:
+        db.execute(text("update product_packaging_options set piece_quantity = 40, display_name = 'Case' where id = :i"), {"i": have[0]})
+    r = {"renamed": int(row is not None), "case_set_to_40": int(have is None or have[1] != 40)}
+    audit(db, actor_id=admin_id, action="catalogue.maaza_135_corrected", entity_type="product", entity_id=pid, detail=r)
+    return r
+
 
 def add_skus(db: Session, admin_id: UUID) -> dict:
     """Adds NEW_SKUS_2 (idempotent): creates the Bovonto and Vibro brands when missing, reuses existing brands, PENDING products,
@@ -144,10 +171,12 @@ def add_skus(db: Session, admin_id: UUID) -> dict:
             if tpl is None:
                 raise RuntimeError(f"{s.code}: template product {s.template_code} not found")
             brand_id, category_id, mfr_id = tpl
-        desc = "Packaging: PET Box (not a glass bottle). Pieces per box not yet verified." if "PET Box" in s.name else None
+        desc = TETRA_DESC if "Tetra Pak" in s.name else None
         pid = db.execute(text("insert into products (product_code, name, description, brand_id, category_id, manufacturer_id, created_by) values (:c, :n, :d, :b, :k, :m, :a) returning id"),
                          {"c": s.code, "n": s.name, "d": desc, "b": brand_id, "k": category_id, "m": mfr_id, "a": admin_id}).scalar_one()
         db.execute(text("insert into product_packaging_options (product_id, unit_code, display_name, piece_quantity) values (:p, 'PIECE', 'Piece', 1)"), {"p": pid})
+        if s.pack_quantity:
+            db.execute(text("insert into product_packaging_options (product_id, unit_code, display_name, piece_quantity) values (:p, 'CASE', :d, :q)"), {"p": pid, "d": s.pack_label, "q": s.pack_quantity})
         r["created"] += 1
     audit(db, actor_id=admin_id, action="catalogue.skus_added", entity_type="product", detail={k: v for k, v in r.items() if v})
     return r
