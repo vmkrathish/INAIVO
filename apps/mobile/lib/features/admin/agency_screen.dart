@@ -25,7 +25,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
   static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'upiId', 'upiPayeeName'];
   final _c = {for (final k in _keys) k: TextEditingController()};
   String _country = 'IN';
-  bool _tax = true, _filled = false, _busy = false, _logoBusy = false, _dirty = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
+  bool _tax = true, _filled = false, _busy = false, _logoBusy = false, _dirty = false, _refreshing = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
 
   @override void dispose() { for (final c in _c.values) { c.dispose(); } super.dispose(); }
 
@@ -59,21 +59,43 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
   }
 
   Future<void> _chooseLogo() async {
-    final x = await pickImage();
+    final x = await ref.read(imagePickerProvider)();
     if (x == null) return;   // the person cancelled the picker: nothing changes
     final problem = imageProblem(x);
     if (problem != null) { if (mounted) notify(context, problem, error: true); return; }
     if (mounted) setState(() => _logo = x);
   }
 
+  /// Reads the saved profile (and so the saved logo) from the server again and forgets every remembered picture link.
+  Future<void> _reload() async {
+    ref.invalidate(fileUrlProvider);
+    ref.invalidate(agencyProvider);
+    await ref.read(agencyProvider.future);
+  }
+
+  Future<void> _refresh() async {
+    setState(() => _refreshing = true);
+    try {
+      if (!_dirty) _filled = false;   // unsaved typing is never thrown away by a refresh
+      await _reload();
+      if (mounted) notify(context, _dirty ? 'Refreshed. Your unsaved changes were kept.' : 'Agency profile refreshed.');
+    } catch (e) { if (mounted) notify(context, 'Could not refresh: ${failureText(e)}', error: true); }
+    if (mounted) setState(() => _refreshing = false);
+  }
+
   Future<void> _uploadLogo() async {
     setState(() => _logoBusy = true);
     try {
-      final api = ref.read(apiProvider), id = await uploadFile(api, 'agency_logo', _logo!);
+      final api = ref.read(apiProvider), id = await uploadFile(api, 'agency_logo', _logo!, storage: ref.read(storageDioProvider));
       await api.put('/agency/logo', {'fileId': id});
-      ref.invalidate(agencyProvider); _filled = false; _logo = null;
-      if (mounted) notify(context, 'Agency logo updated.');
-    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+    } catch (e) {
+      // Nothing was changed: the saved logo stays exactly as it was.
+      if (mounted) { notify(context, 'The logo was not changed. ${failureText(e)}', error: true); setState(() => _logoBusy = false); }
+      return;
+    }
+    // The new logo is saved. Fetch the profile again before saying so, so the old picture is never shown after a success.
+    try { await _reload(); _logo = null; if (mounted) notify(context, 'Agency logo updated.'); }
+    catch (e) { if (mounted) { _logo = null; notify(context, 'Logo saved, but the screen could not refresh: ${failureText(e)} Tap Refresh.', error: true); } }
     if (mounted) setState(() => _logoBusy = false);
   }
 
@@ -81,7 +103,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
   Widget build(BuildContext context) {
     final admin = ref.watch(authUserProvider)?.can('agency:write') ?? false, q = ref.watch(agencyProvider);
     final notSet = q.hasError && ApiFailure.from(q.error!).code == 'PROFILE_NOT_CONFIGURED';
-    if (q.hasValue) _fill(q.value);
+    if (q.hasValue) { _profile = q.value; _fill(q.value); }   // the saved profile (and logo) always follows the server, even after the form was filled
     if (notSet) _fill(null);
     // One field, laid out exactly like the web form: the label above (with a red * when mandatory), a 40px box, then the hint or the error.
     Widget f(String k, String label, {String? help, String? hint, TextInputType? type, String? Function(String?)? v, int lines = 1, bool required = false, String? requiredMsg, bool enabled = true, List<TextInputFormatter>? formatters, void Function(String)? onChanged}) => _Lab(label, required,
@@ -93,7 +115,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
     final display = _c['displayName']!.text.isEmpty ? (_profile?['displayName'] as String? ?? 'Agency') : _c['displayName']!.text;
     final w = MediaQuery.sizeOf(context).width;
     return PageScaffold(
-      title: 'Agency profile', subtitle: "Your agency's identity on invoices and in the app. Anything you have not supplied yet stays empty; nothing is filled in for you.",
+      title: 'Agency profile', actions: [TextButton.icon(onPressed: (_refreshing || _logoBusy || q.isLoading) ? null : _refresh, icon: _refreshing ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 18), label: Text(_refreshing ? 'Refreshing…' : 'Refresh'))], subtitle: "Your agency's identity on invoices and in the app. Anything you have not supplied yet stays empty; nothing is filled in for you.",
       child: q.isLoading ? LoadingPanel(label: 'Loading agency profile', onRetry: () => ref.invalidate(agencyProvider)) : (q.hasError && !notSet) ? ErrorPanel(q.error!, onRetry: () => ref.invalidate(agencyProvider)) : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!admin) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: InaivoColors.slateTint, borderRadius: BorderRadius.circular(8)), child: const Text('Only an administrator can change the agency profile.')),
         if (!admin && '${_profile?['addressBlock'] ?? ''}'.isNotEmpty) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.white, border: Border.all(color: _line), borderRadius: BorderRadius.circular(8)),

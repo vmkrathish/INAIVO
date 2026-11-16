@@ -112,7 +112,7 @@ left join invoice_versions v on v.id = i.current_version_id
 def _parties_live(db: Session, customer_id: UUID) -> tuple[dict, dict, bool]:
     ag = db.execute(text("""select legal_name, display_name, address_line1, address_line2, locality, city, district, state, postal_code, phone, email, gstin, fssai_number, upi_id,
                                    to_jsonb(agency_profile) ->> 'upi_payee_name' as upi_payee_name,   -- null until migration 0017 is applied
-                                   owner_name, invoice_footer, invoice_declaration, logo_file_id, tax_enabled from agency_profile limit 1""")).mappings().first()
+                                   invoice_footer, invoice_declaration, logo_file_id, tax_enabled from agency_profile limit 1""")).mappings().first()
     by = db.execute(text("""select c.shop_name, c.owner_name, c.customer_code, c.phone, c.address, c.city, c.postal_code, c.gstin, c.state, r.route_name as route
                             from customers c left join routes r on r.id = c.route_id where c.id = :c"""), {"c": customer_id}).mappings().first()
     ag = dict(ag) if ag else {}
@@ -148,7 +148,7 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID) -> dict:
         inv["agency"], inv["buyer"], inv["tax_enabled"] = inv["snapshot"]["agency"], inv["snapshot"]["buyer"], bool(inv["snapshot"].get("tax_enabled"))
     inv.pop("snapshot", None)
     inv["amount_in_words"] = amount_in_words(inv["grand_total"]) if inv["grand_total"] is not None else None
-    inv["agency"] = {k: v for k, v in inv["agency"].items() if k not in ("owner_name",) or principal.is_staff}
+    inv["agency"] = {k: v for k, v in inv["agency"].items() if k != "owner_name"}   # older snapshots carry the proprietor: it is never part of an invoice
     return inv
 
 

@@ -8,6 +8,7 @@ import '../../data/auth_repository.dart';
 import '../../design/brand.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../catalogue/catalogue_api.dart' show StoredImage;
 import 'back_handler.dart';
 
 enum NavBadge { approvals, billRequests, customerRequests }
@@ -209,7 +210,9 @@ class _Header extends ConsumerWidget {
         constraints: BoxConstraints(maxWidth: phone ? 168 : 280), padding: const EdgeInsets.fromLTRB(5, 4, 12, 4),
         decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          CircleAvatar(radius: 15, backgroundColor: InaivoColors.forest, child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
+          agency?['logoFileId'] != null
+              ? Container(key: const ValueKey('header-logo'), width: 30, height: 30, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: StoredImage(fileId: '${agency!['logoFileId']}', name: name, size: 30, round: true))
+              : CircleAvatar(radius: 15, backgroundColor: InaivoColors.forest, child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
           const SizedBox(width: 8),
           Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: InaivoColors.forest))),
         ]),

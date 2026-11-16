@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { AgencyProfile, AgencyProfileIn, invoiceNumberExample } from "@inaivo/contracts";
 import { api, ApiError, apiUpload } from "../../lib/api.ts";
+import { RefreshProfile, refreshAgency } from "./RefreshProfile.tsx";
 import { useCan } from "../../lib/permissions.ts";
 import { initials } from "../../lib/format.ts";
 import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, PageHeader, SignedImage, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
@@ -46,14 +47,21 @@ function AgencyAdminPage() {
   });
   const logo = useMutation({
     mutationFn: async () => { const id = await apiUpload(file!, "agency_logo"); return api("/agency/logo", { method: "PUT", body: JSON.stringify({ fileId: id }) }, AgencyProfile); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["agency"] }); qc.invalidateQueries({ queryKey: ["signed-url"] }); setFile(null); toast.success("Agency logo updated."); }, onError: e => toast.error(errorText(e)),
+    onSuccess: saved => {
+      const old = p?.logoFileId;
+      qc.setQueryData(["agency", "profile"], saved);                                      // the header and this page change at once, before the refetch below confirms it
+      if (old && old !== saved.logoFileId) qc.removeQueries({ queryKey: ["signed-url", old] });   // never show the replaced picture again
+      void refreshAgency(qc).catch(() => undefined);
+      setFile(null); toast.success("Agency logo updated.");
+    },
+    onError: e => toast.error(`The logo was not changed. ${errorText(e)}`),   // the saved logo is untouched
   });
   if (q.isLoading) return <PageLoader label="Loading agency profile" />;
   if (q.isError && !notSet) return <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
   const dis = !admin;
   return (
     <>
-      <PageHeader title="Agency profile" subtitle="Your agency's identity on invoices and in the app. Anything you have not supplied yet stays empty; nothing is filled in for you." />
+      <PageHeader title="Agency profile" subtitle="Your agency's identity on invoices and in the app. Anything you have not supplied yet stays empty; nothing is filled in for you." actions={<RefreshProfile />} />
       {!admin && <Banner tone="info">Only an administrator can change the agency profile.</Banner>}
       {notSet && <Banner tone="warn">The agency profile has not been set up yet. Enter the agency name to begin.</Banner>}
       <div className="x-grid main-side" style={{ alignItems: "start" }}>

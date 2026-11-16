@@ -69,11 +69,12 @@ def test_every_agency_detail_comes_from_the_profile_and_nothing_from_old_invoice
              "email": "hello@acme.example", "gstin": "33AAAAA0000A1Z5", "fssai_number": "10000000000001", "upi_id": "acme@okhdfc", "upi_payee_name": "Acme"}
     c = ctx(1); c["agency"] = other
     t = text(render_invoice_pdf(c), 1)
-    for shown in ("Acme Traders", "Proprietor: Priya N", "12 Market Road, Madurai -625001", "PINCODE: 625001", "Contact: 9000000001", "hello@acme.example", "33AAAAA0000A1Z5",
+    for shown in ("Acme Traders", "12 Market Road, Madurai -625001", "PINCODE: 625001", "Contact: 9000000001", "hello@acme.example", "33AAAAA0000A1Z5",
                   "10000000000001", "acme@okhdfc"):
         assert shown in t, shown
     for old in ("SRS", "Vayakkadhu", "Sankagiri", "9865882977", "srsagenciesandco", "33BBUPK9981Q1ZC", "kumarsrs2977", "M Kumar"):
         assert old not in t, old
+    assert "Proprietor" not in t and "Priya N" not in t   # the proprietor stays in the Agency Profile and is never printed on an invoice
 
 
 def test_empty_profile_fields_print_a_dash_or_disappear_and_never_none_or_invented_text():
@@ -114,3 +115,12 @@ def test_longer_invoices_carry_the_bottom_block_only_on_the_last_page_together_w
 def test_the_draft_status_label_stays_inside_the_header_box():
     pdf = render_invoice_pdf(ctx(2, "DRAFT"))
     assert pages(pdf) == 1 and "NOT A TAX INVOICE" in text(pdf, 1)
+
+
+def test_a_draft_and_an_issued_invoice_never_show_the_proprietor_and_keep_every_other_detail():
+    for status in ("DRAFT", "ISSUED"):
+        c = ctx(1); c["status"] = status; c["agency"] = {**AG, "owner_name": "M Kumar"}
+        t = text(render_invoice_pdf(c), 1)
+        assert "Proprietor" not in t and "M Kumar" not in t, status
+        for kept in ("SRS Agency", "PINCODE: 637301", "Contact: 9865882977", "srsagenciesandco@gmail.com", "33BBUPK9981Q1ZC", "FSSAI NO", "kumarsrs2977@oksbi"):
+            assert kept in t, (status, kept)

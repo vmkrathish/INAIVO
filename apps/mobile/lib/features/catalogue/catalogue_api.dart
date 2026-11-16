@@ -69,6 +69,10 @@ String? imageProblem(PickedFile f, {int maxBytes = kLogoMaxBytes}) {
 
 String _extFor(String mime) => switch (mime) { 'image/png' => 'png', 'image/webp' => 'webp', _ => 'jpg' };
 
+/// The picker and the storage client are providers only so tests can replace them; the app uses the real ones.
+final imagePickerProvider = Provider<Future<PickedFile?> Function()>((ref) => pickImage);
+final storageDioProvider = Provider<Dio>((ref) => Dio(BaseOptions(connectTimeout: const Duration(seconds: 20), sendTimeout: const Duration(seconds: 60), receiveTimeout: const Duration(seconds: 30))));
+
 /// Lets the person choose an image. Null when they cancel. The type is read from the picture itself, and the name is made to match it.
 Future<PickedFile?> pickImage() async {
   final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'], withData: true);
@@ -80,11 +84,11 @@ Future<PickedFile?> pickImage() async {
 }
 
 /// The same three steps as the web app: ask for an upload slot, PUT the bytes to storage, confirm. Returns the file id.
-Future<String> uploadFile(Api api, String purpose, PickedFile f) async {
+Future<String> uploadFile(Api api, String purpose, PickedFile f, {Dio? storage}) async {
   final slot = await api.post('/files/upload-url', {'purpose': purpose, 'filename': f.name, 'mimeType': f.mime, 'sizeBytes': f.bytes.length}) as Map<String, dynamic>;
   try {
     final headers = <String, dynamic>{for (final e in (slot['headers'] as Map).entries) '${e.key}': '${e.value}'};
-    await Dio(BaseOptions(connectTimeout: const Duration(seconds: 20), sendTimeout: const Duration(seconds: 60), receiveTimeout: const Duration(seconds: 30)))
+    await (storage ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 20), sendTimeout: const Duration(seconds: 60), receiveTimeout: const Duration(seconds: 30))))
         .put<dynamic>(slot['uploadUrl'] as String, data: f.bytes, options: Options(headers: headers, contentType: headers['content-type'] ?? headers['Content-Type'] ?? f.mime));
   } on DioException catch (e) {
     final t = e.type == DioExceptionType.connectionTimeout || e.type == DioExceptionType.sendTimeout || e.type == DioExceptionType.receiveTimeout;

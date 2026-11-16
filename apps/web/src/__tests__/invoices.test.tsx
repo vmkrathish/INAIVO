@@ -99,9 +99,10 @@ describe("invoice list", () => {
 describe("invoice detail", () => {
   const open = (d: object) => { serve(u => (u.endsWith(`/invoices/${id(50)}`) ? d : null)); mount(<Routes><Route path="/invoices/:id" element={<InvoiceDetailPage />} /></Routes>, `/invoices/${id(50)}`); };
   it("renders the A4 sheet from the stored invoice: number, SRS quantity format, complementary row, totals, words, UPI and declaration", async () => {
-    as(OFFICE); open(detail());
+    as(OFFICE); open(detail({ agency: { ...AGENCY, ownerName: "M Kumar", owner_name: "M Kumar" } }));
     const sheet = await screen.findByTestId("invoice-sheet");
     const t = sheet.textContent ?? "";
+    expect(t).not.toMatch(/proprietor/i); expect(t).not.toContain("M Kumar");   // the proprietor is never part of an invoice (the buyer's "Owner" row is the customer)
     for (const s of ["INV-05-07-2025-001", "ANBU STORES", "CUS-100000000001", "02.06", "Complementary", "Rs.910.00", "Rs.2,048.00", "(+ 0.50)", "Amount in words:", "Two Thousand And Forty Eight Rupees Only", "kumarsrs2977@oksbi", "We certify the goods are as described.", "FSSAI NO: None"]) expect(t, s).toContain(s);
     expect(t).not.toContain("HSN");
     expect(within(sheet).queryByText(/STATUS:/)).toBeNull();

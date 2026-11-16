@@ -864,9 +864,9 @@ def test_every_pdf_follows_the_latest_saved_profile_and_never_prints_old_or_inve
         r = client.get(url, headers=h)
         assert r.status_code == 200, url
         t = pdf_text(r.content)
-        for shown in ("Nila Traders", "Proprietor: Priya N", "99 New Street", "Madurai", "PINCODE: 625001", "Contact: 9123456780", "new@nila.example", "FSSAI NO: \u2014"):
+        for shown in ("Nila Traders", "99 New Street", "Madurai", "PINCODE: 625001", "Contact: 9123456780", "new@nila.example", "FSSAI NO: \u2014"):
             assert shown in t, (url, shown)
-        for old in ("SRS Agencies", "Vayakkadu", "Sankagiri", "9865882977", "srsagenciesandco", "12345678901234", "None"):
+        for old in ("SRS Agencies", "Vayakkadu", "Sankagiri", "9865882977", "srsagenciesandco", "12345678901234", "None", "Proprietor", "Priya N"):
             assert old not in t, (url, old)
     assert get(client, world, d["id"]).json()["agency"]["phone"] == "9865882977"                          # the saved invoice record keeps its own snapshot
     assert not fake.data and not fake.objects

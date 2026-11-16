@@ -205,12 +205,11 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     addr = _address(ag)
     if addr:
         c.drawString(tx, top - 44, _fit(c, addr, "Helvetica", 8, 330 - (tx - LEFT)))
-    if (ag.get("owner_name") or "").strip():
-        c.drawString(tx, top - 55, _fit(c, "Proprietor: " + ag["owner_name"].strip(), "Helvetica", 8, 330 - (tx - LEFT)))
+    # The proprietor's name is deliberately not printed on an invoice (it stays in the Agency Profile).
     if ag.get("postal_code"):
-        c.drawString(tx, top - 67, "PINCODE: " + _t(ag["postal_code"]))
+        c.drawString(tx, top - 58, "PINCODE: " + _t(ag["postal_code"]))
     if ctx.get("vehicle_number"):
-        c.drawString(tx + 120, top - 67, "Vehicle no.: " + _t(ctx["vehicle_number"]))
+        c.drawString(tx + 120, top - 58, "Vehicle no.: " + _t(ctx["vehicle_number"]))
     c.setFont("Helvetica", 9)
     c.drawString(RIGHT - 170, top - 30, "Invoice ID : " + _t(ctx.get("invoice_number") or "DRAFT (not numbered yet)"))
     c.drawString(RIGHT - 170, top - 52, "Invoice Date: " + when.strftime("%d/%m/%Y"))
