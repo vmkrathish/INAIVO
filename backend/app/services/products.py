@@ -265,7 +265,7 @@ def decide_change_request(db: Session, principal: Principal, cr_id: UUID, approv
     db.commit()
 
 
-def set_image(db: Session, principal: Principal, product_id: UUID, file_id: UUID) -> bool:
+def set_image(db: Session, principal: Principal, product_id: UUID, file_id: UUID, storage=None) -> bool:
     """Same approval rule as any other edit: an administrator applies it now; office staff on an approved product submit it for approval."""
     class _R:  # reuse update_product's logic for a single field
         def model_dump(self, exclude_unset=True):
@@ -275,4 +275,10 @@ def set_image(db: Session, principal: Principal, product_id: UUID, file_id: UUID
     asset = db.scalar(select(FileAssets).where(FileAssets.id == file_id))
     if asset is None or asset.bucket_name != "product-images" or asset.upload_status != "UPLOADED":
         raise bad_request("INVALID_IMAGE", "Upload the image first and use the file you uploaded")
-    return update_product(db, principal, product_id, _R())
+    product = db.get(Products, product_id)
+    old_id = product.image_file_id if product is not None else None
+    applied = update_product(db, principal, product_id, _R())
+    if applied and storage is not None and old_id and old_id != file_id:   # the previous picture goes only after the new one is saved
+        from app.services.files import discard_file
+        discard_file(db, storage, old_id)
+    return applied

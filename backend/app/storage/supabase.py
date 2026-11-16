@@ -43,6 +43,11 @@ def sniff_image(data: bytes) -> str | None:
     return None
 
 
+def sniff_kind(data: bytes) -> str | None:
+    """Like sniff_image, and also recognises a PDF (only the announcement bucket accepts one)."""
+    return sniff_image(data) or ("application/pdf" if data[:5] == b"%PDF-" else None)
+
+
 def validate_upload(purpose: str, filename: str, mime: str, size: int) -> tuple[BucketRule, str]:
     rule = PURPOSES.get(purpose)
     if rule is None:
@@ -114,9 +119,9 @@ class SupabaseStorage:
         except httpx.HTTPError:
             raise AppError(502, "STORAGE_UNREACHABLE", "File storage is temporarily unavailable") from None
 
-    def get_signed(self, url: str) -> httpx.Response:
+    def get_signed(self, url: str, headers: dict | None = None) -> httpx.Response:
         try:
-            return self.client.get(url)
+            return self.client.get(url, headers=headers)
         except httpx.HTTPError:
             raise AppError(502, "STORAGE_UNREACHABLE", "File storage is temporarily unavailable") from None
 

@@ -54,6 +54,7 @@ def test_file_responses_match_the_contract(client, world):
         up = client.post("/api/v1/files/upload-url", headers=hdr(tok), json={"purpose": "agency_logo", "filename": "l.png", "mimeType": "image/png", "sizeBytes": 10}).json()
         assert zod_keys("files.ts", "UploadUrlResponse") <= set(up)
         f.objects[f"{up['bucket']}/{up['path']}"] = {"size": 10, "content_type": "image/png"}
+        f.data[f"{up['bucket']}/{up['path']}"] = b"\x89PNG\r\n\x1a\n" + b"\0" * 8
         conf = client.post(f"/api/v1/files/{up['fileId']}/confirm", headers=hdr(tok)).json()
         assert zod_keys("files.ts", "FileOut") <= set(conf)
         dl = client.get(f"/api/v1/files/{up['fileId']}/download-url", headers=hdr(tok)).json()

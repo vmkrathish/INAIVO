@@ -63,12 +63,16 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
           await api.put('/products/$pid/packaging', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text)});
         }
       }
+      String? imageProblemText;   // the product itself is already saved: a picture that fails must not make the person save it twice
       if (_image != null && pid != null) {
-        final fid = await uploadFile(api, 'product_image', _image!);
-        await api.put('/products/$pid/image', {'fileId': fid});
+        try {
+          final fid = await uploadFile(api, 'product_image', _image!);
+          await api.put('/products/$pid/image', {'fileId': fid});
+        } catch (e) { imageProblemText = failureText(e); }
       }
       refreshCatalogue(ref, productId: pid);
       if (!mounted) return;
+      if (imageProblemText != null) notify(context, 'Saved, but the picture was not uploaded: $imageProblemText Open the product and choose the picture again.', error: true);
       final byOffice = editing && !admin && _orig!['status'] != 'PENDING' && _orig!['status'] != 'REJECTED';
       notify(context, editing ? (byOffice ? 'Changes submitted for approval.' : 'Product saved.') : (admin && _approveNow ? 'Product added and approved.' : 'Product added and sent for approval.'));
       context.go('/products/$pid');
@@ -122,7 +126,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if (_image != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(_image!.bytes, width: 64, height: 64, fit: BoxFit.cover))
         else StoredImage(fileId: _orig?['imageFileId'] as String?, name: _name.text.isEmpty ? 'Product' : _name.text, size: 64),
         const SizedBox(width: 14),
-        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () async { final f = await pickImage(); if (f != null) setState(() => _image = f); }, icon: const Icon(Icons.image_outlined), label: Text(_image == null ? 'Choose image' : 'Choose another')),
+        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () async { final f = await pickImage(); if (f == null) return; final problem = imageProblem(f, maxBytes: kProductImageMaxBytes); if (problem != null) { if (context.mounted) notify(context, problem, error: true); return; } setState(() => _image = f); }, icon: const Icon(Icons.image_outlined), label: Text(_image == null ? 'Choose image' : 'Choose another')),
         if (_image != null) Flexible(child: Padding(padding: const EdgeInsets.only(left: 12), child: Text(_image!.name, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted)))),
       ])),
       if (admin && !editing && _retail.text.trim().isNotEmpty) CheckboxListTile(contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, value: _approveNow, onChanged: (v) => setState(() => _approveNow = v ?? false),

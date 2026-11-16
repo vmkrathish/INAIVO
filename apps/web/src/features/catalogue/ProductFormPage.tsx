@@ -58,11 +58,12 @@ export function ProductFormPage() {
         if (admin && (f.piecesPerCase !== (p.packaging.piecesPerCase ?? 0) || num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces))
           await api(`/products/${p.id}/packaging`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces) }) }, Product);
       }
-      if (file && pid) { const fid = await apiUpload(file, "product_image"); await api(`/products/${pid}/image`, { method: "PUT", body: JSON.stringify({ fileId: fid }) }, Product); }
-      return pid!;
+      let imageError: string | null = null;   // the product itself is already saved: a picture that fails must not make the person save it twice
+      if (file && pid) { try { const fid = await apiUpload(file, "product_image"); await api(`/products/${pid}/image`, { method: "PUT", body: JSON.stringify({ fileId: fid }) }, Product); } catch (e) { imageError = errorText(e); } }
+      return { pid: pid!, imageError };
     },
-    onSuccess: (pid) => { for (const k of ["products", "product", "approvals", "dashboard", "masters"]) qc.invalidateQueries({ queryKey: [k] });
-      toast.success(editing ? (approvedByOffice ? "Changes submitted for approval." : "Product saved.") : admin && approveNow ? "Product added and approved." : "Product added and sent for approval."); nav(`/products/${pid}`); },
+    onSuccess: ({ pid, imageError }) => { for (const k of ["products", "product", "approvals", "dashboard", "masters"]) qc.invalidateQueries({ queryKey: [k] });
+      toast.success(editing ? (approvedByOffice ? "Changes submitted for approval." : "Product saved.") : admin && approveNow ? "Product added and approved." : "Product added and sent for approval."); if (imageError) toast.error(`Saved, but the picture was not uploaded: ${imageError} Open the product and choose the picture again.`); nav(`/products/${pid}`); },
     onError: (e) => toast.error(errorText(e)),
   });
 

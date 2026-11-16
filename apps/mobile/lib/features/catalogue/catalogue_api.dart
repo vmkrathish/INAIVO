@@ -57,6 +57,7 @@ String? sniffMime(Uint8List b) {
 }
 
 const kLogoMaxBytes = 2 * 1024 * 1024;
+const kProductImageMaxBytes = 3 * 1024 * 1024;
 
 /// Why this picture cannot be used, in words for the person, or null when it is fine.
 String? imageProblem(PickedFile f, {int maxBytes = kLogoMaxBytes}) {

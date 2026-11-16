@@ -134,6 +134,7 @@ def test_confirming_an_upload_checks_what_actually_arrived(client, world, fake):
     assert any(c[0] == "DELETE" for c in fake.calls)
     body = up(client, cust, size=1000).json()
     fake.objects[f"{body['bucket']}/{body['path']}"] = {"size": 1000, "content_type": "image/jpeg"}
+    fake.data[f"{body['bucket']}/{body['path']}"] = IMAGE_BYTES["image/jpeg"]
     assert client.post(f"/api/v1/files/{body['fileId']}/confirm", headers=hdr(cust)).json()["uploadStatus"] == "UPLOADED"
     assert client.post(f"/api/v1/files/{body['fileId']}/confirm", headers=hdr(tok(client, world, "cust_user2"))).status_code == 404  # not their file
 

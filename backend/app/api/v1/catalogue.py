@@ -9,6 +9,7 @@ from app.schemas.catalogue import (OrderUnitOut, PackagingUpdate, PriceHistoryOu
 from app.security.principal import Principal
 from app.services import catalogue as read
 from app.services import products as write
+from app.storage.supabase import SupabaseStorage, get_storage
 
 router = APIRouter(tags=["catalogue"])
 
@@ -45,8 +46,9 @@ def set_packaging(product_id: UUID, body: PackagingUpdate, principal: Principal 
 
 
 @router.put("/products/{product_id}/image", response_model=ProductOut, response_model_exclude_unset=True)
-def set_image(product_id: UUID, body: SetImageRequest, response: Response, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
-    if not write.set_image(db, principal, product_id, body.file_id):
+def set_image(product_id: UUID, body: SetImageRequest, response: Response, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db),
+              storage: SupabaseStorage = Depends(get_storage)):
+    if not write.set_image(db, principal, product_id, body.file_id, storage):
         response.status_code = 202
     return read.get_product(db, principal, product_id)
 

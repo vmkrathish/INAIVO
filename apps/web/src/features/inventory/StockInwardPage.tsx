@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { DownloadUrlResponse, Inward, InwardList, Supplier } from "@inaivo/contracts";
-import { api, apiUpload } from "../../lib/api.ts";
+import { api } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime } from "../../lib/format.ts";
@@ -100,13 +100,7 @@ function NewInward({ onClose, onCreated }: { onClose: () => void; onCreated: (id
   const toast = useToast(), refresh = useInventoryRefresh(), products = useApprovedProducts();
   const suppliers = useQuery({ queryKey: [INV, "suppliers"], queryFn: () => api("/inventory/suppliers", {}, z.array(Supplier)), staleTime: 60_000 });
   const [lines, setLines] = useState<Line[]>([emptyLine()]), [supplier, setSupplier] = useState(""), [invoice, setInvoice] = useState(""), [notes, setNotes] = useState("");
-  const [fileId, setFileId] = useState<string | null>(null), [fileName, setFileName] = useState(""), [uploading, setUploading] = useState(false), [error, setError] = useState("");
-  const pick = useRef<HTMLInputElement>(null);
-  const upload = async (f: File | undefined) => {
-    if (!f) return;
-    setUploading(true); setError("");
-    try { setFileId(await apiUpload(f, "invoice_pdf")); setFileName(f.name); } catch (e) { setError(errorText(e)); } finally { setUploading(false); }
-  };
+  const [error, setError] = useState("");   // no document upload here: the server never stores invoice PDFs, so the old "Attach document" button could only fail
   const create = useMutation({
     mutationFn: (body: unknown) => api("/inventory/inwards", { method: "POST", body: JSON.stringify(body) }, Inward),
     onSuccess: r => { refresh(); toast.success(`${r.inwardNumber} saved. It is waiting for administrator approval.`); onCreated(r.id); },
@@ -116,20 +110,15 @@ function NewInward({ onClose, onCreated }: { onClose: () => void; onCreated: (id
     setError("");
     const built = linesToItems(lines, products.data ?? [], true);
     if ("error" in built) return setError(built.error);
-    create.mutate({ items: built.items, supplierId: supplier || null, supplierInvoiceNumber: invoice.trim() || null, notes: notes.trim() || null, documentFileId: fileId });
+    create.mutate({ items: built.items, supplierId: supplier || null, supplierInvoiceNumber: invoice.trim() || null, notes: notes.trim() || null });
   };
   return (
-    <Modal title="New stock inward" onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={create.isPending} disabled={uploading} onClick={submit}>Submit for approval</Button></>}>
+    <Modal title="New stock inward" onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={create.isPending} onClick={submit}>Submit for approval</Button></>}>
       <div style={{ display: "grid", gap: 14 }}>
         <Banner tone="info">The reference number is created for you. Stock is added only after an administrator approves this inward.</Banner>
         <div className="x-form-grid">
           <SelectField label="Supplier" value={supplier} onChange={e => setSupplier(e.target.value)} placeholder={suppliers.isLoading ? "Loading…" : "Choose a supplier (optional)"} options={(suppliers.data ?? []).map(s => ({ value: s.id, label: s.name }))} />
           <Field label="Supplier invoice number" value={invoice} maxLength={80} onChange={e => setInvoice(e.target.value)} />
-        </div>
-        <div>
-          <div className="muted small" style={{ marginBottom: 6 }}>Supplier invoice document (PDF, optional)</div>
-          <input ref={pick} type="file" accept="application/pdf" hidden onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-          <Button sm variant="secondary" type="button" icon="upload" loading={uploading} onClick={() => pick.current?.click()}>{fileId ? "Replace document" : "Attach document"}</Button>{fileId && <span className="muted small" style={{ marginLeft: 10 }}>{fileName}</span>}
         </div>
         <LinesEditor lines={lines} onChange={setLines} withCost />
         <TextareaField label="Notes (optional)" value={notes} maxLength={1000} onChange={e => setNotes(e.target.value)} />

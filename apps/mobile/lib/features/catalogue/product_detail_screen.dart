@@ -26,6 +26,8 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   Future<void> _image() async {
     final f = await pickImage();
     if (f == null || !mounted) return;
+    final problem = imageProblem(f, maxBytes: kProductImageMaxBytes);
+    if (problem != null) { notify(context, problem, error: true); return; }
     await _run(() async { final api = ref.read(apiProvider); final id = await uploadFile(api, 'product_image', f); await api.put('/products/${widget.id}/image', {'fileId': id}); }, 'Product image saved.');
   }
 

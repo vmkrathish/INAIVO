@@ -8,7 +8,7 @@ from app.audit.service import audit
 from app.core.errors import AppError, forbidden, not_found
 from app.models import FileAssets, Invoices, Returns
 from app.security.principal import Principal
-from app.storage.supabase import SupabaseStorage, safe_name, validate_upload
+from app.storage.supabase import SupabaseStorage, safe_name, sniff_kind, validate_upload
 
 ENTITY_MODELS = {"invoice": Invoices, "return": Returns}
 
@@ -21,8 +21,7 @@ def request_upload(db: Session, storage: SupabaseStorage, principal: Principal, 
         model = ENTITY_MODELS.get(req.entity_type or "")
         if model is None or req.entity_id is None or db.get(model, req.entity_id) is None:  # row-level security hides records the user may not see
             raise not_found("Related record")
-    if req.purpose == "agency_logo":
-        _drop_stale_pending(db, storage, principal)
+    _drop_stale_pending(db, storage, principal)
     path = f"{rule.prefix}/{uuid.uuid4()}.{ext}"  # the client's file name is never used in the path
     asset = FileAssets(bucket_name=rule.bucket, object_path=path, original_filename=safe_name(req.filename), mime_type=req.mime_type.lower(),
                        file_size_bytes=req.size_bytes, owner_user_id=principal.user_id, entity_type=req.entity_type, entity_id=req.entity_id)
@@ -37,8 +36,7 @@ def request_upload(db: Session, storage: SupabaseStorage, principal: Principal, 
 def _drop_stale_pending(db: Session, storage: SupabaseStorage, principal: Principal) -> None:
     """Uploads that were requested but never confirmed (an abandoned or failed attempt) are removed after an hour, so they do not pile up in the free storage."""
     cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
-    stale = db.scalars(select(FileAssets).where(FileAssets.owner_user_id == principal.user_id, FileAssets.bucket_name == "agency-assets",
-                                                FileAssets.upload_status == "PENDING", FileAssets.created_at < cutoff)).all()
+    stale = db.scalars(select(FileAssets).where(FileAssets.owner_user_id == principal.user_id,                                                 FileAssets.upload_status == "PENDING", FileAssets.created_at < cutoff)).all()
     for a in stale:
         try:
             storage.delete(a.bucket_name, a.object_path)
@@ -47,6 +45,33 @@ def _drop_stale_pending(db: Session, storage: SupabaseStorage, principal: Princi
         db.delete(a)
     if stale:
         db.flush()
+
+
+def _verify_content(db: Session, storage: SupabaseStorage, asset: FileAssets) -> None:
+    """The file's own first bytes must be a real picture (or PDF where a PDF is allowed) of the declared type. A name or a declared type can be wrong or forged."""
+    r = storage.get_signed(storage.signed_download_url(asset.bucket_name, asset.object_path), headers={"Range": "bytes=0-31"})
+    if r.status_code not in (200, 206):
+        raise AppError(502, "STORAGE_ERROR", "The uploaded file could not be read back from storage. Please try again.")
+    if sniff_kind(r.content[:32]) != asset.mime_type:
+        try:
+            storage.delete(asset.bucket_name, asset.object_path)
+        finally:
+            db.delete(asset)
+            db.commit()
+        raise AppError(422, "INVALID_IMAGE", "That file is not a valid PNG, JPEG or WebP image. Choose a different picture.")
+
+
+def discard_file(db: Session, storage: SupabaseStorage, file_id) -> None:
+    """Removes a replaced file from storage and the database. Best effort and only when nothing still points at it: a failure here never undoes the change that replaced it."""
+    try:
+        a = db.get(FileAssets, file_id)
+        if a is None:
+            return
+        storage.delete(a.bucket_name, a.object_path)
+        db.delete(a)
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
 
 
 def confirm_upload(db: Session, storage: SupabaseStorage, principal: Principal, file_id: uuid.UUID) -> FileAssets:
@@ -64,6 +89,7 @@ def confirm_upload(db: Session, storage: SupabaseStorage, principal: Principal, 
     if size != asset.file_size_bytes or mime != asset.mime_type:  # what arrived is not what was declared
         storage.delete(asset.bucket_name, asset.object_path)
         raise AppError(422, "FILE_MISMATCH", "The uploaded file does not match what was declared")
+    _verify_content(db, storage, asset)
     asset.upload_status, asset.uploaded_at = "UPLOADED", datetime.now(timezone.utc)
     audit(db, actor_id=principal.user_id, action="file.uploaded", entity_type="file", entity_id=asset.id)
     db.commit()

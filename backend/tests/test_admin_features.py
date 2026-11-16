@@ -421,6 +421,7 @@ def upload(client, fake, headers, name="a.png", size=2048, purpose="product_imag
     assert r.status_code == 201, r.text
     j = r.json()
     fake.objects[f"{j['bucket']}/{j['path']}"] = {"size": size, "content_type": "image/png"}
+    fake.data[f"{j['bucket']}/{j['path']}"] = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
     assert client.post(f"/api/v1/files/{j['fileId']}/confirm", headers=headers).status_code == 200
     return j["fileId"]
 
