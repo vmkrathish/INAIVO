@@ -20,6 +20,8 @@
                                                   adds Bovonto/Vibro/Maaza 135ml PET Box as PENDING, Piece only, no prices (idempotent)
   python -m app.cli fix-maaza-135 --admin-phone P [--dry-run]
                                                   corrects Maaza 135ml to Tetra Pak, 40 per case, in place (no price touched)
+  python -m app.cli price-maaza-135 --admin-phone P [--dry-run]
+                                                  one PENDING price row for Maaza 135ml Tetra Pak: piece MRP 7.00 x 40 (case MRP 280); retailer/distributor unset
   python -m app.cli purge-product --admin-phone P --code C --name N [--dry-run]
                                                   permanently removes an INACTIVE product nothing references (needs migration 0020)
   python -m app.cli apply-proposed NAME [--dry-run]
@@ -46,7 +48,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import session_factory, set_context
 from app.catalogue_import import import_catalogue
-from app.catalogue_update import add_skus, correct_maaza_135, purge_product, update_catalogue
+from app.catalogue_update import add_skus, correct_maaza_135, purge_product, set_maaza_135_price, update_catalogue
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
 from app.security.passwords import MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE, hash_password
@@ -258,6 +260,25 @@ def _cmd_fix_maaza_135(argv: list[str]) -> int:
     db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
     try:
         report = correct_maaza_135(db, admin)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
+    for k, v in report.items():
+        print(f"{k:28s} {v}")
+    return 0
+
+
+def _cmd_price_maaza_135(argv: list[str]) -> int:
+    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
+    try:
+        report = set_maaza_135_price(db, admin)
+        for row in db.execute(text("select p.product_code, p.status::text, x.piece_mrp, x.pieces_per_case, x.full_case_price, x.piece_price, x.distributor_case_price, x.approval_status::text "
+                                   "from product_prices x join products p on p.id = x.product_id where p.product_code = 'MAZ-MANGO-135ML-TETRAPAK'")).all():
+            print("price row (in this transaction):", tuple(str(v) for v in row))
         if "--dry-run" in argv:
             db.rollback()
         else:
@@ -537,6 +558,8 @@ def main(argv: list[str]) -> int:
         return _cmd_apply_proposed(argv)
     if cmd == "purge-product":
         return _cmd_purge_product(argv)
+    if cmd == "price-maaza-135":
+        return _cmd_price_maaza_135(argv)
     if cmd == "fix-maaza-135":
         return _cmd_fix_maaza_135(argv)
     if cmd == "add-skus":

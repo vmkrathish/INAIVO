@@ -123,3 +123,20 @@ def test_correct_maaza_135_in_place(world):
         row = c.execute(text("select id, name, status::text, (select string_agg(unit_code || ':' || piece_quantity, ',' order by unit_code) from product_packaging_options where product_id = products.id) from products where product_code = 'MAZ-MANGO-135ML-TETRAPAK'")).one()
         assert row == (pid, "Maaza Mango 135ml Tetra Pak", "PENDING", "CASE:40,PIECE:1")
         assert c.execute(text("select count(*) from product_prices")).scalar_one() == prices
+
+
+def test_price_maaza_135_one_pending_row_mrp_only(world):
+    from decimal import Decimal
+    from app.catalogue_update import correct_maaza_135, set_maaza_135_price
+    from tests.conftest import app_conn
+    with app_conn(**world.admin_ctx(), commit=False) as c:
+        import_catalogue(c, world.admin)
+        add_skus(c, world.admin)
+        before = c.execute(text("select count(*) from product_prices")).scalar_one()
+        assert set_maaza_135_price(c, world.admin)["price_rows_created"] == 1
+        assert set_maaza_135_price(c, world.admin)["already_set"] == 1
+        assert c.execute(text("select count(*) from product_prices")).scalar_one() == before + 1
+        row = c.execute(text("select x.piece_mrp, x.pieces_per_case, x.full_case_price, x.piece_price, x.distributor_case_price, x.approval_status::text, p.status::text "
+                             "from product_prices x join products p on p.id = x.product_id where p.product_code = 'MAZ-MANGO-135ML-TETRAPAK'")).one()
+        assert row == (Decimal("7.00"), 40, None, None, None, "PENDING", "PENDING")
+        assert row[0] * row[1] == Decimal("280.00")

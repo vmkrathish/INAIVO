@@ -7,6 +7,7 @@
 Nothing here touches stock, prices, orders or invoices. A figure that cannot be verified is left unset and reported.
 """
 from dataclasses import dataclass
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -194,3 +195,22 @@ def purge_product(db: Session, admin_id: UUID, code: str, name: str) -> dict:
     db.execute(text("select purge_inactive_product(:p, :u)"), {"p": row[0], "u": admin_id})
     audit(db, actor_id=admin_id, action="catalogue.product_removed", entity_type="product", entity_id=row[0], detail={"product_code": code, "name": name, **found})
     return {"removed": 1, **found}
+
+
+def set_maaza_135_price(db: Session, admin_id: UUID) -> dict:
+    """Owner-confirmed Case MRP Rs 280 / 40 pieces = Piece MRP Rs 7.00. Creates ONE PENDING price row (piece_mrp, pieces_per_case only);
+    full_case_price (retailer), piece_price and distributor_case_price stay NULL; the product stays PENDING. Idempotent."""
+    code = "MAZ-MANGO-135ML-TETRAPAK"
+    row = db.execute(text("select id, status::text from products where product_code = :c"), {"c": code}).first()
+    if row is None:
+        raise RuntimeError(f"{code}: product not found")
+    prices = db.execute(text("select piece_mrp, pieces_per_case, full_case_price, distributor_case_price, approval_status::text from product_prices where product_id = :p"), {"p": row[0]}).all()
+    if prices:
+        if len(prices) == 1 and (prices[0][0], prices[0][1]) == (Decimal("7.00"), 40) and prices[0][2] is None and prices[0][3] is None:
+            return {"price_rows_created": 0, "already_set": 1}
+        raise RuntimeError(f"{code}: a price row already exists {prices}; not overwritten")
+    db.execute(text("insert into product_prices (product_id, full_case_price, piece_price, distributor_case_price, piece_mrp, pieces_per_case, effective_from, created_by) "
+                    "values (:p, null, null, null, 7.00, 40, now(), :a)"), {"p": row[0], "a": admin_id})
+    r = {"price_rows_created": 1, "piece_mrp": "7.00", "pieces_per_case": 40, "derived_case_mrp": "280.00", "product_status": row[1]}
+    audit(db, actor_id=admin_id, action="catalogue.maaza_135_priced", entity_type="product", entity_id=row[0], detail=r)
+    return r
