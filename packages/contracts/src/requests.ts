@@ -37,7 +37,7 @@ export const BillRequestItem = z.object({ id: Id, productId: Id, productCode: z.
 export const BillRequestEvent = z.object({ id: Id, event: z.string(), note: Txt, createdAt: z.string(), actorName: Txt });
 export const BillRequestDetail = BillRequestRow.extend({ items: z.array(BillRequestItem), events: z.array(BillRequestEvent) });
 export type BillRequestDetail = z.infer<typeof BillRequestDetail>;
-export const BillRequestList = z.object({ items: z.array(BillRequestRow), total: Int, awaitingReview: Int.optional() });
+export const BillRequestList = z.object({ items: z.array(BillRequestRow), total: Int, awaitingReview: Int.nullable().optional() });
 
 /** Staff see the review queues; a salesman sees his own open items. The server decides which keys apply. */
 export const RequestCounts = z.object({
