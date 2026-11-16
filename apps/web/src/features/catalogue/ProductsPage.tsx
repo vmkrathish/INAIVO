@@ -2,29 +2,30 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { z } from "zod";
-import { Availability, MasterOut, Product } from "@inaivo/contracts";
+import { Availability, Product } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { money } from "../../lib/format.ts";
-import { Badge, Card, DemoTag, EmptyState, ErrorState, LinkButton, PageHeader, SearchBox, Segmented, SelectField, SkeletonRows, StatusBadge, Thumb } from "../../components/ui.tsx";
+import { filterOptions, filterProducts, NO_FILTERS, type FilterOption, type ProductFilters } from "../../lib/productFilters.ts";
+import { Badge, Button, Card, DemoTag, EmptyState, ErrorState, LinkButton, PageHeader, SearchBox, Segmented, SelectField, SkeletonRows, StatusBadge, Thumb } from "../../components/ui.tsx";
 
 type Status = "ALL" | "APPROVED" | "PENDING" | "INACTIVE" | "REJECTED";
 
 export function ProductsPage() {
   const can = useCan(), staff = can("product:write");
-  const [search, setSearch] = useState(""), [debounced, setDebounced] = useState(""), [status, setStatus] = useState<Status>(staff ? "ALL" : "APPROVED"), [category, setCategory] = useState("");
+  const [search, setSearch] = useState(""), [debounced, setDebounced] = useState(""), [status, setStatus] = useState<Status>(staff ? "ALL" : "APPROVED"), [filters, setFilters] = useState<ProductFilters>(NO_FILTERS);
   useEffect(() => { const t = setTimeout(() => setDebounced(search), 250); return () => clearTimeout(t); }, [search]);
-  const cats = useQuery({ queryKey: ["masters", "categories"], queryFn: () => api("/masters/categories", {}, z.array(MasterOut)), enabled: staff });
   const q = useQuery({
-    queryKey: ["products", status, debounced, category],
-    queryFn: () => api(`/products?${new URLSearchParams({ ...(staff ? { status } : {}), ...(debounced ? { search: debounced } : {}), ...(category ? { categoryId: category } : {}) })}`, {}, z.array(Product)),
+    queryKey: ["products", status, debounced],
+    queryFn: () => api(`/products?${new URLSearchParams({ ...(staff ? { status } : {}), ...(debounced ? { search: debounced } : {}) })}`, {}, z.array(Product)),
   });
-  const list = q.data ?? [];
+  const all = q.data ?? [], list = filterProducts(all, filters);
+  const catOptions = filterOptions(all, "category", filters), brandOptions = filterOptions(all, "brand", filters), nameOf = (o: FilterOption[], id: string) => o.find(x => x.value === id)?.label ?? "";
   // Customers and salesmen see only "Available" / "Out of stock": never quantities, costs or locations. Refreshed so a sold-out item does not look orderable.
   const showAvail = !can("inventory:read");
   const avail = useQuery({ queryKey: ["inventory", "availability"], enabled: showAvail, queryFn: () => api("/inventory/availability", {}, z.array(Availability)), refetchInterval: 60_000, refetchOnWindowFocus: true, staleTime: 10_000 });
   const availOf = new Map((avail.data ?? []).map(a => [a.productId, a.status]));
-  const filtered = !!debounced || !!category || status !== (staff ? "ALL" : "APPROVED");
+  const filtered = !!debounced || !!filters.categoryId || !!filters.brandId || status !== (staff ? "ALL" : "APPROVED");
   return (
     <>
       <PageHeader title="Products" subtitle="The approved catalogue with piece MRP, case MRP and the retailer's price per case. Staff also see the distributor price." actions={staff ? <LinkButton to="/products/new" icon="plus">Add product</LinkButton> : undefined} />
@@ -32,8 +33,15 @@ export function ProductsPage() {
         <div className="x-toolbar">
           <SearchBox value={search} onChange={setSearch} placeholder="Search name, code or barcode" />
           {staff && <Segmented value={status} onChange={setStatus} options={[{ value: "ALL", label: "All" }, { value: "APPROVED", label: "Approved" }, { value: "PENDING", label: "Pending" }, { value: "INACTIVE", label: "Inactive" }, { value: "REJECTED", label: "Rejected" }]} />}
-          {staff && <div style={{ minWidth: 190 }}><SelectField label="" aria-label="Filter by category" value={category} onChange={e => setCategory(e.target.value)} placeholder="All categories" options={(cats.data ?? []).map(c => ({ value: c.id, label: c.name }))} /></div>}
+          <div style={{ minWidth: 190 }}><SelectField label="" aria-label="Filter by category" value={filters.categoryId} onChange={e => setFilters(f => ({ ...f, categoryId: e.target.value }))} placeholder="All categories" options={catOptions} /></div>
+          <div style={{ minWidth: 190 }}><SelectField label="" aria-label="Filter by brand" value={filters.brandId} onChange={e => setFilters(f => ({ ...f, brandId: e.target.value }))} placeholder="All brands" options={brandOptions} /></div>
+          {(filters.categoryId || filters.brandId) && <Button variant="secondary" icon="x" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>}
+          <Button variant="secondary" icon="refresh" loading={q.isFetching && !q.isLoading} onClick={() => { void q.refetch(); }} aria-label="Refresh products">Refresh</Button>
         </div>
+        {(filters.categoryId || filters.brandId) && <div className="x-filter-chips" aria-label="Selected filters">
+          {filters.categoryId && <span className="x-chip">Category: <b>{nameOf(catOptions, filters.categoryId)}</b><button aria-label="Remove category filter" onClick={() => setFilters(f => ({ ...f, categoryId: "" }))}>×</button></span>}
+          {filters.brandId && <span className="x-chip">Brand: <b>{nameOf(brandOptions, filters.brandId)}</b><button aria-label="Remove brand filter" onClick={() => setFilters(f => ({ ...f, brandId: "" }))}>×</button></span>}
+        </div>}
         {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : list.length === 0 ? (
           <EmptyState icon="package" title={filtered ? "No products match" : "No products yet"} action={!filtered && staff ? <LinkButton to="/products/new" icon="plus">Add the first product</LinkButton> : undefined}>{filtered ? "Try a different search or filter." : "Products appear here once they are added and approved."}</EmptyState>
         ) : (

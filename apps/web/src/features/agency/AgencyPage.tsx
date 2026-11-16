@@ -9,7 +9,7 @@ import { api, ApiError, apiUpload } from "../../lib/api.ts";
 import { RefreshProfile, refreshAgency } from "./RefreshProfile.tsx";
 import { useCan } from "../../lib/permissions.ts";
 import { initials } from "../../lib/format.ts";
-import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, SignedImage, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, SignedImage, Viewable, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 
 type Values = z.input<typeof AgencyProfileIn>;
@@ -106,7 +106,7 @@ function AgencyAdminPage() {
           <CardHead title="Agency logo" sub="Shown in the header. Not the INAIVO app logo." />
           <div className="x-card-pad" style={{ display: "grid", gap: 16 }}>
             <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
-              <div className="x-thumb lg" style={{ background: "#fff" }}><SignedImage fileId={p?.logoFileId} alt={`${p?.displayName ?? "Agency"} logo`} fallback={<span style={{ fontSize: 34, fontWeight: 700, color: "var(--forest)" }}>{initials(p?.displayName ?? "A")}</span>} /></div>
+              <Viewable fileId={p?.logoFileId} label={`${p?.displayName ?? "Agency"} logo`}><div className="x-thumb lg" style={{ background: "#fff" }}><SignedImage fileId={p?.logoFileId} alt={`${p?.displayName ?? "Agency"} logo`} fallback={<span style={{ fontSize: 34, fontWeight: 700, color: "var(--forest)" }}>{initials(p?.displayName ?? "A")}</span>} /></div></Viewable>
               <div className="muted small">{p?.logoFileId ? "This is the logo shown to your team." : "No logo uploaded yet. Initials are shown instead."}</div>
             </div>
             {admin ? <>

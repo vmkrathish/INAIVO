@@ -220,7 +220,7 @@ class _Header extends ConsumerWidget {
         decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           agency?['logoFileId'] != null
-              ? Container(key: const ValueKey('header-logo'), width: 30, height: 30, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: StoredImage(fileId: '${agency!['logoFileId']}', name: name, size: 30, round: true))
+              ? Container(key: const ValueKey('header-logo'), width: 30, height: 30, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: StoredImage(viewable: false, fileId: '${agency!['logoFileId']}', name: name, size: 30, round: true))
               : CircleAvatar(radius: 15, backgroundColor: InaivoColors.forest, child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
           const SizedBox(width: 8),
           Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: InaivoColors.forest))),

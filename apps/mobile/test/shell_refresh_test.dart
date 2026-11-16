@@ -1,0 +1,58 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:inaivo/data/api_client.dart';
+import 'package:inaivo/data/auth_repository.dart';
+import 'package:inaivo/data/live_providers.dart';
+import 'package:inaivo/features/catalogue/catalogue_api.dart';
+import 'package:inaivo/features/shell/app_shell.dart';
+
+const admin = AuthUser(id: '1', fullName: 'Scratch Admin', role: 'ADMIN', phone: '9100000001', permissions: ['agency:write', 'product:write', 'user:read']);
+const fileId = '00000000-0000-4000-8000-000000000042';
+
+class Fake implements HttpClientAdapter {
+  final calls = <String>[];
+  @override
+  Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? body, Future<void>? cancel) async {
+    calls.add(o.path); Object data = {};
+    if (o.path.endsWith('/agency/profile')) data = {'displayName': 'SRS Agency', 'logoFileId': null};
+    if (o.path.endsWith('/products')) data = [];
+    if (o.path.endsWith('/files/download-urls')) data = {'items': [{'fileId': fileId, 'url': 'http://f.fake/x.png', 'expiresInSeconds': 3600}], 'missing': []};
+    return ResponseBody.fromString(jsonEncode(data), 200, headers: {Headers.contentTypeHeader: ['application/json']});
+  }
+  @override void close({bool force = false}) {}
+}
+
+void main() {
+  testWidgets('tapping the agency name in the header re-reads the agency profile and the page on screen, and nothing else', (t) async {
+    final f = Fake(); t.view.physicalSize = const Size(900, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    final dio = Dio(BaseOptions(baseUrl: 'http://fake/api/v1'))..httpClientAdapter = f;
+    final router = GoRouter(routes: [ShellRoute(builder: (c, s, child) => AppShell(location: s.uri.path, child: child), routes: [
+      GoRoute(path: '/', builder: (_, __) => Consumer(builder: (_, ref, __) => Text('ROWS ${ref.watch(productsProvider(('ALL', '', ''))).valueOrNull?.length ?? '...'}'))),
+    ])]);
+    await t.pumpWidget(ProviderScope(observers: [liveProviders], overrides: [authUserProvider.overrideWithValue(admin), dioProvider.overrideWithValue(dio), approvalsProvider.overrideWith((ref) async => {'total': 0})],
+      child: MaterialApp.router(routerConfig: router)));
+    await t.pumpAndSettle();
+    int n(String s) => f.calls.where((c) => c.endsWith(s)).length;
+    final profile = n('/agency/profile'), products = n('/products');
+    expect(profile, greaterThan(0)); expect(products, greaterThan(0));
+    await t.tap(find.text('SRS Agency')); await t.pumpAndSettle();
+    expect(n('/agency/profile'), profile + 1);                // the saved profile and logo were read again
+    expect(n('/products'), products + 1);                     // and the page that is open
+    expect(find.text('Refreshed.'), findsOneWidget);
+  });
+
+  testWidgets('a picture link that stops working is replaced once, not in a loop', (t) async {
+    final f = Fake(); t.view.physicalSize = const Size(400, 400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    final dio = Dio(BaseOptions(baseUrl: 'http://fake/api/v1'))..httpClientAdapter = f;
+    await t.pumpWidget(ProviderScope(overrides: [dioProvider.overrideWithValue(dio)], child: const MaterialApp(home: Scaffold(body: StoredImage(fileId: fileId, name: 'Almond')))));
+    await t.pumpAndSettle();
+    for (var i = 0; i < 4; i++) { await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80))); await t.pump(const Duration(milliseconds: 50)); await t.pumpAndSettle(); }
+    expect(f.calls.where((c) => c.endsWith('/files/download-urls')).length, 2);   // the first link, then one renewal
+  });
+}

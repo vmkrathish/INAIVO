@@ -1,6 +1,7 @@
 import { createContext, forwardRef, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { Link, type LinkProps } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ImageViewer } from "./ImageViewer.tsx";
 import { DownloadUrlsResponse } from "@inaivo/contracts";
 import { api, ApiError } from "../lib/api.ts";
 import { PageLoader } from "./BrandLoader.tsx";
@@ -208,10 +209,19 @@ export function SignedImage({ fileId, alt, fallback }: { fileId: string | null |
   return <img src={q.data.url} alt={alt} decoding="async" loading="lazy"
     onError={() => { if (retried.current === q.data.url) return setBad(true); retried.current = q.data.url; forgetPictureLinks([fileId]); void q.refetch(); }} />;   // an expired link is replaced once before giving up
 }
-export function Thumb({ fileId, name, size = "" }: { fileId?: string | null; name: string; size?: "" | "lg" }) {
-  return <div className={`x-thumb ${size}`}><SignedImage fileId={fileId} alt={name} fallback={<Icon name="image" />} /></div>;
+/** Wraps a picture so that tapping it opens the full-screen viewer. With no picture (or no link yet) it renders the children untouched, so there is never an empty viewer. */
+export function Viewable({ fileId, label, children }: { fileId?: string | null; label: string; children: ReactNode }) {
+  const q = useSignedUrl(fileId), [open, setOpen] = useState(false);
+  if (!fileId || !q.data?.url) return <>{children}</>;
+  return <>
+    <button type="button" className="x-thumb-btn" aria-label={`View picture of ${label}`} onClick={e => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}>{children}</button>
+    {open && <ImageViewer url={q.data.url} alt={label} onClose={() => setOpen(false)} />}
+  </>;
 }
-
+export function Thumb({ fileId, name, size = "", viewable = true }: { fileId?: string | null; name: string; size?: "" | "lg"; viewable?: boolean }) {
+  const box = <div className={`x-thumb ${size}`}><SignedImage fileId={fileId} alt={name} fallback={<Icon name="image" />} /></div>;
+  return viewable ? <Viewable fileId={fileId} label={name}>{box}</Viewable> : box;
+}
 /* ---- charts (inline SVG / CSS: no chart library, no invented data) ---- */
 export function Bars({ rows, unit = "" }: { rows: { label: string; value: number }[]; unit?: string }) {
   const max = Math.max(1, ...rows.map(r => r.value));

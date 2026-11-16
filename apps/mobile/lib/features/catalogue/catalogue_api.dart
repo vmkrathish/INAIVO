@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/image_viewer.dart';
 import '../../widgets/kit.dart';
 import '../shell/app_shell.dart' show approvalsProvider;
 
@@ -69,21 +70,35 @@ void refreshCatalogue(WidgetRef ref, {String? productId}) {
   if (productId != null) { ref.invalidate(productProvider(productId)); ref.invalidate(pricesProvider(productId)); }
 }
 
+/// A link that stopped working (expired while the app was open) is replaced by a fresh one, once, then the initials show.
+final _renewed = <String>{};
+void _renewOnce(WidgetRef ref, String fileId, String badUrl) {
+  if (!_renewed.add(badUrl)) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) { ref.read(pictureLinksProvider).forget([fileId]); ref.invalidate(fileUrlProvider(fileId)); });
+  WidgetsBinding.instance.scheduleFrame();
+}
+
 /// A product image or logo from storage; falls back to the initials of [name] when there is none or it cannot load.
 class StoredImage extends ConsumerWidget {
   final String? fileId; final String name; final double size; final bool round;
-  const StoredImage({super.key, required this.fileId, required this.name, this.size = 44, this.round = false});
+  /// Tapping the picture opens it full screen. Off where the tap means something else (the header's agency chip).
+  final bool viewable;
+  const StoredImage({super.key, required this.fileId, required this.name, this.size = 44, this.round = false, this.viewable = true});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final radius = BorderRadius.circular(round ? size : 8);
     Widget fallback() => Container(width: size, height: size, alignment: Alignment.center, decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: radius),
       child: Text(initialsOf(name), style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w700, fontSize: size * .34)));
     if (fileId == null) return fallback();
-    final url = ref.read(pictureLinksProvider).peek(fileId!) ?? ref.watch(fileUrlProvider(fileId!)).valueOrNull;   // a remembered link paints on the first frame
+    final linked = ref.watch(fileUrlProvider(fileId!)).valueOrNull;
+    final url = ref.read(pictureLinksProvider).peek(fileId!) ?? linked;   // a remembered link paints on the first frame
     if (url == null) return fallback();
     final px = (size * MediaQuery.devicePixelRatioOf(context)).round();                                         // decoded at the size it is shown, not at full resolution
-    return ClipRRect(borderRadius: radius, child: Image.network(url, width: size, height: size, fit: BoxFit.cover, cacheWidth: px, gaplessPlayback: true,
-      frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : fallback(), errorBuilder: (_, __, ___) => fallback()));
+    final pic = ClipRRect(borderRadius: radius, child: Image.network(url, width: size, height: size, fit: BoxFit.cover, cacheWidth: px, gaplessPlayback: true,
+      frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : fallback(),
+      errorBuilder: (_, __, ___) { _renewOnce(ref, fileId!, url); return fallback(); }));
+    if (!viewable) return pic;
+    return Semantics(button: true, label: 'View picture of $name', child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => showImageViewer(context, url: url, label: name), child: pic));
   }
 }
 

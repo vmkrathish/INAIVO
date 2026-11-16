@@ -6,6 +6,7 @@ import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import 'catalogue_api.dart';
+import 'product_filters.dart';
 
 /// The catalogue. Shows piece MRP, case MRP and the retailer's price per case only: no price per piece, no half- or quarter-case prices.
 class ProductsScreen extends ConsumerStatefulWidget {
@@ -14,7 +15,8 @@ class ProductsScreen extends ConsumerStatefulWidget {
 }
 
 class _ProductsScreenState extends ConsumerState<ProductsScreen> {
-  String _status = 'ALL', _search = '', _category = '';
+  String _status = 'ALL', _search = '';
+  ProductFilters _filters = ProductFilters.none;
   Timer? _debounce;
   final _box = TextEditingController();
   @override void dispose() { _debounce?.cancel(); _box.dispose(); super.dispose(); }
@@ -23,9 +25,8 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
   Widget build(BuildContext context) {
     final staff = ref.watch(authUserProvider)?.can('product:write') ?? false;
     final status = staff ? _status : 'APPROVED';
-    final q = ref.watch(productsProvider((staff ? status : '', _search, _category)));
-    final cats = staff ? ref.watch(mastersProvider('categories')).valueOrNull ?? const [] : const <Map<String, dynamic>>[];
-    final filtered = _search.isNotEmpty || _category.isNotEmpty || (staff && _status != 'ALL');
+    final q = ref.watch(productsProvider((staff ? status : '', _search, '')));
+    final filtered = _search.isNotEmpty || _filters.active || (staff && _status != 'ALL');
     return PageScaffold(
       title: 'Products', subtitle: "The catalogue with piece MRP, case MRP and the retailer's price per case. Staff also see the distributor price.",
       actions: [if (staff) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products/new'), icon: const Icon(Icons.add), label: const Text('Add product'))],
@@ -35,12 +36,11 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
             suffixIcon: _box.text.isEmpty ? null : IconButton(icon: const Icon(Icons.close), onPressed: () { _box.clear(); setState(() => _search = ''); })),
             onChanged: (v) { _debounce?.cancel(); _debounce = Timer(const Duration(milliseconds: 300), () { if (mounted) setState(() => _search = v.trim()); }); })),
           if (staff) _StatusTabs(value: _status, onChanged: (v) => setState(() => _status = v)),
-          if (staff) SizedBox(width: 210, child: DropdownButtonFormField<String>(initialValue: _category, isDense: true, isExpanded: true, decoration: const InputDecoration(isDense: true), items: [
-            const DropdownMenuItem(value: '', child: Text('All categories')), for (final c in cats) DropdownMenuItem(value: c['id'] as String, child: Text(c['name'] as String, overflow: TextOverflow.ellipsis))],
-            onChanged: (v) => setState(() => _category = v ?? ''))),
         ])),
+        if (q.valueOrNull != null) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14), child: ProductFilterBar(products: q.value!, value: _filters, onChanged: (f) => setState(() => _filters = f))),
         const Divider(height: 1),
-        AsyncView<List<Map<String, dynamic>>>(value: q, onRetry: () => ref.invalidate(productsProvider), builder: (list) {
+        AsyncView<List<Map<String, dynamic>>>(value: q, onRetry: () => ref.invalidate(productsProvider), builder: (all) {
+          final list = filterProducts(all, _filters);
           if (list.isEmpty) {
             return EmptyState(title: filtered ? 'No products match' : 'No products yet', body: filtered ? 'Try a different search or filter.' : 'Products appear here once they are added and approved.', icon: Icons.inventory_2_outlined);
           }
