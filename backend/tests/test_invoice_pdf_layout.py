@@ -48,18 +48,18 @@ def png(color=(200, 10, 10)) -> bytes:
     return buf.getvalue()
 
 
-def test_no_logo_prints_a_neutral_monogram_box_and_never_a_bundled_picture():
+def test_no_logo_leaves_the_logo_area_blank_no_picture_no_initials_no_placeholder():
     pdf = render_invoice_pdf(ctx(1))
     assert b"/Subtype /Image" not in pdf                     # no image of any kind
     assert not (pathlib.Path(invoice_pdf.__file__).resolve().parent.parent / "assets" / "srs_logo.png").exists()
-    assert re.search(r"^\s*SA\b", text(pdf, 1), re.M)        # the agency's own initials, from its saved name
+    assert not re.search(r"^\s*SA\s", text(pdf, 1), re.M) and not hasattr(invoice_pdf, "_logo_placeholder")
 
 
 def test_the_saved_agency_logo_is_the_only_logo_drawn():
     assert b"/Subtype /Image" in render_invoice_pdf(ctx(1, logo=png()))
 
 
-def test_an_unreadable_saved_logo_shows_the_placeholder_not_a_false_logo_and_never_fails():
+def test_an_unreadable_saved_logo_leaves_the_area_blank_not_a_false_logo_and_never_fails():
     pdf = render_invoice_pdf(ctx(1, logo=b"this is not an image"))
     assert pdf.startswith(b"%PDF") and b"/Subtype /Image" not in pdf
 

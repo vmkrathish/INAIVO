@@ -163,28 +163,8 @@ def _logo_ok(data: bytes | None) -> bool:
         ImageReader(BytesIO(data)).getSize()
         return True
     except Exception:
-        logging.getLogger("inaivo.invoice_pdf").warning("the saved agency logo could not be read; the neutral placeholder is printed instead")
+        logging.getLogger("inaivo.invoice_pdf").warning("the saved agency logo could not be read; the logo area is left blank")
         return False
-
-
-def _initials(name: str) -> str:
-    words = [w for w in _t(name).replace("-", " ").split() if w[:1].isalnum()]
-    return "".join(w[0] for w in words[:2]).upper()
-
-
-def _logo_placeholder(c: canvas.Canvas, x: float, y: float, size: float, name: str) -> None:
-    """A neutral monogram box (the agency's own initials, or an empty box when the profile has no name). Never a picture of anything."""
-    c.saveState()
-    c.setLineWidth(1)
-    c.setStrokeColorRGB(0.62, 0.64, 0.66)
-    c.setFillColorRGB(0.95, 0.96, 0.96)
-    c.roundRect(x, y, size, size, 8, stroke=1, fill=1)
-    mono = _initials(name)
-    if mono:
-        c.setFillColorRGB(0.35, 0.39, 0.42)
-        c.setFont("Helvetica-Bold", 24 if len(mono) < 2 else 22)
-        c.drawCentredString(x + size / 2, y + size / 2 - 8, mono)
-    c.restoreState()
 
 
 def _dash(value) -> str:
@@ -214,16 +194,12 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     hb = 78
     c.rect(LEFT, top - hb, RIGHT - LEFT, hb)
     tx = LEFT + 10
-    shown = False
     if _logo_ok(ctx.get("logo")):
         try:
             c.drawImage(ImageReader(BytesIO(ctx["logo"])), LEFT + 6, top - hb + 8, 62, 62, preserveAspectRatio=True, anchor="c", mask="auto")
-            shown = True
         except Exception:  # an unreadable logo never blocks an invoice
             logging.getLogger("inaivo.invoice_pdf").warning("the saved agency logo could not be drawn", exc_info=True)
-    if not shown:
-        _logo_placeholder(c, LEFT + 6, top - hb + 8, 62, ag.get("display_name") or ag.get("legal_name") or "")
-    tx = LEFT + 78
+    tx = LEFT + 78                                   # the logo area stays blank when the profile has no (readable) logo: no picture, initials or placeholder
     _draw_fitted(c, tx, top - 32, _dash(ag.get("display_name") or ag.get("legal_name")), "Times-Roman", 26, 330 - (tx - LEFT), 12)
     c.setFont("Helvetica", 8)
     addr = _address(ag)

@@ -41,3 +41,20 @@ export function saveBlob(blob: Blob, name: string) {
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/** Prints the server-rendered PDF itself (the same A4 file as Preview and Download) through a hidden frame: the browser's PDF viewer prints it with no page headers, footers or HTML restyling.
+ *  Where the browser cannot print from a frame, the PDF opens in a tab instead, so the person can print it from there. Nothing is uploaded or stored. */
+export function printPdfBlob(blob: Blob): Promise<"printed" | "opened"> {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(blob), frame = document.createElement("iframe");
+    frame.setAttribute("aria-hidden", "true"); frame.title = "Invoice PDF for printing";
+    frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+    const cleanup = () => { frame.remove(); URL.revokeObjectURL(url); };
+    const fallback = () => { window.open(url, "_blank", "noopener"); setTimeout(cleanup, 60_000); resolve("opened"); };
+    frame.onload = () => {
+      try { frame.contentWindow?.focus(); frame.contentWindow?.print(); setTimeout(cleanup, 60_000); resolve("printed"); } catch { fallback(); }
+    };
+    frame.src = url;
+    document.body.appendChild(frame);
+  });
+}

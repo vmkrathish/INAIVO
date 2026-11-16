@@ -813,7 +813,7 @@ def _upload_logo(client, world, fake, data: bytes | None):
     return logo
 
 
-def test_without_an_uploaded_logo_every_pdf_shows_the_neutral_placeholder_never_an_old_logo(client, world, agency, drinks, fake):
+def test_without_an_uploaded_logo_every_pdf_leaves_the_logo_area_blank_never_an_old_logo(client, world, agency, drinks, fake):
     osql("update customers set phone = '9442655108' where id = :c", c=world.cust1)
     d = draft(client, world, [L(drinks["coca"], cases=1)])
     assert osql("select logo_file_id from agency_profile where id = 1")[0][0] is None
@@ -824,10 +824,10 @@ def test_without_an_uploaded_logo_every_pdf_shows_the_neutral_placeholder_never_
     shared = client.get(link).content
     for pdf in (draft_pdf, issued, shared):
         assert pdf[:5] == b"%PDF-" and not _has_image(pdf)
-        assert re.search(r"^\s*SA\b", pdf_text(pdf), re.M)                 # the agency's own initials in a neutral box
+        assert not re.search(r"^\s*SA\s", pdf_text(pdf), re.M)             # no initials or placeholder text either
 
 
-def test_the_saved_logo_is_used_in_preview_download_and_shared_pdfs_and_a_broken_one_falls_back_to_the_placeholder(client, world, agency, drinks, fake):
+def test_the_saved_logo_is_used_in_preview_download_and_shared_pdfs_and_a_broken_one_leaves_the_logo_area_blank(client, world, agency, drinks, fake):
     osql("update customers set phone = '9442655108' where id = :c", c=world.cust1)
     logo = _upload_logo(client, world, fake, _png())
     d = draft(client, world, [L(drinks["coca"], cases=1)])

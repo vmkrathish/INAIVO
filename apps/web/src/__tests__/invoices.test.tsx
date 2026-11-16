@@ -106,12 +106,27 @@ describe("invoice detail", () => {
     expect(t).not.toContain("HSN");
     expect(within(sheet).queryByText(/STATUS:/)).toBeNull();
   });
-  it("an unpaid issued invoice offers payment, print, download, open and share; Print uses the browser print", async () => {
+  it("an unpaid issued invoice offers payment, print, download, open and share", async () => {
     as(OFFICE); open(detail()); await screen.findByTestId("invoice-sheet");
     for (const n of ["Record payment", "Print", "Download PDF", "Open PDF", "Share"]) expect(screen.getByRole("button", { name: new RegExp(`^${n}`) }), n).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Cancel invoice/ })).toBeNull();      // only the administrator may cancel an issued invoice
-    const print = vi.fn(); vi.stubGlobal("print", print);
-    fireEvent.click(screen.getByRole("button", { name: /^Print/ })); expect(print).toHaveBeenCalled();
+  });
+  it("Print prints the same server-rendered PDF as Preview and Download through a hidden frame, never the HTML page", async () => {
+    as(OFFICE);
+    const spy = serve(u => u.includes("/pdf") ? new Response(new Blob(["%PDF-1.4"], { type: "application/pdf" }), { status: 200 }) : u.endsWith(`/invoices/${id(50)}`) ? detail() : null);
+    mount(<Routes><Route path="/invoices/:id" element={<InvoiceDetailPage />} /></Routes>, `/invoices/${id(50)}`);
+    await screen.findByTestId("invoice-sheet");
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:pdf-1"), revokeObjectURL: vi.fn() }));
+    const pageprint = vi.fn(); vi.stubGlobal("print", pageprint);
+    fireEvent.click(screen.getByRole("button", { name: /^Print/ }));
+    const frame = await waitFor(() => { const f = document.querySelector("iframe[title='Invoice PDF for printing']") as HTMLIFrameElement | null; expect(f).toBeTruthy(); return f!; });
+    expect(frame.getAttribute("src")).toBe("blob:pdf-1");
+    expect(spy.mock.calls.some(c => String(c[0]).includes("/pdf") && !String(c[0]).includes("download=true"))).toBe(true);   // the person's own sign-in, same endpoint as Preview
+    const framePrint = vi.fn(); Object.defineProperty(frame, "contentWindow", { value: { focus: vi.fn(), print: framePrint, close: vi.fn() } });
+    frame.dispatchEvent(new Event("load"));
+    expect(framePrint).toHaveBeenCalled();
+    expect(pageprint).not.toHaveBeenCalled();                                          // window.print() on the HTML page is never used
+    frame.remove();
   });
   it("only the administrator sees Cancel invoice on an issued invoice", async () => {
     as(ADMIN); open(detail()); expect(await screen.findByRole("button", { name: /Cancel invoice/ })).toBeTruthy();

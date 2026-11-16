@@ -6,7 +6,7 @@ import { api, apiVoid } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Banner, Button, Card, CardHead, ConfirmDialog, ErrorState, errorText, Field, Modal, PageHeader, SelectField, SkeletonRows, useToast } from "../../components/ui.tsx";
-import { fetchPdf, fileName, INV, InvoiceBadge, live, rs, saveBlob, useInvoicesRefresh } from "./shared.tsx";
+import { fetchPdf, fileName, INV, InvoiceBadge, live, printPdfBlob, rs, saveBlob, useInvoicesRefresh } from "./shared.tsx";
 import { FitSheet, InvoiceSheet } from "./InvoiceSheet.tsx";
 import { newKey } from "../orders/shared.tsx";
 
@@ -15,7 +15,7 @@ const METHOD_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TR
 export function InvoiceDetailPage() {
   const { id = "" } = useParams(), nav = useNavigate(), can = useCan(), toast = useToast(), refresh = useInvoicesRefresh();
   const manage = can("invoice:manage"), cancelAny = can("invoice:cancel"), shareOk = can("invoice:share");
-  const [dlg, setDlg] = useState<"cancel" | "pay" | "share" | null>(null), [busy, setBusy] = useState<"pdf" | "download" | null>(null);
+  const [dlg, setDlg] = useState<"cancel" | "pay" | "share" | null>(null), [busy, setBusy] = useState<"pdf" | "download" | "print" | null>(null);
   const q = useQuery({ queryKey: [INV, "detail", id], queryFn: () => api(`/invoices/${id}`, {}, InvoiceDetail), ...live });
   const post = (path: string, body?: unknown) => api(`/invoices/${id}/${path}`, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) }, InvoiceDetail);
   const issue = useMutation({ mutationFn: () => post("issue"), onSuccess: d => { refresh(); toast.success(`Invoice ${d.invoiceNumber} issued.`); }, onError: e => { refresh(); toast.error(errorText(e)); } });
@@ -27,6 +27,10 @@ export function InvoiceDetailPage() {
   const blockers = inv.blockers ?? [];
   const canCancel = manage && (draft || (live_ && cancelAny));
 
+  const print = async () => {
+    setBusy("print");
+    try { await printPdfBlob(await fetchPdf(id, false)); } catch (e) { toast.error(errorText(e)); } finally { setBusy(null); }
+  };
   const pdf = async (mode: "view" | "download") => {
     setBusy(mode === "view" ? "pdf" : "download");
     try {
@@ -44,7 +48,7 @@ export function InvoiceDetailPage() {
           {manage && draft && <Button variant="secondary" icon="edit" onClick={() => nav(`/invoices/${id}/edit`)}>Edit draft</Button>}
           {manage && draft && <Button icon="check" loading={issue.isPending} disabled={!inv.canIssue} onClick={() => issue.mutate()}>Issue invoice</Button>}
           {manage && live_ && st !== "PAID" && <Button icon="rupee" onClick={() => setDlg("pay")}>Record payment</Button>}
-          <Button variant="secondary" icon="printer" onClick={() => window.print()}>Print</Button>
+          <Button variant="secondary" icon="printer" loading={busy === "print"} onClick={print}>Print</Button>
           <Button variant="secondary" icon="download" loading={busy === "download"} onClick={() => pdf("download")}>Download PDF</Button>
           <Button variant="secondary" icon="eye" loading={busy === "pdf"} onClick={() => pdf("view")}>{draft ? "Preview PDF" : "Open PDF"}</Button>
           {shareOk && live_ && <Button variant="secondary" icon="share" onClick={() => setDlg("share")}>Share</Button>}
