@@ -49,7 +49,9 @@ String failureText(Object e) => ApiFailure.from(e).message;
 /// A page: title, optional subtitle and actions, then content. Scrolls, and keeps wide content readable on a big screen.
 class PageScaffold extends StatelessWidget {
   final String title; final String? subtitle; final List<Widget> actions; final Widget child; final List<(String, String?)> crumbs;
-  const PageScaffold({super.key, required this.title, this.subtitle, this.actions = const [], required this.child, this.crumbs = const []});
+  /// Pull down to reload. Off on forms, where reloading could discard what the person has typed.
+  final bool refreshable;
+  const PageScaffold({super.key, required this.title, this.subtitle, this.actions = const [], required this.child, this.crumbs = const [], this.refreshable = true});
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width, pad = Screen.isPhone(w) ? 16.0 : 28.0;
@@ -69,7 +71,11 @@ class PageScaffold extends StatelessWidget {
       ]),
     );
     return RefreshIndicator(
-      onRefresh: () => refreshScreen(context),                       // pull down on any page: what is on screen is read again, the old data stays visible meanwhile
+      notificationPredicate: (n) => refreshable && n.depth == 0,
+      onRefresh: () async {                                        // pull down on any page: what is on screen is read again, the old data stays visible meanwhile
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        try { await refreshScreen(context); } on Object { messenger?.showSnackBar(const SnackBar(content: Text('Could not refresh. Showing the saved data.'))); }
+      },
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(pad, phone ? 16 : 22, pad, 40),

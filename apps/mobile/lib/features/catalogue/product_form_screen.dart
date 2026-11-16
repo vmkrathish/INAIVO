@@ -82,7 +82,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(authUserProvider)!, admin = me.can('product:approve'), editing = widget.id != null;
-    if (!me.can('product:write')) return const PageScaffold(title: 'Product', child: EmptyState(title: 'Not available', body: 'Only administrators and office staff can add or edit products.', icon: Icons.lock_outline));
+    if (!me.can('product:write')) return const PageScaffold(refreshable: false, title: 'Product', child: EmptyState(title: 'Not available', body: 'Only administrators and office staff can add or edit products.', icon: Icons.lock_outline));
     final existing = editing ? ref.watch(productProvider(widget.id!)) : null;
     if (existing?.valueOrNull != null) _fill(existing!.value!);
     final cats = ref.watch(mastersProvider('categories')), brands = ref.watch(mastersProvider('brands')), makers = ref.watch(mastersProvider('manufacturers'));
@@ -138,7 +138,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(110, 48)), onPressed: _busy ? null : () => context.go(editing ? '/products/${widget.id}' : '/products'), child: const Text('Cancel')),
       ]),
     ]));
-    return PageScaffold(
+    return PageScaffold(refreshable: false, 
       title: editing ? 'Edit product' : 'Add product',
       subtitle: editing && !admin ? 'Your changes are sent to an administrator for approval.' : 'Every product is approved before customers and salesmen can see it.',
       child: existing != null && existing.isLoading ? const LoadingPanel(label: 'Loading product') : existing != null && existing.hasError ? ErrorPanel(existing.error!, onRetry: () => ref.invalidate(productProvider(widget.id!))) : body,

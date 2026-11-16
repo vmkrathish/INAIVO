@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api_client.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import 'catalogue_api.dart' show StoredImage;
 import 'product_filters.dart';
 
 final _masterProvider = FutureProvider.autoDispose.family<List<Json>, String>((ref, q) => ref.watch(apiProvider).list('/products', query: {'search': q}));
@@ -23,7 +24,7 @@ class _ProductMasterState extends ConsumerState<ProductMasterScreen> {
       ? EmptyState(title: _q.isEmpty && !_filters.active ? 'No products yet' : 'No products match', body: _q.isEmpty && !_filters.active ? 'Approved products appear here.' : 'Try a different search or filter.', icon: Icons.inventory_2_outlined)
       : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('${list.length} ${list.length == 1 ? 'product' : 'products'}', style: const TextStyle(fontWeight: FontWeight.w600))),
-          for (final p in list) Padding(padding: const EdgeInsets.only(bottom: 10), child: RecordCard(title: s(p['name']), subtitle: s(p['productCode']), lines: ['Category: ${s(p['category'])}', 'Brand: ${s(p['brand'])}', 'Manufacturer: ${s(p['manufacturer'])}'])),
+          for (final p in list) Padding(padding: const EdgeInsets.only(bottom: 10), child: RecordCard(leading: StoredImage(fileId: p['imageFileId'] as String?, name: s(p['name'])), title: s(p['name']), subtitle: s(p['productCode']), lines: ['Category: ${s(p['category'])}', 'Brand: ${s(p['brand'])}', 'Manufacturer: ${s(p['manufacturer'])}'])),
         ]); }),
   ]));
 }

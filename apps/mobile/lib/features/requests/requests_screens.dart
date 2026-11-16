@@ -138,7 +138,7 @@ class _BillEditState extends ConsumerState<BillRequestEditScreen> {
     if (_error != null) return PageScaffold(title: title, child: ErrorPanel(_error!, onRetry: _load));
     if (!canDo(ref, 'request:bill:create')) return PageScaffold(title: title, child: const EmptyState(title: 'Not allowed', body: 'Only salesmen raise bill requests.', icon: Icons.lock_outline));
     final ok = _customer != null && _lines.isNotEmpty;
-    return PageScaffold(title: title, subtitle: 'Only what is on your vehicle can be requested.', actions: [TextButton.icon(onPressed: () => context.go('/bill-requests'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
+    return PageScaffold(refreshable: false, title: title, subtitle: 'Only what is on your vehicle can be requested.', actions: [TextButton.icon(onPressed: () => context.go('/bill-requests'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(title: 'Shop', child: FutureBuilder<List<Json>>(future: _shops, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _customer, isExpanded: true, decoration: deco('Sell to', help: snap.hasError ? 'Shops could not be loaded' : null),
           items: [for (final x in snap.data ?? const <Json>[]) DropdownMenuItem(value: '${x['id']}', child: Text('${s(x['shopName'])} · ${s(x['city'], '')}', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _customer = v)))),

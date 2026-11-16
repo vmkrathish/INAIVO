@@ -32,15 +32,16 @@ function Page() { const q = useQuery({ queryKey: ["products", "x"], queryFn: () 
 const n = (s: string) => calls.filter(c => c.includes(s)).length;
 
 describe("web refresh", () => {
-  it("tapping the agency name re-reads the agency profile and the page on screen, and not the picture twice", async () => {
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><Routes><Route element={<Layout />}><Route index element={<Page />} /></Route></Routes></MemoryRouter></QueryClientProvider>);
+  it("tapping the agency name opens the Agency Profile page; the header has no refresh action", async () => {
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><Routes><Route element={<Layout />}><Route index element={<Page />} /><Route path="agency" element={<div>AGENCY PROFILE PAGE</div>} /></Route></Routes></MemoryRouter></QueryClientProvider>);
     await waitFor(() => expect(screen.getByText("page ready")).toBeTruthy());
     await waitFor(() => expect(document.querySelector(".x-agency-logo img")).not.toBeNull());
+    expect(screen.queryByRole("button", { name: /Refresh agency profile/ })).toBeNull();
     const profile = n("/agency/profile"), page = n("/products");
-    fireEvent.click(screen.getByRole("button", { name: /Refresh agency profile and this page/ }));
-    await waitFor(() => expect(n("/agency/profile")).toBe(profile + 1));
-    await waitFor(() => expect(n("/products")).toBe(page + 1));
-    await waitFor(() => expect(document.querySelector(".x-agency-logo img")).not.toBeNull());      // the logo stayed on screen throughout
+    fireEvent.click(screen.getByRole("link", { name: /Open agency profile/ }));
+    await waitFor(() => expect(screen.getByText("AGENCY PROFILE PAGE")).toBeTruthy());
+    expect(n("/agency/profile")).toBe(profile);       // navigation only: nothing was refetched by the tap
+    expect(n("/products")).toBe(page);
   });
 
   it("a picture link that has expired is replaced once, and a picture that still fails shows the fallback instead of looping", async () => {

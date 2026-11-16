@@ -98,7 +98,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
                 const SizedBox(height: 18),
                 FilledButton(key: const Key('mp-save'), style: FilledButton.styleFrom(minimumSize: const Size(170, 48)), onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Save changes')),
               ]));
-    return PageScaffold(
+    return PageScaffold(refreshable: false, 
       title: 'My profile', subtitle: "Your own sign-in details. The agency's business details are under Agency Profile.",
       child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: SectionCard(child: body))),
     );

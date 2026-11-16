@@ -46,7 +46,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
     ]))))));
   }
 
-  Widget _page() => PageScaffold(
+  Widget _page() => PageScaffold(refreshable: false, 
     title: 'Change password', subtitle: 'Changing it signs you out of every other device.',
     child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: _card())),
   );

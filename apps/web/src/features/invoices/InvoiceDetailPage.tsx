@@ -9,10 +9,12 @@ import { Banner, Button, Card, CardHead, ConfirmDialog, ErrorState, errorText, F
 import { fetchPdf, fileName, INV, InvoiceBadge, live, printPdfBlob, rs, saveBlob, useInvoicesRefresh } from "./shared.tsx";
 import { FitSheet, InvoiceSheet } from "./InvoiceSheet.tsx";
 import { newKey } from "../orders/shared.tsx";
+import { PdfPreviewDialog } from "./PdfPreviewDialog.tsx";
 
 const METHOD_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
 
 export function InvoiceDetailPage() {
+  const [preview, setPreview] = useState<Blob | null>(null);
   const { id = "" } = useParams(), nav = useNavigate(), can = useCan(), toast = useToast(), refresh = useInvoicesRefresh();
   const manage = can("invoice:manage"), cancelAny = can("invoice:cancel"), shareOk = can("invoice:share");
   const [dlg, setDlg] = useState<"cancel" | "pay" | "share" | null>(null), [busy, setBusy] = useState<"pdf" | "download" | "print" | null>(null);
@@ -36,12 +38,13 @@ export function InvoiceDetailPage() {
     try {
       const blob = await fetchPdf(id, mode === "download");
       if (mode === "download") saveBlob(blob, fileName(inv.invoiceNumber));
-      else window.open(URL.createObjectURL(blob), "_blank", "noopener");
+      else setPreview(blob);
     } catch (e) { toast.error(errorText(e)); } finally { setBusy(null); }
   };
 
   return (
     <>
+      {preview && <PdfPreviewDialog blob={preview} name={fileName(inv.invoiceNumber)} onClose={() => setPreview(null)} />}
       <PageHeader title={inv.invoiceNumber ?? "Draft invoice"} crumbs={[{ to: "/invoices", label: "Invoices" }, { label: inv.invoiceNumber ?? "Draft" }]}
         subtitle={<>{inv.shopName} · {inv.sourceType === "ORDER" ? `Order ${inv.orderNumber ?? ""}` : "Manual invoice"} · {formatDateTime(inv.createdAt)}</>}
         actions={<span className="x-inv-actions">

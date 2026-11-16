@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'design/brand.dart';
 import 'design/theme.dart';
 import 'routing/router.dart';
+import 'widgets/app_zoom.dart';
 
 class InaivoApp extends ConsumerWidget {
   const InaivoApp({super.key});
@@ -14,7 +15,7 @@ class InaivoApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: inaivoTheme(),
       routerConfig: router,
-      builder: (context, child) { precacheImage(const AssetImage(Brand.logoAsset), context); return child ?? const SizedBox.shrink(); },
+      builder: (context, child) { precacheImage(const AssetImage(Brand.logoAsset), context); return AppZoom(child: child ?? const SizedBox.shrink()); },
     );
   }
 }

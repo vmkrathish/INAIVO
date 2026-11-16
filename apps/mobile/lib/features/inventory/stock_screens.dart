@@ -1,3 +1,4 @@
+import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -112,11 +113,12 @@ class InwardDetailScreen extends ConsumerStatefulWidget {
   const InwardDetailScreen({super.key, required this.id});
   @override ConsumerState<InwardDetailScreen> createState() => _InwardDetailState();
 }
-class _InwardDetailState extends ConsumerState<InwardDetailScreen> {
-  late Future<Json> _f = _load();
-  Future<Json> _load() => ref.read(apiProvider).map('/inventory/inwards/${widget.id}');
+class _InwardDetailState extends ConsumerState<InwardDetailScreen> with PullRefresh {
+  late Future<Json> _f = _load(); Json? _last;
+  Future<Json> _load() async => _last = await ref.read(apiProvider).map('/inventory/inwards/${widget.id}');
+  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() => _f = Future.value(d)); }
   @override
-  Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, builder: (c, snap) {
+  Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, initialData: _last, builder: (c, snap) {
     if (snap.hasError) return PageScaffold(title: 'Stock inward', child: ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _load())));
     if (!snap.hasData) return const PageScaffold(title: 'Stock inward', child: LoadingPanel());
     final d = snap.data!, pending = d['status'] == 'PENDING';
@@ -143,7 +145,7 @@ class _InwardFormState extends ConsumerState<InwardFormScreen> {
   @override void dispose() { _invoice.dispose(); _notes.dispose(); for (final l in _lines) { l.dispose(); } super.dispose(); }
   bool get _ok => _lines.isNotEmpty && _lines.every((l) => l.c + l.l > 0);
   @override
-  Widget build(BuildContext context) => PageScaffold(title: 'New stock inward', subtitle: 'Submitted for approval. Stock changes when it is approved.', actions: [TextButton.icon(onPressed: () => context.go('/inventory/inwards'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
+  Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'New stock inward', subtitle: 'Submitted for approval. Stock changes when it is approved.', actions: [TextButton.icon(onPressed: () => context.go('/inventory/inwards'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SectionCard(title: 'Details', child: Column(children: [
         FutureBuilder<List<Json>>(future: _suppliers, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _supplier, isExpanded: true, decoration: deco('Supplier', help: snap.hasError ? 'Suppliers could not be loaded' : null),

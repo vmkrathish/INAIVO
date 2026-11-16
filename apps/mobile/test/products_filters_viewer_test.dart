@@ -9,6 +9,7 @@ import 'package:inaivo/data/api_client.dart';
 import 'package:inaivo/data/auth_repository.dart';
 import 'package:inaivo/features/admin/agency_screen.dart';
 import 'package:inaivo/features/catalogue/catalogue_api.dart';
+import 'package:inaivo/features/catalogue/product_master_screen.dart';
 import 'package:inaivo/features/catalogue/products_screen.dart';
 import 'package:inaivo/widgets/image_viewer.dart';
 
@@ -99,4 +100,27 @@ void main() {
     await t.ensureVisible(pic('SRS Agency')); await t.pumpAndSettle(); await t.tap(pic('SRS Agency')); await t.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);                                  // no logo: no empty viewer
   });
+
+  testWidgets('SALESMAN product list: filters work, pictures show and open full screen', (t) async {
+    await open(t, user('SALESMAN', const []), const ProductMasterScreen());
+    expect(names(t), ['Almond Biscuit', 'Cream Biscuit', 'Dark Soap', 'Eco Soap']);
+    await choose(t, 'brand-', 'Parle'); expect(names(t), ['Cream Biscuit', 'Dark Soap']);
+    await choose(t, 'cat-', 'Soap'); expect(names(t), ['Dark Soap']);
+    await t.tap(find.text('Clear filters')); await t.pumpAndSettle();
+    expect(names(t).length, 4);
+    await t.tap(pic('Almond Biscuit')); await t.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('viewer-close'))); await t.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(find.descendant(of: pic('Eco Soap'), matching: find.byType(GestureDetector)), findsNothing);
+  });
+
+  for (final (role, perms) in [('OFFICE_STAFF', ['agency:read', 'product:write']), ('SALESMAN', ['agency:read']), ('CUSTOMER', ['agency:read'])]) {
+    testWidgets('$role: the agency page is read-only and its logo still opens full screen', (t) async {
+      await open(t, user(role, perms), const AgencyScreen());
+      expect(find.text('Choose image'), findsNothing);                       // no upload control for this role
+      await t.ensureVisible(pic('SRS Agency')); await t.pumpAndSettle(); await t.tap(pic('SRS Agency')); await t.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsOneWidget);
+    });
+  }
 }

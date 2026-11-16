@@ -28,6 +28,19 @@ def key():
     return uuid.uuid4().hex
 
 
+def stock_row(client, world):
+    """This product's row in the godown stock list. Every test adds products with the same name, so a long-lived test database holds hundreds of equal-named rows
+    and a single page (200 rows, ordered by name) may not contain this one: read the pages until it turns up."""
+    offset = 0
+    while True:
+        page = client.get(f"{INV}/stock", params={"limit": 500, "offset": offset}, headers=H(client, world, "office")).json()
+        for x in page["items"]:
+            if x["productId"] == str(world.product):
+                return x
+        offset += 500
+        assert offset < page["total"], "the product is not in the godown stock list"
+
+
 def stock_godown(client, world, pieces, product=None):
     product = product or world.product
     cases, loose = divmod(pieces, 9)
@@ -152,7 +165,7 @@ def test_b_order_reserves_at_confirmation_and_availability_reflects_it(client, w
     res = osql("select reserved_pieces, status from stock_reservations where order_id = :o", o=o["id"])
     assert [(int(x[0]), x[1]) for x in res] == [(18, "ACTIVE")]
     assert bal(world.godown, world.product) == 20                                                       # reserving never moves stock
-    row = next(x for x in client.get(f"{INV}/stock", headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
+    row = stock_row(client, world)
     assert (row["totalPieces"], row["reservedPieces"], row["availablePieces"]) == (20, 18, 2)
     second = order(client, world, who="cust_user2", cases=1)                                            # only 2 pieces are unreserved
     assert second.status_code == 201
@@ -199,7 +212,7 @@ def test_c_cancel_releases_the_reservation_exactly_once(client, world):
     again = client.post(f"{API}/orders/{o2['id']}/cancel", headers=H(client, world, "office"), json={"reason": "again"})
     assert again.status_code == 409
     assert osql("select count(*) from stock_reservation_events where order_id = :o and event = 'RELEASED'", o=o2["id"])[0][0] == 1
-    row = next(x for x in client.get(f"{INV}/stock", headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
+    row = stock_row(client, world)
     assert (row["totalPieces"], row["reservedPieces"], row["availablePieces"]) == (20, 0, 20)           # stock is available to others again
     assert confirm(client, world, o2["id"]).status_code == 409                                          # a cancelled order cannot be revived
     assert client.post(f"{API}/orders/{o2['id']}/cancel", headers=H(client, world, "salesman"), json={"reason": "x"}).status_code == 403

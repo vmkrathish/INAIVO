@@ -39,12 +39,12 @@ def test_every_table_has_row_level_security_and_no_public_api_access():
 def test_every_searched_foreign_key_is_indexed():
     """Accountability columns (created_by, approved_by, ...) are deliberately unindexed; every other foreign key must be indexed."""
     rows = osql("""
-      select c.conrelid::regclass::text as tbl, (select string_agg(a.attname, ',') from pg_attribute a where a.attrelid = c.conrelid and a.attnum = any(c.conkey)) as cols
+      select c.conrelid::regclass::text as tbl, (select string_agg(a.attname, ',' order by a.attname) from pg_attribute a where a.attrelid = c.conrelid and a.attnum = any(c.conkey)) as cols
       from pg_constraint c
       where c.contype = 'f' and c.connamespace = 'public'::regnamespace and not exists (
         select 1 from pg_index i where i.indrelid = c.conrelid and (i.indkey::int2[])[0:array_length(c.conkey,1)-1] = c.conkey)""")
     exempt_suffix = ("_by", "assigned_to")
-    exempt = {("agency_profile", "logo_file_id"), ("products", "image_file_id"), ("invoices", "id,current_version_id")}
+    exempt = {("agency_profile", "logo_file_id"), ("products", "image_file_id"), ("invoices", "current_version_id,id")}   # columns are listed alphabetically. The FK (id, current_version_id): id is the primary key, so the PK index already finds the single row; a second index would only cost writes
     gaps = [tuple(r) for r in rows if not r[1].endswith(exempt_suffix) and tuple(r) not in exempt]
     assert gaps == [], gaps
 

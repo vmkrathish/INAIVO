@@ -1,3 +1,4 @@
+import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,11 +51,13 @@ class _VehicleList extends ConsumerStatefulWidget {
   const _VehicleList({super.key, required this.manage, required this.onChanged});
   @override ConsumerState<_VehicleList> createState() => _VehicleListState();
 }
-class _VehicleListState extends ConsumerState<_VehicleList> {
-  late Future<List<Json>> _f = ref.read(apiProvider).list('/inventory/vehicles');
+class _VehicleListState extends ConsumerState<_VehicleList> with PullRefresh {
+  late Future<List<Json>> _f = _fetch(); List<Json>? _last;
+  Future<List<Json>> _fetch() async => _last = await ref.read(apiProvider).list('/inventory/vehicles');
+  @override Future<void> onPullRefresh() async { final d = await _fetch(); if (mounted) setState(() => _f = Future.value(d)); }
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
-    if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = ref.read(apiProvider).list('/inventory/vehicles')));
+  Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, initialData: _last, builder: (c, snap) {
+    if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _fetch()));
     if (!snap.hasData) return const LoadingPanel();
     if (snap.data!.isEmpty) return const EmptyState(title: 'No vehicles yet', icon: Icons.local_shipping_outlined);
     return Column(children: [for (final v in snap.data!) Padding(padding: const EdgeInsets.only(bottom: 10), child: RecordCard(title: s(v['vehicleName']), subtitle: s(v['registrationNumber']),
@@ -81,11 +84,12 @@ class LoadDetailScreen extends ConsumerStatefulWidget {
   const LoadDetailScreen({super.key, required this.id});
   @override ConsumerState<LoadDetailScreen> createState() => _LoadDetailState();
 }
-class _LoadDetailState extends ConsumerState<LoadDetailScreen> {
-  late Future<Json> _f = _load();
-  Future<Json> _load() => ref.read(apiProvider).map('/inventory/loads/${widget.id}');
+class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh {
+  late Future<Json> _f = _load(); Json? _last;
+  Future<Json> _load() async => _last = await ref.read(apiProvider).map('/inventory/loads/${widget.id}');
+  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() => _f = Future.value(d)); }
   @override
-  Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, builder: (c, snap) {
+  Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, initialData: _last, builder: (c, snap) {
     if (snap.hasError) return PageScaffold(title: 'Load', child: ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _load())));
     if (!snap.hasData) return const PageScaffold(title: 'Load', child: LoadingPanel());
     final d = snap.data!, unload = d['direction'] == 'UNLOAD';
@@ -111,7 +115,7 @@ class _LoadFormState extends ConsumerState<LoadFormScreen> {
   @override void dispose() { _notes.dispose(); for (final l in _lines) { l.dispose(); } super.dispose(); }
   bool get _ok => _vehicle != null && _lines.isNotEmpty && _lines.every((l) => l.c + l.l > 0);
   @override
-  Widget build(BuildContext context) => PageScaffold(title: 'Load / unload a vehicle', subtitle: 'Submitted for approval. Stock moves when it is approved.', actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
+  Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'Load / unload a vehicle', subtitle: 'Submitted for approval. Stock moves when it is approved.', actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SectionCard(title: 'Details', child: Column(children: [
         FutureBuilder<List<Json>>(future: _vehicles, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _vehicle, isExpanded: true, decoration: deco('Vehicle', help: snap.hasError ? 'Vehicles could not be loaded' : null),
@@ -171,7 +175,7 @@ class _AdjustmentsState extends ConsumerState<AdjustmentsScreen> {
   @override
   Widget build(BuildContext context) {
     final write = canDo(ref, 'inventory:write'), approve = canDo(ref, 'inventory:approve');
-    return PageScaffold(title: 'Damage & adjustments', subtitle: 'Write-offs and corrections. Stock changes only when approved.',
+    return PageScaffold(refreshable: false, title: 'Damage & adjustments', subtitle: 'Write-offs and corrections. Stock changes only when approved.',
       actions: [if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () async { final ok = await showDialog<bool>(context: context, builder: (_) => const _AdjustmentDialog()); if (ok == true) setState(() => _gen++); }, icon: const Icon(Icons.add), label: const Text('New adjustment'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
@@ -245,11 +249,12 @@ class _ReportTable extends ConsumerStatefulWidget {
   const _ReportTable({super.key, required this.tab, required this.query});
   @override ConsumerState<_ReportTable> createState() => _ReportTableState();
 }
-class _ReportTableState extends ConsumerState<_ReportTable> {
-  late Future<List<Json>> _f = _go();
-  Future<List<Json>> _go() => ref.read(apiProvider).list('/inventory/reports/${widget.tab}', query: widget.query);
+class _ReportTableState extends ConsumerState<_ReportTable> with PullRefresh {
+  late Future<List<Json>> _f = _go(); List<Json>? _last;
+  Future<List<Json>> _go() async => _last = await ref.read(apiProvider).list('/inventory/reports/${widget.tab}', query: widget.query);
+  @override Future<void> onPullRefresh() async { final d = await _go(); if (mounted) setState(() => _f = Future.value(d)); }
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
+  Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, initialData: _last, builder: (c, snap) {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go()));
     if (!snap.hasData) return const LoadingPanel();
     if (snap.data!.isEmpty) return const EmptyState(title: 'No data for this period');

@@ -3,7 +3,7 @@ import { AgencyCard } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { initials } from "../../lib/format.ts";
 import { RefreshProfile } from "./RefreshProfile.tsx";
-import { Card, ErrorState, PageHeader, PageLoader, SignedImage } from "../../components/ui.tsx";
+import { Card, ErrorState, PageHeader, PageLoader, SignedImage, Viewable } from "../../components/ui.tsx";
 
 /** Office staff, salesmen and customers: a static identity card for the agency. Nothing here can be edited, and a row with no value is not shown. */
 export function AgencyCardPage() {
@@ -17,7 +17,7 @@ export function AgencyCardPage() {
       <PageHeader title="Agency profile" subtitle="Who we trade as." actions={<RefreshProfile />} />
       <Card className="x-agency-card">
         <div className="x-agency-card-head">
-          <span className="x-agency-card-logo"><SignedImage fileId={a.logoFileId} alt={`${a.displayName} logo`} fallback={<span aria-hidden="true">{initials(a.displayName)}</span>} /></span>
+          <Viewable fileId={a.logoFileId} label={`${a.displayName} logo`}><span className="x-agency-card-logo"><SignedImage fileId={a.logoFileId} alt={`${a.displayName} logo`} fallback={<span aria-hidden="true">{initials(a.displayName)}</span>} /></span></Viewable>
           <div style={{ minWidth: 0 }}><h2 className="x-agency-card-name">{a.displayName}</h2>{a.ownerName && <div className="muted">Proprietor: {a.ownerName}</div>}</div>
         </div>
         <dl className="x-agency-card-list">

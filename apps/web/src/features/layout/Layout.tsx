@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePullToRefresh } from "../../lib/pullToRefresh.ts";
 import { refreshAgency } from "../agency/RefreshProfile.tsx";
 import { Approvals, AgencyHeader, RequestCounts } from "@inaivo/contracts";
 import { api, apiVoid } from "../../lib/api.ts";
@@ -53,14 +54,9 @@ export function Layout() {
   const title = loc.pathname === "/" ? "Dashboard" : TITLES.find(([p]) => loc.pathname.startsWith(p))?.[1] ?? "";
   const signOut = () => { apiVoid("/auth/logout", { method: "POST" }).catch(() => { /* the session may already be gone */ }); clear(); nav("/sign-in", { replace: true }); };   // the request is sent with the token first, then the session is dropped at once: sign-out never waits on the server
   const a = agency.data;
-  const qcTop = useQueryClient(); const [refreshing, setRefreshing] = useState(false);
-  /** Tapping the agency name: the saved profile and logo are re-read, and only the queries of the page on screen refetch (cached data stays visible meanwhile). */
-  const refreshTop = async () => {
-    if (refreshing) return; setRefreshing(true);
-    try { await refreshAgency(qcTop); await qcTop.invalidateQueries({ predicate: q => q.queryKey[0] !== "agency" && q.queryKey[0] !== "signed-url", refetchType: "active" }); }
-    catch { /* the cached profile stays on screen; the next tap retries */ }
-    finally { setRefreshing(false); }
-  };
+  const qcTop = useQueryClient();
+  /** Pulling down on a touch screen re-reads the agency profile and logo and every query of the page on screen (filters and search stay as they are; cached rows stay visible meanwhile). */
+  const ptr = usePullToRefresh(async () => { await refreshAgency(qcTop); await qcTop.invalidateQueries({ predicate: q => q.queryKey[0] !== "agency" && q.queryKey[0] !== "signed-url", refetchType: "active" }); });
   return (
     <>
       <aside id="main-nav" className={`x-side${open ? " open" : ""}`} aria-label="Main navigation" {...(!desktop && !open ? { inert: "" as unknown as boolean, "aria-hidden": true } : {})}>
@@ -86,16 +82,17 @@ export function Layout() {
         <header className="x-header">
           {!desktop && <button ref={burgerRef} className="x-btn ghost sm x-burger" onClick={() => setOpen(o => !o)} aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="main-nav"><Icon name="menu" /></button>}
           <div className="title">{title}</div><div className="spacer" />
-          <button type="button" className="x-agency" title="Refresh agency profile and this page" aria-label="Refresh agency profile and this page" aria-busy={refreshing} onClick={() => void refreshTop()} style={{ textDecoration: "none", color: "inherit", background: "none", border: 0, font: "inherit", cursor: "pointer", opacity: refreshing ? .7 : 1 }}>
+          <Link to="/agency" className="x-agency" title="Agency profile" aria-label="Open agency profile" style={{ textDecoration: "none", color: "inherit" }}>
             <span className="x-agency-logo"><SignedImage fileId={a?.logoFileId} alt={`${a?.displayName ?? "Agency"} logo`} fallback={<>{initials(a?.displayName ?? "SRS")}</>} /></span>
             <span style={{ minWidth: 0 }}><div className="x-agency-name">{a?.displayName ?? "Your agency"}</div><div className="x-agency-sub">{a?.ownerName ? `Owner: ${a.ownerName}` : "Agency"}</div></span>
-          </button>
+          </Link>
           <div className="x-user" ref={menuRef}>
             <button onClick={() => setMenu(m => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="Account menu"><span className="x-avatar">{initials(user.fullName)}</span><span className="who-name" style={{ textAlign: "left" }}><div className="strong" style={{ fontSize: 13, lineHeight: 1.2 }}>{user.fullName}</div><div className="muted" style={{ fontSize: 11.5 }}>{ROLE_LABEL[user.role]}</div></span></button>
             {menu && <div className="x-menu" role="menu"><div className="who"><div className="strong">{user.fullName}</div><div className="muted small">{user.phone} · {ROLE_LABEL[user.role]}</div></div>
               <Link to="/my-profile" role="menuitem"><Icon name="user" />My profile</Link><Link to="/change-password" role="menuitem"><Icon name="key" />Change password</Link><button role="menuitem" onClick={signOut}><Icon name="logout" />Sign out</button></div>}
           </div>
         </header>
+        {(ptr.pull > 0 || ptr.busy) && <div className="x-ptr" role="status" aria-live="polite" style={{ height: ptr.pull }}>{ptr.busy ? "Refreshing…" : ptr.ready ? "Release to refresh" : "Pull down to refresh"}</div>}
         <main className="x-content"><div key={loc.pathname} className="x-route"><Outlet /></div></main>
       </div>
     </>

@@ -1,3 +1,4 @@
+import '../../data/live_providers.dart';
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -79,11 +80,21 @@ class PagedList extends ConsumerStatefulWidget {
   const PagedList({super.key, required this.path, this.query = const {}, required this.itemBuilder, this.header, this.emptyTitle = 'Nothing here yet', this.emptyBody, this.pageSize = 30, this.itemsKey = 'items'});
   @override ConsumerState<PagedList> createState() => PagedListState();
 }
-class PagedListState extends ConsumerState<PagedList> {
+class PagedListState extends ConsumerState<PagedList> with PullRefresh {
   final List<Json> _items = []; Json _raw = {}; int _total = 0; Object? _error; bool _loading = true, _more = false; int _gen = 0;
   @override void initState() { super.initState(); _load(reset: true); }
   @override void didUpdateWidget(PagedList oldWidget) { super.didUpdateWidget(oldWidget); final old = oldWidget; if (old.path != widget.path || !mapEquals(old.query, widget.query)) _load(reset: true); }
   Future<void> reload() => _load(reset: true);
+  /// Pull-to-refresh: the rows on screen stay until the fresh first page arrives, then they are replaced (the search, filters and query are kept).
+  @override
+  Future<void> onPullRefresh() async {
+    final gen = ++_gen;
+    try {
+      final raw = await ref.read(apiProvider).map(widget.path, query: {...widget.query, 'limit': widget.pageSize, 'offset': 0});
+      if (!mounted || gen != _gen) return;
+      setState(() { _raw = raw; _items..clear()..addAll(rows(raw[widget.itemsKey])); _total = n(raw['total']); _loading = false; _more = false; _error = null; });
+    } catch (_) { if (mounted && gen == _gen) rethrow; }
+  }
   Future<void> _load({required bool reset}) async {
     final gen = ++_gen;
     setState(() { if (reset) { _loading = true; _items.clear(); } else { _more = true; } _error = null; });
@@ -114,10 +125,13 @@ class PagedListState extends ConsumerState<PagedList> {
 /// A tappable summary card used by every list.
 class RecordCard extends StatelessWidget {
   final String title; final String? subtitle; final Widget? trailing; final List<Widget> chips; final VoidCallback? onTap; final List<String> lines;
-  const RecordCard({super.key, required this.title, this.subtitle, this.trailing, this.chips = const [], this.onTap, this.lines = const []});
+  /// A picture shown before the title (opens full screen when tapped).
+  final Widget? leading;
+  const RecordCard({super.key, required this.title, this.subtitle, this.trailing, this.chips = const [], this.onTap, this.lines = const [], this.leading});
   @override
   Widget build(BuildContext context) => Card(margin: EdgeInsets.zero, child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onTap, child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (leading != null) Padding(padding: const EdgeInsets.only(right: 12), child: leading!),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: InaivoColors.ink)),
         if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(subtitle!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13))),

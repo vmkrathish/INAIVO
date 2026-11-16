@@ -143,7 +143,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
     final vehicleOpts = [for (final v in vehicles) (v['id'] as String, '${v['name']}${v['detail'] != null ? ' · ${v['detail']}' : ''}')];
     final salesmanRoutes = [if (_caps.routeScope) (allRoutes, 'All Routes (every active route, including new ones)'), ...routeOpts];
     final name = _t('fullName');
-    return PageScaffold(
+    return PageScaffold(refreshable: false, 
       title: _editing ? 'Edit ${name.isEmpty ? 'user' : name}' : 'Create user',
       subtitle: _editing ? '${roleLabel(_role)}. A role cannot be changed once the account exists.' : null,
       child: SectionCard(child: Form(key: _form, autovalidateMode: AutovalidateMode.onUserInteraction, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -201,7 +201,7 @@ class _CreatedPanel extends StatelessWidget {
   final Map<String, dynamic> info; final VoidCallback onAnother;
   const _CreatedPanel({required this.info, required this.onAnother});
   @override
-  Widget build(BuildContext context) => PageScaffold(title: 'Account created', subtitle: '${info['name']} can now sign in.', child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'Account created', subtitle: '${info['name']} can now sign in.', child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(8)),
       child: const Text('Share these sign-in details securely. The password is shown only now and is never stored in readable form. They must change it the first time they sign in.', style: TextStyle(color: InaivoColors.forest))),
     const SizedBox(height: 16),
