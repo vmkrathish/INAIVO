@@ -34,7 +34,7 @@ def test_errors_are_stable_and_never_echo_secrets(client):
 def test_health_and_readiness_report_without_leaking_connection_details(client):
     assert client.get("/api/v1/health").json() == {"status": "ok"}
     ready = client.get("/api/v1/health/ready")
-    assert ready.status_code == 200 and ready.json() == {"status": "ready", "checks": {"database": "ok", "schema": "ok"}}
+    assert ready.status_code == 200 and ready.json()["checks"] == {"database": "ok", "schema": "ok"} and ready.json()["storage"] in ("configured", "not_configured")
     assert "postgresql" not in ready.text and "password" not in ready.text.lower()
 
 

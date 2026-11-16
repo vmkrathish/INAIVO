@@ -91,7 +91,7 @@ export async function apiVoid(path: string, init: Opts): Promise<void> {
 export async function apiUpload(file: File, purpose: "agency_logo" | "product_image" | "user_avatar" | "invoice_pdf"): Promise<string> {
   const slot = await api("/files/upload-url", { method: "POST", body: JSON.stringify({ purpose, filename: file.name, mimeType: file.type, sizeBytes: file.size }) }, UploadUrlResponse);
   const put = await request(slot.uploadUrl, { method: "PUT", headers: slot.headers, body: file }, timeouts.upload);
-  if (!put.ok) throw new ApiError(put.status, "The file could not be uploaded to storage");
+  if (!put.ok) throw new ApiError(put.status, "File storage did not accept the picture. Please try again, or choose a different image.", "STORAGE_PUT_FAILED");
   await api(`/files/${slot.fileId}/confirm`, { method: "POST" }, FileOut);
   return slot.fileId;
 }

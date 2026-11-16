@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,6 +21,8 @@ def request_upload(db: Session, storage: SupabaseStorage, principal: Principal, 
         model = ENTITY_MODELS.get(req.entity_type or "")
         if model is None or req.entity_id is None or db.get(model, req.entity_id) is None:  # row-level security hides records the user may not see
             raise not_found("Related record")
+    if req.purpose == "agency_logo":
+        _drop_stale_pending(db, storage, principal)
     path = f"{rule.prefix}/{uuid.uuid4()}.{ext}"  # the client's file name is never used in the path
     asset = FileAssets(bucket_name=rule.bucket, object_path=path, original_filename=safe_name(req.filename), mime_type=req.mime_type.lower(),
                        file_size_bytes=req.size_bytes, owner_user_id=principal.user_id, entity_type=req.entity_type, entity_id=req.entity_id)
@@ -30,6 +32,21 @@ def request_upload(db: Session, storage: SupabaseStorage, principal: Principal, 
     audit(db, actor_id=principal.user_id, action="file.upload_requested", entity_type="file", entity_id=asset.id, detail={"bucket": rule.bucket})
     db.commit()
     return {"file_id": asset.id, "bucket": rule.bucket, "path": path, **signed, "method": "PUT", "headers": {"Content-Type": asset.mime_type}}
+
+
+def _drop_stale_pending(db: Session, storage: SupabaseStorage, principal: Principal) -> None:
+    """Uploads that were requested but never confirmed (an abandoned or failed attempt) are removed after an hour, so they do not pile up in the free storage."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
+    stale = db.scalars(select(FileAssets).where(FileAssets.owner_user_id == principal.user_id, FileAssets.bucket_name == "agency-assets",
+                                                FileAssets.upload_status == "PENDING", FileAssets.created_at < cutoff)).all()
+    for a in stale:
+        try:
+            storage.delete(a.bucket_name, a.object_path)
+        except Exception:  # noqa: BLE001
+            pass
+        db.delete(a)
+    if stale:
+        db.flush()
 
 
 def confirm_upload(db: Session, storage: SupabaseStorage, principal: Principal, file_id: uuid.UUID) -> FileAssets:

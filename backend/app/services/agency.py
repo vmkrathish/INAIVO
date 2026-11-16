@@ -6,6 +6,7 @@ from app.core.errors import AppError, bad_request, not_found
 from app.models import AgencyProfile, FileAssets
 from app.schemas.agency import AgencyProfileOut
 from app.security.principal import Principal
+from app.storage.supabase import SupabaseStorage, sniff_image
 
 
 def get_profile(db: Session) -> AgencyProfile:
@@ -66,15 +67,35 @@ def upsert_profile(db: Session, principal: Principal, req) -> AgencyProfile:
     return p
 
 
-def set_logo(db: Session, principal: Principal, file_id) -> AgencyProfile:
+def set_logo(db: Session, principal: Principal, file_id, storage: SupabaseStorage) -> AgencyProfile:
     p = get_profile(db)
     f = db.get(FileAssets, file_id)
     if f is None or f.bucket_name != "agency-assets" or f.upload_status != "UPLOADED" or f.owner_user_id != principal.user_id:
         raise bad_request("INVALID_LOGO", "Upload the logo first and use the file you uploaded")
+    # The file's real content must be a PNG, JPEG or WebP image of the type that was declared (the name and the declared type can be wrong).
+    r = storage.get_signed(storage.signed_download_url(f.bucket_name, f.object_path))
+    if r.status_code != 200:
+        raise AppError(502, "STORAGE_ERROR", "The uploaded logo could not be read back from storage. Please try again.")
+    if sniff_image(r.content[:16]) != f.mime_type:
+        storage.delete(f.bucket_name, f.object_path)
+        db.delete(f)
+        db.commit()
+        raise AppError(422, "INVALID_IMAGE", "That file is not a valid PNG, JPEG or WebP image. Choose a different picture.")
+    old_id = p.logo_file_id
     p.logo_file_id, p.updated_by = f.id, principal.user_id
     f.entity_type = "agency_profile"
     audit(db, actor_id=principal.user_id, action="agency.logo_set", entity_type="agency_profile", detail={"file": str(f.id)})
     db.commit()
+    # Only now that the new logo is saved is the previous one removed (best effort: a cleanup failure never undoes the change).
+    if old_id and old_id != f.id:
+        try:
+            old = db.get(FileAssets, old_id)
+            if old is not None and old.bucket_name == "agency-assets":
+                storage.delete(old.bucket_name, old.object_path)
+                db.delete(old)
+                db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
     return p
 
 

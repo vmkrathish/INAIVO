@@ -6,6 +6,7 @@ from app.core.db import get_db
 from app.schemas.agency import AgencyCardOut, AgencyProfileIn, AgencyProfileOut, SetLogoRequest
 from app.security.principal import Principal
 from app.services import agency as svc
+from app.storage.supabase import SupabaseStorage, get_storage
 
 router = APIRouter(prefix="/agency", tags=["agency"])
 
@@ -23,5 +24,6 @@ def save_profile(body: AgencyProfileIn, principal: Principal = Depends(require("
 
 
 @router.put("/logo", response_model=AgencyProfileOut)
-def set_logo(body: SetLogoRequest, principal: Principal = Depends(require("agency:write")), db: Session = Depends(get_db)):
-    return svc.profile_payload(db, svc.set_logo(db, principal, body.file_id))
+def set_logo(body: SetLogoRequest, principal: Principal = Depends(require("agency:write")), db: Session = Depends(get_db),
+             storage: SupabaseStorage = Depends(get_storage)):
+    return svc.profile_payload(db, svc.set_logo(db, principal, body.file_id, storage))

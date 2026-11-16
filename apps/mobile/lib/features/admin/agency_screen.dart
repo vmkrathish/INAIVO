@@ -58,6 +58,14 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Future<void> _chooseLogo() async {
+    final x = await pickImage();
+    if (x == null) return;   // the person cancelled the picker: nothing changes
+    final problem = imageProblem(x);
+    if (problem != null) { if (mounted) notify(context, problem, error: true); return; }
+    if (mounted) setState(() => _logo = x);
+  }
+
   Future<void> _uploadLogo() async {
     setState(() => _logoBusy = true);
     try {
@@ -109,7 +117,8 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
                     Text(_logo != null ? _logo!.name : 'No image yet', style: const TextStyle(fontWeight: FontWeight.w600, color: _ink)),
                     const SizedBox(height: 4), const Text('PNG, JPEG or WebP, up to 2 MB. A square image on a plain background works best.', style: TextStyle(color: _muted, fontSize: 12.5)),
                     const SizedBox(height: 10),
-                    OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12)), onPressed: _logoBusy ? null : () async { final x = await pickImage(); if (x != null) setState(() => _logo = x); }, icon: const Icon(Icons.upload_outlined, size: 18), label: const Text('Choose image')),
+                    OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12)), onPressed: _logoBusy ? null : _chooseLogo, icon: const Icon(Icons.upload_outlined, size: 18), label: Text(_logo == null ? 'Choose image' : 'Choose another')),
+                    if (_logo != null) TextButton(onPressed: _logoBusy ? null : () => setState(() => _logo = null), child: const Text('Cancel selection')),
                   ])),
                 ]))),
                 const SizedBox(height: 16),

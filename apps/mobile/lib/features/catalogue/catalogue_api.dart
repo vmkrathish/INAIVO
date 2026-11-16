@@ -47,17 +47,35 @@ class StoredImage extends ConsumerWidget {
 
 class PickedFile { final String name; final String mime; final Uint8List bytes; const PickedFile(this.name, this.mime, this.bytes); }
 
-String _mimeOf(String name) {
-  final e = name.split('.').last.toLowerCase();
-  return switch (e) { 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', _ => 'image/jpeg' };
+/// The picture type from the file's own first bytes (never from its name). Null when it is not PNG, JPEG or WebP.
+String? sniffMime(Uint8List b) {
+  bool at(int i, List<int> m) => b.length >= i + m.length && [for (var k = 0; k < m.length; k++) b[i + k] == m[k]].every((x) => x);
+  if (at(0, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) return 'image/png';
+  if (at(0, [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (at(0, [0x52, 0x49, 0x46, 0x46]) && at(8, [0x57, 0x45, 0x42, 0x50])) return 'image/webp';
+  return null;
 }
 
-/// Lets the person choose an image. Null when they cancel.
+const kLogoMaxBytes = 2 * 1024 * 1024;
+
+/// Why this picture cannot be used, in words for the person, or null when it is fine.
+String? imageProblem(PickedFile f, {int maxBytes = kLogoMaxBytes}) {
+  if (f.bytes.isEmpty) return 'That file is empty. Choose a different picture.';
+  if (f.bytes.length > maxBytes) return 'That picture is ${(f.bytes.length / 1048576).toStringAsFixed(1)} MB. Choose one up to ${maxBytes ~/ 1048576} MB.';
+  if (sniffMime(f.bytes) == null) return 'Only PNG, JPEG or WebP pictures can be used. Choose a different file.';
+  return null;
+}
+
+String _extFor(String mime) => switch (mime) { 'image/png' => 'png', 'image/webp' => 'webp', _ => 'jpg' };
+
+/// Lets the person choose an image. Null when they cancel. The type is read from the picture itself, and the name is made to match it.
 Future<PickedFile?> pickImage() async {
-  final r = await FilePicker.pickFiles(type: FileType.image, withData: true);
+  final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'], withData: true);
   final f = r?.files.single;
   if (f == null || f.bytes == null) return null;
-  return PickedFile(f.name, _mimeOf(f.name), f.bytes!);
+  final mime = sniffMime(f.bytes!) ?? 'application/octet-stream';
+  final base = f.name.contains('.') ? f.name.substring(0, f.name.lastIndexOf('.')) : f.name;
+  return PickedFile(mime == 'application/octet-stream' ? f.name : '$base.${_extFor(mime)}', mime, f.bytes!);
 }
 
 /// The same three steps as the web app: ask for an upload slot, PUT the bytes to storage, confirm. Returns the file id.
@@ -65,7 +83,12 @@ Future<String> uploadFile(Api api, String purpose, PickedFile f) async {
   final slot = await api.post('/files/upload-url', {'purpose': purpose, 'filename': f.name, 'mimeType': f.mime, 'sizeBytes': f.bytes.length}) as Map<String, dynamic>;
   try {
     final headers = <String, dynamic>{for (final e in (slot['headers'] as Map).entries) '${e.key}': '${e.value}'};
-    await Dio().put<dynamic>(slot['uploadUrl'] as String, data: f.bytes, options: Options(headers: headers, contentType: headers['content-type'] ?? headers['Content-Type'] ?? f.mime));
+    await Dio(BaseOptions(connectTimeout: const Duration(seconds: 20), sendTimeout: const Duration(seconds: 60), receiveTimeout: const Duration(seconds: 30)))
+        .put<dynamic>(slot['uploadUrl'] as String, data: f.bytes, options: Options(headers: headers, contentType: headers['content-type'] ?? headers['Content-Type'] ?? f.mime));
+  } on DioException catch (e) {
+    final t = e.type == DioExceptionType.connectionTimeout || e.type == DioExceptionType.sendTimeout || e.type == DioExceptionType.receiveTimeout;
+    if (t || e.response == null) throw const ApiFailure(FailureKind.network, 'The upload timed out or the connection dropped. Check your connection and try again.');
+    throw const ApiFailure(FailureKind.other, 'File storage refused the picture. Please try again, or choose a different image.');
   } catch (_) {
     throw const ApiFailure(FailureKind.other, 'The file could not be uploaded to storage. Please try again.');
   }

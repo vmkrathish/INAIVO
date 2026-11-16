@@ -24,6 +24,7 @@ class ApiFailure implements Exception {
       final code = data is Map && data['code'] is String ? data['code'] as String : null;
       if (status == 401) return ApiFailure(FailureKind.unauthorized, msg, code: code);
       if (status == 429) return ApiFailure(FailureKind.rateLimited, msg, code: code);
+      if (status >= 500 && code != null && code.startsWith('STORAGE_')) return ApiFailure(FailureKind.server, msg, code: code);   // file storage problems carry a message the person can act on
       if (status >= 500) return const ApiFailure(FailureKind.server, 'The INAIVO server had a problem. Please try again in a moment.');
       return ApiFailure(FailureKind.other, msg, code: code);
     }

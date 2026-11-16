@@ -128,8 +128,10 @@ def create_app() -> FastAPI:
                     checks["schema"] = "ok"
         except Exception:  # noqa: BLE001
             log.warning("readiness check failed", exc_info=False)
+        s = get_settings()
+        storage = "configured" if s.supabase_url and s.supabase_service_role_key is not None else "not_configured"  # a yes or no only; never the values
         if all(v == "ok" for v in checks.values()):
-            return {"status": "ready", "checks": checks}
+            return {"status": "ready", "checks": checks, "storage": storage}
         return JSONResponse({"status": "not_ready", "checks": checks, "requestId": request_id_var.get()}, status_code=503)
 
     app.include_router(api_router)

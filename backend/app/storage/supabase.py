@@ -32,6 +32,17 @@ PURPOSES: dict[str, BucketRule] = {
 BUCKETS = {r.bucket: r for r in PURPOSES.values()}
 
 
+def sniff_image(data: bytes) -> str | None:
+    """The real image type from the file's own first bytes (never from its name or declared type). None when it is not PNG, JPEG or WebP."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def validate_upload(purpose: str, filename: str, mime: str, size: int) -> tuple[BucketRule, str]:
     rule = PURPOSES.get(purpose)
     if rule is None:
@@ -52,7 +63,7 @@ class SupabaseStorage:
     def __init__(self, client: httpx.Client | None = None) -> None:
         s = get_settings()
         if not s.supabase_url or s.supabase_service_role_key is None:
-            raise AppError(503, "STORAGE_NOT_CONFIGURED", "File storage is not configured on this server")
+            raise AppError(503, "STORAGE_NOT_CONFIGURED", "File storage is not set up on the INAIVO server yet. Ask the administrator to add the Supabase storage settings.")
         self.base = s.supabase_url.rstrip("/") + "/storage/v1"
         key = s.supabase_service_role_key.get_secret_value()
         # New-format keys (sb_secret_...) are not JWTs and must go ONLY in the apikey header: a Bearer value is parsed as a JWT and rejected.

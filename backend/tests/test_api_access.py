@@ -90,6 +90,9 @@ def fake():
     app.dependency_overrides.pop(get_storage, None)
 
 
+IMAGE_BYTES = {"image/png": b"\x89PNG\r\n\x1a\n" + b"\0" * 32, "image/jpeg": b"\xff\xd8\xff\xe0" + b"\0" * 32, "image/webp": b"RIFF\0\0\0\0WEBP" + b"\0" * 32}
+
+
 def up(client, token, purpose="return_evidence", name="photo.jpg", mime="image/jpeg", size=1000, **extra):
     return client.post("/api/v1/files/upload-url", headers=hdr(token), json={"purpose": purpose, "filename": name, "mimeType": mime, "sizeBytes": size, **extra})
 
@@ -137,7 +140,9 @@ def test_confirming_an_upload_checks_what_actually_arrived(client, world, fake):
 
 def uploaded(client, fake, token, **kw):
     body = up(client, token, **kw).json()
-    fake.objects[f"{body['bucket']}/{body['path']}"] = {"size": kw.get("size", 1000), "content_type": kw.get("mime", "image/jpeg")}
+    key, mime = f"{body['bucket']}/{body['path']}", kw.get("mime", "image/jpeg")
+    fake.objects[key] = {"size": kw.get("size", 1000), "content_type": mime}
+    fake.data[key] = IMAGE_BYTES.get(mime, b"x")   # real picture signatures, so the logo content check has something genuine to read
     assert client.post(f"/api/v1/files/{body['fileId']}/confirm", headers=hdr(token)).status_code == 200
     return body
 
