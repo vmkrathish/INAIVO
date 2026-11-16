@@ -6,6 +6,7 @@ import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import 'role_dashboards.dart';
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
 final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/dashboard'));
@@ -20,6 +21,8 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider)!;
     final first = user.fullName.split(' ').first;
+    if (user.role == 'OFFICE_STAFF') return const OfficeDashboard();      // each role lands on its own dashboard, as on the web
+    if (user.role == 'SALESMAN') return const SalesmanDashboard();
     if (!user.can('dashboard:read')) {
       return PageScaffold(title: '${_greeting()}, $first', subtitle: 'Browse the approved catalogue from the menu.', child: SectionCard(child: Column(children: [
         const EmptyState(title: 'Welcome to INAIVO', body: 'Your dashboard is for agency staff. You can browse the approved product catalogue.', icon: Icons.inventory_2_outlined),

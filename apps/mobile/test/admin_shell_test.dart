@@ -10,7 +10,7 @@ import 'package:inaivo/features/shell/app_shell.dart';
 import 'package:inaivo/widgets/kit.dart';
 
 const admin = AuthUser(id: '1', fullName: 'Scratch Admin', role: 'ADMIN', phone: '9100000001',
-  permissions: ['product:write', 'product:approve', 'user:read', 'master:write', 'agency:write']);
+  permissions: ['product:write', 'product:approve', 'user:read', 'user:create:staff', 'user:read:customer', 'master:write', 'agency:write', 'inventory:read']);
 const salesman = AuthUser(id: '2', fullName: 'Route Man', role: 'SALESMAN', phone: '9300000002', permissions: ['route:read']);
 
 Map<String, dynamic> product(String name, {String status = 'APPROVED', Object? retailer = '420.00'}) => {
@@ -73,11 +73,12 @@ void main() {
   });
 
   testWidgets('modules that do not exist yet are shown as Soon, like the web app', (t) async {
-    t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    t.view.physicalSize = const Size(1280, 2600); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     await t.pumpWidget(app(() => const Text('page'), user: admin));
     await t.pumpAndSettle();
     expect(find.text('SOON'), findsWidgets);
-    expect(find.text('Godown Stock'), findsOneWidget);
+    expect(find.text('Deliveries'), findsOneWidget);      // still unfinished on the web too
+    expect(find.text('Godown Stock'), findsOneWidget);    // finished: a real, tappable item now
   });
 
   testWidgets('products list shows case prices only, never a per-piece retailer price', (t) async {

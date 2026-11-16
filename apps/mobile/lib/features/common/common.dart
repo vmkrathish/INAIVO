@@ -1,0 +1,210 @@
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/api_client.dart';
+import '../../data/auth_repository.dart';
+import '../../design/tokens.g.dart';
+import '../../widgets/kit.dart';
+
+typedef Json = Map<String, dynamic>;
+
+/// Does the signed-in person hold this permission? The server enforces the same rule; this only decides what is offered.
+bool canDo(WidgetRef ref, String perm) => ref.watch(authUserProvider)?.can(perm) ?? false;
+bool hasAny(WidgetRef ref, Iterable<String> perms) => perms.any((p) => canDo(ref, p));
+
+String s(Object? v, [String empty = '—']) => v == null || '$v'.isEmpty ? empty : '$v';
+int n(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+List<Json> rows(Object? v) => ((v as List?) ?? const []).cast<Json>();
+
+/// Quantity as printed on the SRS invoice: whole cases "03", cases and loose pieces "02.06".
+String qtyText(int pieces, int? perCase, {bool complementary = false}) {
+  final per = (perCase ?? 1) < 1 ? 1 : perCase!, cases = pieces ~/ per, loose = pieces % per;
+  String two(int v) => v.toString().padLeft(2, '0');
+  if (loose == 0) return complementary ? '$cases.0' : two(cases);
+  return cases == 0 ? '0.${two(loose)}' : '${two(cases)}.${two(loose)}';
+}
+
+/// "3 cases + 6 pcs" for stock screens.
+String casesText(int pieces, int? perCase) {
+  final per = perCase ?? 0;
+  if (per <= 1) return '$pieces pcs';
+  final c = pieces ~/ per, l = pieces % per;
+  return l == 0 ? '$c cases' : '$c cases + $l pcs';
+}
+
+String titleCase(String? v) => v == null || v.isEmpty ? '—' : v[0] + v.substring(1).toLowerCase().replaceAll('_', ' ');
+
+Tone toneFor(String? status) => switch (status) {
+  'APPROVED' || 'PAID' || 'CLOSED' || 'REVIEWED' || 'DELIVERED' || 'COMPLETED' || 'IN_STOCK' || 'ACTIVE' || 'CONFIRMED' => Tone.good,
+  'PENDING' || 'REQUESTED' || 'SUBMITTED' || 'PARTIALLY_PAID' || 'LOW' || 'AWAITING_REVIEW' || 'AWAITING_ADMIN' || 'PARTIALLY_DELIVERED' || 'SENT_BACK' => Tone.wait,
+  'REJECTED' || 'CANCELLED' || 'OUT_OF_STOCK' || 'VOID' => Tone.bad,
+  'ISSUED' || 'INVOICED' || 'DRAFT' => Tone.info,
+  _ => Tone.neutral,
+};
+Widget chip(String? status) => StatusChip(titleCase(status), tone: toneFor(status));
+
+/// Single-choice chips ("All", "Draft", ...). [value] null means no filter.
+class ChoiceRow extends StatelessWidget {
+  final List<(String?, String)> options; final String? value; final ValueChanged<String?> onChanged;
+  const ChoiceRow({super.key, required this.options, required this.value, required this.onChanged});
+  @override
+  Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
+    for (final (v, label) in options) ChoiceChip(label: Text(label), selected: value == v, onSelected: (_) => onChanged(v), materialTapTargetSize: MaterialTapTargetSize.padded),
+  ]);
+}
+
+/// A search field that waits for a pause in typing before it reports.
+class SearchField extends StatefulWidget {
+  final String hint; final ValueChanged<String> onChanged;
+  const SearchField({super.key, required this.hint, required this.onChanged});
+  @override State<SearchField> createState() => _SearchFieldState();
+}
+class _SearchFieldState extends State<SearchField> {
+  Timer? _t; final _c = TextEditingController();
+  @override void dispose() { _t?.cancel(); _c.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => TextField(controller: _c, textInputAction: TextInputAction.search,
+    decoration: InputDecoration(hintText: widget.hint, prefixIcon: const Icon(Icons.search), isDense: true,
+      suffixIcon: _c.text.isEmpty ? null : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () { _c.clear(); widget.onChanged(''); setState(() {}); })),
+    onChanged: (v) { setState(() {}); _t?.cancel(); _t = Timer(const Duration(milliseconds: 350), () => widget.onChanged(v.trim())); },
+    onSubmitted: (v) { _t?.cancel(); widget.onChanged(v.trim()); });
+}
+
+/// A server list with `{items, total, ...}`. Loads a page at a time, shows loading / empty / error with retry, and refetches when [query] changes.
+class PagedList extends ConsumerStatefulWidget {
+  final String path; final Json query; final Widget Function(BuildContext, Json) itemBuilder;
+  final Widget Function(Json raw)? header; final String emptyTitle; final String? emptyBody; final int pageSize; final String itemsKey;
+  const PagedList({super.key, required this.path, this.query = const {}, required this.itemBuilder, this.header, this.emptyTitle = 'Nothing here yet', this.emptyBody, this.pageSize = 30, this.itemsKey = 'items'});
+  @override ConsumerState<PagedList> createState() => PagedListState();
+}
+class PagedListState extends ConsumerState<PagedList> {
+  final List<Json> _items = []; Json _raw = {}; int _total = 0; Object? _error; bool _loading = true, _more = false; int _gen = 0;
+  @override void initState() { super.initState(); _load(reset: true); }
+  @override void didUpdateWidget(PagedList oldWidget) { super.didUpdateWidget(oldWidget); final old = oldWidget; if (old.path != widget.path || !mapEquals(old.query, widget.query)) _load(reset: true); }
+  Future<void> reload() => _load(reset: true);
+  Future<void> _load({required bool reset}) async {
+    final gen = ++_gen;
+    setState(() { if (reset) { _loading = true; _items.clear(); } else { _more = true; } _error = null; });
+    try {
+      final raw = await ref.read(apiProvider).map(widget.path, query: {...widget.query, 'limit': widget.pageSize, 'offset': reset ? 0 : _items.length});
+      if (!mounted || gen != _gen) return;
+      setState(() { _raw = raw; _items.addAll(rows(raw[widget.itemsKey])); _total = n(raw['total']); _loading = false; _more = false; });
+    } catch (e) {
+      if (!mounted || gen != _gen) return;
+      setState(() { _error = e; _loading = false; _more = false; });
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const LoadingPanel();
+    if (_error != null && _items.isEmpty) return ErrorPanel(_error!, onRetry: () => _load(reset: true));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (widget.header != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: widget.header!(_raw)),
+      if (_items.isEmpty) EmptyState(title: widget.emptyTitle, body: widget.emptyBody)
+      else for (final it in _items) Padding(padding: const EdgeInsets.only(bottom: 10), child: widget.itemBuilder(context, it)),
+      if (_error != null) ErrorPanel(_error!, onRetry: () => _load(reset: false)),
+      if (_items.length < _total && _error == null) Center(child: OutlinedButton(onPressed: _more ? null : () => _load(reset: false), style: OutlinedButton.styleFrom(minimumSize: const Size(160, 44)),
+        child: Text(_more ? 'Loading…' : 'Load more (${_items.length} of $_total)'))),
+    ]);
+  }
+}
+
+/// A tappable summary card used by every list.
+class RecordCard extends StatelessWidget {
+  final String title; final String? subtitle; final Widget? trailing; final List<Widget> chips; final VoidCallback? onTap; final List<String> lines;
+  const RecordCard({super.key, required this.title, this.subtitle, this.trailing, this.chips = const [], this.onTap, this.lines = const []});
+  @override
+  Widget build(BuildContext context) => Card(margin: EdgeInsets.zero, child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onTap, child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: InaivoColors.ink)),
+        if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(subtitle!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13))),
+      ])),
+      if (trailing != null) Padding(padding: const EdgeInsets.only(left: 10), child: trailing!),
+    ]),
+    for (final l in lines) Padding(padding: const EdgeInsets.only(top: 4), child: Text(l, style: const TextStyle(fontSize: 13, color: InaivoColors.inkMuted))),
+    if (chips.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 6, runSpacing: 6, children: chips)),
+  ]))));
+}
+
+/// Asks for a short reason (>= [min] characters) and returns it, or null when cancelled.
+Future<String?> reasonDialog(BuildContext context, {required String title, String label = 'Reason', int min = 3, String confirm = 'Confirm', bool danger = false, String? body, bool optional = false}) async {
+  final c = TextEditingController();
+  final r = await showDialog<String>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+    final v = c.text.trim(), ok = optional ? true : v.length >= min;
+    return AlertDialog(title: Text(title), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (body != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(body)),
+      TextField(controller: c, autofocus: true, maxLines: 3, maxLength: 500, onChanged: (_) => set(() {}), decoration: InputDecoration(labelText: optional ? '$label (optional)' : label, helperText: optional ? null : 'At least $min characters')),
+    ]), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+      FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(100, 44), backgroundColor: danger ? InaivoColors.brick : InaivoColors.forest), onPressed: ok ? () => Navigator.pop(ctx, v) : null, child: Text(confirm))]);
+  }));
+  c.dispose();
+  return r;
+}
+
+/// Runs an action, reports the outcome in a snackbar, and calls [done] on success. Returns true on success.
+Future<bool> runAction(BuildContext context, Future<dynamic> Function() action, {required String success, VoidCallback? done}) async {
+  try { await action(); if (context.mounted) notify(context, success); done?.call(); return true; }
+  catch (e) { if (context.mounted) notify(context, failureText(e), error: true); return false; }
+}
+
+/// Buttons that wrap on a narrow screen instead of overflowing.
+class ActionRow extends StatelessWidget {
+  final List<Widget> children;
+  const ActionRow(this.children, {super.key});
+  @override Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: children);
+}
+
+Widget actionButton(String label, VoidCallback? onTap, {IconData? icon, bool primary = false, bool danger = false, bool busy = false}) {
+  final child = busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text(label);
+  const size = Size(96, 44);
+  if (primary) return FilledButton.icon(style: FilledButton.styleFrom(minimumSize: size), onPressed: busy ? null : onTap, icon: Icon(icon ?? Icons.check, size: 18), label: child);
+  return OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: size, foregroundColor: danger ? InaivoColors.brick : null, side: danger ? const BorderSide(color: InaivoColors.brick) : null),
+    onPressed: busy ? null : onTap, icon: Icon(icon ?? Icons.circle_outlined, size: 18), label: child);
+}
+
+/// A small table that never overflows: on a phone each row becomes a stacked block.
+class SimpleTable extends StatelessWidget {
+  final List<String> headers; final List<List<String>> data; final Set<int> numeric;
+  const SimpleTable({super.key, required this.headers, required this.data, this.numeric = const {}});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+    if (data.isEmpty) return const Padding(padding: EdgeInsets.all(8), child: Text('No rows', style: TextStyle(color: InaivoColors.inkMuted)));
+    if (c.maxWidth < 560) {
+      return Column(children: [for (final r in data) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(r.first, style: const TextStyle(fontWeight: FontWeight.w600)),
+          for (var i = 1; i < r.length; i++) Padding(padding: const EdgeInsets.only(top: 2), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Flexible(child: Text(headers[i], style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))), const SizedBox(width: 8), Flexible(child: Text(r[i], textAlign: TextAlign.end))])),
+        ]))]);
+    }
+    return Table(columnWidths: {0: const FlexColumnWidth(2.4), for (var i = 1; i < headers.length; i++) i: const FlexColumnWidth(1)}, border: const TableBorder(horizontalInside: BorderSide(color: InaivoColors.line)), children: [
+      TableRow(children: [for (var i = 0; i < headers.length; i++) Padding(padding: const EdgeInsets.all(8), child: Text(headers[i], textAlign: numeric.contains(i) ? TextAlign.end : TextAlign.start, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, color: InaivoColors.inkMuted)))]),
+      for (final r in data) TableRow(children: [for (var i = 0; i < r.length; i++) Padding(padding: const EdgeInsets.all(8), child: Text(r[i], textAlign: numeric.contains(i) ? TextAlign.end : TextAlign.start))]),
+    ]);
+  });
+}
+
+/// A date picker field returning yyyy-MM-dd.
+Future<String?> pickIsoDate(BuildContext context, {String? initial}) async {
+  final now = DateTime.now(), d = await showDatePicker(context: context, initialDate: DateTime.tryParse(initial ?? '') ?? now, firstDate: DateTime(now.year - 5), lastDate: DateTime(now.year + 1));
+  return d == null ? null : '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+}
+
+/// A fresh idempotency key: a repeated request with the same key returns the same record instead of creating a second one.
+String newKey() { final r = Random.secure(); return List.generate(24, (_) => r.nextInt(16).toRadixString(16)).join(); }
+
+/// Shows [child] only to someone who holds one of [anyOf] (or any role not in [hideFor]); otherwise a plain "not available" page. The server enforces the real rule.
+class Gate extends ConsumerWidget {
+  final List<String> anyOf, hideFor; final Widget child;
+  const Gate({super.key, this.anyOf = const [], this.hideFor = const [], required this.child});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final u = ref.watch(authUserProvider);
+    final ok = u != null && (anyOf.isEmpty || anyOf.any(u.can)) && !hideFor.contains(u.role);
+    return ok ? child : const PageScaffold(title: 'Not available', child: EmptyState(title: 'This page is not available for your role', body: 'Ask the administrator if you need access.', icon: Icons.lock_outline));
+  }
+}

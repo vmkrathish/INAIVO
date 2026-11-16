@@ -68,6 +68,13 @@ class Api {
   Future<dynamic> post(String path, [Object? body]) => _run<dynamic>(() => _dio.post<dynamic>(path, data: body));
   Future<dynamic> put(String path, [Object? body]) => _run<dynamic>(() => _dio.put<dynamic>(path, data: body));
   Future<dynamic> patch(String path, [Object? body]) => _run<dynamic>(() => _dio.patch<dynamic>(path, data: body));
+  Future<dynamic> delete(String path) => _run<dynamic>(() => _dio.delete<dynamic>(path));
+  Future<dynamic> postWith(String path, Object? body, {Map<String, String>? headers}) =>
+      _run<dynamic>(() => _dio.post<dynamic>(path, data: body, options: Options(headers: headers)));
+
+  /// A binary body (the invoice PDF). Generated on demand by the server and never stored.
+  Future<List<int>> bytes(String path, {Map<String, dynamic>? query}) =>
+      _run<List<int>>(() => _dio.get<List<int>>(path, queryParameters: _clean(query), options: Options(responseType: ResponseType.bytes)));
 
   /// Lists come back as JSON arrays.
   Future<List<Map<String, dynamic>>> list(String path, {Map<String, dynamic>? query}) async =>

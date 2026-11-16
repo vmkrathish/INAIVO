@@ -10,32 +10,47 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import 'back_handler.dart';
 
+enum NavBadge { approvals, billRequests, customerRequests }
+
 class NavItem {
-  final String label; final IconData icon; final String? path; final String? perm; final bool badge;
-  const NavItem(this.label, this.icon, {this.path, this.perm, this.badge = false});   // no path = under development, shown greyed like the web app
+  final String label; final IconData icon; final String? path, perm; final List<String> anyOf, hideFor; final NavBadge? badge;
+  const NavItem(this.label, this.icon, {this.path, this.perm, this.anyOf = const [], this.hideFor = const [], this.badge});   // no path = under development, shown greyed like the web app
+  /// The same visibility rule as the web sidebar: a permission, any of several, and roles it is hidden from. The server enforces the real rule.
+  bool visibleTo(AuthUser? u) => u != null && (perm == null || u.can(perm!)) && (anyOf.isEmpty || anyOf.any(u.can)) && !hideFor.contains(u.role);
 }
 class NavGroup { final String title; final List<NavItem> items; const NavGroup(this.title, this.items); }
 
-/// Same sections, order and labels as the web sidebar.
+/// Same sections, order, labels and permission rules as the web sidebar (apps/web/src/features/layout/Layout.tsx).
 const navGroups = <NavGroup>[
   NavGroup('Overview', [NavItem('Dashboard', Icons.space_dashboard_outlined, path: '/')]),
-  NavGroup('Catalogue', [NavItem('Products', Icons.inventory_2_outlined, path: '/products'), NavItem('Categories', Icons.sell_outlined, path: '/categories'),
-    NavItem('Brands', Icons.workspace_premium_outlined, path: '/brands'), NavItem('Manufacturers', Icons.factory_outlined, path: '/manufacturers'),
+  NavGroup('Catalogue', [NavItem('Products', Icons.inventory_2_outlined, path: '/products'), NavItem('Categories', Icons.sell_outlined, path: '/categories', hideFor: ['SALESMAN']),
+    NavItem('Brands', Icons.workspace_premium_outlined, path: '/brands', hideFor: ['SALESMAN']), NavItem('Manufacturers', Icons.factory_outlined, path: '/manufacturers', hideFor: ['SALESMAN']),
     NavItem('Pricing', Icons.currency_rupee, path: '/pricing', perm: 'product:write')]),
-  NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:read'), NavItem('Office Staff', Icons.badge_outlined, path: '/office-staff', perm: 'user:read'),
-    NavItem('Salesmen', Icons.local_shipping_outlined, path: '/salesmen', perm: 'user:read'), NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read')]),
-  NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined), NavItem('Stock Inward', Icons.move_to_inbox_outlined), NavItem('Stock Movements', Icons.swap_horiz), NavItem('Vehicles', Icons.local_shipping_outlined)]),
-  NavGroup('Business Operations', [NavItem('Orders', Icons.shopping_cart_outlined), NavItem('Invoices', Icons.description_outlined), NavItem('Deliveries', Icons.local_shipping_outlined),
-    NavItem('Payments', Icons.account_balance_wallet_outlined), NavItem('Returns', Icons.undo)]),
-  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: true), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency'), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
+  NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:create:staff'), NavItem('Office Staff', Icons.badge_outlined, path: '/office-staff', perm: 'user:create:staff'),
+    NavItem('Salesmen', Icons.local_shipping_outlined, path: '/salesmen', perm: 'user:create:staff'), NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer')]),
+  NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined, path: '/inventory/stock', perm: 'inventory:read'), NavItem('Stock Inward', Icons.move_to_inbox_outlined, path: '/inventory/inwards', perm: 'inventory:read'),
+    NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
+    NavItem('Damage & Adjustments', Icons.report_problem_outlined, path: '/inventory/adjustments', perm: 'inventory:read'), NavItem('Stock Reports', Icons.trending_up, path: '/inventory/reports', perm: 'inventory:read'),
+    NavItem('My Stock', Icons.warehouse_outlined, path: '/my-stock', perm: 'stock:mine')]),
+  NavGroup('Business Operations', [NavItem('Shop', Icons.storefront_outlined, path: '/shop', perm: 'order:place'),
+    NavItem('Bill Requests', Icons.receipt_long_outlined, path: '/bill-requests', anyOf: ['request:bill:create', 'request:review'], badge: NavBadge.billRequests),
+    NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests),
+    NavItem('Orders', Icons.shopping_cart_outlined, path: '/orders', perm: 'order:read'), NavItem('Invoices', Icons.description_outlined, path: '/invoices', perm: 'invoice:read'),
+    NavItem('Deliveries', Icons.local_shipping_outlined), NavItem('Payments', Icons.account_balance_wallet_outlined), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
+    NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read')]),
+  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency'), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
     NavItem('Settings', Icons.tune)]),
 ];
 
 final agencyProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/agency/profile'));
 final approvalsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/approvals'));
+/// Open items for the sidebar badges: what the office must review, or what a salesman has open. The server decides which keys apply.
+final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/requests/counts'));
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
-  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/agency': 'Agency profile', '/my-profile': 'My profile', '/change-password': 'Change password'};
+  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/agency': 'Agency profile', '/my-profile': 'My profile', '/change-password': 'Change password',
+  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
+  '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/shop': 'Shop', '/bill-requests': 'Bill requests', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'New invoice', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.
 final exitAppProvider = Provider<void Function()>((ref) => () { SystemNavigator.pop(); });
@@ -127,6 +142,10 @@ class _Sidebar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider);
     final pending = user?.can('product:write') == true ? (ref.watch(approvalsProvider).valueOrNull?['total'] as int? ?? 0) : 0;
+    final reviewer = user?.can('request:review') == true, requester = user?.can('request:bill:create') == true;
+    final counts = (reviewer || requester) ? (ref.watch(requestCountsProvider).valueOrNull ?? const <String, dynamic>{}) : const <String, dynamic>{};
+    int c(String k) => (counts[k] as num?)?.toInt() ?? 0;
+    int badge(NavBadge? b) => switch (b) { NavBadge.approvals => pending, NavBadge.billRequests => reviewer ? c('billRequestsAwaiting') + c('billRequestsToPost') : c('billRequestsDraft'), NavBadge.customerRequests => c('customerRequestsPending'), null => 0 };
     return Container(color: Brand.forest950, child: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(18, 18, 18, 14), child: Row(children: [
         ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset(Brand.logoAsset, width: 44, height: 44)),
@@ -138,11 +157,11 @@ class _Sidebar extends ConsumerWidget {
       ])),
       Expanded(child: ListView(padding: const EdgeInsets.only(bottom: 16), children: [
         for (final g in navGroups) ...() {
-          final items = g.items.where((i) => i.perm == null || (user?.can(i.perm!) ?? false)).toList();
+          final items = g.items.where((i) => i.visibleTo(user)).toList();
           if (items.isEmpty) return <Widget>[];
           return <Widget>[
             Padding(padding: const EdgeInsets.fromLTRB(22, 16, 22, 6), child: Text(g.title.toUpperCase(), style: const TextStyle(color: Color(0xFF78A07E), fontSize: 10.5, fontWeight: FontWeight.w600, letterSpacing: 1.1))),
-            for (final i in items) _NavTile(item: i, active: _active(i), count: i.badge ? pending : 0, onTap: i.path == null ? null : () => onNavigate(i.path!)),
+            for (final i in items) _NavTile(item: i, active: _active(i), count: badge(i.badge), onTap: i.path == null ? null : () => onNavigate(i.path!)),
           ];
         }(),
       ])),

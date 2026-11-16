@@ -15,7 +15,16 @@ import '../features/catalogue/pricing_screen.dart';
 import '../features/catalogue/product_detail_screen.dart';
 import '../features/catalogue/product_form_screen.dart';
 import '../features/catalogue/products_screen.dart';
+import '../features/catalogue/product_master_screen.dart';
+import '../features/common/common.dart';
 import '../features/dashboard/dashboard_screen.dart';
+import '../features/inventory/ops_screens.dart';
+import '../features/inventory/stock_screens.dart';
+import '../features/invoices/invoice_editor_screen.dart';
+import '../features/invoices/invoice_screens.dart';
+import '../features/orders/orders_screens.dart';
+import '../features/orders/returns_closing_screens.dart';
+import '../features/requests/requests_screens.dart';
 import '../features/shell/app_shell.dart';
 import '../features/users/user_detail_screen.dart';
 import '../features/users/user_form_screen.dart';
@@ -67,13 +76,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
         routes: [
           GoRoute(path: '/', pageBuilder: (_, s) => _page(s, const DashboardScreen())),
-          GoRoute(path: '/products', pageBuilder: (_, s) => _page(s, const ProductsScreen())),
+          GoRoute(path: '/products', pageBuilder: (_, s) => _page(s, const _ByRole(salesman: ProductMasterScreen(), other: ProductsScreen()))),
           GoRoute(path: '/products/new', pageBuilder: (_, s) => _page(s, const ProductFormScreen())),
           GoRoute(path: '/products/:id', pageBuilder: (_, s) => _page(s, ProductDetailScreen(id: s.pathParameters['id']!))),
           GoRoute(path: '/products/:id/edit', pageBuilder: (_, s) => _page(s, ProductFormScreen(id: s.pathParameters['id']))),
-          GoRoute(path: '/categories', pageBuilder: (_, s) => _page(s, const MastersScreen(kind: 'categories'))),
-          GoRoute(path: '/brands', pageBuilder: (_, s) => _page(s, const MastersScreen(kind: 'brands'))),
-          GoRoute(path: '/manufacturers', pageBuilder: (_, s) => _page(s, const MastersScreen(kind: 'manufacturers'))),
+          GoRoute(path: '/categories', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN'], child: MastersScreen(kind: 'categories')))),
+          GoRoute(path: '/brands', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN'], child: MastersScreen(kind: 'brands')))),
+          GoRoute(path: '/manufacturers', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN'], child: MastersScreen(kind: 'manufacturers')))),
           GoRoute(path: '/pricing', pageBuilder: (_, s) => _page(s, const PricingScreen())),
           GoRoute(path: '/approvals', pageBuilder: (_, s) => _page(s, const ApprovalsScreen())),
           GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const AgencyScreen())),
@@ -86,11 +95,45 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/users/new', pageBuilder: (_, s) => _page(s, UserFormScreen(initialRole: s.uri.queryParameters['role']))),
           GoRoute(path: '/users/:id', pageBuilder: (_, s) => _page(s, UserDetailScreen(id: s.pathParameters['id']!))),
           GoRoute(path: '/users/:id/edit', pageBuilder: (_, s) => _page(s, UserFormScreen(id: s.pathParameters['id']))),
+          // Inventory
+          GoRoute(path: '/inventory/stock', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: GodownStockScreen()))),
+          GoRoute(path: '/inventory/inwards', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: InwardsScreen()))),
+          GoRoute(path: '/inventory/inwards/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:write'], child: InwardFormScreen()))),
+          GoRoute(path: '/inventory/inwards/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read'], child: InwardDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/inventory/vehicles', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: VehiclesScreen()))),
+          GoRoute(path: '/inventory/loads/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:write'], child: LoadFormScreen()))),
+          GoRoute(path: '/inventory/loads/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read'], child: LoadDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/inventory/movements', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: MovementsScreen()))),
+          GoRoute(path: '/inventory/adjustments', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: AdjustmentsScreen()))),
+          GoRoute(path: '/inventory/reports', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: ReportsScreen()))),
+          GoRoute(path: '/my-stock', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['stock:mine'], child: MyStockScreen()))),
+          // Business operations
+          GoRoute(path: '/shop', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['order:place'], child: ShopScreen()))),
+          GoRoute(path: '/orders', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['order:read'], child: OrdersScreen()))),
+          GoRoute(path: '/orders/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:read'], child: OrderDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/bill-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:bill:create', 'request:review'], child: BillRequestsScreen()))),
+          GoRoute(path: '/bill-requests/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:bill:create'], child: BillRequestEditScreen()))),
+          GoRoute(path: '/bill-requests/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:bill:create'], child: BillRequestEditScreen(id: s.pathParameters['id'])))),
+          GoRoute(path: '/bill-requests/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:bill:create', 'request:review'], child: BillRequestDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/customer-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:customer:create', 'request:review'], child: CustomerRequestsScreen()))),
+          GoRoute(path: '/invoices', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:read'], child: InvoicesScreen()))),
+          GoRoute(path: '/invoices/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:manage'], child: InvoiceEditorScreen()))),
+          GoRoute(path: '/invoices/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:read'], child: InvoiceDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/invoices/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:manage'], child: InvoiceEditorScreen(id: s.pathParameters['id'])))),
+          GoRoute(path: '/returns', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['return:read'], child: ReturnsScreen(presetOrder: s.uri.queryParameters['order'])))),
+          GoRoute(path: '/closing', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['closing:read'], child: ClosingScreen()))),
         ],
       ),
     ],
   );
 });
+
+/// The products page differs by role, as on the web: a salesman sees the read-only product master.
+class _ByRole extends ConsumerWidget {
+  final Widget salesman, other;
+  const _ByRole({required this.salesman, required this.other});
+  @override Widget build(BuildContext context, WidgetRef ref) => ref.watch(authUserProvider)?.role == 'SALESMAN' ? salesman : other;
+}
 
 class _SessionListenable extends ChangeNotifier {
   _SessionListenable(Ref ref) { _sub = ref.listen(sessionProvider, (_, __) => notifyListeners()); }

@@ -1,0 +1,234 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../data/api_client.dart';
+import '../../design/tokens.g.dart';
+import '../../widgets/kit.dart';
+import '../common/common.dart';
+
+const _typeLabel = {'CUSTOMER_ORDER': 'Customer order', 'FIELD_SALE': 'Field sale'};
+const _orderTabs = <(String?, String)>[(null, 'All'), ('SUBMITTED', 'Submitted'), ('CONFIRMED', 'Confirmed'), ('INVOICED', 'Invoiced'), ('PARTIALLY_DELIVERED', 'Part delivered'), ('DELIVERED', 'Delivered'), ('CANCELLED', 'Cancelled')];
+
+final orderProvider = FutureProvider.autoDispose.family<Json, String>((ref, id) => ref.watch(apiProvider).map('/orders/$id'));
+
+class OrdersScreen extends ConsumerStatefulWidget {
+  const OrdersScreen({super.key});
+  @override ConsumerState<OrdersScreen> createState() => _OrdersState();
+}
+class _OrdersState extends ConsumerState<OrdersScreen> {
+  String _view = 'orders'; String? _status, _resStatus = 'ACTIVE'; String _search = '';
+  @override
+  Widget build(BuildContext context) {
+    final manage = canDo(ref, 'order:manage'), place = canDo(ref, 'order:place');
+    return PageScaffold(title: manage ? 'Orders' : 'My orders', subtitle: manage ? 'Customer orders, deliveries and kept stock' : 'Orders you have placed',
+      actions: [if (!manage && place) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/shop'), icon: const Icon(Icons.shopping_cart_outlined), label: const Text('New order'))],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (manage) ...[ChoiceRow(options: const [('orders', 'Orders'), ('reservations', 'Reservations')], value: _view, onChanged: (v) => setState(() => _view = v ?? 'orders')), const SizedBox(height: 12)],
+        if (_view == 'orders') ...[
+          SearchField(hint: 'Order number or shop', onChanged: (v) => setState(() => _search = v)), const SizedBox(height: 10),
+          ChoiceRow(options: _orderTabs, value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
+          PagedList(path: '/orders', query: {'status': _status, 'search': _search}..removeWhere((_, v) => v == null || v == ''), emptyTitle: 'No orders yet', emptyBody: !manage && place ? 'Place your first order from the shop.' : null,
+            itemBuilder: (c, r) => RecordCard(title: s(r['orderNumber']), subtitle: '${s(r['shopName'])} · ${_typeLabel[r['orderType']] ?? ''}', trailing: Text(money(r['grandTotal']), style: const TextStyle(fontWeight: FontWeight.w700)),
+              lines: ['${dateText(r['orderDate'])} · ${n(r['lineCount'])} lines · ${whole(r['fulfilledPieces'])}/${whole(r['pieces'])} pieces delivered${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}'],
+              chips: [chip(r['status'] as String?)], onTap: () => context.go('/orders/${r['id']}'))),
+        ] else ...[
+          ChoiceRow(options: const [('ACTIVE', 'Active'), ('CONSUMED', 'Delivered'), ('RELEASED', 'Released'), (null, 'All')], value: _resStatus, onChanged: (v) => setState(() => _resStatus = v)), const SizedBox(height: 14),
+          PagedList(key: ValueKey(_resStatus), path: '/orders/reservations', query: {'status': _resStatus}..removeWhere((_, v) => v == null), emptyTitle: 'No reservations',
+            itemBuilder: (c, r) => RecordCard(title: s(r['productName']), subtitle: '${s(r['orderNumber'])} · ${s(r['shopName'])}', trailing: chip(r['status'] as String?),
+              lines: ['Kept ${whole(r['reservedPieces'])} · Delivered ${whole(r['consumedPieces'])} · Released ${whole(r['releasedPieces'])} · Active ${whole(r['activePieces'])} pieces', '${s(r['location'])} · ${dateText(r['createdAt'])}'], onTap: () => context.go('/orders/${r['orderId']}'))),
+        ],
+      ]));
+  }
+}
+
+class OrderDetailScreen extends ConsumerStatefulWidget {
+  final String id;
+  const OrderDetailScreen({super.key, required this.id});
+  @override ConsumerState<OrderDetailScreen> createState() => _OrderDetailState();
+}
+class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
+  String? _busy;
+  void _refresh() { ref.invalidate(orderProvider(widget.id)); }
+  Future<void> _confirm() async {
+    setState(() => _busy = 'confirm');
+    await runAction(context, () => ref.read(apiProvider).post('/orders/${widget.id}/confirm', {}), success: 'Order confirmed. Stock is now kept for it.', done: _refresh);
+    if (mounted) { setState(() => _busy = null); _refresh(); }
+  }
+  Future<void> _cancel(Json o, bool manage) async {
+    final reason = manage ? await reasonDialog(context, title: 'Cancel this order?', label: 'Reason', min: 3, confirm: 'Cancel order', danger: true, body: '${o['orderNumber']}: nothing has been delivered and any kept stock goes back on sale.')
+        : (await confirmDialog(context, title: 'Cancel this order?', body: '${o['orderNumber']} will be cancelled.', confirm: 'Cancel order', danger: true) ? '' : null);
+    if (reason == null || !mounted) return;
+    await runAction(context, () => ref.read(apiProvider).post('/orders/${widget.id}/cancel', {'reason': reason.isEmpty ? null : reason}), success: 'Order cancelled. Any kept stock was released.');
+    _refresh();
+  }
+  Future<void> _invoice() async {
+    setState(() => _busy = 'invoice');
+    try {
+      final d = await ref.read(apiProvider).postWith('/invoices', {'orderId': widget.id}, headers: {'Idempotency-Key': newKey()}) as Json;
+      _refresh();
+      if (mounted) context.go('/invoices/${d['id']}');
+    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+    finally { if (mounted) setState(() => _busy = null); }
+  }
+  @override
+  Widget build(BuildContext context) => AsyncView<Json>(value: ref.watch(orderProvider(widget.id)), onRetry: _refresh, builder: (o) {
+    final manage = canDo(ref, 'order:manage'), items = rows(o['items']), st = o['status'] as String, open = const ['CONFIRMED', 'INVOICED', 'PARTIALLY_DELIVERED'].contains(st);
+    final canCancel = manage ? const ['SUBMITTED', 'CONFIRMED'].contains(st) : st == 'SUBMITTED' && o['orderType'] == 'CUSTOMER_ORDER', delivered = n(o['fulfilledPieces']) > 0, inv = (o['invoice'] as Map?)?.cast<String, dynamic>();
+    return PageScaffold(title: s(o['orderNumber']), subtitle: '${s(o['shopName'])} · ${_typeLabel[o['orderType']] ?? ''} · ${dateText(o['orderDate'], time: true)}',
+      actions: [TextButton.icon(onPressed: () => context.go('/orders'), icon: const Icon(Icons.arrow_back), label: const Text('Orders'))],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 12, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [chip(st), if (o['sourceLocation'] != null) Text('${o['orderType'] == 'FIELD_SALE' ? 'Sold from' : 'Kept at'} ${o['sourceLocation']}'),
+            if (inv != null && canDo(ref, 'invoice:read')) ActionChip(label: Text('Invoice ${inv['invoiceNumber']}'), onPressed: () => context.go('/invoices/${inv['id']}')), Text('Total ${money(o['grandTotal'])}', style: const TextStyle(fontWeight: FontWeight.w700))]),
+          if (o['cancelReason'] != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text('Cancelled: ${o['cancelReason']}', style: const TextStyle(color: InaivoColors.brick))),
+          if (o['notes'] != null && '${o['notes']}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Note: ${o['notes']}', style: const TextStyle(color: InaivoColors.inkMuted))),
+          const SizedBox(height: 12),
+          ActionRow([
+            if (manage && st == 'SUBMITTED') actionButton('Confirm and keep stock', _confirm, icon: Icons.check, primary: true, busy: _busy == 'confirm'),
+            if (manage && open) actionButton('Record delivery', () async { final ok = await showDialog<bool>(context: context, builder: (_) => _FulfilDialog(order: o)); if (ok == true) _refresh(); }, icon: Icons.local_shipping_outlined, primary: true),
+            if (manage && const ['CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(st) && inv == null && canDo(ref, 'invoice:manage')) actionButton('Create invoice', _invoice, icon: Icons.description_outlined, busy: _busy == 'invoice'),
+            if (!manage && delivered && o['orderType'] == 'CUSTOMER_ORDER' && canDo(ref, 'return:request')) actionButton('Request return', () => context.go('/returns?order=${o['id']}'), icon: Icons.undo),
+            if (canCancel) actionButton('Cancel order', () => _cancel(o, manage), icon: Icons.block, danger: true),
+          ]),
+        ])),
+        const SizedBox(height: 16),
+        SectionCard(title: 'Items', child: SimpleTable(headers: const ['Product', 'Unit', 'Pieces', 'Delivered', 'Price', 'Total'], numeric: const {2, 3, 4, 5},
+          data: [for (final i in items) [s(i['productName']), '${i['orderedQuantity']} × ${s(i['unitName'])}', whole(i['quantityPieces']), whole(i['fulfilledPieces']), money(i['unitPrice']), money(i['lineTotal'])]])),
+        if (rows(o['fulfilments']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Deliveries', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final f in rows(o['fulfilments'])) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text('${dateText(f['createdAt'], time: true)} · ${whole(f['pieces'])} pieces from ${s(f['sourceLocation'], titleCase(f['sourceType'] as String?))} · ${s(f['createdByName'])}'))]))],
+        if (manage && rows(o['reservationEvents']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Stock kept for this order', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final e in rows(o['reservationEvents'])) Padding(padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Text('${dateText(e['createdAt'], time: true)} · ${e['event'] == 'RESERVED' ? 'Kept' : e['event'] == 'RELEASED' ? 'Released' : 'Delivered'} ${whole(e['pieces'])} × ${s(e['productName'])} · ${s(e['createdByName'])}'))]))],
+      ]));
+  });
+}
+
+class _FulfilDialog extends ConsumerStatefulWidget {
+  final Json order;
+  const _FulfilDialog({required this.order});
+  @override ConsumerState<_FulfilDialog> createState() => _FulfilDialogState();
+}
+class _FulfilDialogState extends ConsumerState<_FulfilDialog> {
+  String _source = 'GODOWN'; String? _vehicle, _error; bool _busy = false; late final String _key = newKey(); Future<List<Json>>? _vehicles;
+  late final List<Json> _todo = rows(widget.order['items']).where((i) => n(i['quantityPieces']) - n(i['fulfilledPieces']) > 0).toList();
+  late final Map<String, TextEditingController> _qty = {for (final i in _todo) '${i['id']}': TextEditingController(text: '${n(i['quantityPieces']) - n(i['fulfilledPieces'])}')};
+  @override void dispose() { for (final c in _qty.values) { c.dispose(); } super.dispose(); }
+  Future<void> _save() async {
+    for (final i in _todo) { final q = int.tryParse(_qty['${i['id']}']!.text.trim()) ?? 0, max = n(i['quantityPieces']) - n(i['fulfilledPieces']); if (q > max) { setState(() => _error = '${s(i['productName'])}: at most $max pieces are left to deliver.'); return; } }
+    final lines = [for (final i in _todo) if ((int.tryParse(_qty['${i['id']}']!.text.trim()) ?? 0) > 0) {'orderItemId': i['id'], 'pieces': int.parse(_qty['${i['id']}']!.text.trim())}];
+    if (lines.isEmpty) { setState(() => _error = 'Enter how many pieces were delivered.'); return; }
+    if (_source == 'VEHICLE' && _vehicle == null) { setState(() => _error = 'Choose the vehicle.'); return; }
+    setState(() { _busy = true; _error = null; });
+    try {
+      await ref.read(apiProvider).postWith('/orders/${widget.order['id']}/fulfil', {'source': _source, if (_source == 'VEHICLE') 'vehicleId': _vehicle, 'lines': lines}, headers: {'Idempotency-Key': _key});
+      if (mounted) { notify(context, 'Delivery recorded. Stock deducted once.'); Navigator.pop(context, true); }
+    } catch (e) { if (mounted) setState(() { _error = failureText(e); _busy = false; }); }
+  }
+  @override
+  Widget build(BuildContext context) => AlertDialog(title: const Text('Record delivery'), scrollable: true, content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+    const Text('Stock leaves exactly once, when you record the delivery. Delivering part of an order is fine.', style: TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 12),
+    DropdownButtonFormField<String>(initialValue: _source, decoration: deco('Deliver from'), items: const [DropdownMenuItem(value: 'GODOWN', child: Text('Godown (reserved stock)')), DropdownMenuItem(value: 'VEHICLE', child: Text('A vehicle'))],
+      onChanged: (v) => setState(() { _source = v ?? 'GODOWN'; if (_source == 'VEHICLE') { _vehicles ??= ref.read(apiProvider).list('/inventory/vehicles'); } })),
+    if (_source == 'VEHICLE') Padding(padding: const EdgeInsets.only(top: 10), child: FutureBuilder<List<Json>>(future: _vehicles, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _vehicle, isExpanded: true, decoration: deco('Vehicle', help: snap.hasError ? 'Vehicles could not be loaded' : null),
+      items: [for (final v in (snap.data ?? const <Json>[]).where((v) => v['active'] == true)) DropdownMenuItem(value: '${v['id']}', child: Text('${s(v['vehicleName'])} · ${s(v['registrationNumber'])} · ${n(v['totalPieces'])} pcs', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _vehicle = v)))),
+    for (final i in _todo) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _qty['${i['id']}'], keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: deco('${s(i['productName'])} (${n(i['quantityPieces']) - n(i['fulfilledPieces'])} pieces left)'))),
+    if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
+  ])), actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(140, 44)), onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Record delivery'))]);
+}
+
+// ---------------------------------------------------------------- Shop (customer)
+class CartLine { final String productId, name, code, unitId, unitName; final String? unitPrice; final int qty;
+  const CartLine({required this.productId, required this.name, required this.code, required this.unitId, required this.unitName, required this.unitPrice, required this.qty});
+  CartLine withQty(int q) => CartLine(productId: productId, name: name, code: code, unitId: unitId, unitName: unitName, unitPrice: unitPrice, qty: q); }
+final cartProvider = StateProvider<List<CartLine>>((_) => const []);
+double _estimate(List<CartLine> c) => c.fold(0.0, (t, l) => t + (double.tryParse(l.unitPrice ?? '') ?? 0) * l.qty);
+
+class ShopScreen extends ConsumerStatefulWidget {
+  const ShopScreen({super.key});
+  @override ConsumerState<ShopScreen> createState() => _ShopState();
+}
+class _ShopState extends ConsumerState<ShopScreen> {
+  String _q = ''; final _notes = TextEditingController(); String? _error; bool _busy = false; String _key = newKey();
+  @override void dispose() { _notes.dispose(); super.dispose(); }
+  void _add(Json p, Json u, int qty) {
+    _key = newKey(); setState(() => _error = null);
+    final cart = [...ref.read(cartProvider)], i = cart.indexWhere((l) => l.productId == '${p['productId']}' && l.unitId == '${u['id']}');
+    if (i >= 0) { cart[i] = cart[i].withQty(cart[i].qty + qty); } else { cart.add(CartLine(productId: '${p['productId']}', name: s(p['name']), code: s(p['productCode'], ''), unitId: '${u['id']}', unitName: s(u['displayName']), unitPrice: u['unitPrice'] as String?, qty: qty)); }
+    ref.read(cartProvider.notifier).state = cart;
+  }
+  Future<void> _place() async {
+    final cart = ref.read(cartProvider);
+    if (cart.isEmpty) { setState(() => _error = 'Add at least one product.'); return; }
+    if (cart.any((l) => l.unitPrice == null)) { setState(() => _error = 'One of the products has no approved price yet. Remove it to continue.'); return; }
+    setState(() { _busy = true; _error = null; });
+    try {
+      final o = await ref.read(apiProvider).postWith('/orders', {if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(), 'items': [for (final l in cart) {'productId': l.productId, 'packagingOptionId': l.unitId, 'quantity': l.qty}]}, headers: {'Idempotency-Key': _key}) as Json;
+      ref.read(cartProvider.notifier).state = const []; _key = newKey(); _notes.clear();
+      if (mounted) { notify(context, 'Order ${o['orderNumber']} placed'); context.go('/orders/${o['id']}'); }
+    } catch (e) { if (mounted) setState(() => _error = failureText(e)); }   // the same key stays, so a retry can never create a second order
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final cart = ref.watch(cartProvider);
+    return PageScaffold(title: 'Shop', subtitle: "Prices are the agency's approved prices.", child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (cart.isNotEmpty) SectionCard(title: 'Your order', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < cart.length; i++) ListTile(contentPadding: EdgeInsets.zero, title: Text(cart[i].name), subtitle: Text('${cart[i].qty} × ${cart[i].unitName} · ${cart[i].unitPrice == null ? 'no price yet' : money(cart[i].unitPrice)}'),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(tooltip: 'Fewer ${cart[i].name}', icon: const Icon(Icons.remove_circle_outline), onPressed: () { final c = [...cart]; if (c[i].qty > 1) { c[i] = c[i].withQty(c[i].qty - 1); } else { c.removeAt(i); } ref.read(cartProvider.notifier).state = c; }),
+            IconButton(tooltip: 'More ${cart[i].name}', icon: const Icon(Icons.add_circle_outline), onPressed: () { final c = [...cart]; c[i] = c[i].withQty(c[i].qty + 1); ref.read(cartProvider.notifier).state = c; }),
+          ])),
+        const Divider(), Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Estimated total', style: TextStyle(fontWeight: FontWeight.w600)), Text(money(_estimate(cart)), style: const TextStyle(fontWeight: FontWeight.w700))]),
+        const Text('The final total is calculated by the server when the order is placed.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+        const SizedBox(height: 8), TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Note for the agency (optional)')),
+        if (_error != null) Text(_error!, style: const TextStyle(color: InaivoColors.brick)),
+        const SizedBox(height: 8), Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(180, 48)), onPressed: _busy ? null : _place, icon: const Icon(Icons.check), label: Text(_busy ? 'Placing…' : 'Place order'))),
+      ])),
+      if (cart.isNotEmpty) const SizedBox(height: 16),
+      SearchField(hint: 'Search products', onChanged: (v) => setState(() => _q = v)), const SizedBox(height: 12),
+      _Catalogue(key: ValueKey(_q), search: _q, onAdd: _add),
+    ]));
+  }
+}
+
+class _Catalogue extends ConsumerStatefulWidget {
+  final String search; final void Function(Json product, Json unit, int qty) onAdd;
+  const _Catalogue({super.key, required this.search, required this.onAdd});
+  @override ConsumerState<_Catalogue> createState() => _CatalogueState();
+}
+class _CatalogueState extends ConsumerState<_Catalogue> {
+  late Future<List<Json>> _f = _go(); final Map<String, String> _unit = {};
+  Future<List<Json>> _go() => ref.read(apiProvider).list('/orders/catalogue', query: {'search': widget.search, 'inStockOnly': 'false'});
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
+    if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go()));
+    if (!snap.hasData) return const LoadingPanel();
+    if (snap.data!.isEmpty) return const EmptyState(title: 'No products found', icon: Icons.search_off);
+    return Column(children: [for (final p in snap.data!) Padding(padding: const EdgeInsets.only(bottom: 10), child: _ProductTile(p: p, selected: _unit['${p['productId']}'], onUnit: (u) => setState(() => _unit['${p['productId']}'] = u), onAdd: widget.onAdd))]);
+  });
+}
+
+class _ProductTile extends StatefulWidget {
+  final Json p; final String? selected; final ValueChanged<String> onUnit; final void Function(Json, Json, int) onAdd;
+  const _ProductTile({required this.p, required this.selected, required this.onUnit, required this.onAdd});
+  @override State<_ProductTile> createState() => _ProductTileState();
+}
+class _ProductTileState extends State<_ProductTile> {
+  int _qty = 1;
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p, units = rows(p['units']), out = p['availability'] == 'OUT_OF_STOCK';
+    if (units.isEmpty) return RecordCard(title: s(p['name']), subtitle: s(p['productCode']), lines: const ['Not available to order yet.']);
+    final u = units.firstWhere((x) => '${x['id']}' == widget.selected, orElse: () => units.first);
+    return Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [Expanded(child: Text(s(p['name']), style: const TextStyle(fontWeight: FontWeight.w700))), if (out) const StatusChip('Out of stock', tone: Tone.bad)]),
+      Text('${s(p['productCode'])}${p['brand'] != null ? ' · ${p['brand']}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)), const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [for (final x in units) ChoiceChip(label: Text('${s(x['displayName'])} · ${x['unitPrice'] == null ? 'no price' : money(x['unitPrice'])}'), selected: x == u, onSelected: (_) => widget.onUnit('${x['id']}'))]),
+      const SizedBox(height: 8),
+      Row(children: [
+        IconButton(tooltip: 'Decrease quantity', onPressed: _qty > 1 ? () => setState(() => _qty--) : null, icon: const Icon(Icons.remove_circle_outline)), Text('$_qty', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+        IconButton(tooltip: 'Increase quantity', onPressed: () => setState(() => _qty++), icon: const Icon(Icons.add_circle_outline)), const Spacer(),
+        FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(100, 44)), onPressed: u['unitPrice'] == null ? null : () { widget.onAdd(p, u, _qty); setState(() => _qty = 1); }, icon: const Icon(Icons.add_shopping_cart, size: 18), label: const Text('Add')),
+      ]),
+    ])));
+  }
+}
