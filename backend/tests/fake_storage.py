@@ -32,6 +32,11 @@ class Fake:
             self.objects[key] = {"size": len(request.content), "content_type": ctype}
             self.data[key] = request.content
             return httpx.Response(200, json={"Key": key})
+        if path.startswith("/object/sign/") and request.method == "POST" and b'"paths"' in request.content:
+            bucket = path.replace("/object/sign/", "")
+            paths = __import__("json").loads(request.content)["paths"]
+            return httpx.Response(200, json=[{"path": p, "signedURL": f"/object/sign/{bucket}/{p}?token={DOWNLOAD_TOKEN}"} if f"{bucket}/{p}" in self.data
+                                             else {"path": p, "signedURL": None, "error": "Object not found"} for p in paths])
         if path.startswith("/object/sign/"):
             key = path.replace("/object/sign/", "")
             if request.method == "POST":

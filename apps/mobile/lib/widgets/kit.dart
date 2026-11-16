@@ -1,3 +1,4 @@
+import '../data/live_providers.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -67,13 +68,17 @@ class PageScaffold extends StatelessWidget {
         if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
       ]),
     );
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(pad, phone ? 16 : 22, pad, 40),
-      child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1480), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        band,
-        const SizedBox(height: 20),
-        child,
-      ]))),
+    return RefreshIndicator(
+      onRefresh: () => refreshScreen(context),                       // pull down on any page: what is on screen is read again, the old data stays visible meanwhile
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(pad, phone ? 16 : 22, pad, 40),
+        child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1480), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          band,
+          const SizedBox(height: 20),
+          child,
+        ]))),
+      ),
     );
   }
 }

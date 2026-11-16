@@ -102,3 +102,26 @@ def download_url(db: Session, storage: SupabaseStorage, file_id: uuid.UUID) -> d
         raise not_found("File")
     return {"file_id": asset.id, "url": storage.signed_download_url(asset.bucket_name, asset.object_path), "expires_in_seconds": storage.download_seconds,
             "filename": asset.original_filename, "mime_type": asset.mime_type}
+
+
+MAX_BATCH = 100
+
+
+def download_urls(db: Session, storage: SupabaseStorage, ids: list[uuid.UUID]) -> dict:
+    """Download links for many files in one request: one database read, then one storage call per bucket.
+    Row-level security decides which files this user may see; files that are not visible or not uploaded are listed as missing."""
+    ids = list(dict.fromkeys(ids))[:MAX_BATCH]
+    rows = db.execute(select(FileAssets.id, FileAssets.bucket_name, FileAssets.object_path).where(FileAssets.id.in_(ids), FileAssets.upload_status == "UPLOADED")).all()
+    db.rollback()                                   # the connection goes back to the pool before the storage call, not after it
+    by_bucket: dict[str, list] = {}
+    for r in rows:
+        by_bucket.setdefault(r.bucket_name, []).append(r)
+    items, found = [], set()
+    for bucket, group in by_bucket.items():
+        signed = storage.signed_download_urls(bucket, [g.object_path for g in group], storage.image_seconds)
+        for g in group:
+            url = signed.get(g.object_path)
+            if url:
+                items.append({"file_id": g.id, "url": url, "expires_in_seconds": storage.image_seconds})
+                found.add(g.id)
+    return {"items": items, "missing": [i for i in ids if i not in found]}

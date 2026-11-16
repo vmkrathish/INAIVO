@@ -30,8 +30,10 @@ class Server implements HttpClientAdapter {
           : json({'fileId': idB, 'bucket': 'agency-assets', 'path': 'logo/b.png', 'uploadUrl': 'http://storage.fake/put', 'token': 't', 'method': 'PUT', 'headers': {'Content-Type': 'image/png'}}, 201);
     }
     if (o.path.endsWith('/confirm')) return json({'id': idB, 'uploadStatus': 'UPLOADED'});
-    final m = RegExp(r'/files/([0-9a-f-]+)/download-url').firstMatch(o.path);
-    if (m != null) return json({'fileId': m[1], 'url': 'http://files.fake/${m[1]}.png', 'expiresInSeconds': 300});
+    if (o.path.endsWith('/files/download-urls')) {
+      final ids = '${o.queryParameters['ids']}'.split(',');
+      return json({'items': [for (final id in ids) {'fileId': id, 'url': 'http://files.fake/$id.png', 'expiresInSeconds': 3600}], 'missing': []});
+    }
     if (o.uri.host == 'storage.fake') return json({});
     return json({'detail': 'Not Found'}, 404);
   }

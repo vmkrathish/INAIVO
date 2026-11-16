@@ -9,7 +9,7 @@ import { api, ApiError, apiUpload } from "../../lib/api.ts";
 import { RefreshProfile, refreshAgency } from "./RefreshProfile.tsx";
 import { useCan } from "../../lib/permissions.ts";
 import { initials } from "../../lib/format.ts";
-import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, PageHeader, SignedImage, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, SignedImage, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 
 type Values = z.input<typeof AgencyProfileIn>;
@@ -50,7 +50,7 @@ function AgencyAdminPage() {
     onSuccess: saved => {
       const old = p?.logoFileId;
       qc.setQueryData(["agency", "profile"], saved);                                      // the header and this page change at once, before the refetch below confirms it
-      if (old && old !== saved.logoFileId) qc.removeQueries({ queryKey: ["signed-url", old] });   // never show the replaced picture again
+      if (old && old !== saved.logoFileId) { qc.removeQueries({ queryKey: ["signed-url", old] }); forgetPictureLinks([old]); }   // never show the replaced picture again
       void refreshAgency(qc).catch(() => undefined);
       setFile(null); toast.success("Agency logo updated.");
     },

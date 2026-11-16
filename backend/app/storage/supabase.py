@@ -64,6 +64,17 @@ def safe_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:255]
 
 
+_shared_client: httpx.Client | None = None
+
+
+def shared_client() -> httpx.Client:
+    """One connection pool for every storage call: a new client per request paid a fresh TLS handshake across the ocean each time."""
+    global _shared_client
+    if _shared_client is None:
+        _shared_client = httpx.Client(timeout=10.0, limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=60))
+    return _shared_client
+
+
 class SupabaseStorage:
     def __init__(self, client: httpx.Client | None = None) -> None:
         s = get_settings()
@@ -74,8 +85,9 @@ class SupabaseStorage:
         # New-format keys (sb_secret_...) are not JWTs and must go ONLY in the apikey header: a Bearer value is parsed as a JWT and rejected.
         # Legacy service_role keys are JWTs and are sent in both headers.
         self._headers = {"apikey": key} if key.startswith("sb_") else {"apikey": key, "Authorization": f"Bearer {key}"}
-        self.client = client or httpx.Client(timeout=10.0)
+        self.client = client or shared_client()
         self.download_seconds = s.signed_download_seconds
+        self.image_seconds = s.signed_image_seconds
 
     def _req(self, method: str, path: str, **kw) -> httpx.Response:
         try:
@@ -92,6 +104,17 @@ class SupabaseStorage:
         url = data.get("url", "")
         token = data.get("token") or (url.split("token=", 1)[1] if "token=" in url else "")
         return {"upload_url": url if url.startswith("http") else self.base + url, "token": token}
+
+    def signed_download_urls(self, bucket: str, paths: list[str], seconds: int) -> dict[str, str | None]:
+        """Many download links in one call. A path that does not exist maps to None."""
+        r = self._req("POST", f"/object/sign/{bucket}", json={"expiresIn": seconds, "paths": paths})
+        if r.status_code >= 400:
+            raise AppError(502, "STORAGE_ERROR", "Could not create download URLs")
+        out: dict[str, str | None] = {}
+        for item in r.json():
+            url = item.get("signedURL") or item.get("signedUrl")
+            out[item.get("path", "")] = None if item.get("error") or not url else (url if url.startswith("http") else self.base + url)
+        return out
 
     def signed_download_url(self, bucket: str, path: str) -> str:
         r = self._req("POST", f"/object/sign/{bucket}/{path}", json={"expiresIn": self.download_seconds})

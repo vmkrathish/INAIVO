@@ -20,6 +20,14 @@ def _names(db: Session, model) -> dict:
     return {r.id: r.name for r in db.scalars(select(model))}
 
 
+def _all_names(db: Session) -> tuple[dict, dict, dict]:
+    """Brand, category and manufacturer names in one round trip."""
+    out: tuple[dict, dict, dict] = ({}, {}, {})
+    for r in db.execute(text("select 0 as k, id, name from brands union all select 1, id, name from categories union all select 2, id, name from manufacturers")):
+        out[r.k][r.id] = r.name
+    return out
+
+
 def _ids_clause(ids: list[UUID]) -> dict:
     return {"ids": ids}
 
@@ -33,7 +41,7 @@ def build_views(db: Session, products: list[Products], principal: Principal) -> 
     if not products:
         return []
     ids = [p.id for p in products]
-    brands, cats, makers = _names(db, Brands), _names(db, Categories), _names(db, Manufacturers)
+    brands, cats, makers = _all_names(db)
     opts: dict[UUID, dict[str, int]] = {}
     for o in db.scalars(select(ProductPackagingOptions).where(ProductPackagingOptions.product_id.in_(ids), ProductPackagingOptions.active.is_(True))):
         opts.setdefault(o.product_id, {})[o.unit_code] = o.piece_quantity

@@ -10,3 +10,10 @@ export const UploadUrlResponse = z.object({
 });
 export const FileOut = z.object({ id: z.string().uuid(), bucketName: z.string(), originalFilename: z.string(), mimeType: z.string(), fileSizeBytes: z.number(), uploadStatus: z.string() });
 export const DownloadUrlResponse = z.object({ fileId: z.string().uuid(), url: z.string().url(), expiresInSeconds: z.number(), filename: z.string(), mimeType: z.string() });
+
+/** One request for every picture on a screen: a link per file, plus the ids that are unknown, not uploaded yet or not visible to this person. */
+export const DownloadUrlsResponse = z.object({
+  items: z.array(z.object({ fileId: z.string().uuid(), url: z.string().url(), expiresInSeconds: z.number() })),
+  missing: z.array(z.string()),
+});
+export type DownloadUrlsResponse = z.infer<typeof DownloadUrlsResponse>;

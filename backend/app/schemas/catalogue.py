@@ -259,6 +259,17 @@ class FileOut(CamelModel):
     upload_status: str
 
 
+class DownloadUrlItem(CamelModel):
+    file_id: UUID
+    url: str
+    expires_in_seconds: int
+
+
+class DownloadUrlsResponse(CamelModel):
+    items: list[DownloadUrlItem]
+    missing: list[UUID]
+
+
 class DownloadUrlResponse(CamelModel):
     file_id: UUID
     url: str

@@ -1,7 +1,7 @@
 import { createContext, forwardRef, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { Link, type LinkProps } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { DownloadUrlResponse } from "@inaivo/contracts";
+import { DownloadUrlsResponse } from "@inaivo/contracts";
 import { api, ApiError } from "../lib/api.ts";
 import { PageLoader } from "./BrandLoader.tsx";
 import { Icon } from "./Icon.tsx";
@@ -159,15 +159,54 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 export const errorText = (e: unknown) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Something went wrong.");
 
 /* ---- images: private Storage objects are shown through short-lived signed URLs ---- */
+/* Every picture asked for in the same moment is fetched with ONE request, and a link is remembered (also across reloads) until shortly before it expires. */
+type Link = { url: string; until: number };
+const LINK_KEY = "inaivo.picture-links", SAFETY_MS = 5 * 60_000;
+const links = new Map<string, Link>();
+try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(LINK_KEY) ?? "{}") as Record<string, Link>)) if (v.until - SAFETY_MS > Date.now()) links.set(k, v); } catch { /* storage unavailable: links are just fetched again */ }
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function remember(id: string, l: Link | null) {
+  if (l) links.set(id, l); else links.delete(id);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try { localStorage.setItem(LINK_KEY, JSON.stringify(Object.fromEntries(links))); } catch { /* ignore */ } }, 300);
+}
+export const pictureLink = (id: string) => { const l = links.get(id); return l && l.until - SAFETY_MS > Date.now() ? l.url : undefined; };
+export const forgetPictureLinks = (ids?: string[]) => { for (const id of ids ?? [...links.keys()]) remember(id, null); };
+type Waiter = { resolve: (u: string) => void; reject: (e: Error) => void };
+let queue = new Map<string, Waiter[]>(); let flushing: ReturnType<typeof setTimeout> | undefined;
+function fetchLink(id: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    (queue.get(id) ?? queue.set(id, []).get(id)!).push({ resolve, reject });
+    flushing ??= setTimeout(flush, 15);
+  });
+}
+async function flush() {
+  const batch = queue; queue = new Map(); flushing = undefined;
+  const ids = [...batch.keys()];
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    try {
+      const r = await api(`/files/download-urls?ids=${part.join(",")}`, {}, DownloadUrlsResponse);
+      for (const it of r.items) { remember(it.fileId, { url: it.url, until: Date.now() + it.expiresInSeconds * 1000 }); batch.get(it.fileId)?.forEach(w => w.resolve(it.url)); }
+      for (const id of r.missing) batch.get(id)?.forEach(w => w.reject(new Error("Picture unavailable")));
+    } catch (e) { for (const id of part) batch.get(id)?.forEach(w => w.reject(e as Error)); }
+  }
+}
 export function useSignedUrl(fileId: string | null | undefined) {
-  return useQuery({ queryKey: ["signed-url", fileId], enabled: !!fileId, staleTime: 40 * 60_000, retry: false, queryFn: () => api(`/files/${fileId}/download-url`, {}, DownloadUrlResponse) });
+  const cached = fileId ? pictureLink(fileId) : undefined;
+  return useQuery({
+    queryKey: ["signed-url", fileId], enabled: !!fileId, retry: false, staleTime: 45 * 60_000,
+    initialData: cached ? { url: cached } : undefined, initialDataUpdatedAt: cached ? Date.now() : undefined,
+    queryFn: async () => ({ url: pictureLink(fileId!) ?? (await fetchLink(fileId!)) }),
+  });
 }
 export function SignedImage({ fileId, alt, fallback }: { fileId: string | null | undefined; alt: string; fallback: ReactNode }) {
   const q = useSignedUrl(fileId);
-  const [bad, setBad] = useState(false);
+  const [bad, setBad] = useState(false); const retried = useRef("");
   useEffect(() => setBad(false), [fileId, q.data?.url]);
   if (!fileId || q.isError || bad || !q.data) return <>{fallback}</>;
-  return <img src={q.data.url} alt={alt} onError={() => setBad(true)} loading="lazy" />;
+  return <img src={q.data.url} alt={alt} decoding="async" loading="lazy"
+    onError={() => { if (retried.current === q.data.url) return setBad(true); retried.current = q.data.url; forgetPictureLinks([fileId]); void q.refetch(); }} />;   // an expired link is replaced once before giving up
 }
 export function Thumb({ fileId, name, size = "" }: { fileId?: string | null; name: string; size?: "" | "lg" }) {
   return <div className={`x-thumb ${size}`}><SignedImage fileId={fileId} alt={name} fallback={<Icon name="image" />} /></div>;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -19,10 +20,49 @@ final productsProvider = FutureProvider.autoDispose.family<List<Map<String, dyna
 final productProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/products/$id'));
 final pricesProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, id) => ref.watch(apiProvider).list('/products/$id/prices'));
 
-/// A short-lived signed URL for a stored file (product image, agency logo).
-final fileUrlProvider = FutureProvider.autoDispose.family<String?, String>((ref, fileId) async {
-  try { return (await ref.watch(apiProvider).map('/files/$fileId/download-url'))['url'] as String?; } on ApiFailure { return null; }
-});
+/// Picture links: every picture asked for in the same moment is fetched with ONE request (GET /files/download-urls), and a link is kept
+/// until shortly before it expires, so the same picture is never downloaded again while moving between screens.
+class PictureLinks {
+  PictureLinks(this._api, {Duration window = const Duration(milliseconds: 15)}) : _window = window;
+  final Api _api; final Duration _window;
+  final Map<String, (String, DateTime)> _links = {};
+  final Map<String, List<Completer<String?>>> _queue = {};
+  Timer? _timer;
+
+  String? peek(String id) { final l = _links[id]; return l != null && l.$2.isAfter(DateTime.now().add(const Duration(minutes: 5))) ? l.$1 : null; }
+  void forget([Iterable<String>? ids]) { if (ids == null) { _links.clear(); } else { ids.forEach(_links.remove); } }
+
+  Future<String?> get(String id) {
+    final hit = peek(id); if (hit != null) return Future.value(hit);
+    final c = Completer<String?>(); (_queue[id] ??= []).add(c);
+    _timer ??= Timer(_window, _flush);
+    return c.future;
+  }
+
+  Future<void> _flush() async {
+    final batch = Map.of(_queue); _queue.clear(); _timer = null;
+    final ids = batch.keys.toList();
+    for (var i = 0; i < ids.length; i += 100) {
+      final part = ids.sublist(i, i + 100 > ids.length ? ids.length : i + 100);
+      try {
+        final r = await _api.map('/files/download-urls', query: {'ids': part.join(',')});
+        final seen = <String>{};
+        for (final it in (r['items'] as List? ?? const [])) {
+          final id = '${it['fileId']}', url = it['url'] as String;
+          seen.add(id); _links[id] = (url, DateTime.now().add(Duration(seconds: (it['expiresInSeconds'] as num?)?.toInt() ?? 300)));
+          for (final c in batch[id] ?? const <Completer<String?>>[]) { c.complete(url); }
+        }
+        for (final id in part.where((x) => !seen.contains(x))) { for (final c in batch[id] ?? const <Completer<String?>>[]) { c.complete(null); } }
+      } on Object {
+        for (final id in part) { for (final c in batch[id] ?? const <Completer<String?>>[]) { if (!c.isCompleted) c.complete(null); } }
+      }
+    }
+  }
+}
+final pictureLinksProvider = Provider<PictureLinks>((ref) => PictureLinks(ref.watch(apiProvider)));
+
+/// A signed URL for a stored file (product image, agency logo). Kept alive, so going back to a screen shows its pictures at once.
+final fileUrlProvider = FutureProvider.family<String?, String>((ref, fileId) => ref.watch(pictureLinksProvider).get(fileId));
 
 void refreshCatalogue(WidgetRef ref, {String? productId}) {
   ref.invalidate(productsProvider); ref.invalidate(mastersProvider); ref.invalidate(approvalsProvider);
@@ -39,9 +79,11 @@ class StoredImage extends ConsumerWidget {
     Widget fallback() => Container(width: size, height: size, alignment: Alignment.center, decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: radius),
       child: Text(initialsOf(name), style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w700, fontSize: size * .34)));
     if (fileId == null) return fallback();
-    final url = ref.watch(fileUrlProvider(fileId!)).valueOrNull;
+    final url = ref.read(pictureLinksProvider).peek(fileId!) ?? ref.watch(fileUrlProvider(fileId!)).valueOrNull;   // a remembered link paints on the first frame
     if (url == null) return fallback();
-    return ClipRRect(borderRadius: radius, child: Image.network(url, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback()));
+    final px = (size * MediaQuery.devicePixelRatioOf(context)).round();                                         // decoded at the size it is shown, not at full resolution
+    return ClipRRect(borderRadius: radius, child: Image.network(url, width: size, height: size, fit: BoxFit.cover, cacheWidth: px, gaplessPlayback: true,
+      frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : fallback(), errorBuilder: (_, __, ___) => fallback()));
   }
 }
 

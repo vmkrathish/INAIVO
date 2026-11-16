@@ -19,7 +19,7 @@ const logoSrc = () => (document.querySelector('img[alt="SRS Agency logo"]') as H
 
 beforeEach(() => {
   URL.createObjectURL = () => "blob:preview"; URL.revokeObjectURL = () => undefined;
-  cleanup(); asAdmin(); server = { logo: A }; calls = []; storageFails = false;
+  cleanup(); try { localStorage.clear(); } catch { /* none */ } asAdmin(); server = { logo: A }; calls = []; storageFails = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (rawInput, init) => {
     const url = String(rawInput), method = init?.method ?? "GET"; calls.push(`${method} ${url.replace(/^.*\/api\/v1/, "")}`);
     if (url.includes("/capabilities")) return json({ agencyAddressDetail: true });
@@ -28,8 +28,8 @@ beforeEach(() => {
     if (url.includes("/files/upload-url")) return storageFails ? json({ code: "STORAGE_NOT_CONFIGURED", message: "File storage is not set up on the INAIVO server yet." }, 503) : json({ fileId: B, bucket: "agency-assets", path: "logo/b.png", uploadUrl: "https://storage.example/put?token=t", token: "t", method: "PUT", headers: { "Content-Type": "image/png" } }, 201);
     if (url.startsWith("https://storage.example")) return new Response("{}", { status: 200 });
     if (url.endsWith("/confirm")) return json({ id: B, bucketName: "agency-assets", originalFilename: "l.png", mimeType: "image/png", fileSizeBytes: 3, uploadStatus: "UPLOADED" });
-    const m = url.match(/\/files\/([0-9a-f-]+)\/download-url/);
-    if (m) return json({ fileId: m[1], url: urlFor(m[1]), expiresInSeconds: 300, filename: "l.png", mimeType: "image/png" });
+    const m = url.match(/\/files\/download-urls\?ids=([0-9a-f,-]+)/);
+    if (m) return json({ items: m[1].split(",").map(id => ({ fileId: id, url: urlFor(id), expiresInSeconds: 3600 })), missing: [] });
     return json({}, 404);
   });
 });

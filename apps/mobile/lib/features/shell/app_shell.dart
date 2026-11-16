@@ -1,3 +1,4 @@
+import '../../data/live_providers.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +9,7 @@ import '../../data/auth_repository.dart';
 import '../../design/brand.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
-import '../catalogue/catalogue_api.dart' show StoredImage;
+import '../catalogue/catalogue_api.dart' show StoredImage, pictureLinksProvider;
 import 'back_handler.dart';
 
 enum NavBadge { approvals, billRequests, customerRequests }
@@ -197,6 +198,14 @@ class _NavTile extends StatelessWidget {
 class _Header extends ConsumerWidget {
   final String title; final bool showMenu; final VoidCallback onMenu;
   const _Header({required this.title, required this.showMenu, required this.onMenu});
+  /// Tapping the agency name re-reads the saved profile and logo and whatever is on screen; cached data stays visible meanwhile.
+  Future<void> _refreshTop(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    ref.read(pictureLinksProvider).forget();
+    try { await refreshScreen(context); messenger?.showSnackBar(const SnackBar(content: Text('Refreshed.'), duration: Duration(seconds: 2))); }
+    on Object { messenger?.showSnackBar(const SnackBar(content: Text('Could not refresh. Showing the saved data.'))); }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider), agency = ref.watch(agencyProvider).valueOrNull;
@@ -205,7 +214,7 @@ class _Header extends ConsumerWidget {
     final insets = EdgeInsets.only(top: mq.padding.top, left: showMenu ? mq.padding.left : 0, right: mq.padding.right);
 
     final agencyChip = InkWell(
-      borderRadius: BorderRadius.circular(99), onTap: () => context.go('/agency'),
+      borderRadius: BorderRadius.circular(99), onTap: () => _refreshTop(context, ref),
       child: Container(
         constraints: BoxConstraints(maxWidth: phone ? 168 : 280), padding: const EdgeInsets.fromLTRB(5, 4, 12, 4),
         decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),

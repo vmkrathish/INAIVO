@@ -1,8 +1,9 @@
 """Database access. Every transaction starts by setting transaction-local settings that PostgreSQL row-level security
 policies read (app.user_id, app.role, ...). They come from the verified server-side identity, never from client input."""
+import time
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, exc
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
@@ -18,11 +19,29 @@ def engine():
         s = get_settings()
         _engine = create_engine(
             s.database_url, pool_size=s.db_pool_size, max_overflow=s.db_max_overflow, pool_timeout=s.db_pool_timeout,
-            pool_pre_ping=True, pool_recycle=1800,
+            pool_pre_ping=False, pool_recycle=1800,   # a connection is checked with 'select 1' only after it sat idle (see _ping_when_idle): that check cost one 170 ms round trip on every request
             # prepare_threshold=None: safe behind Supabase's transaction-mode pooler (no server-side prepared statements)
             connect_args={"connect_timeout": s.db_connect_timeout, "prepare_threshold": None},
         )
+        event.listen(_engine, "checkin", lambda dbapi, rec: rec.info.__setitem__("last_used", time.monotonic()))
+        event.listen(_engine, "checkout", _ping_when_idle)
     return _engine
+
+
+IDLE_PING_SECONDS = 20
+
+
+def _ping_when_idle(dbapi_connection, record, proxy) -> None:  # noqa: ANN001
+    """A pooled connection used a moment ago is trusted; one that sat idle is checked first, so a connection the pooler closed never fails a request."""
+    if time.monotonic() - record.info.get("last_used", 0) < IDLE_PING_SECONDS:
+        return
+    try:
+        cur = dbapi_connection.cursor()
+        cur.execute("select 1")
+        cur.close()
+        dbapi_connection.rollback()
+    except Exception as e:  # noqa: BLE001
+        raise exc.DisconnectionError() from e
 
 
 def session_factory() -> sessionmaker[Session]:
@@ -49,6 +68,15 @@ def _apply_context(session: Session, transaction, connection) -> None:  # noqa: 
         (str(i.get("user_id") or ""), str(i.get("role") or ""), "on" if i.get("auth") else "", "on" if i.get("worker") else "",
          request_id_var.get() or "", client_ip_var.get() or "", str(get_settings().db_statement_timeout_ms)),
     )
+
+
+def apply_context(db: Session, *, user_id=None, role=None, auth=False, worker=False) -> None:
+    """Change the RLS context inside the current transaction (one round trip), for callers that continue reading in the same transaction."""
+    began = db.in_transaction()
+    db.info.update(user_id=user_id, role=role, auth=auth, worker=worker)
+    conn = db.connection()          # starting the transaction applies the context itself (after_begin)
+    if began:
+        _apply_context(db, None, conn)
 
 
 def set_context(db: Session, *, user_id=None, role=None, auth=False, worker=False) -> None:

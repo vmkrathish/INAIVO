@@ -30,8 +30,8 @@ class Settings(BaseSettings):
     database_url: str
     # Migrations and the one-time admin bootstrap: the owner role, through the session pooler or a direct connection.
     migration_database_url: str | None = None
-    db_pool_size: int = 5
-    db_max_overflow: int = 5
+    db_pool_size: int = 8
+    db_max_overflow: int = 6
     db_pool_timeout: int = 10
     db_connect_timeout: int = 10
     db_statement_timeout_ms: int = 15000
@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     supabase_service_role_key: SecretStr | None = None
     signed_download_seconds: int = 300
+    signed_image_seconds: int = 3600   # pictures and the logo: one link is reused (and cached by the app) for an hour
 
     jwt_secret: str
     jwt_issuer: str = "inaivo"

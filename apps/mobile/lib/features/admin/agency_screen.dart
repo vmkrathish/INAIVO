@@ -68,6 +68,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
 
   /// Reads the saved profile (and so the saved logo) from the server again and forgets every remembered picture link.
   Future<void> _reload() async {
+    ref.read(pictureLinksProvider).forget();
     ref.invalidate(fileUrlProvider);
     ref.invalidate(agencyProvider);
     await ref.read(agencyProvider.future);
