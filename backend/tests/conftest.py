@@ -69,6 +69,7 @@ def migrated():
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
+        _run_sql("drop function if exists purge_inactive_product(uuid, uuid)")   # 0020 sits on top of everything: its rollback runs first
         if _column_exists("users", "avatar_file_id"):
             _run_sql("update order_items set unit_price = coalesce(unit_price, 0), line_total = coalesce(line_total, 0)")   # test data only: lets the 0019 rollback below run its normal path
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0019_customer_features.down.sql"), encoding="utf-8").read())   # 0019 sits on top of everything: its rollback runs first
@@ -107,6 +108,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.up.sql"), encoding="utf-8").read())  # UPI payee name
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.up.sql"), encoding="utf-8").read())  # shared PDF prints the live Agency Profile
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0019_customer_features.up.sql"), encoding="utf-8").read())  # profile photo link, price-pending order lines
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0020_purge_inactive_product.up.sql"), encoding="utf-8").read())  # permanent removal of never-used inactive products
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

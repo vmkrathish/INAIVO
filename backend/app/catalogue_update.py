@@ -33,6 +33,8 @@ class NewSku:
     template_code: str   # an existing product of the same brand: brand, category and manufacturer are copied from it
     pack_label: str      # display name of the pack option ("Case" / "Tray")
     pack_quantity: int | None  # None = not verified: only a Piece option is created until the agency confirms the tray size
+    new_brand: str | None = None      # brand to create (reused when it already exists); then template_code only supplies the category
+    category_name: str | None = None  # explicit category for a brand with no template product
 
 
 NEW_SKUS = [
@@ -43,6 +45,18 @@ NEW_SKUS = [
     NewSku("FAN-ORANGE-200ML-RGB", "Fanta Orange 200ml Glass Bottle", "FAN-ORANGE-250ML", "Tray", None),
     NewSku("SPR-200ML-RGB", "Sprite 200ml Glass Bottle", "SPR-250ML", "Tray", None),
     NewSku("LIM-200ML-RGB", "Limca 200ml Glass Bottle", "LIM-250ML", "Tray", None),
+]
+
+# Production Catalogue Update (16 Nov 2026). No case/box quantity or price could be verified from a reliable source for any of
+# these, so every one is created PENDING with a Piece option only and no price row; the agency confirms quantities and rates.
+# Bovonto and Vibro brands have no verified manufacturer in this catalogue, so manufacturer stays unset rather than guessed.
+NEW_SKUS_2 = [
+    NewSku("BOV-300ML", "Bovonto 300ml", "", "Case", None, new_brand="Bovonto", category_name="Soft Drinks"),
+    NewSku("BOV-500ML", "Bovonto 500ml", "", "Case", None, new_brand="Bovonto", category_name="Soft Drinks"),
+    NewSku("BOV-1.5L", "Bovonto 1.5L", "", "Case", None, new_brand="Bovonto", category_name="Soft Drinks"),
+    NewSku("VIB-300ML", "Vibro 300ml", "", "Case", None, new_brand="Vibro", category_name="Soft Drinks"),
+    NewSku("VIB-500ML", "Vibro 500ml", "", "Case", None, new_brand="Vibro", category_name="Soft Drinks"),
+    NewSku("MAZ-MANGO-135ML-PETBOX", "Maaza Mango 135ml PET Box", "MAZ-MANGO-250ML", "Box", None),
 ]
 
 
@@ -99,3 +113,55 @@ def update_catalogue(db: Session, admin_id: UUID) -> dict:
             r["deactivated"] += 1
     audit(db, actor_id=admin_id, action="catalogue.updated", entity_type="product", detail={k: v for k, v in r.items() if v})
     return r
+
+
+def add_skus(db: Session, admin_id: UUID) -> dict:
+    """Adds NEW_SKUS_2 (idempotent): creates the Bovonto and Vibro brands when missing, reuses existing brands, PENDING products,
+    Piece option only (case/box conversion unset until verified), no price rows. Touches nothing that already exists."""
+    r = {"brands_created": 0, "brands_reused": 0, "created": 0, "already_present": 0}
+    for s in NEW_SKUS_2:
+        have = db.execute(text("select id, name from products where product_code = :c"), {"c": s.code}).first()
+        if have is not None:
+            if have[1] != s.name:
+                raise RuntimeError(f"{s.code}: exists as '{have[1]}', expected '{s.name}'; not overwritten")
+            r["already_present"] += 1
+            continue
+        if db.execute(text("select 1 from products where lower(name) = lower(:n)"), {"n": s.name}).first():
+            raise RuntimeError(f"a product named '{s.name}' already exists under another code")
+        if s.new_brand:
+            brand = db.execute(text("select id, manufacturer_id from brands where lower(name) = lower(:n)"), {"n": s.new_brand}).first()
+            if brand is None:
+                brand = db.execute(text("insert into brands (name) values (:n) returning id, manufacturer_id"), {"n": s.new_brand}).first()
+                r["brands_created"] += 1
+            else:
+                r["brands_reused"] += 1
+            cat = db.execute(text("select id from categories where name = :n"), {"n": s.category_name}).scalar_one_or_none()
+            if cat is None:
+                raise RuntimeError(f"{s.code}: category '{s.category_name}' not found")
+            brand_id, category_id, mfr_id = brand[0], cat, brand[1]
+        else:
+            tpl = db.execute(text("select brand_id, category_id, manufacturer_id from products where product_code = :c"), {"c": s.template_code}).first()
+            if tpl is None:
+                raise RuntimeError(f"{s.code}: template product {s.template_code} not found")
+            brand_id, category_id, mfr_id = tpl
+        desc = "Packaging: PET Box (not a glass bottle). Pieces per box not yet verified." if "PET Box" in s.name else None
+        pid = db.execute(text("insert into products (product_code, name, description, brand_id, category_id, manufacturer_id, created_by) values (:c, :n, :d, :b, :k, :m, :a) returning id"),
+                         {"c": s.code, "n": s.name, "d": desc, "b": brand_id, "k": category_id, "m": mfr_id, "a": admin_id}).scalar_one()
+        db.execute(text("insert into product_packaging_options (product_id, unit_code, display_name, piece_quantity) values (:p, 'PIECE', 'Piece', 1)"), {"p": pid})
+        r["created"] += 1
+    audit(db, actor_id=admin_id, action="catalogue.skus_added", entity_type="product", detail={k: v for k, v in r.items() if v})
+    return r
+
+
+def purge_product(db: Session, admin_id: UUID, code: str, name: str) -> dict:
+    """Permanently removes one INACTIVE product that no business record references (migration 0020's purge_inactive_product)."""
+    row = db.execute(text("select id, name, status::text from products where product_code = :c"), {"c": code}).first()
+    if row is None:
+        return {"removed": 0, "already_absent": 1}
+    if row[1] != name:
+        raise RuntimeError(f"{code}: name is '{row[1]}', expected '{name}'; not removed")
+    found = {"packaging_options": db.execute(text("select count(*) from product_packaging_options where product_id = :p"), {"p": row[0]}).scalar_one(),
+             "price_rows": db.execute(text("select count(*) from product_prices where product_id = :p"), {"p": row[0]}).scalar_one()}
+    db.execute(text("select purge_inactive_product(:p, :u)"), {"p": row[0], "u": admin_id})
+    audit(db, actor_id=admin_id, action="catalogue.product_removed", entity_type="product", entity_id=row[0], detail={"product_code": code, "name": name, **found})
+    return {"removed": 1, **found}

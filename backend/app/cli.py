@@ -16,6 +16,10 @@
   python -m app.cli update-catalogue --admin-phone P [--dry-run]
                                                   740ml renames, new Bisleri Rockstar 300ml + six 200ml glass SKUs (PENDING, no prices), deactivates
                                                   Charged by Thums Up 250ml (idempotent; --dry-run rolls back)
+  python -m app.cli add-skus --admin-phone P [--dry-run]
+                                                  adds Bovonto/Vibro/Maaza 135ml PET Box as PENDING, Piece only, no prices (idempotent)
+  python -m app.cli purge-product --admin-phone P --code C --name N [--dry-run]
+                                                  permanently removes an INACTIVE product nothing references (needs migration 0020)
   python -m app.cli apply-proposed NAME [--dry-run]
                                                   runs alembic/proposed/NAME.up.sql through the backend's owner connection (MIGRATION_DATABASE_URL) in ONE
                                                   transaction and records it in supabase_migrations.schema_migrations; --dry-run rolls everything back
@@ -40,7 +44,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import session_factory, set_context
 from app.catalogue_import import import_catalogue
-from app.catalogue_update import update_catalogue
+from app.catalogue_update import add_skus, purge_product, update_catalogue
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
 from app.security.passwords import MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE, hash_password
@@ -236,6 +240,39 @@ def _cmd_import_catalogue(argv: list[str]) -> int:
     db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
     try:
         report = import_catalogue(db, admin)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
+    for k, v in report.items():
+        print(f"{k:28s} {v}")
+    return 0
+
+
+def _cmd_add_skus(argv: list[str]) -> int:
+    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
+    try:
+        report = add_skus(db, admin)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
+    for k, v in report.items():
+        print(f"{k:28s} {v}")
+    return 0
+
+
+def _cmd_purge_product(argv: list[str]) -> int:
+    code, name = _arg(argv, "--code"), _arg(argv, "--name")
+    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
+    try:
+        report = purge_product(db, admin, code, name)
         if "--dry-run" in argv:
             db.rollback()
         else:
@@ -480,6 +517,10 @@ def main(argv: list[str]) -> int:
         return _cmd_setup_agency(argv)
     if cmd == "apply-proposed":
         return _cmd_apply_proposed(argv)
+    if cmd == "purge-product":
+        return _cmd_purge_product(argv)
+    if cmd == "add-skus":
+        return _cmd_add_skus(argv)
     if cmd == "update-catalogue":
         return _cmd_update_catalogue(argv)
     if cmd == "import-catalogue":

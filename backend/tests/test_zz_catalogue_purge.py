@@ -1,0 +1,106 @@
+"""Production Catalogue Update (Nov 2026): six new PENDING SKUs, and permanent removal of a never-used INACTIVE product."""
+import pytest
+from sqlalchemy import text
+
+from app.catalogue_import import import_catalogue
+from app.catalogue_update import NEW_SKUS_2, add_skus
+
+CODES = [s.code for s in NEW_SKUS_2]
+
+
+def _roles(world):
+    return [dict(user_id=world.admin, role="ADMIN"), dict(user_id=world.office, role="OFFICE_STAFF"),
+            dict(user_id=world.salesman, role="SALESMAN"), dict(user_id=world.cust_user1, role="CUSTOMER")]
+
+
+def test_add_skus_pending_piece_only_no_prices_idempotent(world):
+    from tests.conftest import app_conn
+    with app_conn(**world.admin_ctx(), commit=False) as c:
+        import_catalogue(c, world.admin)
+        prices_before = c.execute(text("select count(*) from product_prices")).scalar_one()
+        names_before = c.execute(text("select md5(string_agg(product_code || name || status::text, ',' order by product_code)) from products")).scalar_one()
+        brands_before = {r[0] for r in c.execute(text("select name from brands")).all()}
+        first = add_skus(c, world.admin)
+        assert first["created"] == 6 and first["brands_created"] == 2 and first["already_present"] == 0
+        assert add_skus(c, world.admin)["created"] == 0
+        rows = c.execute(text("""select p.product_code, p.status::text, b.name, p.name, p.description,
+                (select string_agg(unit_code || ':' || piece_quantity, ',') from product_packaging_options o where o.product_id = p.id),
+                (select count(*) from product_prices x where x.product_id = p.id)
+                from products p join brands b on b.id = p.brand_id where p.product_code = any(:c) order by 1"""), {"c": CODES}).all()
+        assert len(rows) == 6
+        for code, status, brand, name, desc, packs, nprices in rows:
+            assert status == "PENDING" and packs == "PIECE:1" and nprices == 0
+        by = {r[0]: r for r in rows}
+        assert by["MAZ-MANGO-135ML-PETBOX"][2] == "Maaza" and "PET Box" in by["MAZ-MANGO-135ML-PETBOX"][3] and "not a glass bottle" in by["MAZ-MANGO-135ML-PETBOX"][4]
+        assert {by[k][2] for k in CODES if k.startswith("BOV")} == {"Bovonto"} and {by[k][2] for k in CODES if k.startswith("VIB")} == {"Vibro"}
+        assert c.execute(text("select count(*) from product_prices")).scalar_one() == prices_before
+        assert {r[0] for r in c.execute(text("select name from brands")).all()} - brands_before == {"Bovonto", "Vibro"}
+        # existing products unchanged
+        assert c.execute(text("select md5(string_agg(product_code || name || status::text, ',' order by product_code)) from products where product_code <> all(:c)"), {"c": CODES}).scalar_one() == names_before
+
+
+def test_purge_flow(world):
+    from tests.conftest import app_conn
+    from tests.conftest import osql
+    pid = world.new_product(approved=False)            # PENDING product with PENDING price, like Charged by Thums Up 250ml
+    other = world.new_product(approved=True)
+    # make it INACTIVE the legal way (approve, then deactivate); its price stays PENDING
+    with app_conn(**world.admin_ctx(), commit=True) as c:
+        c.execute(text("select approve_product(:p, :u, true)"), {"p": pid, "u": world.admin})
+        c.execute(text("update products set status = 'INACTIVE', updated_by = :u where id = :p"), {"p": pid, "u": world.admin})
+    prices_other = osql("select count(*) from product_prices where product_id = :p", p=other)[0][0]
+
+    # 1. not allowed for non-admin roles
+    for ctx in _roles(world)[1:]:
+        with app_conn(**ctx, commit=False) as c:
+            with pytest.raises(Exception):
+                c.execute(text("select purge_inactive_product(:p, :u)"), {"p": pid, "u": ctx["user_id"]})
+
+    # 2. a referenced product is refused, even when INACTIVE (stock history)
+    ref = world.new_product(approved=True)
+    world.stock(ref, 10)
+    with app_conn(**world.admin_ctx(), commit=False) as c:
+        c.execute(text("update products set status = 'INACTIVE' where id = :p"), {"p": ref})
+        with pytest.raises(Exception, match="(referenced by|APPROVED price)"):
+            c.execute(text("select purge_inactive_product(:p, :u)"), {"p": ref, "u": world.admin})
+
+    # 3. an APPROVED product is refused
+    with app_conn(**world.admin_ctx(), commit=False) as c:
+        with pytest.raises(Exception, match="only an INACTIVE product"):
+            c.execute(text("select purge_inactive_product(:p, :u)"), {"p": other, "u": world.admin})
+
+    # 4. the unused INACTIVE product is removed with its own packaging/price; nothing else changes
+    products_before = osql("select count(*) from products")[0][0]
+    with app_conn(**world.admin_ctx(), commit=True) as c:
+        assert c.execute(text("select purge_inactive_product(:p, :u)"), {"p": pid, "u": world.admin}).scalar_one().startswith("P")
+    assert osql("select count(*) from products")[0][0] == products_before - 1
+    assert osql("select count(*) from products where id = :p", p=pid)[0][0] == 0
+    assert osql("select count(*) from product_packaging_options where product_id = :p", p=pid)[0][0] == 0
+    assert osql("select count(*) from product_prices where product_id = :p", p=pid)[0][0] == 0
+    assert osql("select count(*) from product_prices where product_id = :p", p=other)[0][0] == prices_other
+    # the delete trigger on product_prices is back on, and history in the audit log remains
+    assert osql("select tgenabled from pg_trigger where tgname = 'trg_no_delete' and tgrelid = 'product_prices'::regclass")[0][0] == "O"
+    assert osql("select count(*) from audit_logs where entity_id = :p", p=pid)[0][0] >= 1
+    # gone for every role's catalogue view, inactive filter included
+    for ctx in _roles(world):
+        with app_conn(**ctx, commit=False) as c:
+            assert c.execute(text("select count(*) from products where id = :p"), {"p": pid}).scalar_one() == 0
+    # a deleted product cannot be ordered or stocked: the foreign keys refuse an unknown product id
+    with app_conn(**world.admin_ctx(), commit=False) as c:
+        with pytest.raises(Exception):
+            c.execute(text("insert into stock_balances (product_id, stock_location_id, quantity_pieces) values (:p, :l, 1)"), {"p": pid, "l": world.godown})
+
+
+def test_purge_product_helper_checks_name_and_is_idempotent(world):
+    from app.catalogue_update import purge_product
+    from tests.conftest import app_conn
+    pid = world.new_product(approved=False)
+    with app_conn(**world.admin_ctx(), commit=False) as c:
+        c.execute(text("select approve_product(:p, :u, true)"), {"p": pid, "u": world.admin})
+        c.execute(text("update products set status = 'INACTIVE' where id = :p"), {"p": pid})
+        code = c.execute(text("select product_code from products where id = :p"), {"p": pid}).scalar_one()
+        with pytest.raises(RuntimeError, match="expected"):
+            purge_product(c, world.admin, code, "Some other name")
+        out = purge_product(c, world.admin, code, "Sample product")
+        assert out["removed"] == 1 and out["price_rows"] == 1 and out["packaging_options"] == 4
+        assert purge_product(c, world.admin, code, "Sample product")["already_absent"] == 1
