@@ -34,7 +34,7 @@ def _customer_id(db: Session, principal: Principal) -> UUID:
 
 # ---- pricing from approved prices only ---------------------------------------------------------------------------------------------------------------------
 
-def _price_lines(db: Session, items, *, customer: bool) -> list[dict]:
+def _price_lines(db: Session, items, *, customer: bool, allow_unpriced: bool = False) -> list[dict]:
     out = []
     for it in items:
         p = db.execute(text("select id, name, product_code, status::text as status from products where id = :p"), {"p": it.product_id}).mappings().first()
@@ -49,16 +49,42 @@ def _price_lines(db: Session, items, *, customer: bool) -> list[dict]:
         case = db.execute(text("select piece_quantity from product_packaging_options where product_id = :p and unit_code = 'CASE' and active"), {"p": it.product_id}).scalar()
         price = db.execute(text("""select full_case_price from product_prices where product_id = :p and approval_status = 'APPROVED' and effective_from <= now()
                                    and (effective_to is null or effective_to > now()) order by effective_from desc limit 1"""), {"p": it.product_id}).scalar()
-        if price is None or not case:
+        if not case or (price is None and not allow_unpriced):
             raise bad_request("NO_APPROVED_PRICE", f"{p['name']} has no approved price yet, so it cannot be sold")
         pieces = it.quantity * int(opt["piece_quantity"])
+        if price is None:   # a customer's request for a product the agency has not priced yet: the line is kept with no price, the agency prices it when it confirms the order
+            out.append({"productId": str(it.product_id), "packagingOptionId": str(it.packaging_option_id), "quantity": it.quantity, "pieces": pieces,
+                        "unitPrice": None, "lineTotal": None, "name": p["name"], "code": p["product_code"]})
+            continue
         out.append({"productId": str(it.product_id), "packagingOptionId": str(it.packaging_option_id), "quantity": it.quantity, "pieces": pieces,
                     "unitPrice": str(piece_price(price, int(case))), "lineTotal": str(line_amount_decimal(price, int(case), pieces)), "name": p["name"], "code": p["product_code"]})
     return out
 
 
 def _totals(lines: list[dict]) -> Decimal:
-    return sum((Decimal(line["lineTotal"]) for line in lines), Decimal("0"))
+    return sum((Decimal(line["lineTotal"]) for line in lines if line["lineTotal"] is not None), Decimal("0"))
+
+
+def _price_pending_lines(db: Session, order_id: UUID) -> int:
+    """Gives every order line that was placed without a price the agency's CURRENT approved price (never a price copied from another product), then re-totals the order.
+    Returns how many lines still have no approved price. Lines that already have a price are never touched."""
+    pending = db.execute(text("""select i.id, i.product_id, i.quantity_pieces,
+        (select o.piece_quantity from product_packaging_options o where o.product_id = i.product_id and o.unit_code = 'CASE' and o.active) as case_pieces,
+        (select pp.full_case_price from product_prices pp where pp.product_id = i.product_id and pp.approval_status = 'APPROVED' and pp.effective_from <= now()
+            and (pp.effective_to is null or pp.effective_to > now()) order by pp.effective_from desc limit 1) as case_price
+        from order_items i where i.order_id = :o and i.unit_price is null"""), {"o": order_id}).mappings().all()
+    if not pending:
+        return 0
+    left = 0
+    for r in pending:
+        if r["case_price"] is None or not r["case_pieces"]:
+            left += 1
+            continue
+        db.execute(text("update order_items set unit_price = :u, line_total = :t where id = :i and unit_price is null"),
+                   {"u": str(piece_price(r["case_price"], int(r["case_pieces"]))), "t": str(line_amount_decimal(r["case_price"], int(r["case_pieces"]), int(r["quantity_pieces"]))), "i": r["id"]})
+    db.execute(text("""update orders set subtotal = coalesce((select sum(line_total) from order_items where order_id = :o), 0),
+                       grand_total = coalesce((select sum(line_total) from order_items where order_id = :o), 0) where id = :o"""), {"o": order_id})
+    return left
 
 
 # ---- reading --------------------------------------------------------------------------------------------------------------------------------------------
@@ -68,6 +94,7 @@ select o.id, o.order_number, o.order_type, o.status, o.order_date, o.grand_total
        (select count(*) from order_items i where i.order_id = o.id) as line_count,
        (select coalesce(sum(i.quantity_pieces), 0)::bigint from order_items i where i.order_id = o.id) as pieces,
        (select coalesce(sum(i.fulfilled_pieces), 0)::bigint from order_items i where i.order_id = o.id) as fulfilled_pieces,
+       (select count(*) from order_items i where i.order_id = o.id and i.unit_price is null) as unpriced_lines,
        (select v.invoice_number from invoices v where v.order_id = o.id and v.status <> 'CANCELLED' limit 1) as invoice_number
 from orders o left join customers c on c.id = o.customer_id left join users su on su.id = o.salesman_id
 """
@@ -100,7 +127,7 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
     if head is None:
         raise not_found("Order")
     items = [dict(r) for r in db.execute(text("""
-        select i.id, i.product_id, i.product_code_snapshot as product_code, i.product_name_snapshot as product_name, po.display_name as unit_name, i.ordered_quantity, i.quantity_pieces,
+        select i.id, i.product_id, i.product_code_snapshot as product_code, i.product_name_snapshot as product_name, po.display_name as unit_name, po.piece_quantity as unit_pieces, i.ordered_quantity, i.quantity_pieces,
                i.fulfilled_pieces, i.unit_price, i.line_total, r.reserved_pieces, r.consumed_pieces, r.released_pieces, r.status as reservation_status
         from order_items i join product_packaging_options po on po.id = i.packaging_option_id left join stock_reservations r on r.order_item_id = i.id
         where i.order_id = :i order by i.product_name_snapshot, i.id"""), {"i": order_id}).mappings()]
@@ -174,6 +201,7 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
         price = prices.get(r["id"])
         priced = price is not None and case is not None
         row = {"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "brand": r["brand"], "priced": priced,
+               "case_pieces": int(case["piece_quantity"]) if case else None, "case_label": case["display_name"] if case else None,
                "units": [{"id": u["id"], "unit_code": u["unit_code"], "display_name": u["display_name"], "piece_quantity": int(u["piece_quantity"]),
                           "unit_price": str(line_amount_decimal(price, int(case["piece_quantity"]), int(u["piece_quantity"]))) if priced else None} for u in mine]}
         if customer:
@@ -195,7 +223,7 @@ def place_order(db: Session, principal: Principal, req, key: str) -> tuple[dict,
     existing = db.execute(text("select id from orders where created_by = :u and client_key = :k"), {"u": principal.user_id, "k": key}).scalar()
     if existing:
         return get_order(db, principal, existing), True
-    lines = _price_lines(db, req.items, customer=True)
+    lines = _price_lines(db, req.items, customer=True, allow_unpriced=True)
     avail = {a["product_id"]: a["status"] for a in inv.availability(db, [UUID(line["productId"]) for line in lines])}
     for line in lines:
         if avail.get(UUID(line["productId"])) == "OUT_OF_STOCK":
@@ -241,11 +269,16 @@ def cancel_order(db: Session, principal: Principal, order_id: UUID, reason: str 
 
 
 def confirm_order(db: Session, principal: Principal, order_id: UUID, godown_id: UUID | None) -> dict:
+    _price_pending_lines(db, order_id)      # a price approved since the customer asked is applied now; lines still unpriced stay visible to the agency and block the invoice
     _call(db, principal, "select order_confirm(:o, :g)", {"o": order_id, "g": godown_id}, action="order.confirmed", order_id=order_id)
     return get_order(db, principal, order_id)
 
 
 def invoice_order(db: Session, principal: Principal, order_id: UUID) -> dict:
+    if _price_pending_lines(db, order_id):
+        db.commit()
+        raise bad_request("NO_APPROVED_PRICE", "Some products on this order have no approved price yet. Approve their prices, then issue the invoice.")
+    db.commit()
     _call(db, principal, "select order_invoice(:o)", {"o": order_id}, action="order.invoiced", order_id=order_id)
     return get_order(db, principal, order_id)
 

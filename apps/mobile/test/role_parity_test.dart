@@ -83,9 +83,9 @@ void main() {
   group('navigation per role mirrors the web nav', () {
     for (final (user, shown, hidden) in [
       (adminUser, ['Godown Stock', 'Users'], <String>[]),
-      (officeUser, ['Godown Stock', 'Customers'], ['Users']),
+      (officeUser, ['Godown Stock', 'Customers', 'Categories', 'Brands', 'Manufacturers'], ['Users']),
       (salesUser, ['Orders'], ['Godown Stock', 'Users', 'Pricing']),
-      (customerUser, ['Orders'], ['Godown Stock', 'Users', 'Pricing']),
+      (customerUser, ['Orders', 'Products'], ['Godown Stock', 'Users', 'Pricing', 'Categories', 'Brands', 'Manufacturers']),
     ]) {
       testWidgets(user.role, (t) async {
         size(t, 1280, 2600);

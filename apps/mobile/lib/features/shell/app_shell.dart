@@ -24,8 +24,8 @@ class NavGroup { final String title; final List<NavItem> items; const NavGroup(t
 /// Same sections, order, labels and permission rules as the web sidebar (apps/web/src/features/layout/Layout.tsx).
 const navGroups = <NavGroup>[
   NavGroup('Overview', [NavItem('Dashboard', Icons.space_dashboard_outlined, path: '/')]),
-  NavGroup('Catalogue', [NavItem('Products', Icons.inventory_2_outlined, path: '/products'), NavItem('Categories', Icons.sell_outlined, path: '/categories', hideFor: ['SALESMAN']),
-    NavItem('Brands', Icons.workspace_premium_outlined, path: '/brands', hideFor: ['SALESMAN']), NavItem('Manufacturers', Icons.factory_outlined, path: '/manufacturers', hideFor: ['SALESMAN']),
+  NavGroup('Catalogue', [NavItem('Products', Icons.inventory_2_outlined, path: '/products'), NavItem('Categories', Icons.sell_outlined, path: '/categories', hideFor: ['SALESMAN', 'CUSTOMER']),
+    NavItem('Brands', Icons.workspace_premium_outlined, path: '/brands', hideFor: ['SALESMAN', 'CUSTOMER']), NavItem('Manufacturers', Icons.factory_outlined, path: '/manufacturers', hideFor: ['SALESMAN', 'CUSTOMER']),
     NavItem('Pricing', Icons.currency_rupee, path: '/pricing', perm: 'product:write')]),
   NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:create:staff'), NavItem('Office Staff', Icons.badge_outlined, path: '/office-staff', perm: 'user:create:staff'),
     NavItem('Salesmen', Icons.local_shipping_outlined, path: '/salesmen', perm: 'user:create:staff'), NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer')]),
@@ -231,7 +231,7 @@ class _Header extends ConsumerWidget {
         const PopupMenuItem(value: 'out', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.logout), title: Text('Sign out'))),
       ],
       child: Padding(padding: const EdgeInsets.all(4), child: Row(mainAxisSize: MainAxisSize.min, children: [
-        CircleAvatar(radius: 17, backgroundColor: Brand.forest950, child: Text(initialsOf(user?.fullName ?? ''), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13))),
+        (user?.avatarFileId != null ? Container(key: const ValueKey('header-avatar'), width: 34, height: 34, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(shape: BoxShape.circle), child: StoredImage(viewable: false, fileId: user!.avatarFileId, name: user.fullName, size: 34, round: true)) : CircleAvatar(radius: 17, backgroundColor: Brand.forest950, child: Text(initialsOf(user?.fullName ?? ''), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)))),
         if (!phone) Padding(padding: const EdgeInsets.only(left: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(user?.fullName ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)), Text(_roleLabel(user?.role), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5))])),
       ])),

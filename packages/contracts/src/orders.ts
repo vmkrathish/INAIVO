@@ -12,13 +12,13 @@ export const OrderType = z.enum(["CUSTOMER_ORDER", "FIELD_SALE"]);
 
 export const OrderRow = z.object({
   id: Id, orderNumber: z.string(), orderType: OrderType, status: OrderStatus, orderDate: z.string(), grandTotal: Money, customerId: Id, shopName: z.string().nullable(),
-  salesmanId: Id.nullable(), salesmanName: z.string().nullable(), lineCount: Int, pieces: Int, fulfilledPieces: Int, invoiceNumber: z.string().nullable(),
+  salesmanId: Id.nullable(), salesmanName: z.string().nullable(), lineCount: Int, pieces: Int, fulfilledPieces: Int, invoiceNumber: z.string().nullable(), unpricedLines: Int.optional(),
 });
 export type OrderRow = z.infer<typeof OrderRow>;
 export const OrderList = z.object({ items: z.array(OrderRow), total: Int });
 
 export const OrderItem = z.object({
-  id: Id, productId: Id, productCode: z.string(), productName: z.string(), unitName: z.string(), orderedQuantity: Int, quantityPieces: Int, fulfilledPieces: Int, unitPrice: Money, lineTotal: Money,
+  id: Id, productId: Id, productCode: z.string(), productName: z.string(), unitName: z.string(), unitPieces: Int.optional(), orderedQuantity: Int, quantityPieces: Int, fulfilledPieces: Int, unitPrice: Money.nullable(), lineTotal: Money.nullable(),
   reservedPieces: Int.nullable().optional(), consumedPieces: Int.nullable().optional(), releasedPieces: Int.nullable().optional(), reservationStatus: z.string().nullable().optional(),
 });
 export const ReservationEvent = z.object({ id: Id, createdAt: z.string(), event: z.enum(["RESERVED", "RELEASED", "CONSUMED"]), pieces: Int, note: z.string().nullable(), productName: z.string(), createdByName: z.string() });
@@ -34,7 +34,7 @@ export type OrderDetail = z.infer<typeof OrderDetail>;
 
 export const CatalogueUnit = z.object({ id: Id, unitCode: z.string(), displayName: z.string(), pieceQuantity: Int, unitPrice: Money.nullable() });
 export const CatalogueItem = z.object({
-  productId: Id, productCode: z.string(), name: z.string(), brand: z.string().nullable(), priced: z.boolean(), units: z.array(CatalogueUnit),
+  productId: Id, productCode: z.string(), name: z.string(), brand: z.string().nullable(), priced: z.boolean(), casePieces: Int.nullable().optional(), caseLabel: z.string().nullable().optional(), units: z.array(CatalogueUnit),
   availability: z.enum(["AVAILABLE", "OUT_OF_STOCK"]).optional(), onVehiclePieces: Int.optional(),
 });
 export type CatalogueItem = z.infer<typeof CatalogueItem>;
@@ -89,3 +89,23 @@ export const ClosingPreview = z.object({
   products: z.array(z.object({ productId: Id, productCode: z.string(), productName: z.string(), piecesPerCase: Int.nullable() })),
   today: z.object({ id: Id, closingNumber: z.string(), status: z.string() }).nullable(),
 });
+
+/** The customer's own dashboard: what they owe, and what they bought in the chosen period. */
+export const CustomerPeriod = z.enum(["7d", "4w", "2m"]);
+export type CustomerPeriod = z.infer<typeof CustomerPeriod>;
+export const CustomerDashboard = z.object({
+  balance: z.object({
+    outstanding: Money, totalBilled: Money, paid: Money, openInvoiceCount: Int, overdueTracked: z.boolean(),
+    openInvoices: z.array(z.object({ id: Id, invoiceNumber: z.string().nullable(), invoiceDate: z.string(), total: Money, paid: Money, balance: Money })),
+  }),
+  analytics: z.object({
+    period: CustomerPeriod, from: z.string(), to: z.string(),
+    totals: z.object({ invoicedSales: Money, invoiceCount: Int, ordersPlaced: Int, ordersPlacedValue: Money, ordersConfirmed: Int, ordersDelivered: Int, ordersCancelled: Int }),
+    trend: z.array(z.object({ label: z.string(), from: z.string(), to: z.string(), invoiced: Money, ordered: Money, orders: Int })),
+    contributionSource: z.enum(["INVOICED", "ORDERED"]),
+    byCategory: z.array(z.object({ name: z.string(), amount: Money })),
+    topProducts: z.array(z.object({ name: z.string(), amount: Money, pieces: Int })),
+  }),
+  generatedAt: z.string(),
+});
+export type CustomerDashboard = z.infer<typeof CustomerDashboard>;

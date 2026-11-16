@@ -45,6 +45,7 @@ describe("Customer shop", () => {
     });
     mount(<ShopPage />);
     await screen.findByText("Sample Soap");
+    fireEvent.change(screen.getByLabelText(/^Case of 9s/i), { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
     fireEvent.click(screen.getByRole("button", { name: /place order/i }));
     await waitFor(() => expect(posts.length).toBe(1));
@@ -55,6 +56,43 @@ describe("Customer shop", () => {
     expect(posts[0]!.key).toBeTruthy();
     expect(posts[1]!.key).toBe(posts[0]!.key);
     for (const p of posts) { expect(p.body).not.toMatch(/price|total|amount/i); expect(JSON.parse(p.body).items[0].quantity).toBe(1); }
+  });
+
+  it("takes cases and loose pieces together as two lines with the product's own pack size, and shows the total", async () => {
+    const posts: string[] = [];
+    const two = [{ ...cat[0], casePieces: 12, caseLabel: "Case", units: [{ ...unit, displayName: "Case", pieceQuantity: 12 }, { id: id(21), unitCode: "PIECE", displayName: "Piece", pieceQuantity: 1, unitPrice: "7.00" }] }];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (init?.method === "POST") { posts.push(String(init.body)); return json(orderDetail({ status: "SUBMITTED" }), 201); }
+      return String(input).includes("/orders/catalogue") ? json(two) : json({});
+    });
+    mount(<ShopPage />);
+    await screen.findByText("Sample Soap");
+    expect(screen.getByText(/12 Qty \/ Case/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Cases/i), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText(/^Pieces/i), { target: { value: "6" } });
+    expect(screen.getByText(/2 cases × 12 \+ 6 pcs = 30 pieces/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /place order/i }));
+    await waitFor(() => expect(posts.length).toBe(1));
+    const items = JSON.parse(posts[0]!).items;
+    expect(items.map((i: { quantity: number }) => i.quantity).sort()).toEqual([2, 6]);
+    expect(items.length).toBe(2);
+  });
+
+  it("lets a customer add an available product whose price is not set, but never an out-of-stock one, and says why", async () => {
+    const mixed = [
+      { ...cat[0], name: "No Price Soap", productId: id(11), priced: false, units: [{ ...unit, unitPrice: null }] },
+      { ...cat[0], name: "Gone Soap", productId: id(12), availability: "OUT_OF_STOCK" },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => (String(input).includes("/orders/catalogue") ? json(mixed) : json({})));
+    mount(<ShopPage />);
+    await screen.findByText("No Price Soap");
+    expect(screen.getByText("Price to be confirmed")).toBeTruthy();
+    expect(screen.getAllByText("Out of stock").length).toBeGreaterThan(0);
+    const [noPrice, gone] = screen.getAllByRole("button", { name: /^Add$/ });
+    fireEvent.change(screen.getAllByLabelText(/^Case of 9s/i)[0]!, { target: { value: "1" } });
+    expect((noPrice as HTMLButtonElement).disabled).toBe(false);
+    expect((gone as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("blocks an empty cart without calling the server", async () => {

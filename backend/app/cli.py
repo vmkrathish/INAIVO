@@ -13,6 +13,12 @@
   python -m app.cli import-catalogue --admin-phone P [--dry-run]
                                                   the 43 SRS Agency products as PENDING (idempotent); the [DEMO] products become INACTIVE.
                                                   --dry-run does everything in a transaction and rolls it back
+  python -m app.cli update-catalogue --admin-phone P [--dry-run]
+                                                  740ml renames, new Bisleri Rockstar 300ml + six 200ml glass SKUs (PENDING, no prices), deactivates
+                                                  Charged by Thums Up 250ml (idempotent; --dry-run rolls back)
+  python -m app.cli apply-proposed NAME [--dry-run]
+                                                  runs alembic/proposed/NAME.up.sql through the backend's owner connection (MIGRATION_DATABASE_URL) in ONE
+                                                  transaction and records it in supabase_migrations.schema_migrations; --dry-run rolls everything back
   python -m app.cli seed-demo --admin-phone P     idempotent demonstration data, created as that administrator through the approval workflows
   python -m app.cli import-catalogue --admin-phone P [--dry-run]
                                                   the 43 SRS Agency products as PENDING (idempotent); the [DEMO] products become INACTIVE.
@@ -34,6 +40,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import session_factory, set_context
 from app.catalogue_import import import_catalogue
+from app.catalogue_update import update_catalogue
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
 from app.security.passwords import MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE, hash_password
@@ -241,6 +248,62 @@ def _cmd_import_catalogue(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_update_catalogue(argv: list[str]) -> int:
+    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
+    try:
+        report = update_catalogue(db, admin)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
+    for k, v in report.items():
+        print(f"{k:28s} {v}")
+    return 0
+
+
+def _cmd_apply_proposed(argv: list[str]) -> int:
+    names = [a for a in argv[2:] if not a.startswith("--")]
+    if len(names) != 1 or not re.fullmatch(r"[0-9]{4}_[a-z0-9_]+", names[0]):
+        print("usage: python -m app.cli apply-proposed NAME [--dry-run]   (e.g. 0019_customer_features)", file=sys.stderr)
+        return 2
+    name, dry = names[0], "--dry-run" in argv
+    path = Path(__file__).resolve().parents[1] / "alembic" / "proposed" / f"{name}.up.sql"
+    if not path.is_file():
+        print(f"{path} not found", file=sys.stderr)
+        return 2
+    s = get_settings()
+    if not s.migration_database_url:
+        print("MIGRATION_DATABASE_URL is not set in backend/.env", file=sys.stderr)
+        return 2
+    sql = path.read_text(encoding="utf-8")
+    label = f"inaivo_{name}" if name[:4] <= "0006" else name
+    engine = create_engine(s.migration_database_url, pool_pre_ping=True)
+    with engine.connect() as conn:
+        done = conn.execute(text("select 1 from supabase_migrations.schema_migrations where name = :n"), {"n": label}).first()
+        if done:
+            print(f"{label} is already recorded as applied; nothing to do")
+            return 0
+        raw = conn.connection.dbapi_connection
+        try:
+            raw.cursor().execute(sql)
+            version = conn.execute(text("select to_char(now() at time zone 'utc', 'YYYYMMDDHH24MISS')")).scalar_one()
+            conn.execute(text("insert into supabase_migrations.schema_migrations (version, name, statements) values (:v, :n, array[:s])"), {"v": version, "n": label, "s": sql})
+            if dry:
+                conn.rollback()
+                print(f"DRY RUN: {label} ran cleanly and was rolled back")
+            else:
+                conn.commit()
+                print(f"APPLIED {label} (version {version})")
+        except Exception as e:  # noqa: BLE001 - report and leave nothing half-applied
+            conn.rollback()
+            print(f"FAILED, rolled back: {str(e).strip().splitlines()[0][:300]}", file=sys.stderr)
+            return 1
+    return 0
+
+
 def run_rollback_script(engine, filename: str, marker: str) -> tuple[bool, str]:
     """Run a verification script whose last statement aborts the transaction on purpose, so nothing is ever stored.
     Success is an error message starting with `marker` that contains no failure flag."""
@@ -415,6 +478,10 @@ def main(argv: list[str]) -> int:
         return _cmd_reset_password(argv)
     if cmd == "setup-agency":
         return _cmd_setup_agency(argv)
+    if cmd == "apply-proposed":
+        return _cmd_apply_proposed(argv)
+    if cmd == "update-catalogue":
+        return _cmd_update_catalogue(argv)
     if cmd == "import-catalogue":
         return _cmd_import_catalogue(argv)
     if cmd == "seed-demo":

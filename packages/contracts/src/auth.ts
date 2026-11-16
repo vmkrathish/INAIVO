@@ -8,7 +8,7 @@ export const LoginRequest = z.object({
 });
 export const UserOut = z.object({
   id: z.string().uuid(), fullName: z.string(), email: z.string().nullable(), phone: z.string(),
-  role: Role, permissions: z.array(z.string()), mustChangePassword: z.boolean(),
+  role: Role, permissions: z.array(z.string()), mustChangePassword: z.boolean(), avatarFileId: z.string().uuid().nullable().optional(),
 });
 export const LoginResponse = z.object({ accessToken: z.string(), refreshToken: z.string(), user: UserOut });
 export const RefreshRequest = z.object({ refreshToken: z.string() });

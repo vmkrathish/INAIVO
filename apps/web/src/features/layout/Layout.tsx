@@ -14,8 +14,8 @@ import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
 interface Item { to?: string; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "billreq" | "custreq" }
 const NAV: { title: string; items: Item[] }[] = [
   { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
-  { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN"] },
-    { to: "/manufacturers", label: "Manufacturers", icon: "factory", hideFor: ["SALESMAN"] }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
+  { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN", "CUSTOMER"] },
+    { to: "/manufacturers", label: "Manufacturers", icon: "factory", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
   { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:create:staff" }, { to: "/office-staff", label: "Office Staff", icon: "briefcase", perm: "user:create:staff" },
     { to: "/salesmen", label: "Salesmen", icon: "truck", perm: "user:create:staff" }, { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer" }] },
   { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
@@ -87,7 +87,7 @@ export function Layout() {
             <span style={{ minWidth: 0 }}><div className="x-agency-name">{a?.displayName ?? "Your agency"}</div><div className="x-agency-sub">{a?.ownerName ? `Owner: ${a.ownerName}` : "Agency"}</div></span>
           </Link>
           <div className="x-user" ref={menuRef}>
-            <button onClick={() => setMenu(m => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="Account menu"><span className="x-avatar">{initials(user.fullName)}</span><span className="who-name" style={{ textAlign: "left" }}><div className="strong" style={{ fontSize: 13, lineHeight: 1.2 }}>{user.fullName}</div><div className="muted" style={{ fontSize: 11.5 }}>{ROLE_LABEL[user.role]}</div></span></button>
+            <button onClick={() => setMenu(m => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="Account menu"><span className="x-avatar"><SignedImage fileId={user.avatarFileId} alt="" fallback={<>{initials(user.fullName)}</>} /></span><span className="who-name" style={{ textAlign: "left" }}><div className="strong" style={{ fontSize: 13, lineHeight: 1.2 }}>{user.fullName}</div><div className="muted" style={{ fontSize: 11.5 }}>{ROLE_LABEL[user.role]}</div></span></button>
             {menu && <div className="x-menu" role="menu"><div className="who"><div className="strong">{user.fullName}</div><div className="muted small">{user.phone} · {ROLE_LABEL[user.role]}</div></div>
               <Link to="/my-profile" role="menuitem"><Icon name="user" />My profile</Link><Link to="/change-password" role="menuitem"><Icon name="key" />Change password</Link><button role="menuitem" onClick={signOut}><Icon name="logout" />Sign out</button></div>}
           </div>

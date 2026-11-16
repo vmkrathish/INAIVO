@@ -50,7 +50,7 @@ export function Guard({ anyOf, children }: { anyOf: string[]; children: JSX.Elem
 
 function NotSalesman({ children }: { children: JSX.Element }) {
   const role = useAuth(s => s.user?.role);
-  return role === "SALESMAN" ? <Guard anyOf={[]}>{children}</Guard> : children;
+  return role === "SALESMAN" || role === "CUSTOMER" ? <Guard anyOf={[]}>{children}</Guard> : children;
 }
 /** The salesman gets his own read-only version of a screen; everyone else the normal one. */
 function ByRole({ salesman, children }: { salesman: JSX.Element; children: JSX.Element }) {

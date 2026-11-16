@@ -8,6 +8,7 @@ from app.core.db import get_db
 from app.schemas.common import to_camel_dict
 from app.schemas.orders import CancelIn, ClosingCreate, ClosingReview, ConfirmIn, FulfilIn, OrderCreate, ReturnCreate, ReturnResolve
 from app.security.principal import Principal
+from app.services import customer_dashboard as cust_dash
 from app.services import orders as svc
 from app.services import returns as rsvc
 
@@ -24,6 +25,12 @@ def out(value):
 def order_catalogue(search: str | None = Query(default=None, max_length=100), in_stock_only: bool = Query(default=True, alias="inStockOnly"), limit: int = Query(default=200, ge=1, le=500),
                     principal: Principal = Depends(require("catalogue:read")), db: Session = Depends(get_db)):
     return out(svc.order_catalogue(db, principal, search=search, in_stock_only=in_stock_only, limit=limit))
+
+
+@router.get("/customer/dashboard")
+def customer_dashboard(period: str = Query(default="4w", pattern="^(7d|4w|2m)$"), principal: Principal = Depends(require("order:place")), db: Session = Depends(get_db)):
+    """The signed-in customer's own outstanding balance and purchase analytics (never another customer's)."""
+    return out(cust_dash.build(db, principal, period))
 
 
 # ---- orders ------------------------------------------------------------------------------------------------------------------------------------------------

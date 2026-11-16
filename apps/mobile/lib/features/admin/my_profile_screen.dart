@@ -6,6 +6,7 @@ import '../../data/auth_repository.dart';
 import '../../data/validators.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import 'profile_photo.dart';
 
 /// The signed-in person's OWN account (name, phone, email): GET/PATCH /auth/me. Not the agency's business profile.
 /// Role, status and permissions are shown but cannot be edited here; the server ignores nothing, it rejects unknown fields.
@@ -100,7 +101,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
               ]));
     return PageScaffold(refreshable: false, 
       title: 'My profile', subtitle: "Your own sign-in details. The agency's business details are under Agency Profile.",
-      child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: SectionCard(child: body))),
+      child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [const ProfilePhotoCard(), const SizedBox(height: 16), SectionCard(child: body)]))),
     );
   }
 }

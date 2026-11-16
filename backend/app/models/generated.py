@@ -340,6 +340,7 @@ class Users(Base):
     last_login_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     updated_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    avatar_file_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     invoice_versions: Mapped[list['InvoiceVersions']] = relationship('InvoiceVersions', back_populates='users')
     invoices: Mapped[list['Invoices']] = relationship('Invoices', back_populates='users')

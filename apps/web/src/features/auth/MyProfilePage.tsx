@@ -1,10 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MyProfileIn, UserOut, optionalEmailError, phoneError, requiredError } from "@inaivo/contracts";
-import { api, ApiError } from "../../lib/api.ts";
+import { api, ApiError, apiUpload } from "../../lib/api.ts";
+import { ImagePicker } from "../../components/ImagePicker.tsx";
 import { useAuth } from "../../lib/auth-store.ts";
-import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, PageHeader, PageLoader, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, PageLoader, SignedImage, useToast } from "../../components/ui.tsx";
 
 type Values = { fullName: string; phone: string; email: string; currentPassword: string };
 const ROLE_LABEL: Record<string, string> = { ADMIN: "Administrator", OFFICE_STAFF: "Office staff", SALESMAN: "Salesman", CUSTOMER: "Customer" };
@@ -35,6 +36,22 @@ export function MyProfilePage() {
     },
   });
 
+  const [photo, setPhoto] = useState<File | null>(null), qc = useQueryClient();
+  const photoId = (me ?? stored)?.avatarFileId ?? null;
+  const swap = (saved: ReturnType<typeof UserOut.parse>) => {
+    if (photoId && photoId !== saved.avatarFileId) { qc.removeQueries({ queryKey: ["signed-url", photoId] }); forgetPictureLinks([photoId]); }   // never show the replaced picture again
+    setUser(saved); qc.setQueryData(["me"], saved);
+  };
+  const upload = useMutation({
+    mutationFn: async () => { const id = await apiUpload(photo!, "user_avatar"); return api("/auth/me/photo", { method: "PUT", body: JSON.stringify({ fileId: id }) }, UserOut); },
+    onSuccess: saved => { swap(saved); setPhoto(null); toast.success("Your photo was updated."); },
+    onError: e => toast.error(`Your photo was not changed. ${errorText(e)}`),
+  });
+  const removePhoto = useMutation({
+    mutationFn: () => api("/auth/me/photo", { method: "DELETE" }, UserOut),
+    onSuccess: saved => { swap(saved); toast.success("Your photo was removed."); },
+    onError: e => toast.error(`Your photo was not removed. ${errorText(e)}`),
+  });
   if (q.isLoading && !stored) return <PageLoader label="Loading your profile" />;
   if (q.isError && !me) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const role = (me ?? stored)?.role ?? "";
@@ -42,6 +59,21 @@ export function MyProfilePage() {
   return (
     <div style={{ maxWidth: 720 }}>
       <PageHeader title="My profile" subtitle="Your own sign-in details. The agency's business details are under Agency Profile." />
+      <Card className="x-mb">
+        <CardHead title="Profile photo" sub="Shown next to your name in the header. Only you and agency staff can see it." />
+        <div className="x-form-section" style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+            <span className="x-avatar x-avatar-lg" aria-label="Your current photo"><SignedImage fileId={photoId} alt="Your profile photo" fallback={<>{(me ?? stored)?.fullName.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase()}</>} /></span>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <ImagePicker file={photo} onFile={setPhoto} currentFileId={null} name="profile photo" maxMb={1} label="Choose photo" hint="PNG, JPEG or WebP, up to 1 MB. On a phone you can take a selfie or pick from the gallery." />
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button disabled={!photo} loading={upload.isPending} icon="upload" onClick={() => upload.mutate()}>Save photo</Button>
+            {photoId && <Button variant="ghost" loading={removePhoto.isPending} onClick={() => removePhoto.mutate()}>Remove photo</Button>}
+          </div>
+        </div>
+      </Card>
       <Card>
         <CardHead title="Personal details" sub={`${ROLE_LABEL[role] ?? role} account. Your role and permissions are managed by an administrator.`} />
         <form noValidate onSubmit={handleSubmit(v => mut.mutate(v))}>

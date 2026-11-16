@@ -108,10 +108,10 @@ office, sm1, sm2 = login("9700000001"), login("9700000011"), login("9700000012")
 ALLOCATION = {   # cases, by real product code; the totals per brand and overall are asserted below
     "BIS-1L": 300, "BIS-500ML": 350, "BIS-250ML": 200, "BIS-2L": 150,
     "TILO-BLACK-200ML": 150, "TILO-LEMON-200ML": 100, "TILO-LIME-200ML": 80, "TILO-MANGO-200ML": 90, "TILO-ORANGE-200ML": 80,
-    "CC-ORIGINAL-250ML": 200, "CC-ORIGINAL-750ML": 150, "CC-ORIGINAL-1.25L": 100, "CC-ORIGINAL-2.25L": 80, "CC-ZERO-300ML": 70,
-    "SPR-250ML": 120, "SPR-750ML": 100, "SPR-1.25L": 80,
-    "TU-250ML": 100, "TU-750ML": 90, "TU-1.25L": 60,
-    "FAN-ORANGE-250ML": 80, "FAN-ORANGE-750ML": 70, "FAN-ORANGE-1.25L": 50,
+    "CC-ORIGINAL-250ML": 200, "CC-ORIGINAL-740ML": 150, "CC-ORIGINAL-1.25L": 100, "CC-ORIGINAL-2.25L": 80, "CC-ZERO-300ML": 70,
+    "SPR-250ML": 120, "SPR-740ML": 100, "SPR-1.25L": 80,
+    "TU-250ML": 100, "TU-740ML": 90, "TU-1.25L": 60,
+    "FAN-ORANGE-250ML": 80, "FAN-ORANGE-740ML": 70, "FAN-ORANGE-1.25L": 50,
     "LIM-250ML": 50, "MAZ-MANGO-250ML": 40, "MM-PULPY-ORANGE-250ML": 30, "KIN-CLUBSODA-750ML": 30,
 }
 BRAND_TOTAL = {"BIS": 1000, "TILO": 500, "CC": 600, "SPR": 300, "TU": 250, "FAN": 200, "OTHER": 150}
@@ -208,13 +208,13 @@ def load(ref, veh, lines, who, direction="LOAD", decision="APPROVE"):
     return lid
 
 
-load("L1", V1, [("BIS-1L", 40), ("BIS-500ML", 50), ("BIS-250ML", 30), ("CC-ORIGINAL-250ML", 30), ("CC-ORIGINAL-750ML", 20), ("SPR-250ML", 20), ("TU-250ML", 20),
+load("L1", V1, [("BIS-1L", 40), ("BIS-500ML", 50), ("BIS-250ML", 30), ("CC-ORIGINAL-250ML", 30), ("CC-ORIGINAL-740ML", 20), ("SPR-250ML", 20), ("TU-250ML", 20),
                 ("TILO-BLACK-200ML", 15), ("TILO-MANGO-200ML", 10), ("FAN-ORANGE-250ML", 15)], admin)
-load("L2", V2, [("BIS-1L", 30), ("BIS-500ML", 40), ("BIS-2L", 20), ("CC-ORIGINAL-250ML", 25), ("CC-ORIGINAL-1.25L", 15), ("SPR-750ML", 15), ("TU-750ML", 15),
+load("L2", V2, [("BIS-1L", 30), ("BIS-500ML", 40), ("BIS-2L", 20), ("CC-ORIGINAL-250ML", 25), ("CC-ORIGINAL-1.25L", 15), ("SPR-740ML", 15), ("TU-740ML", 15),
                 ("TILO-LEMON-200ML", 10), ("TILO-ORANGE-200ML", 10), ("LIM-250ML", 10)], admin)
 load("L3", V1, [("BIS-1L", 10)], office)                                   # office submits, administrator approves
 load("L4", V2, [("BIS-500ML", 20)], office, decision="PENDING")           # still waiting: moves nothing
-load("L5", V1, [("CC-ORIGINAL-750ML", 5)], office, decision="REJECT")
+load("L5", V1, [("CC-ORIGINAL-740ML", 5)], office, decision="REJECT")
 load("L6", V2, [("LIM-250ML", 2)], admin, direction="UNLOAD")             # two cases back to the godown
 
 # ---- the salesmen's own stock, then bill requests (draft -> submit -> office approve -> office post) ---------------------------------------------------------------------------------------
@@ -269,14 +269,14 @@ else:
     bill("B2", sm1, "[DEMO] Bala Traders", [("BIS-500ML", "CASE", 4), ("TILO-BLACK-200ML", "CASE", 2)], "FULFILLED")
     bill("B3", sm1, "[DEMO] Chitra Mart", [("SPR-250ML", "CASE", 2), ("TU-250ML", "CASE", 1), ("FAN-ORANGE-250ML", "PIECE", 6)], "FULFILLED")
     bill("B4", sm1, "[DEMO] Anbu Stores", [("BIS-1L", "CASE", 2)], "SUBMITTED")
-    bill("B5", sm1, "[DEMO] Bala Traders", [("CC-ORIGINAL-750ML", "CASE", 1)], "APPROVED")
+    bill("B5", sm1, "[DEMO] Bala Traders", [("CC-ORIGINAL-740ML", "CASE", 1)], "APPROVED")
     bill("B6", sm1, "[DEMO] Chitra Mart", [("TILO-MANGO-200ML", "CASE", 1)], "DRAFT")
     bill("B7", sm1, "[DEMO] Anbu Stores", [("BIS-250ML", "CASE", 2)], "REJECTED")
     bill("B8", sm1, "[DEMO] Bala Traders", [("TU-250ML", "CASE", 1)], "CANCELLED")
     bill("B9", sm2, "[DEMO] Dev Provisions", [("BIS-1L", "CASE", 4), ("CC-ORIGINAL-1.25L", "CASE", 2)], "FULFILLED")
-    bill("B10", sm2, "[DEMO] Esha Cool Corner", [("BIS-2L", "CASE", 3), ("SPR-750ML", "CASE", 2)], "FULFILLED")
+    bill("B10", sm2, "[DEMO] Esha Cool Corner", [("BIS-2L", "CASE", 3), ("SPR-740ML", "CASE", 2)], "FULFILLED")
     bill("B11", sm2, "[DEMO] Farook Refreshments", [("TILO-LEMON-200ML", "CASE", 2), ("LIM-250ML", "PIECE", 12)], "FULFILLED")
-    bill("B12", sm2, "[DEMO] Dev Provisions", [("TU-750ML", "CASE", 1)], "SUBMITTED")
+    bill("B12", sm2, "[DEMO] Dev Provisions", [("TU-740ML", "CASE", 1)], "SUBMITTED")
 
     # ---- customer orders: reservation at confirmation, deduction once at delivery ------------------------------------------------------------------------------------------------------------------
     cust_tok = {shop: login(phone) for shop, phone, _ in SHOPS if shop in ("[DEMO] Anbu Stores", "[DEMO] Dev Provisions")}

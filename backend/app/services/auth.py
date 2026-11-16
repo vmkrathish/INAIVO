@@ -10,7 +10,7 @@ from app.audit.service import audit
 from app.core.config import get_settings
 from app.core.db import set_context
 from app.core.errors import AppError, bad_request, conflict, unauthorized
-from app.models import DeviceTokens, RefreshTokens, Users
+from app.models import DeviceTokens, FileAssets, RefreshTokens, Users
 from app.security.google import verify_google_id_token
 from app.security.passwords import DUMMY_HASH, hash_password, needs_rehash, verify_password
 from app.security.permissions import ROLE_PERMISSIONS, Role
@@ -34,7 +34,7 @@ def normalise_identifier(identifier: str) -> tuple[str, str]:
 def user_payload(u: Users) -> dict:
     role = getattr(u.role, "value", u.role)
     return {"id": u.id, "full_name": u.full_name, "email": u.email, "phone": u.phone, "role": role, "permissions": sorted(ROLE_PERMISSIONS[Role(role)]),
-            "must_change_password": bool(u.must_change_password)}
+            "must_change_password": bool(u.must_change_password), "avatar_file_id": u.avatar_file_id}
 
 
 def _issue(db: Session, user: Users, family_id: uuid.UUID, device_info: dict | None) -> dict:
@@ -218,4 +218,40 @@ def update_my_profile(db: Session, principal, full_name: str, phone: str, email:
     audit(db, actor_id=principal.user_id, action="auth.profile_updated", entity_type="user", entity_id=principal.user_id,
           detail={"changed": [k for k, old in before.items() if old != {"full_name": full_name, "phone": phone, "email": new_email}[k]]})
     db.commit()
+    return user_payload(user)
+
+
+def set_my_photo(db: Session, principal, file_id, storage) -> dict:
+    """Saves the person's own profile photo. Only a picture the signed-in person uploaded themselves, to the private avatar area, can be used; the account is the
+    signed-in one and cannot be chosen by the caller. The previous photo is removed only after the new one is saved (best effort: cleanup never undoes the change)."""
+    from app.services.files import discard_file
+
+    user = db.get(Users, principal.user_id)
+    f = db.get(FileAssets, file_id)
+    if user is None:
+        raise unauthorized("Account not found")
+    if f is None or f.bucket_name != "user-avatars" or f.upload_status != "UPLOADED" or f.owner_user_id != principal.user_id:
+        raise bad_request("INVALID_PHOTO", "Upload the photo first and use the picture you uploaded")
+    old_id = user.avatar_file_id
+    user.avatar_file_id, user.updated_by = f.id, user.id
+    f.entity_type, f.entity_id = "user_avatar", user.id
+    audit(db, actor_id=principal.user_id, action="auth.photo_set", entity_type="user", entity_id=user.id, detail={"file": str(f.id)})
+    db.commit()
+    if old_id and old_id != f.id:
+        discard_file(db, storage, old_id)
+    return user_payload(user)
+
+
+def remove_my_photo(db: Session, principal, storage) -> dict:
+    from app.services.files import discard_file
+
+    user = db.get(Users, principal.user_id)
+    if user is None:
+        raise unauthorized("Account not found")
+    old_id = user.avatar_file_id
+    user.avatar_file_id, user.updated_by = None, user.id
+    audit(db, actor_id=principal.user_id, action="auth.photo_removed", entity_type="user", entity_id=user.id)
+    db.commit()
+    if old_id:
+        discard_file(db, storage, old_id)
     return user_payload(user)

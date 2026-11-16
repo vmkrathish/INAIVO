@@ -7,6 +7,7 @@ import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import 'role_dashboards.dart';
+import 'customer_dashboard.dart';
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
 final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/dashboard'));
@@ -21,6 +22,7 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider)!;
     final first = user.fullName.split(' ').first;
+    if (user.role == 'CUSTOMER') return const CustomerDashboardScreen();
     if (user.role == 'OFFICE_STAFF') return const OfficeDashboard();      // each role lands on its own dashboard, as on the web
     if (user.role == 'SALESMAN') return const SalesmanDashboard();
     if (!user.can('dashboard:read')) {

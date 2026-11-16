@@ -12,12 +12,14 @@ class AuthUser {
   final String role;
   final String phone;
   final bool mustChangePassword;
+  /// The person's own profile photo (a stored file id), or null: initials are shown instead.
+  final String? avatarFileId;
   /// What the server says this account may do; the screens and the menu follow it (the server still enforces every call).
   final List<String> permissions;
-  const AuthUser({required this.id, this.email, required this.fullName, required this.role, required this.phone, this.mustChangePassword = false, this.permissions = const []});
+  const AuthUser({required this.id, this.email, required this.fullName, required this.role, required this.phone, this.mustChangePassword = false, this.avatarFileId, this.permissions = const []});
   bool can(String p) => permissions.contains(p);
   factory AuthUser.fromJson(Map<String, dynamic> j) => AuthUser(
-    id: j['id'], email: j['email'], fullName: j['fullName'], role: j['role'], phone: j['phone'], mustChangePassword: j['mustChangePassword'] == true,
+    id: j['id'], email: j['email'], fullName: j['fullName'], role: j['role'], phone: j['phone'], mustChangePassword: j['mustChangePassword'] == true, avatarFileId: j['avatarFileId'] as String?,
     permissions: (j['permissions'] as List? ?? const []).cast<String>());
 }
 

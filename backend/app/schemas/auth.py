@@ -31,6 +31,7 @@ class UserOut(CamelModel):
     role: str
     permissions: list[str] = []
     must_change_password: bool = False
+    avatar_file_id: UUID | None = None
 
 
 class LoginResponse(CamelModel):

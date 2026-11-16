@@ -52,7 +52,7 @@ export function ProductsPage() {
                 <div className="x-pcard-top">
                   <Thumb fileId={p.imageFileId} name={p.name} />
                   <div className="x-pcard-id">
-                    <Link className="x-pcard-name" to={`/products/${p.id}`}>{p.name}</Link>
+                    <Link className="x-pcard-name" to={`/products/${p.id}`}>{p.name}</Link>{p.piecesPerCase ? <div className="muted small">{p.piecesPerCase} Qty / {/glass bottle/i.test(p.name) ? "Tray" : "Case"}</div> : null}
                     <div className="x-pcard-code"><span>{p.productCode}</span>{p.productCode.startsWith("DEMO-") && <DemoTag />}</div>
                     {(p.category || p.brand) && <div className="x-pcard-meta">{[p.category, p.brand].filter(Boolean).join(" · ")}</div>}
                   </div>

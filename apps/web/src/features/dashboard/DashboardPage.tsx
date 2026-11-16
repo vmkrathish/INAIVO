@@ -11,11 +11,12 @@ import { Icon } from "../../components/Icon.tsx";
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 
 import { OfficeDashboard, SalesmanDashboard } from "./RoleDashboards.tsx";
+import { CustomerDashboard } from "./CustomerDashboard.tsx";
 
 /** Each role lands on its own dashboard. Administrator and Customer keep the original one. */
 export function DashboardPage() {
   const role = useAuth(s => s.user?.role);
-  return role === "OFFICE_STAFF" ? <OfficeDashboard /> : role === "SALESMAN" ? <SalesmanDashboard /> : <AdminDashboard />;
+  return role === "CUSTOMER" ? <CustomerDashboard /> : role === "OFFICE_STAFF" ? <OfficeDashboard /> : role === "SALESMAN" ? <SalesmanDashboard /> : <AdminDashboard />;
 }
 
 function AdminDashboard() {

@@ -86,4 +86,13 @@ describe("responsive sidebar", () => {
     expect(screen.queryByText("Inventory")).toBeNull();
     expect(screen.queryByRole("link", { name: "My Stock" })).toBeNull();
   });
+
+  it("hides Categories, Brands and Manufacturers from a customer's menu but keeps them for staff", () => {
+    mount();
+    for (const l of ["Categories", "Brands", "Manufacturers"]) expect(screen.getByRole("link", { name: l })).toBeTruthy();
+    cleanup(); useAuth.setState({ user: { ...me, role: "CUSTOMER" as never, permissions: ["catalogue:read", "order:place"] } });
+    mount();
+    for (const l of ["Categories", "Brands", "Manufacturers"]) expect(screen.queryByRole("link", { name: l })).toBeNull();
+    expect(screen.getByRole("link", { name: "Products" })).toBeTruthy();
+  });
 });

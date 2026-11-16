@@ -69,7 +69,7 @@ export function ProductDetailPage() {
             <dt>HSN code</dt><dd>{p.hsnCode ?? <span className="muted">Not configured</span>}</dd><dt>Tax</dt><dd>{p.hsnCode ? `${p.taxRate}%` : <span className="muted">Not configured: no tax is assumed</span>}</dd>
           </dl></div></Card>
           {staff && <Card><CardHead title="Ordering units" sub="Internal: used when orders are processed" /><div className="x-card-pad"><dl className="x-dl">
-            <dt>Full case</dt><dd>{p.packaging.piecesPerCase ?? "—"} pieces</dd><dt>Half case</dt><dd>{p.packaging.halfCasePieces ? `${p.packaging.halfCasePieces} pieces` : <span className="muted">Not offered</span>}</dd>
+            <dt>{/glass bottle/i.test(p.name) ? "Full tray" : "Full case"}</dt><dd>{p.packaging.piecesPerCase ? `${p.packaging.piecesPerCase} Qty / ${/glass bottle/i.test(p.name) ? "Tray" : "Case"}` : "Not confirmed yet"}</dd><dt>Half case</dt><dd>{p.packaging.halfCasePieces ? `${p.packaging.halfCasePieces} pieces` : <span className="muted">Not offered</span>}</dd>
             <dt>Quarter case</dt><dd>{p.packaging.quarterCasePieces ? `${p.packaging.quarterCasePieces} pieces` : <span className="muted">Not offered</span>}</dd><dt>Single piece</dt><dd>1 piece</dd></dl>
             <p className="muted small" style={{ margin: "14px 0 0" }}>Prices for these units follow from the retailer price per case when an order is processed. They are not listed in the catalogue.</p></div></Card>}
         </div>

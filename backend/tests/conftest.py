@@ -50,6 +50,11 @@ def _table_exists(name: str) -> bool:
         return c.execute(text("select to_regclass(:n) is not null"), {"n": "public." + name}).scalar()
 
 
+def _column_exists(table: str, column: str) -> bool:
+    with _owner.begin() as c:
+        return bool(c.execute(text("select 1 from information_schema.columns where table_schema = 'public' and table_name = :t and column_name = :c"), {"t": table, "c": column}).first())
+
+
 def _run_sql(sql: str) -> None:
     raw = _owner.raw_connection()
     try:
@@ -64,6 +69,9 @@ def migrated():
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
+        if _column_exists("users", "avatar_file_id"):
+            _run_sql("update order_items set unit_price = coalesce(unit_price, 0), line_total = coalesce(line_total, 0)")   # test data only: lets the 0019 rollback below run its normal path
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0019_customer_features.down.sql"), encoding="utf-8").read())   # 0019 sits on top of everything: its rollback runs first
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.down.sql"), encoding="utf-8").read())   # 0018 sits on top of everything: its rollback runs first
     _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.down.sql"), encoding="utf-8").read())   # 0017 first (it sits on top), exercising its rollback on every run
     if _table_exists("invoice_share_links"):
@@ -98,6 +106,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0015_invoices.up.sql"), encoding="utf-8").read())  # invoices: drafts, issue, PDF, share, payments
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.up.sql"), encoding="utf-8").read())  # UPI payee name
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.up.sql"), encoding="utf-8").read())  # shared PDF prints the live Agency Profile
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0019_customer_features.up.sql"), encoding="utf-8").read())  # profile photo link, price-pending order lines
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

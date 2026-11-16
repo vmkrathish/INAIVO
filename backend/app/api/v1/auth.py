@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_principal, require
 from app.core.db import get_db
 from app.core.ratelimit import rate_limit
+from app.schemas.agency import SetLogoRequest as SetPhotoRequest   # same shape: {fileId}
+from app.storage.supabase import SupabaseStorage, get_storage
 from app.schemas.auth import ChangePasswordRequest, MyProfileUpdate, GoogleLoginRequest, LoginRequest, LoginResponse, RefreshRequest, RegisterDeviceRequest, UserOut
 from app.security.permissions import ROLE_PERMISSIONS, Role
 from app.security.principal import Principal
@@ -51,6 +53,17 @@ def me(principal: Principal = Depends(require(allow_pending_password_change=True
 def update_me(body: MyProfileUpdate, principal: Principal = Depends(require()), db: Session = Depends(get_db)):
     """Edit your own name, phone and email. The account is the signed-in one; it cannot be chosen by the caller."""
     return svc.update_my_profile(db, principal, body.full_name, body.phone, body.email, body.current_password)
+
+
+@router.put("/me/photo", response_model=UserOut, dependencies=[Depends(rate_limit("my-photo", 20))])
+def set_my_photo(body: SetPhotoRequest, principal: Principal = Depends(require()), db: Session = Depends(get_db), storage: SupabaseStorage = Depends(get_storage)):
+    """The signed-in person's own profile photo (upload it first through /files/upload-url with purpose user_avatar, then /files/{id}/confirm)."""
+    return svc.set_my_photo(db, principal, body.file_id, storage)
+
+
+@router.delete("/me/photo", response_model=UserOut)
+def remove_my_photo(principal: Principal = Depends(require()), db: Session = Depends(get_db), storage: SupabaseStorage = Depends(get_storage)):
+    return svc.remove_my_photo(db, principal, storage)
 
 
 @router.post("/devices", status_code=204)
