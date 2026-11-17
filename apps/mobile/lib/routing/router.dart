@@ -25,6 +25,7 @@ import '../features/invoices/invoice_editor_screen.dart';
 import '../features/invoices/invoice_screens.dart';
 import '../features/orders/orders_screens.dart';
 import '../features/orders/returns_closing_screens.dart';
+import '../features/dispatch/dispatch_screens.dart';
 import '../features/requests/requests_screens.dart';
 import '../features/shell/app_shell.dart';
 import '../features/users/user_detail_screen.dart';
@@ -102,6 +103,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/inventory/inwards', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: InwardsScreen()))),
           GoRoute(path: '/inventory/inwards/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:write'], child: InwardFormScreen()))),
           GoRoute(path: '/inventory/inwards/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read'], child: InwardDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/dispatches', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['dispatch:read'], child: DispatchesScreen()))),
+          GoRoute(path: '/dispatches/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['dispatch:read'], child: DispatchScreen()))),
+          GoRoute(path: '/dispatches/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['dispatch:read'], child: DispatchDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/inventory/vehicles', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: VehiclesScreen()))),
           GoRoute(path: '/inventory/loads/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:write'], child: LoadFormScreen()))),
           GoRoute(path: '/inventory/loads/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read'], child: LoadDetailScreen(id: s.pathParameters['id']!)))),

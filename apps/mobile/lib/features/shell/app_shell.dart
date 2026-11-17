@@ -30,7 +30,7 @@ const navGroups = <NavGroup>[
   NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:create:staff'), NavItem('Office Staff', Icons.badge_outlined, path: '/office-staff', perm: 'user:create:staff'),
     NavItem('Salesmen', Icons.local_shipping_outlined, path: '/salesmen', perm: 'user:create:staff'), NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer')]),
   NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined, path: '/inventory/stock', perm: 'inventory:read'), NavItem('Stock Inward', Icons.move_to_inbox_outlined, path: '/inventory/inwards', perm: 'inventory:read'),
-    NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
+    NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Route Dispatches', Icons.alt_route, path: '/dispatches', perm: 'dispatch:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
     NavItem('Damage & Adjustments', Icons.report_problem_outlined, path: '/inventory/adjustments', perm: 'inventory:read'), NavItem('Stock Reports', Icons.trending_up, path: '/inventory/reports', perm: 'inventory:read'),
     NavItem('My Stock', Icons.warehouse_outlined, path: '/my-stock', perm: 'stock:mine')]),
   NavGroup('Business Operations', [NavItem('Shop', Icons.storefront_outlined, path: '/shop', perm: 'order:place'),
@@ -51,7 +51,7 @@ final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
   '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
-  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
+  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
   '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/shop': 'Shop', '/bill-requests': 'Bill requests', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'Create bill', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.

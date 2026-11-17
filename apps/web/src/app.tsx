@@ -23,6 +23,9 @@ import { AgencyPage } from "./features/agency/AgencyPage.tsx";
 import { GodownStockPage } from "./features/inventory/GodownStockPage.tsx";
 import { StockInwardPage } from "./features/inventory/StockInwardPage.tsx";
 import { VehiclesPage } from "./features/inventory/VehiclesPage.tsx";
+import { DispatchPage } from "./features/dispatch/DispatchPage.tsx";
+import { DispatchesPage } from "./features/dispatch/DispatchesPage.tsx";
+import { DispatchDetailPage } from "./features/dispatch/DispatchDetailPage.tsx";
 import { MovementsPage } from "./features/inventory/MovementsPage.tsx";
 import { AdjustmentsPage } from "./features/inventory/AdjustmentsPage.tsx";
 import { ReportsPage } from "./features/inventory/ReportsPage.tsx";
@@ -128,6 +131,9 @@ export function App() {
         <Route path="inventory/stock" element={<Guard anyOf={["inventory:read"]}><GodownStockPage /></Guard>} />
         <Route path="inventory/inwards" element={<StockInwardPage />} />
         <Route path="inventory/vehicles" element={<VehiclesPage />} />
+        <Route path="dispatches" element={<Guard anyOf={["dispatch:read"]}><DispatchesPage /></Guard>} />
+        <Route path="dispatches/new" element={<Guard anyOf={["dispatch:read"]}><DispatchPage /></Guard>} />
+        <Route path="dispatches/:id" element={<Guard anyOf={["dispatch:read"]}><DispatchDetailPage /></Guard>} />
         <Route path="inventory/movements" element={<MovementsPage />} />
         <Route path="inventory/adjustments" element={<AdjustmentsPage />} />
         <Route path="inventory/reports" element={<ReportsPage />} />

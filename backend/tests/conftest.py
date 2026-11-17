@@ -69,6 +69,8 @@ def migrated():
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
+        if _table_exists("route_dispatches"):
+            _run_sql("drop table route_dispatch_events, route_dispatch_notifications, route_dispatch_invoices, route_dispatch_routes, route_dispatches, dispatch_day_counters cascade")   # 0022 sits on top of everything (test data only: its rollback refuses to drop history)
         if _table_exists("route_stops"):
             _run_sql("delete from route_stops")   # test data only: the 0021 rollback refuses to drop a table that holds stops
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0021_routes_management.down.sql"), encoding="utf-8").read())   # 0021 sits on top of everything: its rollback runs first
@@ -113,6 +115,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0019_customer_features.up.sql"), encoding="utf-8").read())  # profile photo link, price-pending order lines
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0020_purge_inactive_product.up.sql"), encoding="utf-8").read())  # permanent removal of never-used inactive products
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0021_routes_management.up.sql"), encoding="utf-8").read())  # routes management: codes, vehicle, stops
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0022_route_dispatch.up.sql"), encoding="utf-8").read())  # consolidated route dispatch
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

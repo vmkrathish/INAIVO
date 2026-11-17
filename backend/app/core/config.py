@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # Server-side only. The service-role key is used for Storage signed URLs and never leaves the backend.
     supabase_url: str | None = None
     supabase_service_role_key: SecretStr | None = None
+    # Customer dispatch notifications: no SMS / WhatsApp provider is integrated yet. While this is empty, messages are stored as NOT_CONFIGURED and never reported as sent.
+    notify_provider: str | None = None
     signed_download_seconds: int = 300
     signed_image_seconds: int = 3600   # pictures and the logo: one link is reused (and cached by the app) for an hour
 

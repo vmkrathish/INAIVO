@@ -21,7 +21,8 @@ class _VehiclesState extends ConsumerState<VehiclesScreen> {
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'vehicle:manage'), write = canDo(ref, 'inventory:write');
     return PageScaffold(title: 'Vehicles & loading', subtitle: 'Vehicles, their stock and approved load / unload movements',
-      actions: [if (manage) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => _addVehicle(context), icon: const Icon(Icons.add), label: const Text('Add vehicle')),
+      actions: [if (canDo(ref, 'dispatch:manage')) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/dispatches/new'), icon: const Icon(Icons.merge_type), label: const Text('Merge Bills & Prepare Route Dispatch')),
+        if (manage) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => _addVehicle(context), icon: const Icon(Icons.add), label: const Text('Add vehicle')),
         if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads/new'), icon: const Icon(Icons.swap_vert), label: const Text('Load / unload'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ChoiceRow(options: const [('vehicles', 'Vehicles'), ('loads', 'Loads')], value: _tab, onChanged: (v) => setState(() => _tab = v ?? 'vehicles')), const SizedBox(height: 12),

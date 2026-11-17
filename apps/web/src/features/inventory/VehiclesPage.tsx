@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { Load, LoadList, ProductStock, StockList, UserPage, Vehicle } from "@inaivo/contracts";
 import { z } from "zod";
@@ -21,7 +22,7 @@ export function VehiclesPage() {
   return (
     <>
       <PageHeader title="Vehicles & Loading" subtitle="Each vehicle is a mobile godown. Stock moves between the godown and a vehicle only through an approved loading or unloading."
-        actions={manage ? <Button icon="plus" onClick={() => setAdding(true)}>Add vehicle</Button> : undefined} />
+        actions={<span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>{can("dispatch:manage") && <Link className="x-btn secondary" to="/dispatches/new">Merge Bills &amp; Prepare Route Dispatch</Link>}{manage && <Button icon="plus" onClick={() => setAdding(true)}>Add vehicle</Button>}</span>} />
       <div style={{ marginBottom: 14 }}><Segmented value={tab} onChange={setTab} options={[{ value: "vehicles", label: "Vehicles" }, { value: "loads", label: "Loading requests", count: waiting }]} /></div>
       {tab === "vehicles" ? (
         <Card>

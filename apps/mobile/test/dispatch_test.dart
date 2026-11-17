@@ -1,0 +1,123 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inaivo/data/auth_repository.dart';
+import 'package:inaivo/features/dispatch/dispatch_screens.dart';
+
+import 'role_parity_test.dart' show Server, host, size;
+
+const _read = ['dispatch:read', 'route:read', 'invoice:read', 'inventory:read'];
+const office = AuthUser(id: '2', fullName: 'Office', role: 'OFFICE_STAFF', phone: '2', permissions: [..._read, 'dispatch:manage']);
+const admin = AuthUser(id: '1', fullName: 'Admin', role: 'ADMIN', phone: '1', permissions: [..._read, 'dispatch:manage', 'dispatch:cancel']);
+const salesman = AuthUser(id: '3', fullName: 'Salesman', role: 'SALESMAN', phone: '3', permissions: _read);
+
+Map<String, dynamic> _row(int i, String shop, String status, String paid) => {
+  'invoiceId': 'inv$i', 'invoiceNumber': 'SRS-0$i', 'invoiceDate': '2026-11-16', 'customerId': 'c$i', 'shopName': shop, 'customerCode': 'CUS-$i', 'routeName': 'Salem North', 'routeCode': 'R001',
+  'total': '1000.00', 'paid': paid, 'due': (1000 - double.parse(paid)).toStringAsFixed(2), 'paymentStatus': status,
+  'products': [{'name': 'Bisleri 200ml', 'complementary': false, 'cases': 5, 'loose': 2, 'pieces': 122}, if (i == 1) {'name': 'Bisleri 200ml', 'complementary': true, 'cases': 1, 'loose': 0, 'pieces': 24}],
+};
+Map<String, dynamic> _shop(int i, String shop, String status, String paid) => {
+  ..._row(i, shop, status, paid), 'sequence': i,
+  'items': [{'productId': 'p1', 'name': 'Bisleri 200ml', 'cases': 5, 'loose': 2, 'pieces': 122, 'complementary': false}],
+  'complementaryItems': [if (i == 1) {'productId': 'p1', 'name': 'Bisleri 200ml', 'cases': 1, 'loose': 0, 'pieces': 24, 'complementary': true}],
+};
+Finder keyed(String prefix) => find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith(prefix));
+final eligible = {'items': [_row(1, 'Alpha Stores', 'PARTIALLY_PAID', '100.00'), _row(2, 'Beta Stores', 'PAID', '1000.00'), _row(3, 'Gamma Stores', 'UNPAID', '0.00')], 'total': 3, 'filterRequired': false};
+final report = {
+  'products': [{'productId': 'p1', 'name': 'Bisleri 200ml', 'brand': 'Bisleri', 'imageFileId': null, 'piecesPerCase': 24, 'ordered': {'cases': 30, 'loose': 6, 'pieces': 726}, 'complementary': {'cases': 1, 'loose': 0, 'pieces': 24}, 'total': {'cases': 31, 'loose': 6, 'pieces': 750}}],
+  'shops': [_shop(1, 'Alpha Stores', 'PARTIALLY_PAID', '100.00'), _shop(2, 'Beta Stores', 'PAID', '1000.00'), _shop(3, 'Gamma Stores', 'UNPAID', '0.00')],
+  'totals': {'invoiceCount': 3, 'shopCount': 3, 'invoiceTotal': '3000.00', 'paid': '1100.00', 'due': '1900.00', 'paidCount': 1, 'partiallyPaidCount': 1, 'unpaidCount': 1, 'orderedPieces': 726, 'complementaryPieces': 24, 'totalPieces': 750, 'complementaryValue': '0.00'},
+};
+final detail = {'id': 'd1', 'dispatchNumber': 'DSP-20261117-001', 'dispatchDate': '2026-11-17', 'status': 'OUT_FOR_DELIVERY', 'registrationNumber': 'TN30AB1234', 'vehicleName': 'Tata Ace', 'salesmanName': 'Ravi',
+  'invoiceCount': 3, 'invoiceTotal': '3000.00', 'routeNames': 'Salem North', 'report': report, 'warnings': <String>[], 'events': [{'event': 'PREPARED', 'note': '3 invoices', 'createdAt': '2026-11-17T03:00:00Z', 'byName': 'Office'}],
+  'notifications': [{'id': 'n1', 'shopName': 'Alpha Stores', 'status': 'NOT_CONFIGURED', 'message': 'Hello Alpha Stores, your order is scheduled for delivery today.'}]};
+Server server() => Server({
+  'GET /routes': [{'id': 'r1', 'name': 'Salem North', 'code': 'R001', 'active': true}, {'id': 'r2', 'name': 'Attur', 'code': 'R002', 'active': true}, {'id': 'r3', 'name': 'Closed', 'code': 'R003', 'active': false}],
+  'GET /dispatches/eligible-invoices': eligible, 'POST /dispatches/preview': report,
+  'GET /dispatches/vehicles': [{'id': 'v1', 'registrationNumber': 'TN30AB1234', 'vehicleName': 'Tata Ace', 'salesmanId': 's1', 'salesmanName': 'Ravi'}, {'id': 'v2', 'registrationNumber': 'TN30CD5678', 'vehicleName': 'Eicher', 'salesmanId': null, 'salesmanName': null}],
+  'POST /dispatches': detail, 'GET /dispatches/d1': detail,
+});
+
+Future<void> _merge(WidgetTester t) async {
+  await t.tap(find.text('All Routes')); await t.pump();
+  await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
+  await t.tap(find.text('Select All')); await t.pump();
+  await t.tap(find.text('Merge Bills (3)')); await t.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('lists nothing until a filter is applied, and offers only active routes', (t) async {
+    size(t, 420, 4000); final srv = server();
+    await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle();
+    expect(find.text('Choose a filter first'), findsOneWidget); expect(keyed('eligible-row'), findsNothing);
+    expect(find.textContaining('Salem North (R001)'), findsOneWidget); expect(find.textContaining('Closed'), findsNothing);
+    expect(srv.calls.where((c) => c.path.contains('eligible')), isEmpty);
+    expect(t.widget<FilledButton>(find.ancestor(of: find.text('Show invoices'), matching: find.byType(FilledButton))).onPressed, isNull);
+  });
+
+  testWidgets('All Routes lists invoices with payment status; Select All / Clear Selection drive the Merge button', (t) async {
+    size(t, 420, 4000); final srv = server();
+    await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle();
+    await t.tap(find.text('All Routes')); await t.pump(); await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
+    expect(srv.calls.firstWhere((c) => c.path.contains('eligible')).queryParameters['allRoutes'], 'true');
+    expect(keyed('eligible-row'), findsNWidgets(3));
+    expect(find.text('Partially paid'), findsOneWidget); expect(find.text('Paid'), findsOneWidget); expect(find.text('Unpaid'), findsOneWidget);
+    expect(find.textContaining('Complimentary: Bisleri 200ml – 1 case'), findsOneWidget);
+    expect(t.widget<FilledButton>(find.ancestor(of: find.text('Merge Bills (0)'), matching: find.byType(FilledButton))).onPressed, isNull);
+    await t.tap(find.text('Select All')); await t.pump(); expect(find.text('Merge Bills (3)'), findsOneWidget);
+    await t.tap(find.text('Clear Selection')); await t.pump(); expect(find.text('Merge Bills (0)'), findsOneWidget);
+  });
+
+  testWidgets('selected routes and dates are sent as filters', (t) async {
+    size(t, 420, 4000); final srv = server();
+    await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle();
+    await t.tap(find.textContaining('Salem North (R001)')); await t.tap(find.textContaining('Attur (R002)')); await t.pump();
+    await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
+    expect(srv.calls.firstWhere((c) => c.path.contains('eligible')).uri.queryParametersAll['routeIds'], ['r1', 'r2']);
+  });
+
+  testWidgets('Merge Bills shows the consolidated summary and the shop breakdown, complimentary apart', (t) async {
+    size(t, 420, 6000); final srv = server();
+    await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle(); await _merge(t);
+    expect(jsonDecode(jsonEncode(srv.posts('/dispatches/preview').single.data)), {'invoiceIds': ['inv1', 'inv2', 'inv3']});
+    expect(find.text('A. Consolidated product summary'), findsOneWidget); expect(find.text('B. Individual shop breakdown'), findsOneWidget);
+    expect(find.textContaining('Cases 30 · Loose 6 · Total 726 pcs'), findsOneWidget); expect(find.textContaining('Complimentary: 1 case (24 pcs)'), findsOneWidget);
+    expect(find.textContaining('Including complimentary: 31 cases + 6 pieces · 750 pcs'), findsOneWidget);
+    expect(keyed('shop-block'), findsNWidgets(3)); expect(find.textContaining('(not payable)'), findsOneWidget);
+    expect(find.textContaining('Balance due Rs. 1,000.00'), findsOneWidget);
+  });
+
+  testWidgets('confirming needs a vehicle, shows the assigned salesman and a summary, and sends one idempotent request', (t) async {
+    size(t, 420, 6000); final srv = server();
+    await t.pumpWidget(host(const DispatchScreen(), admin, srv)); await t.pumpAndSettle(); await _merge(t);
+    final confirmBtn = find.ancestor(of: find.text('Confirm & Prepare Dispatch'), matching: find.byType(FilledButton));
+    expect(t.widget<FilledButton>(confirmBtn).onPressed, isNull);
+    await t.tap(find.text('Vehicle')); await t.pumpAndSettle(); await t.tap(find.text('TN30AB1234 · Tata Ace').last); await t.pumpAndSettle();
+    expect(find.text('Salesman: Ravi'), findsOneWidget);
+    await t.tap(confirmBtn); await t.pumpAndSettle();
+    expect(find.byKey(const Key('confirm-summary')), findsOneWidget); expect(find.textContaining('3 invoices · 3 shops'), findsOneWidget); expect(find.textContaining('Vehicle: TN30AB1234'), findsOneWidget);
+    await t.tap(find.text('Confirm dispatch')); await t.pumpAndSettle();
+    final post = srv.posts('/dispatches').where((c) => !c.path.endsWith('preview')).single;
+    expect(post.headers['Idempotency-Key'], isNotEmpty);
+    expect(jsonDecode(jsonEncode(post.data)), containsPair('vehicleId', 'v1')); expect(jsonDecode(jsonEncode(post.data)), containsPair('invoiceIds', ['inv1', 'inv2', 'inv3']));
+  });
+
+  testWidgets('a salesman can review the merged report but is not offered the confirmation', (t) async {
+    size(t, 420, 6000); final srv = server();
+    await t.pumpWidget(host(const DispatchScreen(), salesman, srv)); await t.pumpAndSettle(); await _merge(t);
+    expect(find.textContaining('cannot prepare a dispatch'), findsOneWidget); expect(find.text('Confirm & Prepare Dispatch'), findsNothing);
+    expect(srv.calls.where((c) => c.path.contains('/dispatches/vehicles')), isEmpty);
+  });
+
+  testWidgets('detail: sheet actions, honest not-sent notice, cancel only for admin', (t) async {
+    size(t, 420, 8000);
+    await t.pumpWidget(host(const DispatchDetailScreen(id: 'd1'), admin, server())); await t.pumpAndSettle();
+    expect(find.text('Dispatch DSP-20261117-001'), findsOneWidget);
+    for (final l in ['View sheet', 'Print sheet', 'Download PDF', 'Mark delivered', 'Cancel dispatch']) { expect(find.text(l), findsOneWidget, reason: l); }
+    expect(find.textContaining('have not been sent'), findsOneWidget); expect(find.textContaining('Not sent – no messaging provider configured'), findsOneWidget);
+    await t.pumpWidget(host(const DispatchDetailScreen(id: 'd1'), office, server())); await t.pumpAndSettle();
+    expect(find.text('Cancel dispatch'), findsNothing); expect(find.text('Mark delivered'), findsOneWidget);
+    await t.pumpWidget(host(const DispatchDetailScreen(id: 'd1'), salesman, server())); await t.pumpAndSettle();
+    expect(find.text('Mark delivered'), findsNothing); expect(keyed('notification'), findsNothing);
+  });
+}
