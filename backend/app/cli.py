@@ -26,6 +26,8 @@
                                                   permanently removes an INACTIVE product nothing references (needs migration 0020)
   python -m app.cli purge-catalogue-products --admin-phone P [--dry-run]
                                                   permanently removes BIS-LIMONATA-160ML, BIS-CLUBSODA-600ML, TILO-LIME-200ML (+ the Tilo opening-stock rows); needs migration 0024
+  python -m app.cli purge-demo-account --admin-phone P [--dry-run]
+                                                  permanently removes the leftover demo login 0000000101 and its audit rows (needs migration 0025)
   python -m app.cli purge-demo-customers --admin-phone P [--dry-run]
                                                   permanently removes the [DEMO] customers (needs migration 0023); prints the plan first; --dry-run rolls back
   python -m app.cli fix-bisleri-2l-price --admin-phone P [--dry-run]
@@ -55,7 +57,7 @@ from app.core.config import get_settings
 from app.core.db import session_factory, set_context
 from app.catalogue_import import import_catalogue
 from app.catalogue_update import add_skus, correct_maaza_135, purge_product, set_maaza_135_price, update_catalogue
-from app.data_corrections import fix_bisleri_2l_price, plan_demo_purge, plan_product_purge, purge_catalogue_products, purge_demo_customers
+from app.data_corrections import fix_bisleri_2l_price, plan_demo_purge, plan_product_purge, purge_catalogue_products, purge_demo_account, purge_demo_customers
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
 from app.security.passwords import MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE, hash_password
@@ -383,6 +385,21 @@ def _cmd_purge_catalogue_products(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_purge_demo_account(argv: list[str]) -> int:
+    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
+    try:
+        report = purge_demo_account(db, admin)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
+    _print_report(report)
+    return 0
+
+
 def _cmd_fix_bisleri_2l_price(argv: list[str]) -> int:
     db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
     try:
@@ -634,6 +651,8 @@ def main(argv: list[str]) -> int:
         return _cmd_purge_product(argv)
     if cmd == "purge-catalogue-products":
         return _cmd_purge_catalogue_products(argv)
+    if cmd == "purge-demo-account":
+        return _cmd_purge_demo_account(argv)
     if cmd == "purge-demo-customers":
         return _cmd_purge_demo_customers(argv)
     if cmd == "fix-bisleri-2l-price":

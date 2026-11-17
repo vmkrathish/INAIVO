@@ -151,3 +151,24 @@ def purge_catalogue_products(db: Session, admin_id: UUID) -> dict:
         raise RuntimeError(f"verification failed inside the transaction (other products changed {before} -> {after}, targets remaining {gone}); rolled back")
     audit(db, actor_id=admin_id, action="catalogue.products_purged", entity_type="product", detail={"products": [d["product_code"] for d in plan], "results": results})
     return {"removed": len(results), "unrelated_unchanged": before, "details": results}
+
+
+DEMO_ACCOUNT_ID = "0df9731e-1d7f-47cb-bce4-348a4f5e77c1"
+
+
+def purge_demo_account(db: Session, admin_id: UUID, expected_audit: int = 20) -> dict:
+    """Owner-authorised permanent removal of the leftover login 0000000101 and the audit rows that identify it (migration 0025). The audit entry for this
+    operation carries counts only: it must not re-introduce the phone, name or id."""
+    row = db.execute(text("select 1 from users where id = :u"), {"u": DEMO_ACCOUNT_ID}).first()
+    if row is None:
+        return {"removed": 0, "already_absent": 1}
+    users_before = db.execute(text("select count(*) from users")).scalar_one()
+    others_before = db.execute(text("select count(*) from audit_logs")).scalar_one()
+    res = db.execute(text("select purge_demo_account(:u, :a, :n)"), {"u": DEMO_ACCOUNT_ID, "a": admin_id, "n": expected_audit}).scalar_one()
+    users_after = db.execute(text("select count(*) from users")).scalar_one()
+    audit_after = db.execute(text("select count(*) from audit_logs")).scalar_one()
+    left = db.execute(text("select count(*) from audit_logs a where to_jsonb(a)::text ilike '%0000000101%' or to_jsonb(a)::text ilike :i or to_jsonb(a)::text ilike '%demo account%'"), {"i": f"%{DEMO_ACCOUNT_ID}%"}).scalar_one()
+    if users_after != users_before - 1 or audit_after != others_before - expected_audit or left != 0:
+        raise RuntimeError(f"verification failed inside the transaction (users {users_before}->{users_after}, audit {others_before}->{audit_after}, identifying audit rows left {left}); rolled back")
+    audit(db, actor_id=admin_id, action="demo.account_purged", entity_type="user", detail={"audit_rows_removed": expected_audit, "users_before": users_before, "users_after": users_after})
+    return {"removed": 1, "users_before": users_before, "users_after": users_after, "details": res}
