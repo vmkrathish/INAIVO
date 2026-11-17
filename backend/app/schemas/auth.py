@@ -1,3 +1,4 @@
+import re
 from uuid import UUID
 
 from pydantic import EmailStr, Field, field_validator
@@ -7,11 +8,26 @@ from app.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from .common import CamelModel
 from .validators import blank_to_none, phone10, required_text
 
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]{2,}")
+
 
 class LoginRequest(CamelModel):
     identifier: str = Field(min_length=3, max_length=255, description="Phone number or email")
     password: str = Field(min_length=1, max_length=128)
     device_label: str | None = Field(default=None, max_length=100)
+
+    @field_validator("identifier", mode="before")
+    @classmethod
+    def _identifier(cls, v):
+        """A sign-in name is either an email address or a phone number of exactly ten digits (no spaces, +91, letters or symbols). The server enforces it, not only the form."""
+        if not isinstance(v, str):
+            raise ValueError("Enter your phone number or email")
+        v = v.strip()
+        if "@" in v:
+            if not _EMAIL.fullmatch(v):
+                raise ValueError("Enter a valid email address")
+            return v
+        return phone10(v)
 
 
 class GoogleLoginRequest(CamelModel):

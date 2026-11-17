@@ -17,13 +17,16 @@ const wrap = (ui: React.ReactNode) => render(
 beforeEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); useAuth.getState().clear(); });
 
 describe("identifier validation", () => {
-  it("accepts phone and email, rejects junk", () => {
+  it("accepts exactly ten digits or an email, and nothing else", () => {
     expect(validateIdentifier("9865882977")).toBeNull();
-    expect(validateIdentifier("+91 98658-82977")).toBeNull();
+    expect(validateIdentifier("  9865882977 ")).toBeNull();
     expect(validateIdentifier("a@b.co")).toBeNull();
     expect(validateIdentifier("")).toMatch(/Enter/);
-    expect(validateIdentifier("12345")).toMatch(/10-digit/);
     expect(validateIdentifier("a@b")).toMatch(/valid email/);
+    for (const short of ["1", "12345", "986588297"]) expect(validateIdentifier(short)).toMatch(/exactly 10 digits/);
+    for (const long of ["98658829771", "986588297712", "9865882977123", "98658829771234567890"]) expect(validateIdentifier(long)).toMatch(/exactly 10 digits/);
+    for (const junk of ["+919865882977", "+91 98658-82977", "98658 82977", "98658-82977", "98658abcde", "abcdefghij", "9865882977!", "(986)5882977", "٩٨٦٥٨٨٢٩٧٧", "9865882977\n9"])
+      expect(validateIdentifier(junk), junk).not.toBeNull();
   });
 });
 
@@ -49,10 +52,35 @@ describe("SignInPage", () => {
   it("validates before calling the server", async () => {
     const f = vi.spyOn(globalThis, "fetch");
     wrap(<SignInPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((screen.getByRole("button", { name: "Sign in" }) as HTMLButtonElement).disabled).toBe(true);   // nothing valid typed yet
+    fireEvent.submit(document.querySelector("form")!);                                                       // even a forced submit is checked
     expect(await screen.findByText("Enter your phone number or email")).toBeTruthy();
     expect(screen.getByText("Enter your password")).toBeTruthy();
     expect(f).not.toHaveBeenCalled();
+  });
+  it("keeps Sign in disabled and explains why until the phone number is exactly ten digits", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+    wrap(<SignInPage />);
+    const id = screen.getByLabelText("Phone number or email") as HTMLInputElement, btn = () => screen.getByRole("button", { name: "Sign in" }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret-x" } });
+    fireEvent.change(id, { target: { value: "98658" } });
+    expect(btn().disabled).toBe(true);
+    fireEvent.blur(id);
+    expect(await screen.findByText("A phone number must be exactly 10 digits")).toBeTruthy();
+    fireEvent.change(id, { target: { value: "98658abcde" } });
+    expect(await screen.findByText(/digits only/)).toBeTruthy();
+    expect(btn().disabled).toBe(true);
+    fireEvent.change(id, { target: { value: "98658829771234" } });          // typing or pasting more than ten digits is cut at ten
+    expect(id.value).toBe("9865882977");
+    expect(btn().disabled).toBe(false);
+    expect(screen.queryByText("A phone number must be exactly 10 digits")).toBeNull();
+    fireEvent.change(id, { target: { value: "a@b.co" } });                  // an email address is still allowed
+    expect(btn().disabled).toBe(false);
+    fireEvent.submit(document.querySelector("form")!);
+    fireEvent.change(id, { target: { value: "+919865882977" } });
+    fireEvent.submit(document.querySelector("form")!);
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(1));                // only the valid email submission reached the network
+    await new Promise(r => setTimeout(r, 30)); expect(f).toHaveBeenCalledTimes(1);
   });
   it("shows the unreachable message with Retry, and keeps what was typed", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));

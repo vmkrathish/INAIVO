@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show TextInputFormatter, TextEditingValue;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -26,6 +27,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   String? _googleError;
 
   @override void dispose() { _id.dispose(); _pw.dispose(); super.dispose(); }
+
+  /// Shown as soon as the text can no longer become a valid phone number or email (letters or symbols), or when it is too long.
+  String? get _liveError => _id.text.trim().isEmpty ? null : (RegExp(r'[^0-9@\s]').hasMatch(_id.text) || _id.text.trim().length > 10 && RegExp(r'^[0-9]+$').hasMatch(_id.text.trim()) ? validateIdentifier(_id.text) : null);
 
   Future<void> _submit() async {
     if (_busy) return;   // no duplicate submissions
@@ -69,8 +73,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       const SizedBox(height: 22),
       TextField(controller: _id, enabled: !_busy, autofocus: false, keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.next,
         autofillHints: const [AutofillHints.username], autocorrect: false,
-        onChanged: (_) { if (_idError != null) setState(() => _idError = null); },
-        decoration: InputDecoration(labelText: 'Phone number or email', errorText: _idError, floatingLabelBehavior: FloatingLabelBehavior.always)),
+        inputFormatters: [_TenDigitCap()],
+        onChanged: (_) => setState(() => _idError = null),
+        decoration: InputDecoration(labelText: 'Phone number or email', errorText: _idError ?? _liveError, floatingLabelBehavior: FloatingLabelBehavior.always)),
       const SizedBox(height: 16),
       PasswordField(controller: _pw, enabled: !_busy, errorText: _pwError, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(),
         onChanged: (_) { if (_pwError != null) setState(() => _pwError = null); }),
@@ -79,13 +84,20 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       if (_googleError != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: _ErrorBanner(failure: ApiFailure(FailureKind.other, _googleError!))),
       if (_googleNote != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: Text(_googleNote!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13.5))),
       FilledButton(
-        onPressed: (_busy || _googleBusy) ? null : _submit,
+        onPressed: (_busy || _googleBusy || validateIdentifier(_id.text) != null) ? null : _submit,
         child: _busy ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: InaivoColors.inkMuted)), SizedBox(width: 10), Text('Signing in')]) : const Text('Sign in'),
       ),
       const _OrDivider(),
       GoogleButton(onPressed: _busy ? null : _google, loading: _googleBusy),
     ])));
   }
+}
+
+/// Keeps a purely numeric entry to 10 digits; an email or anything else is left for the validator to explain.
+class _TenDigitCap extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue next) =>
+      RegExp(r'^[0-9]+$').hasMatch(next.text) && next.text.length > 10 ? old : next;
 }
 
 class _ErrorBanner extends StatelessWidget {

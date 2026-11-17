@@ -97,3 +97,16 @@ def test_device_tokens_follow_the_signed_in_account_and_go_on_logout(client, wor
     assert [str(r[0]) for r in osql("select user_id from device_tokens where fcm_token = :t", t=body["token"])] == [str(world.salesman)]
     client.post("/api/v1/auth/logout", headers=hdr(b["accessToken"]))
     assert osql("select count(*) from device_tokens where fcm_token = :t", t=body["token"])[0][0] == 0
+
+
+def test_login_identifier_must_be_ten_digits_or_an_email_and_the_server_enforces_it(client, world):
+    phone = world.users["admin"]
+    for bad in [phone + "1", phone[:-1], "+91" + phone, "91 " + phone, phone[:5] + " " + phone[5:], phone[:5] + "-" + phone[5:], "abcdefghij", phone[:9] + "x", "٩" * 10, "a@b", "@b.com", "x@y"]:
+        r = client.post("/api/v1/auth/login", json={"identifier": bad, "password": PW})
+        assert r.status_code == 422, (bad, r.status_code)
+    before = osql("select count(*) from audit_logs where action = 'auth.login_failed'")[0][0]
+    assert client.post("/api/v1/auth/login", json={"identifier": phone + "1", "password": PW}).status_code == 422
+    assert osql("select count(*) from audit_logs where action = 'auth.login_failed'")[0][0] == before   # rejected before any account lookup
+    assert login(client, phone)["user"]["role"] == "ADMIN"                                                # a valid ten-digit number still signs in
+    email = osql("select email from users where id = :i", i=world.office)[0][0]
+    assert login(client, email)["user"]["role"] == "OFFICE_STAFF"                                         # and so does an email address

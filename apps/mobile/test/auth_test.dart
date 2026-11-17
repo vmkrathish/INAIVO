@@ -33,10 +33,12 @@ void main() {
 
   test('identifier validation matches the web app', () {
     expect(validateIdentifier('9865882977'), isNull);
-    expect(validateIdentifier('+91 98658-82977'), isNull);
+    for (final bad in ['+91 98658-82977', '+919865882977', '98658 82977', '98658-82977', '98658829771', '986588297', '98658abcde', '9865882977!']) {
+      expect(validateIdentifier(bad), isNotNull, reason: bad);
+    }
     expect(validateIdentifier('a@b.co'), isNull);
     expect(validateIdentifier(''), contains('Enter'));
-    expect(validateIdentifier('12345'), contains('10-digit'));
+    expect(validateIdentifier('12345'), contains('exactly 10 digits'));
     expect(validateIdentifier('a@b'), contains('valid email'));
   });
 
@@ -68,10 +70,33 @@ void main() {
     t.view.physicalSize = const Size(1200, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     final fake = FakeAuth();
     await t.pumpWidget(host(fake, const SignInScreen())); await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(FilledButton, 'Sign in')); await t.pump();
-    expect(find.text('Enter your phone number or email'), findsOneWidget);
-    expect(find.text('Enter your password'), findsOneWidget);
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign in')).onPressed, isNull);   // disabled until the phone number is valid
+    await t.enterText(find.widgetWithText(TextField, 'Phone number or email'), '98658');
+    await t.pump();
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign in')).onPressed, isNull);
+    await t.enterText(find.widgetWithText(TextField, 'Password'), 'secret-x');
+    await t.testTextInput.receiveAction(TextInputAction.done); await t.pump();                          // a forced submit is still checked
+    expect(find.text('A phone number must be exactly 10 digits'), findsOneWidget);
     expect(fake.signInCalls, 0);
+  });
+
+  testWidgets('sign-in: caps digits at ten, explains letters and symbols, enables Sign in only for a valid number', (t) async {
+    t.view.physicalSize = const Size(1200, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    final fake = FakeAuth();
+    await t.pumpWidget(host(fake, const SignInScreen())); await t.pumpAndSettle();
+    final id = find.widgetWithText(TextField, 'Phone number or email');
+    VoidCallback? press() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign in')).onPressed;
+    await t.enterText(id, '98658abcde'); await t.pump();
+    expect(find.textContaining('digits only'), findsOneWidget);
+    expect(press(), isNull);
+    await t.enterText(id, '9865882977'); await t.pump();
+    await t.enterText(id, '98658829771'); await t.pump();                       // an eleventh digit is not accepted
+    expect(t.widget<TextField>(id).controller!.text, '9865882977');
+    expect(press(), isNotNull);
+    await t.enterText(id, '+919865882977'); await t.pump();
+    expect(press(), isNull);
+    await t.enterText(id, 'a@b.co'); await t.pump();
+    expect(press(), isNotNull);
   });
 
   testWidgets('sign-in: network failure shows the message and Retry, keeps typed values', (t) async {
