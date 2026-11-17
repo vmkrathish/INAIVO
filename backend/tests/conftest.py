@@ -74,6 +74,7 @@ def migrated():
         if _table_exists("route_stops"):
             _run_sql("delete from route_stops")   # test data only: the 0021 rollback refuses to drop a table that holds stops
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0021_routes_management.down.sql"), encoding="utf-8").read())   # 0021 sits on top of everything: its rollback runs first
+        _run_sql("drop function if exists purge_demo_customer(uuid, uuid)")   # 0023 sits on top of everything: its rollback runs first
         _run_sql("drop function if exists purge_inactive_product(uuid, uuid)")   # 0020 sits on top of everything: its rollback runs first
         if _column_exists("users", "avatar_file_id"):
             _run_sql("update order_items set unit_price = coalesce(unit_price, 0), line_total = coalesce(line_total, 0)")   # test data only: lets the 0019 rollback below run its normal path
@@ -116,6 +117,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0020_purge_inactive_product.up.sql"), encoding="utf-8").read())  # permanent removal of never-used inactive products
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0021_routes_management.up.sql"), encoding="utf-8").read())  # routes management: codes, vehicle, stops
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0022_route_dispatch.up.sql"), encoding="utf-8").read())  # consolidated route dispatch
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0023_purge_demo_customer.up.sql"), encoding="utf-8").read())  # permanent removal of one demonstration customer
     if PROPOSED:
         raw = _owner.raw_connection()
         try:
