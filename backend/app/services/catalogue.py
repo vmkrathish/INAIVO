@@ -32,7 +32,7 @@ def _ids_clause(ids: list[UUID]) -> dict:
     return {"ids": ids}
 
 
-_SALESMAN_HIDDEN = ("piece_mrp", "case_mrp", "retailer_case_price", "distributor_case_price", "price_effective_from", "hsn_code", "tax_rate", "pending_price",
+_SALESMAN_HIDDEN = ("piece_mrp", "case_mrp", "distributor_case_price", "price_effective_from", "hsn_code", "tax_rate", "pending_price",
                     "pending_change_requests", "rejection_reason")
 
 
@@ -84,7 +84,7 @@ def build_views(db: Session, products: list[Products], principal: Principal) -> 
         })
         if cost:
             out[-1]["distributor_case_price"] = shown.distributor_case_price if shown else None
-        if principal.role == "SALESMAN":   # read-only product master for a salesman: name, category, brand, manufacturer. No price or tax information at all.
+        if principal.role == "SALESMAN":   # read-only product master for a salesman: identity plus the APPROVED retailer selling price. No MRP, cost, pending price or tax information.
             for k in _SALESMAN_HIDDEN:
                 out[-1].pop(k, None)
     return out

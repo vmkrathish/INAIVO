@@ -66,13 +66,15 @@ describe("agency identity card", () => {
 });
 
 describe("salesman product master", () => {
-  it("shows name, category, brand and manufacturer and nothing price-like or editable", async () => {
+  it("shows the approved retailer price per case, 'Price not yet approved' when there is none, and no MRP, cost or edit control", async () => {
     as(SALES);
-    reply(() => [{ id: id(7), productCode: "SOAP-1", name: "Sample Soap", category: "Soap", brand: "Brand X", manufacturer: "Maker Y", piecesPerCase: 12 }]);
+    reply(() => [{ id: id(7), productCode: "SOAP-1", name: "Sample Soap", category: "Soap", brand: "Brand X", manufacturer: "Maker Y", piecesPerCase: 12, retailerCasePrice: "220.00" },
+                 { id: id(8), productCode: "SOAP-2", name: "Unpriced Soap", category: "Soap", brand: "Brand X", manufacturer: "Maker Y", piecesPerCase: 12 }]);
     mount(<ProductMasterPage />);
     expect(await screen.findByText("Sample Soap")).toBeTruthy();
-    expect(screen.getByText("Brand X")).toBeTruthy(); expect(screen.getByText("Maker Y")).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/₹|MRP|price/i);
+    expect(screen.getByText("₹220.00")).toBeTruthy();
+    expect(screen.getByText("Price not yet approved")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/MRP|purchase|distributor|cost/i);
     expect(screen.queryByRole("link", { name: /add|edit/i })).toBeNull();
   });
 });

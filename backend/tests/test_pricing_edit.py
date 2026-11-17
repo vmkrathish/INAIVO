@@ -91,6 +91,6 @@ def test_purchase_cost_is_never_in_any_non_admin_response(client, world):
 def test_customer_and_salesman_price_behaviour_is_unchanged(client, world):
     p = _product(client, world, approveNow=True)
     s = client.get(f"/api/v1/products/{p['id']}", headers=H(client, world, "salesman")).json()
-    assert not ({"pieceMrp", "caseMrp", "retailerCasePrice", "distributorCasePrice"} & set(s))
+    assert s["retailerCasePrice"] == "350.00" and not ({"pieceMrp", "caseMrp", "distributorCasePrice"} & set(s))
     c = client.get(f"/api/v1/products/{p['id']}", headers=H(client, world, "cust_user1")).json()
     assert c["retailerCasePrice"] == "350.00" and "distributorCasePrice" not in c

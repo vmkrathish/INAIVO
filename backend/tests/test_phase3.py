@@ -9,6 +9,8 @@ PROFILE = {"legalName": "Test Agency Pvt Ltd", "displayName": "Test Agency", "gs
            "city": "Salem", "district": "Salem", "state": "Tamil Nadu", "postalCode": "636001", "phone": "9000000000", "email": "agency@example.com", "invoicePrefix": "SRS",
            "ownerName": "Test Owner"}
 
+# What a salesman may be told about money: the approved retailer selling price (per case, and per ordering unit on the sale screens). Nothing else.
+SALESMAN_MAY_SEE = {"retailerCasePrice", "unitPrice"}
 PRICE_KEYS = {"pieceMrp", "caseMrp", "retailerCasePrice", "distributorCasePrice", "pendingPrice", "unitPrice", "lineTotal", "grandTotal", "subtotal", "hsnCode", "taxRate", "amount", "creditLimit"}
 
 
@@ -73,9 +75,9 @@ def test_agency_card_is_read_only_identity_for_everyone_but_the_administrator(cl
         assert client.put(f"{API}/agency/logo", headers=H(client, world, who), json={"fileId": str(uuid.uuid4())}).status_code == 403
 
 
-# ---- salesman: no user management, no product management, no prices ------------------------------------------------------------------------------------------------
+# ---- salesman: no user management, no product management, only the approved retailer selling price ------------------------------------------------------------------------------------------------
 
-def test_salesman_cannot_manage_users_products_or_see_prices(client, world):
+def test_salesman_cannot_manage_users_products_or_see_prices_other_than_the_retailer_price(client, world):
     sm = H(client, world, "salesman")
     assert client.post(f"{API}/users", headers=sm, json={"fullName": "X", "phone": _phone(), "password": "Passw0rd!x1", "role": "SALESMAN"}).status_code == 403
     assert client.post(f"{API}/users", headers=sm, json={"fullName": "X", "phone": _phone(), "password": "Passw0rd!x1", "role": "CUSTOMER", "shopName": "S", "ownerName": "O",
@@ -94,16 +96,16 @@ def test_salesman_cannot_manage_users_products_or_see_prices(client, world):
 
     listing = client.get(f"{API}/products", headers=sm)
     assert listing.status_code == 200 and listing.json()
-    assert not (keys_in(listing.json()) & PRICE_KEYS), keys_in(listing.json()) & PRICE_KEYS
+    assert not (keys_in(listing.json()) & (PRICE_KEYS - SALESMAN_MAY_SEE)), keys_in(listing.json()) & (PRICE_KEYS - SALESMAN_MAY_SEE)
     one = client.get(f"{API}/products/{world.product}", headers=sm).json()
-    assert {"name", "category", "brand", "manufacturer"} <= set(one) and not (set(one) & PRICE_KEYS)
-    # the same product still carries its prices for staff and customers: only the salesman's view is price-free
+    assert {"name", "category", "brand", "manufacturer"} <= set(one) and not (set(one) & (PRICE_KEYS - SALESMAN_MAY_SEE))
+    # the same product carries MRP for staff and customers; the salesman's view has the retailer price but no MRP
     assert "retailerCasePrice" in client.get(f"{API}/products/{world.product}", headers=H(client, world, "office")).json()
     assert "retailerCasePrice" in client.get(f"{API}/products/{world.product}", headers=H(client, world, "cust_user1")).json()
     units = client.get(f"{API}/products/{world.product}/order-units", headers=sm).json()
-    assert not (keys_in(units) & PRICE_KEYS)
+    assert not (keys_in(units) & (PRICE_KEYS - SALESMAN_MAY_SEE))
     cat = client.get(f"{API}/orders/catalogue", headers=sm).json()
-    assert not (keys_in(cat) & PRICE_KEYS)
+    assert not (keys_in(cat) & (PRICE_KEYS - SALESMAN_MAY_SEE))
 
 
 # ---- customer requests ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -187,7 +189,7 @@ def test_bill_request_is_editable_only_while_draft_and_only_by_its_creator(clien
     edit = {"customerId": str(world.cust1), "items": [{"productId": str(world.product), "packagingOptionId": case, "quantity": 2}], "notes": "edited"}
     assert client.put(f"{API}/bill-requests/{rid}", headers=sm, json=edit).status_code == 200
     got = client.get(f"{API}/bill-requests/{rid}", headers=sm).json()
-    assert got["status"] == "DRAFT" and got["pieces"] == 18 and got["notes"] == "edited" and not (keys_in(got) & PRICE_KEYS)
+    assert got["status"] == "DRAFT" and got["pieces"] == 18 and got["notes"] == "edited" and not (keys_in(got) & (PRICE_KEYS - SALESMAN_MAY_SEE))
 
     other_id, other = second_salesman(client, world)
     assert client.get(f"{API}/bill-requests/{rid}", headers=other).status_code == 404                                                   # another salesman sees nothing
@@ -245,7 +247,7 @@ def test_bill_request_posting_deducts_the_own_vehicle_exactly_once_and_requests_
     client.post(f"{API}/bill-requests/{a['id']}/post", headers=off)
     assert bal(world.vloc, world.product) == 2 and len(movements(oid)) == 1                       # a repeat never deducts again
     sale = client.get(f"{API}/orders/{oid}", headers=sm).json()                                   # the salesman sees his own sale, quantities only
-    assert sale["orderType"] == "FIELD_SALE" and not (keys_in(sale) & PRICE_KEYS)
+    assert sale["orderType"] == "FIELD_SALE" and not (keys_in(sale) & (PRICE_KEYS - SALESMAN_MAY_SEE))
     assert client.get(f"{API}/orders/{oid}", headers=H(client, world, "office")).json()["grandTotal"] == "600.00"
     rejected = client.post(f"{API}/bill-requests", headers=sm, json=one(0))
     assert rejected.status_code == 422
@@ -264,7 +266,7 @@ def test_salesman_responses_never_contain_a_price_key_anywhere(client, world):
     for path in paths:
         r = client.get(f"{API}{path}", headers=sm)
         assert r.status_code == 200, (path, r.status_code, r.text[:200])
-        bad = keys_in(r.json()) & (PRICE_KEYS | {"unitCost", "costPrice", "totalCost", "stockValue"})
+        bad = keys_in(r.json()) & ((PRICE_KEYS - SALESMAN_MAY_SEE) | {"unitCost", "costPrice", "totalCost", "stockValue"})
         assert not bad, (path, bad)
 
 

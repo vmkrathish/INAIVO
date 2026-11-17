@@ -68,8 +68,8 @@ def test_distributor_price_is_staff_only(client, world):
         h = H(client, world, who)
         got = client.get(f"/api/v1/products/{p['id']}", headers=h)
         assert got.status_code == 200
-        if who == "salesman":   # a salesman sees no price of any kind (retailer, MRP, distributor)
-            assert not ({"retailerCasePrice", "pieceMrp", "caseMrp"} & set(got.json()))
+        if who == "salesman":   # a salesman sees the approved retailer price, never an MRP or the purchase cost
+            assert got.json()["retailerCasePrice"] == "350.00" and not ({"pieceMrp", "caseMrp", "pendingPrice"} & set(got.json()))
         else:
             assert got.json()["retailerCasePrice"] == "350.00"
         assert "distributorCasePrice" not in got.json() and "300" not in str(got.json().get("pendingPrice"))

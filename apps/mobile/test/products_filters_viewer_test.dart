@@ -115,6 +115,14 @@ void main() {
     expect(find.descendant(of: pic('Eco Soap'), matching: find.byType(GestureDetector)), findsNothing);
   });
 
+  testWidgets('SALESMAN product list shows the approved retailer price per case, and never an MRP or a purchase cost', (t) async {
+    await open(t, user('SALESMAN', const []), const ProductMasterScreen());
+    expect(find.text('Retailer price / case: ₹100.00'), findsNWidgets(4));
+    expect(find.textContaining('MRP'), findsNothing);
+    expect(find.textContaining('urchase'), findsNothing);
+    expect(find.textContaining('istributor'), findsNothing);
+  });
+
   for (final (role, perms) in [('OFFICE_STAFF', ['agency:read', 'product:write']), ('SALESMAN', ['agency:read']), ('CUSTOMER', ['agency:read'])]) {
     testWidgets('$role: the agency page is read-only and its logo still opens full screen', (t) async {
       await open(t, user(role, perms), const AgencyScreen());

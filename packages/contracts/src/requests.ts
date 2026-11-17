@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MoneySchema } from "./common.ts";
 
 const Id = z.string().uuid();
 const Int = z.number().int();
@@ -55,4 +56,4 @@ export const MyMovement = z.object({ id: Id, createdAt: z.string(), movementType
 export const MyMovementList = z.object({ items: z.array(MyMovement), total: Int });
 
 /** The salesman's read-only product master: identity only, never a price. */
-export const MasterProduct = z.object({ id: Id, productCode: z.string(), name: z.string(), category: Txt, brand: Txt, manufacturer: Txt, piecesPerCase: Int.nullable().optional() });
+export const MasterProduct = z.object({ id: Id, productCode: z.string(), name: z.string(), category: Txt, brand: Txt, manufacturer: Txt, piecesPerCase: Int.nullable().optional(), retailerCasePrice: MoneySchema.nullable().optional() });
