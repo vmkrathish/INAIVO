@@ -98,3 +98,56 @@ def fix_bisleri_2l_price(db: Session, admin_id: UUID, apply: bool = True) -> dic
         audit(db, actor_id=admin_id, action="price.reclassified", entity_type="product", entity_id=prod[0],
               detail={"price_id": str(pid), "product_code": BIS_CODE, "reason": "Rs 220 was entered as distributor purchase cost but is the retailer selling price per case", "before": before, "after": after})
     return {"product_id": str(prod[0]), "price_id": str(pid), "already_corrected": 0, "before": before, "after": after, "other_price_rows": other_rows}
+
+
+PURGE_PRODUCT_CODES = ("BIS-LIMONATA-160ML", "BIS-CLUBSODA-600ML", "TILO-LIME-200ML")
+PURGE_PRODUCT_NAMES = {"BIS-LIMONATA-160ML": "Bisleri Limonata 160ml", "BIS-CLUBSODA-600ML": "Bisleri Club Soda 600ml", "TILO-LIME-200ML": "Tilo Lime (Citrus Lemon) 200ml"}
+
+
+def _catalogue_snapshot(db: Session) -> dict:
+    """Everything that must NOT change for the other products (counts and totals, excluding the three targets)."""
+    q = lambda sql: db.execute(text(sql), {"c": list(PURGE_PRODUCT_CODES)}).scalar_one()  # noqa: E731
+    return {
+        "products": q("select count(*) from products where product_code <> all(:c)"),
+        "price_rows": q("select count(*) from product_prices x join products p on p.id = x.product_id where p.product_code <> all(:c)"),
+        "price_sum": str(q("select coalesce(sum(coalesce(full_case_price,0)+coalesce(piece_mrp,0)+coalesce(distributor_case_price,0)),0) from product_prices x join products p on p.id = x.product_id where p.product_code <> all(:c)")),
+        "packaging": q("select count(*) from product_packaging_options o join products p on p.id = o.product_id where p.product_code <> all(:c)"),
+        "stock_balances": q("select count(*) from stock_balances b join products p on p.id = b.product_id where p.product_code <> all(:c)"),
+        "stock_pieces": q("select coalesce(sum(quantity_pieces),0) from stock_balances b join products p on p.id = b.product_id where p.product_code <> all(:c)"),
+        "stock_movements": q("select count(*) from stock_movements m join products p on p.id = m.product_id where p.product_code <> all(:c)"),
+        "inward_items": q("select count(*) from stock_inward_items i join products p on p.id = i.product_id where p.product_code <> all(:c)"),
+        "inward_headers": db.execute(text("select count(*) from stock_inwards")).scalar_one(),
+        "tilo_lemon_pieces": db.execute(text("select coalesce(sum(b.quantity_pieces),0) from stock_balances b join products p on p.id = b.product_id where p.product_code = 'TILO-LEMON-200ML'")).scalar_one(),
+    }
+
+
+def plan_product_purge(db: Session) -> list[dict]:
+    rows = db.execute(text("select id, product_code, name, status::text from products where product_code = any(:c) order by product_code"), {"c": list(PURGE_PRODUCT_CODES)}).all()
+    plan = []
+    for pid, code, name, status in rows:
+        d = {"id": str(pid), "product_code": code, "name": name, "status": status}
+        for label, sql in (("packaging_options", "select count(*) from product_packaging_options where product_id = :p"), ("price_rows", "select count(*) from product_prices where product_id = :p"),
+                           ("stock_balances", "select count(*) from stock_balances where product_id = :p"), ("stock_pieces", "select coalesce(sum(quantity_pieces),0) from stock_balances where product_id = :p"),
+                           ("stock_inward_items", "select count(*) from stock_inward_items where product_id = :p"), ("stock_movements", "select count(*) from stock_movements where product_id = :p"),
+                           ("image_rows", "select count(*) from file_assets f join products p on p.image_file_id = f.id where p.id = :p")):
+            d[label] = db.execute(text(sql), {"p": pid}).scalar_one()
+        plan.append(d)
+    return plan
+
+
+def purge_catalogue_products(db: Session, admin_id: UUID) -> dict:
+    plan = plan_product_purge(db)
+    for d in plan:
+        if d["name"] != PURGE_PRODUCT_NAMES[d["product_code"]]:
+            raise RuntimeError(f"{d['product_code']}: name is '{d['name']}', expected '{PURGE_PRODUCT_NAMES[d['product_code']]}'; nothing removed")
+    if not plan:
+        return {"removed": 0, "already_absent": len(PURGE_PRODUCT_CODES)}
+    before = _catalogue_snapshot(db)
+    results = [db.execute(text("select purge_catalogue_product(:p, :a, :c)"), {"p": d["id"], "a": admin_id, "c": d["product_code"]}).scalar_one() for d in plan]
+    after = _catalogue_snapshot(db)
+    # inside the transaction: the other inward items of the same header must be intact (only the Tilo Lime item left it)
+    gone = db.execute(text("select count(*) from products where product_code = any(:c)"), {"c": list(PURGE_PRODUCT_CODES)}).scalar_one()
+    if before != after or gone != 0:
+        raise RuntimeError(f"verification failed inside the transaction (other products changed {before} -> {after}, targets remaining {gone}); rolled back")
+    audit(db, actor_id=admin_id, action="catalogue.products_purged", entity_type="product", detail={"products": [d["product_code"] for d in plan], "results": results})
+    return {"removed": len(results), "unrelated_unchanged": before, "details": results}
