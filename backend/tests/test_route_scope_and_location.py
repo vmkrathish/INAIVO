@@ -251,3 +251,41 @@ def test_capabilities_reports_migration_features(client, world):
 
 def test_capabilities_requires_sign_in(client):
     assert client.get("/api/v1/capabilities").status_code == 401
+
+
+# ---- address and coordinates are stored independently --------------------------------------------------------------------------------------------------
+def _stored(uid):
+    return tuple(osql("select address, latitude, longitude from customers where user_id = :u", u=uid)[0])
+
+
+def test_address_and_coordinates_never_overwrite_each_other(client, world):
+    admin = H(client, world, "admin")
+    ADDR = "12, Salem Main Road, Near the Temple, Kallakurichi"
+    # address with no coordinates
+    uid = client.post("/api/v1/users", headers=admin, json=customer(address=ADDR)).json()["id"]
+    assert _stored(uid) == (ADDR, None, None)
+    # coordinates added later: the typed address is untouched
+    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"latitude": 11.7401, "longitude": 78.9594}).status_code == 200
+    assert _stored(uid)[0] == ADDR and str(_stored(uid)[1]) == "11.740100"
+    # the pin moves repeatedly: the address never changes
+    for la, lo in ((12.0, 79.0), (13.5, 80.25), (9.0, 77.0)):
+        client.patch(f"/api/v1/users/{uid}", headers=admin, json={"latitude": la, "longitude": lo})
+        assert _stored(uid)[0] == ADDR
+    # the address is edited: the coordinates are untouched
+    before = _stored(uid)
+    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"address": "9 New Street, Salem"}).status_code == 200
+    after = _stored(uid)
+    assert after[0] == "9 New Street, Salem" and after[1:] == before[1:]
+    # both sent together are stored exactly as sent
+    client.patch(f"/api/v1/users/{uid}", headers=admin, json={"address": ADDR, "latitude": 13.0827, "longitude": 80.2707})
+    a, la, lo = _stored(uid); assert (a, str(la), str(lo)) == (ADDR, "13.082700", "80.270700")
+    # clearing the location keeps the address
+    client.patch(f"/api/v1/users/{uid}", headers=admin, json={"clearLocation": True})
+    assert _stored(uid) == (ADDR, None, None)
+
+
+def test_coordinates_without_an_address_are_refused_because_the_address_stays_mandatory(client, world):
+    admin = H(client, world, "admin")
+    body = customer(latitude=13.0827, longitude=80.2707); body.pop("address")
+    assert client.post("/api/v1/users", headers=admin, json=body).status_code == 422
+    assert client.post("/api/v1/users", headers=admin, json=customer(address="", latitude=13.0827, longitude=80.2707)).status_code == 422

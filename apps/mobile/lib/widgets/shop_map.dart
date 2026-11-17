@@ -1,6 +1,5 @@
 import 'dart:math' show Point;
 
-import 'dart:async';
 import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -80,22 +79,20 @@ class ShopLocationMap extends StatelessWidget {
   }
 }
 
-/// Optional shop location: use the current location (only when the button is tapped), tap the map, drag the pin, search an address, or type the numbers.
-/// Every newly chosen position is looked up on the INAIVO server (OpenStreetMap) and the address is handed to [onAddress]; the Address field stays editable.
+/// Optional shop location: use the current location (only when the button is tapped), tap the map, drag the pin, search a place, or type the numbers.
+/// The pin and the coordinates are INDEPENDENT of the customer's address: nothing here reads a position back into the address, and there is no reverse geocoding.
 class ShopLocationPicker extends StatefulWidget {
   final String latitude, longitude; final String addressHint; final void Function(String lat, String lng) onChanged;
-  final GeoLookup? geo; final DeviceLocator locator; final AddressSync? sync; final void Function(GeoAddress address)? onAddress;
-  final Duration lookupDelay;
+  final GeoLookup? geo; final DeviceLocator locator;
   const ShopLocationPicker({super.key, required this.latitude, required this.longitude, required this.onChanged, this.addressHint = '',
-    this.geo, this.locator = const GeolocatorDeviceLocator(), this.sync, this.onAddress, this.lookupDelay = const Duration(milliseconds: 400)});
+    this.geo, this.locator = const GeolocatorDeviceLocator()});
   @override State<ShopLocationPicker> createState() => _ShopLocationPickerState();
 }
 
 class _ShopLocationPickerState extends State<ShopLocationPicker> {
   final _map = MapController();
   late final _lat = TextEditingController(text: widget.latitude), _lng = TextEditingController(text: widget.longitude), _query = TextEditingController();
-  List<GeoHit>? _hits; String? _message; bool _busy = false, _locating = false, _looking = false;
-  String? _addressNote; bool _addressFailed = false; Timer? _debounce;
+  List<GeoHit>? _hits; String? _message; bool _busy = false, _locating = false;
   LatLng? _dragging;   // where the pin is while a finger is moving it; saved when the finger lifts
 
   @override
@@ -104,7 +101,7 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
     if (widget.latitude != _lat.text) _lat.text = widget.latitude;     // the form was loaded, cleared or changed from outside
     if (widget.longitude != _lng.text) _lng.text = widget.longitude;
   }
-  @override void dispose() { _debounce?.cancel(); _lat.dispose(); _lng.dispose(); _query.dispose(); super.dispose(); }
+  @override void dispose() { _lat.dispose(); _lng.dispose(); _query.dispose(); super.dispose(); }
 
   LatLng? get _point {
     if (locationError(widget.latitude, widget.longitude) != null || widget.latitude.isEmpty) return null;
@@ -118,32 +115,9 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
   }
   void _dragEnd() { final d = _dragging; if (d == null) return; setState(() => _dragging = null); _set(d.latitude, d.longitude); }
 
-  void _set(double lat, double lng, {bool move = false, bool lookup = true}) {
+  void _set(double lat, double lng, {bool move = false}) {
     widget.onChanged(lat.toStringAsFixed(6), lng.toStringAsFixed(6));
     if (move) _map.move(LatLng(lat, lng), 16);
-    if (lookup) _scheduleLookup(lat, lng);
-  }
-
-  /// A new position: the address text may now be replaced by the one for this spot. Quick successive changes (taps, drags) collapse into one request,
-  /// and an answer for an older position, or one that arrives after the person edited the address, is dropped.
-  void _scheduleLookup(double lat, double lng, {Duration? after}) {
-    final geo = widget.geo; if (geo == null) return;
-    final sync = widget.sync; final ticket = sync?.begin() ?? 0;
-    _debounce?.cancel();
-    setState(() { _looking = true; _addressNote = 'Looking up the address…'; _addressFailed = false; });
-    _debounce = Timer(after ?? widget.lookupDelay, () async {
-      try {
-        final a = await geo.reverse(lat, lng);
-        if (!mounted) return;
-        if (sync != null && !sync.accept(ticket)) { if (mounted && ticket == sync.latest) setState(() { _looking = false; _addressNote = 'Your typed address was kept.'; }); return; }
-        if (!a.found || a.address == null) { setState(() { _looking = false; _addressFailed = true; _addressNote = 'No address is known for this spot. Type the address yourself.'; }); return; }
-        widget.onAddress?.call(a);
-        setState(() { _looking = false; _addressNote = a.complete ? 'Address filled from the map. You can edit it.' : 'Address filled from the map, but some parts (such as the PIN code) were not available. Please check it.'; });
-      } catch (e) {
-        if (!mounted || (sync != null && ticket != sync.latest)) return;
-        setState(() { _looking = false; _addressFailed = true; _addressNote = geoErrorMessage(e); });
-      }
-    });
   }
 
   Future<void> _useCurrentLocation() async {
@@ -156,11 +130,6 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
     } catch (e) {
       if (mounted) setState(() => _message = geoErrorMessage(e));
     } finally { if (mounted) setState(() => _locating = false); }
-  }
-
-  void _typedPosition(String la, String lo) {
-    if (la.isEmpty || lo.isEmpty || locationError(la, lo) != null) return;
-    _scheduleLookup(double.parse(la), double.parse(lo), after: const Duration(milliseconds: 900));
   }
 
   Future<void> _search() async {
@@ -191,15 +160,11 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
       Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         FilledButton.tonalIcon(key: const ValueKey('use-current-location'), style: FilledButton.styleFrom(minimumSize: const Size(190, 48)), onPressed: _locating ? null : _useCurrentLocation,
           icon: _locating ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.my_location), label: Text(_locating ? 'Getting location…' : 'Use current location')),
-        if (p != null && widget.geo != null) TextButton.icon(key: const ValueKey('refresh-address'), onPressed: _looking ? null : () => _scheduleLookup(p.latitude, p.longitude, after: Duration.zero), icon: const Icon(Icons.refresh), label: const Text('Use address from map')),
       ]),
       if (_message != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(_message!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       if (_hits != null && _hits!.isNotEmpty) Container(margin: const EdgeInsets.only(top: 8), constraints: const BoxConstraints(maxHeight: 200), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias,
         child: Material(color: Colors.white, child: ListView(shrinkWrap: true, children: [for (final h in _hits!) ListTile(dense: true, title: Text(h.label, maxLines: 2, overflow: TextOverflow.ellipsis),
           onTap: () { _set(h.latitude, h.longitude, move: true); setState(() => _hits = null); })]))),
-      if (_addressNote != null) Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
-        if (_looking) const Padding(padding: EdgeInsets.only(right: 8), child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))),
-        Expanded(child: Text(_addressNote!, key: const ValueKey('address-note'), style: TextStyle(color: _addressFailed ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5)))])),
       const SizedBox(height: 12),
       ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(height: 300, child: Stack(children: [
         MapPinchGuard(child: FlutterMap(mapController: _map, options: MapOptions(initialCenter: p ?? shopMapDefaultCenter, initialZoom: p == null ? shopMapDefaultZoom : 16, onTap: (_, ll) => _set(ll.latitude, ll.longitude)),
@@ -208,11 +173,11 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
       ]))),
       const SizedBox(height: 12),
       LayoutBuilder(builder: (context, c) {
-        final lat = TextField(controller: _lat, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Latitude', hintText: 'e.g. 13.082680', errorText: err != null && !err.startsWith('Longitude') ? err : null), onChanged: (v) { widget.onChanged(v.trim(), _lng.text.trim()); _typedPosition(v.trim(), _lng.text.trim()); });
-        final lng = TextField(controller: _lng, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Longitude', hintText: 'e.g. 80.270700', errorText: err != null && err.startsWith('Longitude') ? err : null), onChanged: (v) { widget.onChanged(_lat.text.trim(), v.trim()); _typedPosition(_lat.text.trim(), v.trim()); });
+        final lat = TextField(controller: _lat, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Latitude', hintText: 'e.g. 13.082680', errorText: err != null && !err.startsWith('Longitude') ? err : null), onChanged: (v) => widget.onChanged(v.trim(), _lng.text.trim()));
+        final lng = TextField(controller: _lng, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Longitude', hintText: 'e.g. 80.270700', errorText: err != null && err.startsWith('Longitude') ? err : null), onChanged: (v) => widget.onChanged(_lat.text.trim(), v.trim()));
         return c.maxWidth < 420 ? Column(children: [lat, const SizedBox(height: 12), lng]) : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: lat), const SizedBox(width: 12), Expanded(child: lng)]);
       }),
-      Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.latitude.isEmpty && widget.longitude.isEmpty ? null : () { setState(() { _hits = null; _message = null; }); _debounce?.cancel(); _addressNote = null; widget.onChanged('', ''); }, icon: const Icon(Icons.location_off_outlined), label: const Text('Clear location'))),
+      Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.latitude.isEmpty && widget.longitude.isEmpty ? null : () { setState(() { _hits = null; _message = null; }); widget.onChanged('', ''); }, icon: const Icon(Icons.location_off_outlined), label: const Text('Clear location'))),
     ]);
   }
 }

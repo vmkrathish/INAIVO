@@ -33,7 +33,9 @@ final _moneyRe = RegExp(r'^\d+(\.\d{1,2})?$');
 /// Create and edit a user. One screen for both, as on the web.
 class UserFormScreen extends ConsumerStatefulWidget {
   final String? id; final String? initialRole;
-  const UserFormScreen({super.key, this.id, this.initialRole});
+  /// Replaceable in tests; the real device location is only ever requested when Use current location is tapped.
+  final DeviceLocator locator;
+  const UserFormScreen({super.key, this.id, this.initialRole, this.locator = const GeolocatorDeviceLocator()});
   @override ConsumerState<UserFormScreen> createState() => _UserFormScreenState();
 }
 
@@ -44,7 +46,6 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
   bool _loaded = false, _saving = false, _hadLocation = false;
   Capabilities _caps = Capabilities.none;   // set on every build; _save only sends what the server has said it can store
   String? _locationError;
-  final _sync = AddressSync();   // keeps the Address field and the map pin consistent (see geo_service.dart)
   Map<String, dynamic>? _created;
   bool get _editing => widget.id != null;
 
@@ -54,17 +55,6 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
     _c['password']!.text = defaultTemporaryPassword;
   }
   @override void dispose() { for (final c in _c.values) { c.dispose(); } super.dispose(); }
-
-  /// The address for a newly chosen map position. It replaces the Address text (the person can edit it afterwards); city and PIN are only filled when still empty.
-  void _applyAddress(GeoAddress a) {
-    if (a.address == null) return;
-    setState(() {
-      _c['address']!.text = a.address!;
-      if (_c['city']!.text.trim().isEmpty && a.townOrCity != null) _c['city']!.text = a.townOrCity!;
-      final pin = a.postcode?.replaceAll(RegExp(r'\D'), '');
-      if (_c['postalCode']!.text.trim().isEmpty && pin != null && pin.length == 6) _c['postalCode']!.text = pin;
-    });
-  }
 
   void _load(Map<String, dynamic> u) {
     if (_loaded) return;
@@ -171,14 +161,14 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
         if (_role == 'CUSTOMER') ...[
           _section('Shop', 'Where the agency delivers.', [
             _field('shopName', 'Shop name', required: true), _field('ownerName', "Owner name", required: true),
-            _Full(_field('address', 'Address', required: true, lines: 2, help: 'Filled from the map when you pick a location; you can edit it.', onChanged: (_) => _sync.userEdited())),
+            _Full(_field('address', 'Address', required: true, lines: 2, help: 'Type the full address yourself. It is saved separately from the map location.')),
             _field('city', 'City', required: true, onChanged: (_) => setState(() {})), _field('postalCode', 'PIN code', required: true, type: TextInputType.number, formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)], check: Rules.pin, onChanged: (_) => setState(() {})),
             _field('gstin', 'GSTIN', help: 'Optional. Leave empty if not supplied.', formatters: [UpperCaseFormatter()], check: Rules.optionalGstin),
             _field('creditLimit', 'Credit limit', prefix: '₹ ', type: const TextInputType.numberWithOptions(decimal: true), help: 'Optional. Leave empty for no credit.', check: (s) => _moneyRe.hasMatch(s) ? null : 'Enter an amount such as 25000'),
             _dropdown('Route', _routeId, routeOpts, 'No route yet', (v) => setState(() => _routeId = v)),
           ]),
-          if (_caps.shopLocation) _section('Shop location (optional)', 'Mark the shop on the map so deliveries and routes can use it later. Tap Use current location (your device location is only requested when you tap it), tap the map, or drag the pin; the address above is filled in for you.', [
-            _Full(ShopLocationPicker(latitude: _lat, longitude: _lng, geo: ApiGeoLookup(ref.read(apiProvider)), sync: _sync, onAddress: _applyAddress, addressHint: [_t('address'), _t('city'), _t('postalCode')].where((e) => e.isNotEmpty).join(', '),
+          if (_caps.shopLocation) _section('Shop location (optional)', 'Mark the shop on the map so deliveries and routes can use it later. Tap Use current location (your device location is only requested when you tap it), tap the map, or drag the pin. The pin only saves the latitude and longitude; it never changes the address above.', [
+            _Full(ShopLocationPicker(latitude: _lat, longitude: _lng, geo: ApiGeoLookup(ref.read(apiProvider)), locator: widget.locator, addressHint: [_t('address'), _t('city'), _t('postalCode')].where((e) => e.isNotEmpty).join(', '),
               onChanged: (la, lo) => setState(() { _lat = la; _lng = lo; _locationError = null; }))),
             if (_locationError != null) _Full(Text(_locationError!, style: const TextStyle(color: InaivoColors.brick))),
           ]),

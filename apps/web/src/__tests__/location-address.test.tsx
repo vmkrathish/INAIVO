@@ -1,93 +1,64 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import ShopLocationPicker from "../components/map/ShopLocationPicker.tsx";
-import { AddressSync, geoErrorMessage, LocationFailure, type GeoAddress, type GeoHit, type GeoLookup } from "../lib/geo.ts";
+import { geoErrorMessage, LocationFailure, type GeoHit, type GeoLookup } from "../lib/geo.ts";
 
-const ADDR: GeoAddress = { found: true, complete: true, address: "12 Salem Main Road, Kallakurichi, Tamil Nadu, 606202, India", components: { town_or_city: "Kallakurichi", locality: null, postcode: "606202" } };
-
-function setup(over: { geo?: Partial<GeoLookup>; locate?: () => Promise<{ latitude: number; longitude: number }>; sync?: AddressSync } = {}) {
-  const geo: GeoLookup = { reverse: vi.fn().mockResolvedValue(ADDR), search: vi.fn().mockResolvedValue([] as GeoHit[]), ...over.geo };
+// The picker only ever reports latitude/longitude. It has no address output and never reads a position back into an address.
+function setup(over: { geo?: Partial<GeoLookup>; locate?: () => Promise<{ latitude: number; longitude: number }> } = {}) {
+  const geo: GeoLookup = { search: vi.fn().mockResolvedValue([] as GeoHit[]), ...over.geo };
   const locate = over.locate ?? vi.fn().mockResolvedValue({ latitude: 11.7401, longitude: 78.9594 });
-  const onChange = vi.fn(), onAddress = vi.fn(), sync = over.sync ?? new AddressSync();
-  const ui = <ShopLocationPicker latitude="" longitude="" onChange={onChange} onAddress={onAddress} sync={sync} geo={geo} locate={locate} lookupDelayMs={5} />;
-  const r = render(ui);
-  return { geo, locate, onChange, onAddress, sync, ...r };
+  const onChange = vi.fn();
+  const r = render(<ShopLocationPicker latitude="" longitude="" onChange={onChange} geo={geo} locate={locate} />);
+  return { geo, locate, onChange, ...r };
 }
 
 describe("Use current location", () => {
   it("asks for nothing until the button is clicked", () => {
     const { locate, geo, onChange } = setup();
-    expect(locate).not.toHaveBeenCalled(); expect(geo.reverse).not.toHaveBeenCalled(); expect(onChange).not.toHaveBeenCalled();
+    expect(locate).not.toHaveBeenCalled(); expect(geo.search).not.toHaveBeenCalled(); expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByTestId("use-current-location")).toBeTruthy();
   });
 
-  it("a click sets both coordinates and fills the address from the server", async () => {
-    const { locate, geo, onChange, onAddress } = setup();
+  it("a click sets the two coordinates only; nothing is looked up or filled in", async () => {
+    const { locate, geo, onChange } = setup();
     fireEvent.click(screen.getByTestId("use-current-location"));
-    await waitFor(() => expect(onAddress).toHaveBeenCalledWith(ADDR));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith("11.740100", "78.959400"));
     expect(locate).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith("11.740100", "78.959400");
-    expect(geo.reverse).toHaveBeenCalledWith(11.7401, 78.9594);
-    expect(screen.getByTestId("address-note").textContent).toContain("Address filled from the map");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(geo.search).not.toHaveBeenCalled();
+    expect(Object.keys(geo)).toEqual(["search"]);          // there is no reverse lookup to call
+    expect(screen.queryByTestId("address-note")).toBeNull();
+    expect(screen.queryByTestId("refresh-address")).toBeNull();
+    expect(screen.queryByText(/Use address from map/)).toBeNull();
   });
 
   it.each([["denied", /blocked/], ["unavailable", /not available right now/], ["timeout", /GPS fix/], ["unsupported", /cannot give a location/]] as const)("%s shows a clear message and changes nothing", async (problem, text) => {
-    const { onChange, onAddress, geo } = setup({ locate: () => Promise.reject(new LocationFailure(problem)) });
+    const { onChange } = setup({ locate: () => Promise.reject(new LocationFailure(problem)) });
     fireEvent.click(screen.getByTestId("use-current-location"));
     expect(await screen.findByText(text)).toBeTruthy();
-    expect(onChange).not.toHaveBeenCalled(); expect(onAddress).not.toHaveBeenCalled(); expect(geo.reverse).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 
-describe("address lookup", () => {
-  it("a failed lookup says so and leaves the address alone", async () => {
-    const { onAddress } = setup({ geo: { reverse: vi.fn().mockRejectedValue(new Error("down")) } });
-    fireEvent.click(screen.getByTestId("use-current-location"));
-    await waitFor(() => expect(screen.getByTestId("address-note").textContent).toContain("Enter it by hand"));
-    expect(onAddress).not.toHaveBeenCalled();
-  });
-
-  it("an address OpenStreetMap does not know is reported, not invented", async () => {
-    const { onAddress } = setup({ geo: { reverse: vi.fn().mockResolvedValue({ found: false, complete: false, address: null, components: null }) } });
-    fireEvent.click(screen.getByTestId("use-current-location"));
-    await waitFor(() => expect(screen.getByTestId("address-note").textContent).toContain("No address is known"));
-    expect(onAddress).not.toHaveBeenCalled();
-  });
-
-  it("an incomplete address is flagged for checking", async () => {
-    setup({ geo: { reverse: vi.fn().mockResolvedValue({ ...ADDR, complete: false }) } });
-    fireEvent.click(screen.getByTestId("use-current-location"));
-    await waitFor(() => expect(screen.getByTestId("address-note").textContent).toContain("some parts"));
-  });
-
-  it("an outdated answer is dropped, and a typed address is never overwritten", async () => {
-    const gates: Array<(a: GeoAddress) => void> = [];
-    const reverse = vi.fn(() => new Promise<GeoAddress>(res => { gates.push(res); }));
-    const { onAddress, sync } = setup({ geo: { reverse } });
-    fireEvent.click(screen.getByTestId("use-current-location")); await waitFor(() => expect(gates).toHaveLength(1));
-    fireEvent.click(screen.getByTestId("use-current-location")); await waitFor(() => expect(gates).toHaveLength(2));
-    gates[1]({ ...ADDR, address: "NEW" }); await waitFor(() => expect(onAddress).toHaveBeenCalledTimes(1));
-    gates[0]({ ...ADDR, address: "OLD" });
-    await new Promise(r => setTimeout(r, 20));
-    expect(onAddress.mock.calls.map(c => c[0].address)).toEqual(["NEW"]);
-
-    fireEvent.click(screen.getByTestId("use-current-location")); await waitFor(() => expect(gates).toHaveLength(3));
-    sync.userEdited();                                     // typing in the Address field while the lookup runs
-    gates[2]({ ...ADDR, address: "LATE" });
-    await waitFor(() => expect(screen.getByTestId("address-note").textContent).toContain("Your typed address was kept."));
-    expect(onAddress).toHaveBeenCalledTimes(1);
+describe("typed coordinates", () => {
+  it("typing latitude and longitude reports them and triggers no lookup", async () => {
+    const { onChange, geo } = setup();
+    fireEvent.change(screen.getByLabelText("Latitude"), { target: { value: "13.08" } });
+    fireEvent.change(screen.getByLabelText("Longitude"), { target: { value: "80.27" } });
+    expect(onChange).toHaveBeenCalledWith("13.08", ""); expect(onChange).toHaveBeenCalledWith("", "80.27");
+    await new Promise(r => setTimeout(r, 30));
+    expect(geo.search).not.toHaveBeenCalled();
   });
 });
 
-describe("address search", () => {
-  it("results move the pin through the server; a failure is explained", async () => {
+describe("place search", () => {
+  it("results move the pin only (coordinates); a failure is explained", async () => {
     const search = vi.fn().mockResolvedValue([{ label: "Kallakurichi, Tamil Nadu, India", address: "Kallakurichi", latitude: 11.74, longitude: 78.96 }]);
-    const { onChange, geo } = setup({ geo: { search } });
+    const { onChange } = setup({ geo: { search } });
     fireEvent.change(screen.getByLabelText("Find on map"), { target: { value: "Kallakurichi" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByRole("button", { name: "Kallakurichi, Tamil Nadu, India" }));
     expect(onChange).toHaveBeenCalledWith("11.740000", "78.960000");
-    await waitFor(() => expect(geo.reverse).toHaveBeenCalledWith(11.74, 78.96));
 
     search.mockRejectedValueOnce(new Error("x"));
     fireEvent.change(screen.getByLabelText("Find on map"), { target: { value: "Nowhere town" } });
@@ -96,15 +67,9 @@ describe("address search", () => {
   });
 });
 
-describe("AddressSync and messages", () => {
-  it("only the newest, unedited ticket is accepted; choosing a new location replaces a typed address", () => {
-    const s = new AddressSync(); const a = s.begin(), b = s.begin();
-    expect(s.accept(a)).toBe(false); expect(s.accept(b)).toBe(true);
-    s.userEdited(); expect(s.accept(b)).toBe(false);
-    expect(s.accept(s.begin())).toBe(true);
-  });
+describe("messages", () => {
   it("explains location problems in plain words", () => {
     expect(geoErrorMessage(new LocationFailure("denied"))).toMatch(/blocked/);
-    expect(geoErrorMessage(new Error("offline"))).toMatch(/Enter it by hand/);
+    expect(geoErrorMessage(new Error("offline"))).toMatch(/No connection/);
   });
 });

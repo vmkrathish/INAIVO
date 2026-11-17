@@ -3,33 +3,19 @@ import 'package:latlong2/latlong.dart';
 import 'api_client.dart';
 import 'api_failure.dart';
 
-/// A reverse-geocoded address. Only parts OpenStreetMap returned are filled; nothing is invented.
-class GeoAddress {
-  final String? address, townOrCity, postcode;
-  final bool found, complete;
-  const GeoAddress({this.address, this.townOrCity, this.postcode, this.found = false, this.complete = false});
-  factory GeoAddress.fromJson(Map<String, dynamic> j) {
-    final c = (j['components'] as Map?)?.cast<String, dynamic>();
-    return GeoAddress(address: j['address'] as String?, townOrCity: c?['town_or_city'] as String? ?? c?['locality'] as String?, postcode: c?['postcode'] as String?, found: j['found'] == true, complete: j['complete'] == true);
-  }
-}
-
 class GeoHit {
   final String label; final double latitude, longitude; final String? address;
   const GeoHit(this.label, this.latitude, this.longitude, this.address);
 }
 
-/// Address lookups go through the INAIVO server (which follows the OpenStreetMap usage policy, caches and rate-limits); the app never calls Nominatim itself.
+/// Place search goes through the INAIVO server (which follows the OpenStreetMap usage policy, caches and rate-limits); the app never calls Nominatim itself.
 abstract class GeoLookup {
-  Future<GeoAddress> reverse(double lat, double lng);
   Future<List<GeoHit>> search(String query);
 }
 
 class ApiGeoLookup implements GeoLookup {
   final Api api;
   ApiGeoLookup(this.api);
-  @override
-  Future<GeoAddress> reverse(double lat, double lng) async => GeoAddress.fromJson(await api.map('/geo/reverse', query: {'lat': lat, 'lng': lng}));
   @override
   Future<List<GeoHit>> search(String query) async {
     final r = await api.map('/geo/search', query: {'q': query});
@@ -77,20 +63,8 @@ class GeolocatorDeviceLocator implements DeviceLocator {
   }
 }
 
-/// Keeps the Address field and the map position consistent.
-///  - Choosing a location ([begin]) starts a new lookup ticket and clears the "edited" mark: the address from the map replaces the text.
-///  - Typing in the address field ([userEdited]) marks it edited, so a lookup still on its way cannot overwrite what the person just typed.
-///  - A response is only [accept]ed if it belongs to the newest ticket (an older pin's slow answer is dropped) and nobody edited meanwhile.
-class AddressSync {
-  int _ticket = 0; bool _edited = false;
-  int begin() { _edited = false; return ++_ticket; }
-  void userEdited() => _edited = true;
-  bool accept(int ticket) => ticket == _ticket && !_edited;
-  int get latest => _ticket;
-}
-
 String geoErrorMessage(Object e) {
   if (e is LocationFailure) return e.message;
   final f = ApiFailure.from(e);
-  return f.kind == FailureKind.network ? 'No connection to the server, so the address could not be looked up. Enter it by hand.' : f.message;
+  return f.kind == FailureKind.network ? 'No connection to the server, so the place could not be searched. Tap the map to place the pin.' : f.message;
 }

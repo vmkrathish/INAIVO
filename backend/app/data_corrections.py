@@ -172,3 +172,14 @@ def purge_demo_account(db: Session, admin_id: UUID, expected_audit: int = 20) ->
         raise RuntimeError(f"verification failed inside the transaction (users {users_before}->{users_after}, audit {others_before}->{audit_after}, identifying audit rows left {left}); rolled back")
     audit(db, actor_id=admin_id, action="demo.account_purged", entity_type="user", detail={"audit_rows_removed": expected_audit, "users_before": users_before, "users_after": users_after})
     return {"removed": 1, "users_before": users_before, "users_after": users_after, "details": res}
+
+
+def purge_demo_invoice_audit(db: Session, admin_id: UUID) -> dict:
+    """Migration 0026: the 4 audit rows of one deleted, never-issued demo draft invoice. The audit entry written for this operation carries counts only."""
+    before = db.execute(text("select count(*) from audit_logs")).scalar_one()
+    res = db.execute(text("select purge_demo_invoice_audit(:a)"), {"a": admin_id}).scalar_one()
+    after = db.execute(text("select count(*) from audit_logs")).scalar_one()
+    if after != before - 4:
+        raise RuntimeError(f"verification failed inside the transaction (audit {before}->{after}); rolled back")
+    audit(db, actor_id=admin_id, action="demo.invoice_audit_purged", entity_type="invoice", detail={"audit_rows_removed": 4})
+    return {"audit_before": before, "audit_after_removal": after, "details": res}
