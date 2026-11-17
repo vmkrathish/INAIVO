@@ -71,8 +71,9 @@ def lookup_products(search: str | None = Query(default=None, max_length=100), pr
 
 
 @router.get("/invoices/lookup/customers")
-def lookup_customers(search: str | None = Query(default=None, max_length=100), principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
-    return out(svc.lookup_customers(db, search))
+def lookup_customers(search: str | None = Query(default=None, max_length=100), route_id: UUID | None = Query(default=None, alias="routeId"),
+                     principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
+    return out(svc.lookup_customers(db, search, route_id=route_id))
 
 
 @router.get("/invoices/{invoice_id}")

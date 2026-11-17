@@ -45,28 +45,43 @@ void main() {
     }
     bool submitEnabled(WidgetTester t) => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Submit')).onPressed != null;
 
-    testWidgets('rejects more than the godown holds (7 cases = 168 pieces) and disables Submit', (t) async {
+    int shown(WidgetTester t, int i) => int.tryParse((t.widget<TextField>(find.byType(TextField).at(i)).controller!.text)) ?? 0;
+    testWidgets('caps at what the godown holds (7 cases = 168 pieces), turns red, and keeps Submit usable only for the capped value', (t) async {
       await t.pumpWidget(const MaterialApp(home: _Harness(168)));
       expect(find.byKey(const Key('qty-available')), findsOneWidget);
       expect(find.textContaining('Available in godown: 7 cases (168 pieces)'), findsOneWidget);
       expect(submitEnabled(t), isFalse);
       await enter(t, '7', '');
       expect(submitEnabled(t), isTrue);
+      expect(find.byKey(const Key('qty-warning')), findsNothing);
       await enter(t, '8', '');
-      expect(find.byKey(const Key('qty-problem')), findsOneWidget);
-      expect(find.textContaining('Only 7 cases (168 pieces) available; you asked for 8 cases (192 pieces)'), findsOneWidget);
-      expect(submitEnabled(t), isFalse);
+      expect(find.byKey(const Key('qty-warning')), findsOneWidget);
+      expect(find.textContaining('Only 7 cases (168 pieces) are available in the godown. Requested quantity exceeds available stock.'), findsOneWidget);
+      expect((shown(t, 0), shown(t, 1)), (7, 0));
+      expect(submitEnabled(t), isTrue);
       await enter(t, '7', '1');
-      expect(find.byKey(const Key('qty-problem')), findsOneWidget);
-      expect(submitEnabled(t), isFalse);
+      expect((shown(t, 0), shown(t, 1)), (7, 0));
+      await enter(t, '3', '');
+      expect(find.byKey(const Key('qty-warning')), findsNothing);
     });
-    testWidgets('1 case + 456 loose pieces is counted as 20 cases (480 pieces)', (t) async {
+    testWidgets('partial stock keeps the exact pieces (30 of 24 per case = 1 case + 6, never rounded up)', (t) async {
+      await t.pumpWidget(const MaterialApp(home: _Harness(30)));
+      await t.enterText(find.byType(TextField).at(0), '2'); await t.pump();
+      expect((shown(t, 0), shown(t, 1)), (1, 6));
+      expect(find.byKey(const Key('qty-warning')), findsOneWidget);
+    });
+    testWidgets('1 case + 456 loose pieces rewrites the fields to 20 cases + 0 (480 pieces)', (t) async {
       await t.pumpWidget(const MaterialApp(home: _Harness(1000)));
       await enter(t, '1', '456');
-      expect(find.textContaining('Total 480 pieces · counts as 20 cases'), findsOneWidget);
+      expect((shown(t, 0), shown(t, 1)), (20, 0));
       expect(submitEnabled(t), isTrue);
       final line = (t.state<_HarnessState>(find.byType(_Harness))).lines.single;
       expect(line.toJson(), {'productId': 'p1', 'cases': 20, 'loose': 0});
+    });
+    testWidgets('456 loose pieces alone at 24 per case become 19 cases + 0', (t) async {
+      await t.pumpWidget(const MaterialApp(home: _Harness(1000)));
+      await enter(t, '', '456');
+      expect((shown(t, 0), shown(t, 1)), (19, 0));
     });
     testWidgets('submit stays off while the stock is still being fetched', (t) async {
       await t.pumpWidget(const MaterialApp(home: _Harness(null)));
@@ -117,17 +132,13 @@ void main() {
         await t.enterText(find.byType(TextField).first, '2');
         await t.enterText(find.byType(TextField).last, '5');
         await t.pump();
-        final total = 2 * per + 5, over = total > orderable;
-        final add = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Add'));
-        if (over) {
-          expect(add.onPressed, isNull);
-          expect(find.textContaining('available; you asked for'), findsOneWidget);
-        } else {
-          expect(find.textContaining('$total pieces in total'), findsOneWidget);
-          await t.tap(find.text('Add')); await t.pump();
-          // 2 cases + 5 loose pieces at 1 piece per case is 7 cases (each piece is a case)
-          expect(added.single.map((e) => (e.$1['unitCode'], e.$2)).toList(), per == 1 ? [('CASE', 7)] : [('CASE', 2), ('PIECE', 5)]);
-        }
+        final total = 2 * per + 5, over = total > orderable, used = over ? orderable : total;
+        int box(int i) => int.tryParse(t.widget<TextField>(find.byType(TextField).at(i)).controller!.text) ?? 0;
+        expect((box(0), box(1)), (used ~/ per, used % per));
+        expect(find.byKey(const Key('qty-warning')), over ? findsOneWidget : findsNothing);
+        await t.tap(find.text('Add')); await t.pump();
+        final c = used ~/ per, l = used % per;
+        expect(added.single.map((e) => (e.$1['unitCode'], e.$2)).toList(), [if (c > 0) ('CASE', c), if (l > 0) ('PIECE', l)]);
       });
     }
     testWidgets('excess loose pieces become whole cases when added (1 case + 456 pieces at 24 per case = 20 cases)', (t) async {
@@ -138,7 +149,7 @@ void main() {
       await t.enterText(find.byType(TextField).first, '1');
       await t.enterText(find.byType(TextField).last, '456');
       await t.pump();
-      expect(find.textContaining('480 pieces in total · counts as 20 cases'), findsOneWidget);
+      expect((int.tryParse(t.widget<TextField>(find.byType(TextField).first).controller!.text), int.tryParse(t.widget<TextField>(find.byType(TextField).last).controller!.text) ?? 0), (20, 0));
       await t.tap(find.text('Add')); await t.pump();
       expect(added.single.map((e) => (e.$1['unitCode'], e.$2)).toList(), [('CASE', 20)]);
     });

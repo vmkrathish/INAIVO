@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { Adjustment, AdjustmentList, Location } from "@inaivo/contracts";
+import { Adjustment, AdjustmentList, Location, ProductStock } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Banner, Button, Card, ConfirmDialog, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, StatusBadge, TextareaField, useToast } from "../../components/ui.tsx";
 import { INV, live, pieces, Qty, useApprovedProducts, useInventoryRefresh } from "./shared.tsx";
+import { QtyFields } from "../../components/QtyFields.tsx";
 
 const LIMIT = 25;
 const KIND: Record<string, string> = { DAMAGE: "Damaged stock", SHORTAGE: "Shortage", CORRECTION_ADD: "Correction: add stock", CORRECTION_REMOVE: "Correction: remove stock" };
@@ -46,6 +47,10 @@ function NewAdjustment({ onClose }: { onClose: () => void }) {
   const locs = useQuery({ queryKey: [INV, "locations"], queryFn: () => api("/inventory/locations", {}, z.array(Location)), staleTime: 60_000 });
   const [loc, setLoc] = useState(""), [product, setProduct] = useState(""), [kind, setKind] = useState("DAMAGE"), [cases, setCases] = useState(""), [loose, setLoose] = useState(""), [reason, setReason] = useState(""), [err, setErr] = useState("");
   const p = (products.data ?? []).find(x => x.id === product), total = Number(cases || 0) * (p?.piecesPerCase ?? 0) + Number(loose || 0);
+  // Taking stock out (damage, shortage, correction: remove) cannot exceed what is physically at that location; adding stock has no limit.
+  const removes = kind !== "CORRECTION_ADD";
+  const held = useQuery({ queryKey: [INV, "stock", "product", product], enabled: !!product && !!loc && removes, queryFn: () => api(`/inventory/stock/${product}`, {}, ProductStock), ...live });
+  const atLoc = !removes || !product || !loc ? undefined : held.data ? ([...held.data.godown, ...held.data.vehicles].find(r => r.locationId === loc)?.totalPieces ?? 0) : held.isError ? 0 : undefined;
   const save = useMutation({
     mutationFn: (body: unknown) => api("/inventory/adjustments", { method: "POST", body: JSON.stringify(body) }, Adjustment),
     onSuccess: r => { refresh(); toast.success(`${r.adjustmentNumber} sent for administrator approval`); onClose(); }, onError: e => setErr(errorText(e)),
@@ -66,10 +71,7 @@ function NewAdjustment({ onClose }: { onClose: () => void }) {
         <SelectField label="What happened" value={kind} onChange={e => setKind(e.target.value)} options={Object.entries(KIND).map(([value, label]) => ({ value, label }))} />
         <SelectField label="Where is the stock" required value={loc} onChange={e => setLoc(e.target.value)} placeholder="Choose godown or vehicle" options={(locs.data ?? []).filter(l => l.active).map(l => ({ value: l.id, label: l.name }))} />
         <SelectField label="Product" required value={product} onChange={e => setProduct(e.target.value)} placeholder="Choose a product" options={(products.data ?? []).map(x => ({ value: x.id, label: `${x.name} (${x.productCode})` }))} />
-        <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))" }}>
-          <Field label="Cases" inputMode="numeric" value={cases} onChange={e => setCases(e.target.value.replace(/\D/g, ""))} disabled={!!p && !p.piecesPerCase} />
-          <Field label="Loose pieces" inputMode="numeric" value={loose} onChange={e => setLoose(e.target.value.replace(/\D/g, ""))} />
-        </div>
+        <QtyFields perCase={p?.piecesPerCase} cases={cases} loose={loose} disabled={!p} available={atLoc} where="at this location" onChange={(c, l) => { setCases(c); setLoose(l); }} hideSummary />
         {p && total > 0 && <span className="muted small">Total: <b>{pieces(total)}</b> (<Qty cases={Number(cases || 0)} loose={Number(loose || 0)} perCase={p.piecesPerCase} />)</span>}
         <TextareaField label="Reason" value={reason} maxLength={500} onChange={e => setReason(e.target.value)} help="Shown to the administrator and kept in the record." />
         {err && <small className="x-err" role="alert">{err}</small>}

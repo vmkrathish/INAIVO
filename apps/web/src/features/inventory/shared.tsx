@@ -5,6 +5,7 @@ import { MOVEMENT_LABEL, Product, StockStatus } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { Badge, Button, Field, SelectField } from "../../components/ui.tsx";
 import { check, describe as describeQty, normalize } from "../../lib/qty.ts";
+import { QtyFields } from "../../components/QtyFields.tsx";
 
 /** One cache root for every inventory screen: any change invalidates all of it, so the godown, vehicles, My Stock, approvals and reports never show stale numbers. */
 export const INV = "inventory";
@@ -74,7 +75,7 @@ export function linesInvalid(lines: Line[], products: ProductT[], available?: Av
   });
 }
 
-export function LinesEditor({ lines, onChange, withCost, available, availableLabel = "Available" }: { lines: Line[]; onChange: (l: Line[]) => void; withCost?: boolean; available?: Availability; availableLabel?: string }) {
+export function LinesEditor({ lines, onChange, withCost, available, availableLabel = "Available", where = "in the godown" }: { lines: Line[]; onChange: (l: Line[]) => void; withCost?: boolean; available?: Availability; availableLabel?: string; where?: string }) {
   const products = useApprovedProducts();
   const list = products.data ?? [];
   const set = (i: number, patch: Partial<Line>) => onChange(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
@@ -86,18 +87,17 @@ export function LinesEditor({ lines, onChange, withCost, available, availableLab
         const avail = available && p ? available(p.id) : undefined, problem = p ? lineProblem(l, p.piecesPerCase, avail) : null, norm = p ? normalize(l.cases, l.loose, p.piecesPerCase) : null;
         const taken = new Set(lines.filter((_, k) => k !== i).map(x => x.productId));
         return (
-          <div key={i} style={{ display: "grid", gap: 8, padding: 12, border: "1px solid var(--line)", borderRadius: 12 }}>
+          <div key={i} className="x-qty-card">
             <SelectField label={`Product ${i + 1}`} value={l.productId} onChange={e => set(i, { productId: e.target.value })} placeholder="Choose a product"
               options={list.filter(x => !taken.has(x.id)).map(x => ({ value: x.id, label: `${x.name} (${x.productCode})${x.piecesPerCase ? ` · ${x.piecesPerCase}/case` : ""}` }))} />
-            <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit,minmax(120px,1fr))" }}>
-              <Field label="Cases" inputMode="numeric" value={l.cases} onChange={e => set(i, { cases: e.target.value.replace(/\D/g, "") })} disabled={!!p && !p.piecesPerCase} />
-              <Field label="Loose pieces" inputMode="numeric" value={l.loose} onChange={e => set(i, { loose: e.target.value.replace(/\D/g, "") })} />
+            <QtyFields perCase={p?.piecesPerCase} cases={l.cases} loose={l.loose} disabled={!p} available={p && available ? avail : undefined} where={where}
+              onChange={(c, lo) => set(i, { cases: c, loose: lo })} hideSummary>
               {withCost && <Field label="Cost / piece (₹)" inputMode="decimal" value={l.unitCost ?? ""} onChange={e => set(i, { unitCost: e.target.value.replace(/[^\d.]/g, "") })} />}
-            </div>
+            </QtyFields>
             {p && available && <small className="muted" data-testid="available">{avail === undefined ? "Checking stock…" : <>{availableLabel}: <b>{describeQty(Math.max(0, avail ?? 0), p.piecesPerCase)}</b>{norm && norm.total > 0 && <> · Requested: <b>{describeQty(norm.total, p.piecesPerCase)}</b></>}</>}</small>}
             {problem && <small className="x-err" role="alert">{problem}</small>}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <span className="muted small">{p ? (total !== null && total > 0 ? <>Total: <b>{pieces(total)}</b>{norm && p.piecesPerCase && (norm.cases !== Number(l.cases || 0) || norm.loose !== Number(l.loose || 0)) && <> · counts as <b>{describeQty(norm.total, p.piecesPerCase).replace(/ \(.*\)$/, "")}</b></>}</> : "Enter cases and/or loose pieces") : "Pick a product first"}</span>
+              <span className="muted small">{p ? (total !== null && total > 0 ? <>Total: <b>{pieces(total)}</b></> : "Enter cases and/or loose pieces") : "Pick a product first"}</span>
               {lines.length > 1 && <Button sm variant="ghost" type="button" onClick={() => onChange(lines.filter((_, k) => k !== i))}>Remove</Button>}
             </div>
           </div>

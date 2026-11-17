@@ -78,3 +78,31 @@ String? checkQty(String? cases, String? loose, int? perCase, int? available, {bo
 
 /// Low-stock threshold entered as cases + loose pieces (2 cases + 4 at 12/case = 28).
 int? thresholdPieces(String? cases, String? loose, int? perCase) => totalFor(cases, loose, perCase);
+
+/// What the two quantity inputs must show after an edit: [cases] and [loose] are the text for the boxes, [total] the pieces, [capped] when the stock limit cut the quantity.
+class Reconciled {
+  final String cases, loose; final int total; final bool capped; final String? message;
+  const Reconciled(this.cases, this.loose, this.total, this.capped, this.message);
+}
+
+/// "Only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock." [where] completes "available ...".
+String limitMessage(int available, int? perCase, [String where = 'in the godown']) {
+  final av = available < 0 ? 0 : available;
+  if (av == 0) return 'Nothing is available $where. Requested quantity exceeds available stock.';
+  return 'Only ${describeQty(av, perCase)} ${av == 1 ? 'is' : 'are'} available $where. Requested quantity exceeds available stock.';
+}
+
+String _digits(String? v) { final d = (v ?? '').replaceAll(RegExp(r'\D'), ''); return d.length > 9 ? d.substring(0, 9) : d; }
+String _keepTyped(String typed, int v) => (int.tryParse(typed.isEmpty ? '0' : typed) == v && !(typed.length > 1 && typed.startsWith('0'))) ? typed : '$v';
+
+/// The rule behind every Cases + Loose pieces input (mirror of apps/web/src/lib/qty.ts `reconcile`): total = cases x pieces per case + loose, extra loose pieces become whole
+/// cases, the total never exceeds [available] (a partial case stays partial). Idempotent, so writing the result back into the boxes cannot loop. Integers only.
+Reconciled reconcileQty(String? cases, String? loose, int? perCase, {int? available, String where = 'in the godown'}) {
+  final cs = _digits(cases), ls = _digits(loose), per = (perCase != null && perCase >= 1) ? perCase : 0;
+  var total = (per > 0 ? int.parse(cs.isEmpty ? '0' : cs) * per : 0) + int.parse(ls.isEmpty ? '0' : ls), capped = false;
+  String? message;
+  if (total > maxPieces) { total = maxPieces; capped = true; message = 'That quantity is too large.'; }
+  if (available != null && total > (available < 0 ? 0 : available)) { total = available < 0 ? 0 : available; capped = true; message = limitMessage(available, perCase, where); }
+  final n = splitPieces(total, per > 0 ? per : null);
+  return Reconciled(per > 0 ? _keepTyped(cs, n.cases) : '', _keepTyped(ls, n.loose), total, capped, message);
+}

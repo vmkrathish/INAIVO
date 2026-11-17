@@ -134,7 +134,7 @@ function NewLoad({ vehicle, direction, onClose }: { vehicle: Vehicle; direction:
     <Modal title={`${load ? "Load onto" : "Unload from"} ${vehicle.vehicleName}`} onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={invalid} onClick={submit}>{admin ? (load ? "Load vehicle" : "Unload vehicle") : "Submit for approval"}</Button></>}>
       <div style={{ display: "grid", gap: 14 }}>
         <Banner tone="info">{load ? "Stock leaves the godown and goes onto this vehicle" : "Stock leaves this vehicle and returns to the godown"}{admin ? " as soon as you confirm." : " once an administrator approves."} {vehicle.salesmanName && <>Salesman: <b>{vehicle.salesmanName}</b>.</>}</Banner>
-        <LinesEditor lines={lines} onChange={setLines} available={avail} availableLabel={load ? "Available in godown" : "On this vehicle"} />
+        <LinesEditor lines={lines} onChange={setLines} available={avail} availableLabel={load ? "Available in godown" : "On this vehicle"} where={load ? "in the godown" : "on this vehicle"} />
         <TextareaField label="Notes (optional)" value={notes} maxLength={500} onChange={e => setNotes(e.target.value)} />
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>

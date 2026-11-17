@@ -21,7 +21,8 @@ from app.audit.service import audit
 from app.core.errors import AppError, bad_request, conflict, not_found
 from app.domain.invoice_calc import amount_in_words, money
 from app.security.principal import Principal
-from app.services.inventory import _case_size, _sqlstate, translate
+from app.core import quantity as qty
+from app.services.inventory import _case_size, _sqlstate, sellable_pieces, translate
 from app.services.invoice_pdf import render_invoice_pdf
 from app.storage.supabase import SupabaseStorage
 
@@ -75,22 +76,51 @@ def _build_lines(db: Session, lines) -> list[dict]:
     return out
 
 
+def check_manual_stock(db: Session, lines) -> None:
+    """A bill typed in by hand takes goods out of the godown, so it may not ask for more than the godown can still sell (stock not already promised to confirmed
+    orders). The check never moves stock: an invoice stays a document. Per-product advisory locks (the same ones loading uses) make the read consistent with a load
+    that is committing at the same moment. Ordered and complementary lines of one product are added together."""
+    want: dict[UUID, int] = {}
+    for ln in lines or []:
+        ppc = _case_size(db, ln.product_id)
+        if not ppc:
+            continue   # _build_lines reports a product without a case size
+        want[ln.product_id] = want.get(ln.product_id, 0) + ln.cases * int(ppc) + ln.pieces
+    if not want:
+        return
+    for pid in sorted(want, key=str):
+        db.execute(text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"stock:{pid}:GODOWN"})
+    got = sellable_pieces(db, list(want))
+    for pid, total in want.items():
+        have = max(0, got.get(pid, 0))
+        if total > have:
+            name = db.execute(text("select name from products where id = :p"), {"p": pid}).scalar() or "This product"
+            ppc = _case_size(db, pid)
+            raise conflict("INSUFFICIENT_STOCK", f"{name}: only {qty.describe(have, int(ppc) if ppc else None)} {'is' if have == 1 else 'are'} available in the godown. Requested quantity exceeds available stock.")
+
+
 def lookup_products(db: Session, search: str | None, limit: int = 40) -> list[dict]:
-    """Approved products that have a case size, with the approved rate per case when one exists (never a guess). Used by the draft editor."""
+    """Approved products that have a case size, with the approved rate per case when one exists (never a guess), brand, picture and the pieces the godown can still sell.
+    Used by Create Bill and the draft editor."""
     like = f"%{(search or '').strip()}%"
-    rows = db.execute(text("""select p.id as product_id, p.product_code, p.name, p.hsn_code, o.piece_quantity as pieces_per_case,
+    rows = db.execute(text("""select p.id as product_id, p.product_code, p.name, p.hsn_code, o.piece_quantity as pieces_per_case, br.name as brand, p.image_file_id,
                   (select pp.full_case_price from product_prices pp where pp.product_id = p.id and pp.approval_status = 'APPROVED' and pp.effective_from <= now()
                       and (pp.effective_to is null or pp.effective_to > now()) order by pp.effective_from desc limit 1) as rate_per_case
-           from products p join product_packaging_options o on o.product_id = p.id and o.unit_code = 'CASE' and o.active
-           where p.status = 'APPROVED' and (:e or p.name ilike :s or p.product_code ilike :s) order by p.name limit :n"""), {"s": like, "e": not (search or "").strip(), "n": limit}).mappings().all()
-    return [dict(r) for r in rows]
+           from products p join product_packaging_options o on o.product_id = p.id and o.unit_code = 'CASE' and o.active left join brands br on br.id = p.brand_id
+           where p.status = 'APPROVED' and (:e or p.name ilike :s or p.product_code ilike :s or br.name ilike :s) order by p.name limit :n"""), {"s": like, "e": not (search or "").strip(), "n": limit}).mappings().all()
+    sell = sellable_pieces(db, [r["product_id"] for r in rows])
+    return [{**dict(r), "sellable_pieces": max(0, sell.get(r["product_id"], 0))} for r in rows]
 
 
-def lookup_customers(db: Session, search: str | None, limit: int = 40) -> list[dict]:
+def lookup_customers(db: Session, search: str | None, limit: int = 40, route_id: UUID | None = None) -> list[dict]:
+    """Active shops by name, owner, phone or customer ID, optionally only those on one route (their own route, or an effective route assignment)."""
     like = f"%{(search or '').strip()}%"
-    rows = db.execute(text("""select c.id, c.shop_name, c.owner_name, c.customer_code, c.city, c.phone
-           from customers c where c.status = 'ACTIVE' and (:e or c.shop_name ilike :s or c.owner_name ilike :s or c.customer_code ilike :s or c.phone ilike :s)
-           order by c.shop_name limit :n"""), {"s": like, "e": not (search or "").strip(), "n": limit}).mappings().all()
+    rows = db.execute(text("""select c.id, c.shop_name, c.owner_name, c.customer_code, c.city, c.phone, c.route_id, r.route_name, r.route_code
+           from customers c left join routes r on r.id = c.route_id
+           where c.status = 'ACTIVE' and (:e or c.shop_name ilike :s or c.owner_name ilike :s or c.customer_code ilike :s or c.phone ilike :s)
+             and (cast(:r as uuid) is null or c.route_id = :r or exists (select 1 from customer_route_assignments a where a.customer_id = c.id and a.route_id = :r
+                  and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date)))
+           order by c.shop_name limit :n"""), {"s": like, "e": not (search or "").strip(), "n": limit, "r": route_id}).mappings().all()
     return [dict(r) for r in rows]
 
 
@@ -191,6 +221,8 @@ def create_draft(db: Session, principal: Principal, req, key: str | None) -> tup
         existing = db.execute(text("select id from invoices where order_id = :o and status <> 'CANCELLED'"), {"o": req.order_id}).scalar()
     if existing is None and key:
         existing = db.execute(text("select id from invoices where created_by = :u and idempotency_key = :k"), {"u": principal.user_id, "k": key}).scalar()
+    if not req.order_id and req.lines:
+        check_manual_stock(db, req.lines)
     lines = json.dumps(_build_lines(db, req.lines)) if req.lines else None
     inv_id = _run(db, principal, "select invoice_create_draft(:c, :o, :k, cast(:l as jsonb), :v, :n)",
                   {"c": req.customer_id, "o": req.order_id, "k": key, "l": lines, "v": req.vehicle_number, "n": req.notes}, action="invoice.draft_created",
@@ -211,6 +243,8 @@ def create_draft_from_bill_request(db: Session, principal: Principal, request_id
 
 
 def save_draft(db: Session, principal: Principal, invoice_id: UUID, req) -> dict:
+    if req.lines and db.execute(text("select source_type from invoices where id = :i"), {"i": invoice_id}).scalar() == "MANUAL":
+        check_manual_stock(db, req.lines)
     lines = json.dumps(_build_lines(db, req.lines)) if req.lines else None
     fields = req.model_fields_set
     cur = db.execute(text("select vehicle_number, notes from invoices where id = :i"), {"i": invoice_id}).first()

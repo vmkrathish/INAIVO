@@ -1,12 +1,12 @@
 import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../common/qty_fields.dart';
 import 'qty_lines.dart';
 import 'stock_screens.dart';
 
@@ -145,7 +145,7 @@ class _LoadFormState extends ConsumerState<LoadFormScreen> {
         const SizedBox(height: 10), ChoiceRow(options: const [('LOAD', 'Load onto vehicle'), ('UNLOAD', 'Unload to godown')], value: _direction, onChanged: (v) { setState(() => _direction = v ?? 'LOAD'); _reset(); }),
         const SizedBox(height: 10), TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Notes')),
       ])),
-      const SizedBox(height: 16), SectionCard(title: 'Products', child: QtyLinesEditor(lines: _lines, available: _avail, availableLabel: _direction == 'LOAD' ? 'Available in godown' : 'On this vehicle', onChanged: () { setState(() {}); _ensureStock(); })), const SizedBox(height: 16),
+      const SizedBox(height: 16), SectionCard(title: 'Products', child: QtyLinesEditor(lines: _lines, available: _avail, where: _direction == 'LOAD' ? 'in the godown' : 'on this vehicle', availableLabel: _direction == 'LOAD' ? 'Available in godown' : 'On this vehicle', onChanged: () { setState(() {}); _ensureStock(); })), const SizedBox(height: 16),
       Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(200, 48)), icon: const Icon(Icons.send_outlined), label: Text(_busy ? 'Submitting…' : 'Submit for approval'), onPressed: _ok && !_busy ? () async {
         setState(() => _busy = true);
         try {
@@ -219,6 +219,21 @@ class _AdjustmentDialogState extends ConsumerState<_AdjustmentDialog> {
   @override void dispose() { _cases.dispose(); _loose.dispose(); _reason.dispose(); super.dispose(); }
   int get _c => int.tryParse(_cases.text.trim()) ?? 0;
   int get _l => int.tryParse(_loose.text.trim()) ?? 0;
+  int? get _per { final v = _product?['piecesPerCase']; return v == null || n(v) < 1 ? null : n(v); }
+  // Taking stock out (damage, shortage, correction: remove) cannot exceed what is physically at that location; adding stock has no limit.
+  Json? _held; bool _heldFailed = false;
+  Future<void> _loadHeld() async {
+    final id = _product?['id']; _held = null; _heldFailed = false;
+    if (id == null) return;
+    try { final d = await ref.read(apiProvider).map('/inventory/stock/$id'); if (mounted && _product?['id'] == id) setState(() => _held = d); } catch (_) { if (mounted) setState(() => _heldFailed = true); }
+  }
+  int? get _availAt {
+    if (_kind == 'CORRECTION_ADD' || _product == null || _location == null) return null;
+    if (_heldFailed) return 0;
+    final d = _held; if (d == null) return null;
+    for (final r in [...rows(d['godown']), ...rows(d['vehicles'])]) { if ('${r['locationId']}' == _location) return n(r['totalPieces']); }
+    return 0;
+  }
   bool get _ok => _location != null && _product != null && _c + _l > 0 && _reason.text.trim().length >= 3;
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('New adjustment'), scrollable: true, content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -226,9 +241,8 @@ class _AdjustmentDialogState extends ConsumerState<_AdjustmentDialog> {
       items: [for (final l in (snap.data ?? const <Json>[]).where((l) => l['active'] == true)) DropdownMenuItem(value: '${l['id']}', child: Text(s(l['name']), overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _location = v))),
     const SizedBox(height: 10), DropdownButtonFormField<String>(initialValue: _kind, isExpanded: true, decoration: deco('Type'), items: [for (final e in _kinds.entries) DropdownMenuItem(value: e.key, child: Text(e.value))], onChanged: (v) => setState(() => _kind = v)),
     const SizedBox(height: 10), OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48), alignment: Alignment.centerLeft), icon: const Icon(Icons.inventory_2_outlined), label: Text(_product == null ? 'Choose product' : s(_product!['name']), overflow: TextOverflow.ellipsis),
-      onPressed: () async { final p = await pickProduct(context); if (p != null) setState(() => _product = p); }),
-    const SizedBox(height: 10), Row(children: [Expanded(child: TextField(controller: _cases, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], onChanged: (_) => setState(() {}), decoration: deco('Cases'))), const SizedBox(width: 10),
-      Expanded(child: TextField(controller: _loose, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], onChanged: (_) => setState(() {}), decoration: deco('Loose pieces')))]),
+      onPressed: () async { final p = await pickProduct(context); if (p != null) { setState(() => _product = p); _loadHeld(); } }),
+    const SizedBox(height: 10), QtyFields(cases: _cases, loose: _loose, perCase: _per, available: _availAt, where: 'at this location', disabled: _product == null, hideSummary: true, onChanged: () => setState(() {})),
     const SizedBox(height: 10), TextField(controller: _reason, maxLength: 500, maxLines: 2, onChanged: (_) => setState(() {}), decoration: deco('Reason', help: 'At least 3 characters')),
   ])), actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
     FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(110, 44)), onPressed: _ok && !_busy ? () async {

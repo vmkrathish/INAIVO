@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { InvoiceDetail } from "@inaivo/contracts";
+import { InvoiceDetail, RouteRow, Vehicle } from "@inaivo/contracts";
 import { api, ApiError } from "../../lib/api.ts";
-import { Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, PageHeader, SelectField, SkeletonRows, TextareaField, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, PageHeader, SelectField, SkeletonRows, TextareaField, Thumb, useToast } from "../../components/ui.tsx";
+import { QtyFields } from "../../components/QtyFields.tsx";
 import { INV, rs, useInvoicesRefresh } from "./shared.tsx";
 import { newKey } from "../orders/shared.tsx";
-import { normalize, piecesText, totalFor } from "../../lib/qty.ts";
+import { describe as describeQty, normalize, piecesText, totalFor } from "../../lib/qty.ts";
 import { fromPaise, toPaise } from "../../lib/format.ts";
 
-const ProductHit = z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), hsnCode: z.string().nullable(), piecesPerCase: z.number().int(), ratePerCase: z.string().nullable() });
-const CustomerHit = z.object({ id: z.string().uuid(), shopName: z.string(), ownerName: z.string().nullable().optional(), customerCode: z.string(), city: z.string().nullable().optional(), phone: z.string().nullable().optional() });
+const ProductHit = z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), hsnCode: z.string().nullable(), piecesPerCase: z.number().int(), ratePerCase: z.string().nullable(),
+  brand: z.string().nullable().optional(), imageFileId: z.string().uuid().nullable().optional(), sellablePieces: z.number().int().optional() });
+const CustomerHit = z.object({ id: z.string().uuid(), shopName: z.string(), ownerName: z.string().nullable().optional(), customerCode: z.string(), city: z.string().nullable().optional(), phone: z.string().nullable().optional(),
+  routeId: z.string().uuid().nullable().optional(), routeName: z.string().nullable().optional(), routeCode: z.string().nullable().optional() });
 type Hit = z.infer<typeof ProductHit>;
 
-interface Line { key: string; productId: string; name: string; code: string; perCase: number; cases: string; pieces: string; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string }
+interface Line { key: string; productId: string; name: string; code: string; brand?: string | null; imageFileId?: string | null; perCase: number; cases: string; pieces: string; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string }
 const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
 const whole = (v: string) => /^\d{0,7}$/.test(v.trim());
 /** Estimated line amount for the screen only (the server computes the real one): rate per case x pieces / pieces per case, whole paise, half up. */
@@ -63,6 +66,15 @@ export function InvoiceEditorPage() {
     }));
   }, [existing.data, loadedFor]);
 
+  const checkStock = !existing.data || existing.data.sourceType === "MANUAL";
+  const codes = useMemo(() => [...new Set(lines.map(l => l.code).filter(Boolean))], [lines]);
+  const stockQs = useQueries({ queries: codes.map(c => ({ queryKey: [INV, "lookup", "products", c], enabled: checkStock, queryFn: () => api(`/invoices/lookup/products?${new URLSearchParams({ search: c })}`, {}, z.array(ProductHit)), staleTime: 15_000, refetchInterval: 30_000 })) });
+  const sellable = (productId: string): number | undefined => {
+    if (!checkStock) return undefined;
+    for (const q of stockQs) { const h = q.data?.find(x => x.productId === productId); if (h?.sellablePieces !== undefined) return h.sellablePieces; }
+    return undefined;
+  };
+
   const body = () => ({
     vehicleNumber: vehicle.trim() || undefined, notes: notes.trim() || undefined,
     lines: lines.map(l => { const n = normalize(l.cases, l.pieces, l.perCase) ?? { cases: num(l.cases), loose: num(l.pieces) }; return { productId: l.productId, cases: n.cases, pieces: n.loose, lineType: l.lineType, ...(l.lineType === "ORDERED" && l.rate.trim() ? { ratePerCase: l.rate.trim() } : {}), ...(l.orderItemId ? { orderItemId: l.orderItemId } : {}) }; }),
@@ -75,6 +87,7 @@ export function InvoiceEditorPage() {
       if (!whole(l.cases) || !whole(l.pieces)) out.push(`Line ${i + 1}: use whole numbers.`);
       else if (num(l.cases) + num(l.pieces) < 1) out.push(`Line ${i + 1}: enter a quantity.`);
       else if (totalFor(l.cases, l.pieces, l.perCase) === null) out.push(`Line ${i + 1}: that quantity is not valid.`);
+      else { const av = sellable(l.productId), t = totalFor(l.cases, l.pieces, l.perCase); if (av !== undefined && t !== null && t > av) out.push(`Line ${i + 1}: only ${describeQty(av, l.perCase)} available in the godown.`); }
       if (!rateOk(l.rate)) out.push(`Line ${i + 1}: the rate can have at most 2 decimals.`);
       if (l.lineType === "ORDERED" && !l.rate.trim() && l.defaultRate === null && !existing.data) out.push(`Line ${i + 1}: ${l.name} has no approved price, so enter a rate.`);
     });
@@ -113,7 +126,7 @@ export function InvoiceEditorPage() {
   if (existing.data && existing.data.status !== "DRAFT") return <Card><EmptyState icon="file" title="This invoice is no longer a draft" action={<Link className="x-btn" to={`/invoices/${id}`}>View invoice</Link>}>An issued invoice is never edited. Cancel it and re-issue it as a new draft if something must change.</EmptyState></Card>;
 
   const set = (k: string, patch: Partial<Line>) => { setTouched(true); setLines(ls => ls.map(l => (l.key === k ? { ...l, ...patch } : l))); };
-  const add = (h: Hit, lineType: Line["lineType"] = "ORDERED") => { setTouched(true); setLines(ls => [...ls, { key: `${h.productId}-${Date.now()}`, productId: h.productId, name: h.name, code: h.productCode, perCase: h.piecesPerCase, cases: "1", pieces: "0", rate: "", defaultRate: h.ratePerCase, lineType }]); };
+  const add = (h: Hit, lineType: Line["lineType"] = "ORDERED") => { setTouched(true); setLines(ls => [...ls, { key: `${h.productId}-${Date.now()}`, productId: h.productId, name: h.name, code: h.productCode, brand: h.brand, imageFileId: h.imageFileId, perCase: h.piecesPerCase, cases: "1", pieces: "0", rate: "", defaultRate: h.ratePerCase, lineType }]); };
   const d = existing.data;
   return (
     <>
@@ -125,17 +138,22 @@ export function InvoiceEditorPage() {
           <CardHead title="Products" sub="Quantity is cases plus loose pieces. Leave the rate empty to use the approved price; it is never guessed." />
           <div className="x-card-pad"><ProductPicker onPick={h => add(h)} onPickFree={h => add(h, "COMPLEMENTARY")} /></div>
           {lines.length === 0 ? <EmptyState icon="package" title="No products yet">Search above to add the first product.</EmptyState> : (
-            <div className="x-table-wrap"><table className="x-table cards x-inv-lines" aria-label="Invoice lines"><thead><tr><th>Product</th><th>Type</th><th className="num">Cases</th><th className="num">Loose pieces</th><th className="num">Rate per case</th><th /></tr></thead><tbody>
-              {lines.map((l, i) => (
-                <tr key={l.key}><td className="lead">{l.name}<div className="muted small">{l.code} · {l.perCase} per case</div>{(() => { const n = normalize(l.cases, l.pieces, l.perCase), est = estimateLine(l); return n && n.total > 0 ? <div className="small" data-testid="line-total">{piecesText(n.total)}{l.perCase > 1 && (n.cases !== num(l.cases) || n.loose !== num(l.pieces)) ? ` (counts as ${n.cases} ${n.cases === 1 ? "case" : "cases"} + ${piecesText(n.loose)})` : ""}{est !== null && <> · Line total <b>{rs(est)}</b></>}</div> : null; })()}</td>
-                  <td data-label="Type">{l.lineType === "COMPLEMENTARY" ? <span className="x-tag">Complementary</span> : "Ordered"}</td>
-                  <td className="num" data-label="Cases"><input className="x-input" aria-label={`Cases for ${l.name}`} inputMode="numeric" value={l.cases} onChange={e => set(l.key, { cases: e.target.value })} /></td>
-                  <td className="num" data-label="Loose pieces"><input className="x-input" aria-label={`Loose pieces for ${l.name}`} inputMode="numeric" value={l.pieces} onChange={e => set(l.key, { pieces: e.target.value })} /></td>
-                  <td className="num" data-label="Rate per case">{l.lineType === "COMPLEMENTARY" ? <span className="muted">Free</span> :
-                    <input className="x-input" aria-label={`Rate per case for ${l.name}`} inputMode="decimal" placeholder={l.defaultRate ? `Approved ${rs(l.defaultRate)}` : "Approved price"} value={l.rate} onChange={e => set(l.key, { rate: e.target.value })} />}</td>
-                  <td><Button variant="ghost" sm aria-label={`Remove line ${i + 1}`} onClick={() => { setTouched(true); setLines(ls => ls.filter(x => x.key !== l.key)); }}>Remove</Button></td></tr>
-              ))}
-            </tbody></table></div>)}
+            <div className="x-card-pad" style={{ display: "grid", gap: 12 }} role="group" aria-label="Invoice lines">
+              {lines.map((l, i) => { const n = normalize(l.cases, l.pieces, l.perCase), est = estimateLine(l); return (
+                <div key={l.key} className="x-qty-card" data-testid="invoice-line">
+                  <div className="x-line-head">
+                    <Thumb fileId={l.imageFileId} name={l.name} viewable={false} />
+                    <div className="info"><b>{l.name}</b>{l.lineType === "COMPLEMENTARY" && <> <span className="x-tag">Complementary</span></>}<div className="muted small">{l.code}{l.brand ? ` · ${l.brand}` : ""} · {l.perCase} per case</div></div>
+                    <Button variant="ghost" sm aria-label={`Remove line ${i + 1}`} onClick={() => { setTouched(true); setLines(ls => ls.filter(x => x.key !== l.key)); }}>Remove</Button>
+                  </div>
+                  <QtyFields perCase={l.perCase} cases={l.cases} loose={l.pieces} casesAria={`Cases for ${l.name}`} looseAria={`Loose pieces for ${l.name}`} available={sellable(l.productId)} where="in the godown"
+                    onChange={(c, p) => set(l.key, { cases: c, pieces: p })} hideSummary>
+                    {l.lineType === "COMPLEMENTARY" ? <div className="x-field"><label>Rate per case</label><span className="muted" style={{ lineHeight: "40px" }}>Free</span></div> :
+                      <Field label="Rate per case" aria-label={`Rate per case for ${l.name}`} inputMode="decimal" placeholder={l.defaultRate ? `Approved ${rs(l.defaultRate)}` : "Approved price"} value={l.rate} onChange={e => set(l.key, { rate: e.target.value })} />}
+                  </QtyFields>
+                  {n && n.total > 0 && <div className="small" data-testid="line-total">{piecesText(n.total)} in total{l.perCase > 1 ? ` = ${describeQty(n.total, l.perCase).replace(/ \(.*\)$/, "")}` : ""}{est !== null && <> · Line total <b>{rs(est)}</b></>}</div>}
+                </div>); })}
+            </div>)}
         </Card>
         {!d && <Card><CardHead title="Payment received (optional)" sub="Leave the amount empty if nothing was paid yet. It is recorded against the invoice number once issued." /><div className="x-card-pad x-form-grid">
           <SelectField label="Payment method" value={payMethod} onChange={e => setPayMethod(e.target.value)} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank transfer" }, { value: "OTHER", label: "Other" }]} />
@@ -145,7 +163,7 @@ export function InvoiceEditorPage() {
         </div></Card>}
         {!d && <Banner tone="info">A bill recorded here creates an invoice and its payment. It does not change godown or vehicle stock; stock moves only through loading, sales and approved stock operations.</Banner>}
         <Card><CardHead title="Details" /><div className="x-card-pad x-form-grid">
-          <Field label="Vehicle number" value={vehicle} maxLength={30} onChange={e => { setVehicle(e.target.value); setTouched(true); }} help="Optional. Printed on the invoice." />
+          <VehiclePicker value={vehicle} onChange={v => { setVehicle(v); setTouched(true); }} />
           <div className="full"><TextareaField label="Note or reference" value={notes} maxLength={500} onChange={e => { setNotes(e.target.value); setTouched(true); }} help="Optional. Only staff see this; it is not printed." /></div>
         </div></Card>
         {touched && (problems.length > 0 || dupes) && <Banner tone="warn"><ul className="x-inv-blockers">{problems.map(p => <li key={p}>{p}</li>)}{dupes && <li>A product can appear once per type. Combine the duplicate lines.</li>}</ul></Banner>}
@@ -158,16 +176,64 @@ export function InvoiceEditorPage() {
   );
 }
 
+const rows = <T,>(q: { data?: T[] }) => q.data ?? [];
+
+/** Shops appear only after something is typed (never the whole customer list). A route narrows the matches; both work together. */
 function CustomerPicker({ value, onChange }: { value: z.infer<typeof CustomerHit> | null; onChange: (c: z.infer<typeof CustomerHit> | null) => void }) {
-  const [text, setText] = useState(""), q = useDebounced(text.trim());
-  const r = useQuery({ queryKey: [INV, "lookup", "customers", q], queryFn: () => api(`/invoices/lookup/customers?${new URLSearchParams(q ? { search: q } : {})}`, {}, z.array(CustomerHit)), staleTime: 30_000 });
-  if (value) return <div className="x-inv-picked"><div><b>{value.shopName}</b><div className="muted small">{value.customerCode}{value.city ? ` · ${value.city}` : ""}</div></div><Button variant="secondary" sm onClick={() => onChange(null)}>Change</Button></div>;
+  const [text, setText] = useState(""), [routeId, setRouteId] = useState(""), q = useDebounced(text.trim());
+  const routes = useQuery({ queryKey: ["routes", "active"], queryFn: () => api("/routes", {}, z.array(RouteRow)), staleTime: 60_000 });
+  const r = useQuery({ queryKey: [INV, "lookup", "customers", q, routeId], enabled: q.length > 0,
+    queryFn: () => api(`/invoices/lookup/customers?${new URLSearchParams({ search: q, ...(routeId ? { routeId } : {}) })}`, {}, z.array(CustomerHit)), staleTime: 30_000 });
+  if (value) {
+    const facts: [string, string | null | undefined][] = [["Contact / owner", value.ownerName], ["Phone", value.phone], ["Customer ID", value.customerCode], ["Route", value.routeName ? `${value.routeName}${value.routeCode ? ` (${value.routeCode})` : ""}` : null]];
+    return (
+      <div className="x-shop-card" data-testid="shop-summary">
+        <div className="head"><div className="name">{value.shopName}</div><Button variant="secondary" sm onClick={() => onChange(null)}>Change</Button></div>
+        <dl className="x-shop-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || "Not recorded"}</dd></div>)}</dl>
+      </div>
+    );
+  }
+  const searching = q.length > 0;
   return (
     <div className="x-inv-pick">
-      <Field label="Find a shop" value={text} onChange={e => setText(e.target.value)} placeholder="Shop, owner, phone or customer ID" autoComplete="off" />
-      {r.isError ? <ErrorState error={r.error} onRetry={() => r.refetch()} /> : (
-        <ul className="x-inv-hits" aria-label="Shops">{(r.data ?? []).map(c => <li key={c.id}><button type="button" onClick={() => onChange(c)}><b>{c.shopName}</b><span className="muted small"> {c.customerCode}{c.city ? ` · ${c.city}` : ""}</span></button></li>)}
-          {r.data && r.data.length === 0 && <li className="muted small">No shop matches.</li>}</ul>)}
+      <div className="x-shop-filter">
+        <Field label="Find a shop" value={text} onChange={e => setText(e.target.value)} placeholder="Shop, owner, phone or customer ID" autoComplete="off" />
+        <SelectField label="Route" value={routeId} onChange={e => setRouteId(e.target.value)} placeholder="All Routes" options={rows(routes).filter(x => x.active).map(x => ({ value: x.id, label: `${x.name}${x.code ? ` (${x.code})` : ""}` }))} />
+        <Button variant="secondary" disabled={!text && !routeId} onClick={() => { setText(""); setRouteId(""); }}>Clear</Button>
+      </div>
+      {!searching ? <small className="muted" data-testid="shop-hint">Type a shop name, owner, phone number or customer ID to find a shop.</small>
+        : r.isError ? <ErrorState error={r.error} onRetry={() => r.refetch()} /> : (
+        <ul className="x-inv-hits" aria-label="Shops">{(r.data ?? []).map(c => <li key={c.id} className="shop"><button type="button" onClick={() => onChange(c)}>
+            <b style={{ overflowWrap: "anywhere" }}>{c.shopName}</b>
+            <span className="muted small">{[c.ownerName, c.phone, c.customerCode, c.routeName].filter(Boolean).join(" · ")}</span></button></li>)}
+          {r.isLoading && <li className="muted small">Searching…</li>}
+          {r.data && r.data.length === 0 && <li className="muted small">No shop matches{routeId ? " on this route" : ""}.</li>}</ul>)}
+    </div>
+  );
+}
+
+/** Searchable list of the active vehicles; the choice is saved as the vehicle number (printed on the invoice). A number typed on an older draft stays selectable. */
+function VehiclePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false), [text, setText] = useState("");
+  const vq = useQuery({ queryKey: [INV, "vehicles", "active"], queryFn: () => api("/inventory/vehicles", {}, z.array(Vehicle)), staleTime: 60_000 });
+  const active = rows(vq).filter(v => v.active), known = active.find(v => v.registrationNumber === value);
+  const needle = text.trim().toLowerCase(), shown = active.filter(v => !needle || v.registrationNumber.toLowerCase().includes(needle) || v.vehicleName.toLowerCase().includes(needle));
+  const label = value ? (known ? `${known.registrationNumber} · ${known.vehicleName}` : value) : "No vehicle";
+  const pick = (v: string) => { onChange(v); setOpen(false); setText(""); };
+  return (
+    <div className="x-field" style={{ position: "relative" }}>
+      <label htmlFor="bill-vehicle">Vehicle</label>
+      <button id="bill-vehicle" type="button" className="x-input" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)} style={{ textAlign: "left", overflowWrap: "anywhere", height: "auto", minHeight: 40 }}>{label}</button>
+      {open && <div className="x-inv-pick" style={{ position: "absolute", zIndex: 20, left: 0, right: 0, top: "100%", background: "var(--surface)", padding: 8, border: "1px solid var(--line)", borderRadius: "var(--radius)", boxShadow: "var(--shadow)" }}>
+        <input className="x-input" autoFocus aria-label="Search vehicles" placeholder="Search vehicle number or name" value={text} onChange={e => setText(e.target.value)} />
+        <ul className="x-inv-hits" role="listbox" aria-label="Vehicles">
+          <li><button type="button" role="option" aria-selected={!value} onClick={() => pick("")}><b>No vehicle</b></button></li>
+          {value && !known && <li><button type="button" role="option" aria-selected onClick={() => pick(value)}><b>{value}</b> <span className="muted small">entered earlier</span></button></li>}
+          {shown.map(v => <li key={v.id}><button type="button" role="option" aria-selected={v.registrationNumber === value} onClick={() => pick(v.registrationNumber)}><b>{v.registrationNumber}</b> <span className="muted small">{v.vehicleName}</span></button></li>)}
+          {vq.isLoading && <li className="muted small">Loading vehicles…</li>}{vq.isError && <li className="x-err small">Vehicles could not be loaded.</li>}
+          {vq.data && shown.length === 0 && <li className="muted small">No vehicle matches.</li>}
+        </ul></div>}
+      <small className="x-help">Optional. Printed on the invoice.</small>
     </div>
   );
 }
@@ -177,11 +243,16 @@ function ProductPicker({ onPick, onPickFree }: { onPick: (h: Hit) => void; onPic
   const r = useQuery({ queryKey: [INV, "lookup", "products", q], enabled: q.length > 0, queryFn: () => api(`/invoices/lookup/products?${new URLSearchParams({ search: q })}`, {}, z.array(ProductHit)), staleTime: 30_000 });
   return (
     <div className="x-inv-pick">
-      <Field label="Add a product" value={text} onChange={e => setText(e.target.value)} placeholder="Search by name or code" autoComplete="off" />
+      <Field label="Add a product" value={text} onChange={e => setText(e.target.value)} placeholder="Search by name, code or brand" autoComplete="off" />
       {text.trim() && (r.isError ? <ErrorState error={r.error} onRetry={() => r.refetch()} /> : (
-        <ul className="x-inv-hits" aria-label="Products">{(r.data ?? []).map(h => (
-          <li key={h.productId}><span><b>{h.name}</b><span className="muted small"> {h.productCode} · {h.piecesPerCase} per case · {h.ratePerCase ? `approved ${rs(h.ratePerCase)}` : "no approved price"}</span></span>
-            <span className="x-inv-hit-actions"><Button sm variant="secondary" onClick={() => { onPick(h); setText(""); }}>Add</Button><Button sm variant="ghost" onClick={() => { onPickFree(h); setText(""); }}>Add as complementary</Button></span></li>))}
+        <ul className="x-inv-hits" aria-label="Products">{(r.data ?? []).map(h => { const none = h.sellablePieces === 0; return (
+          <li key={h.productId} className="x-prod-hit" data-testid="product-hit">
+            <Thumb fileId={h.imageFileId} name={h.name} />
+            <div className="info"><b>{h.name}</b>
+              <span className="muted small">{h.productCode}{h.brand ? ` · ${h.brand}` : ""} · {h.piecesPerCase} {h.piecesPerCase === 1 ? "piece" : "pieces"} per case</span>
+              <span className="muted small">{h.ratePerCase ? `Approved ${rs(h.ratePerCase)} per case` : "No approved price"}{h.sellablePieces !== undefined ? ` · ${none ? "Out of stock in the godown" : `${describeQty(h.sellablePieces, h.piecesPerCase)} in the godown`}` : ""}</span></div>
+            <div className="acts"><Button sm className="x-btn-add" icon="plus" disabled={none} onClick={() => { onPick(h); setText(""); }}>Add</Button>
+              <Button sm className="x-btn-comp" icon="gift" disabled={none} onClick={() => { onPickFree(h); setText(""); }}>Add as complementary</Button></div></li>); })}
           {r.data && r.data.length === 0 && <li className="muted small">No product matches.</li>}</ul>))}
     </div>
   );

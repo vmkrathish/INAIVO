@@ -87,16 +87,18 @@ describe("vehicle loading quantities", () => {
     expect(submit.disabled).toBe(true);                                                  // nothing entered yet
     fireEvent.change(screen.getByLabelText("Cases"), { target: { value: "7" } });
     await waitFor(() => expect(submit.disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("Loose pieces"), { target: { value: "1" } });   // 7 cases + 1 piece = 169
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Only 7 cases \(168 pieces\) available; you asked for 7 cases \+ 1 piece \(169 pieces\)/);
-    expect(submit.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Loose pieces"), { target: { value: "0" } });
+    const cases = () => (screen.getByLabelText("Cases") as HTMLInputElement).value, loose = () => (screen.getByLabelText("Loose pieces") as HTMLInputElement).value;
+    fireEvent.change(screen.getByLabelText("Loose pieces"), { target: { value: "1" } });   // 7 cases + 1 piece = 169 > 168: cut back to 7 + 0
+    expect((await screen.findByTestId("qty-warning")).textContent).toMatch(/Only 7 cases \(168 pieces\) are available in the godown\. Requested quantity exceeds available stock\./);
+    expect([cases(), loose()]).toEqual(["7", "0"]);
+    expect(submit.disabled).toBe(false);                                                  // the capped value is valid
     fireEvent.change(screen.getByLabelText("Cases"), { target: { value: "8" } });
-    await waitFor(() => expect(submit.disabled).toBe(true));
-    fireEvent.change(screen.getByLabelText("Cases"), { target: { value: "1" } });
-    fireEvent.change(screen.getByLabelText("Loose pieces"), { target: { value: "456" } });   // 480 > 168 here, but the conversion itself is 20 cases
-    expect((await screen.findAllByText(/480 pieces/)).length).toBeGreaterThan(0);
-    expect(screen.getByText(/counts as/).textContent).toMatch(/counts as 20 cases/);
+    await waitFor(() => expect(cases()).toBe("7"));
+    fireEvent.change(screen.getByLabelText("Cases"), { target: { value: "3" } });         // reducing clears the warning at once
+    await waitFor(() => expect(screen.queryByTestId("qty-warning")).toBeNull());
+    fireEvent.change(screen.getByLabelText("Cases"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Loose pieces"), { target: { value: "456" } });   // 456 > 168: capped (conversion itself is 19 cases at 24)
+    await waitFor(() => expect([cases(), loose()]).toEqual(["7", "0"]));
   });
   it("blocks the submit while the stock is still unknown", async () => {
     serve(u => (u.includes("/products") ? [P] : null));
@@ -147,10 +149,12 @@ describe("customer shop quantities (pack sizes 1, 12, 24, 40)", () => {
     fireEvent.change(screen.getByLabelText(/^Cases/i), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText(/^Pieces/i), { target: { value: "5" } });
     const total = 2 * per + 5;
-    if (total <= orderable) expect(screen.getByText(new RegExp(`${total} pieces in total`))).toBeTruthy();
+    const used = Math.min(total, orderable);
+    await waitFor(() => expect([(screen.getByLabelText(/^Cases/i) as HTMLInputElement).value, (screen.getByLabelText(/^Pieces/i) as HTMLInputElement).value]).toEqual([String(Math.floor(used / per)), String(used % per)]));
     const add = screen.getAllByRole("button", { name: /Add/ })[0] as HTMLButtonElement;
-    expect(add.disabled).toBe(total > orderable);
-    if (total > orderable) expect(screen.getByRole("alert").textContent).toMatch(/available; you asked for/);
+    expect(add.disabled).toBe(false);
+    if (total > orderable) expect(screen.getByTestId("qty-warning").textContent).toMatch(/available in the godown|available to order|to order/);
+    else expect(screen.queryByTestId("qty-warning")).toBeNull();
   });
   it("turns excess loose pieces into cases when added to the cart, and the cart never exceeds the orderable stock", async () => {
     as("CUSTOMER", ["order:place", "catalogue:read", "order:read"]);
@@ -159,7 +163,7 @@ describe("customer shop quantities (pack sizes 1, 12, 24, 40)", () => {
     await screen.findByText("Pack 24");
     fireEvent.change(screen.getByLabelText(/^Cases/i), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText(/^Pieces/i), { target: { value: "456" } });
-    expect(screen.getByText(/480 pieces in total · counts as 20 cases/)).toBeTruthy();
+    await waitFor(() => expect([(screen.getByLabelText(/^Cases/i) as HTMLInputElement).value, (screen.getByLabelText(/^Pieces/i) as HTMLInputElement).value]).toEqual(["20", "0"]));
     fireEvent.click(screen.getAllByRole("button", { name: /Add/ })[0]!);
     expect(await screen.findByLabelText("Quantity of Pack 24 – 24 Qty / Case")).toBeTruthy();
     expect((screen.getByLabelText("Quantity of Pack 24 – 24 Qty / Case") as HTMLInputElement).value).toBe("20");

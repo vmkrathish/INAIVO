@@ -1,6 +1,5 @@
 import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -9,6 +8,7 @@ import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'qty_lines.dart';
 import '../common/qty.dart';
+import '../common/qty_fields.dart';
 
 /// Approve / reject for stock inward, vehicle loads and adjustments. Rejecting needs a reason. The server decides who may.
 Future<bool> decide(BuildContext context, WidgetRef ref, String path, {required String noun}) async {
@@ -81,11 +81,7 @@ class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
     }),
     if (widget.canEdit) ...[
       const SizedBox(height: 14),
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: TextField(enabled: _per != null, controller: _lowCases, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], onChanged: (_) => setState(() {}), decoration: deco('Low-stock threshold (Cases)'))),
-        const SizedBox(width: 10),
-        Expanded(child: TextField(controller: _lowLoose, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], onChanged: (_) => setState(() {}), decoration: deco('Low-stock threshold (Loose pieces)'))),
-      ]),
+      QtyFields(cases: _lowCases, loose: _lowLoose, perCase: _per, casesLabel: 'Low-stock threshold (Cases)', looseLabel: 'Low-stock threshold (Loose pieces)', hideSummary: true, onChanged: () => setState(() {})),
       Padding(padding: const EdgeInsets.only(top: 6), child: Text(_effective == null ? 'Enter whole numbers.' : 'Effective alert level: ${describeQty(_effective!, _per)}. “Low” shows when available stock is at or below this.', key: const Key('effective-threshold'), style: TextStyle(color: _effective == null ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
       const SizedBox(height: 8),
       FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 48)), onPressed: _busy || _effective == null ? null : () async {

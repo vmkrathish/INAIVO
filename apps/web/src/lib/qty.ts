@@ -64,3 +64,29 @@ export function check(cases: string | number, loose: string | number, perCase: n
 
 /** Low-stock threshold entered as cases + loose pieces -> effective piece threshold (2 cases + 4 at 12/case = 28). */
 export const thresholdPieces = (cases: string | number, loose: string | number, perCase: number | null | undefined) => totalFor(cases, loose, perCase);
+
+export interface Reconciled { cases: string; loose: string; total: number; capped: boolean; message: string | null }
+
+/** "Only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock." `where` completes "available ...". */
+export function limitMessage(available: number, perCase: number | null | undefined, where = "in the godown"): string {
+  const av = Math.max(0, available);
+  if (av === 0) return `Nothing is available ${where}. Requested quantity exceeds available stock.`;
+  return `Only ${describe(av, perCase)} ${av === 1 ? "is" : "are"} available ${where}. Requested quantity exceeds available stock.`;
+}
+
+const digitsOf = (v: string | number | null | undefined) => String(v ?? "").replace(/\D/g, "").slice(0, 9);
+const keepTyped = (typed: string, v: number) => (Number(typed || 0) === v && !(typed.length > 1 && typed.startsWith("0")) ? typed : String(v));
+
+/**
+ * The rule behind every Cases + Loose pieces input: total = cases x pieces per case + loose; extra loose pieces become whole cases; the total never exceeds what is
+ * available (a partial case stays partial: 30 pieces at 12/case caps at 2 cases + 6, never rounded up). Returns the text the two inputs must now show.
+ * Idempotent (reconcile of a reconciled value changes nothing), so feeding the result back into the inputs cannot loop. The total is preserved unless it was capped.
+ */
+export function reconcile(cases: string | number, loose: string | number, perCase: number | null | undefined, available?: number | null, where = "in the godown"): Reconciled {
+  const cs = digitsOf(cases), ls = digitsOf(loose), per = perCase && perCase >= 1 ? perCase : 0;
+  let total = (per ? Number(cs || 0) * per : 0) + Number(ls || 0), capped = false, message: string | null = null;
+  if (total > MAX_PIECES) { total = MAX_PIECES; capped = true; message = "That quantity is too large."; }
+  if (available != null && total > Math.max(0, available)) { total = Math.max(0, available); capped = true; message = limitMessage(available, perCase, where); }
+  const n = split(total, per || null);
+  return { cases: per ? keepTyped(cs, n.cases) : "", loose: keepTyped(ls, n.loose), total, capped, message };
+}

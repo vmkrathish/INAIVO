@@ -46,7 +46,10 @@ def agency(client, world):
 @pytest.fixture
 def drinks(world):
     """Reference-invoice style products: 24 pieces per case, 910 per case (test data only)."""
-    return {n: world.new_product(price="910.00", per_case=24, half=12, quarter=6) for n in ("coca", "fanta", "sprite", "bisleri")}
+    out = {n: world.new_product(price="910.00", per_case=24, half=12, quarter=6) for n in ("coca", "fanta", "sprite", "bisleri")}
+    for pid in out.values():
+        world.stock(pid, 24000)   # a manual bill is checked against the godown, so these tests start with plenty
+    return out
 
 
 def L(product, cases=0, pieces=0, rate=None, line_type="ORDERED", order_item=None):
@@ -113,7 +116,9 @@ def test_manual_draft_computes_the_reference_totals_in_the_database(client, worl
 def test_rates_default_to_the_approved_price_and_are_never_invented(client, world, agency, drinks):
     d = draft(client, world, [L(drinks["coca"], cases=1)])
     assert d["lines"][0]["ratePerCase"] == "910.00"                                       # the approved price
-    pending = world.new_product(price="500.00", per_case=12, approved=False)
+    pending = world.new_product(price="500.00", per_case=12, approved=False)     # price still awaiting approval
+    osql("update products set status = 'APPROVED', approved_by = :a, approved_at = now() where id = :p", p=pending, a=world.admin)   # the product itself is approved, so it can be stocked
+    world.stock(pending, 1200)
     r = client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": [L(pending, cases=1)]})
     assert r.status_code == 400 and r.json()["code"] == "NO_APPROVED_PRICE"
     free = client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": [L(pending, cases=1, rate="480.00")]})
@@ -390,7 +395,10 @@ def test_declaration_and_upi_print_only_when_the_agency_configured_them(client, 
 
 
 def test_many_lines_paginate_with_the_totals_on_the_last_page(client, world, agency, drinks, fake):
-    d = draft(client, world, [L(world.new_product(price="100.00", per_case=6), cases=1) for _ in range(45)])
+    many = [world.new_product(price="100.00", per_case=6) for _ in range(45)]
+    for pid in many:
+        world.stock(pid, 60)
+    d = draft(client, world, [L(pid, cases=1) for pid in many])
     iss = issue(client, world, d["id"]).json()
     t = pdf_text(client.get(f"{API}/invoices/{iss['id']}/pdf", headers=H(client, world, "office")).content)
     pages = re.findall(r"Page: (\d+) of (\d+)", t)
@@ -870,3 +878,96 @@ def test_every_pdf_follows_the_latest_saved_profile_and_never_prints_old_or_inve
             assert old not in t, (url, old)
     assert get(client, world, d["id"]).json()["agency"]["phone"] == "9865882977"                          # the saved invoice record keeps its own snapshot
     assert not fake.data and not fake.objects
+
+
+# ---- Create Bill: stock check on manual bills, shop route filter, richer lookups (no stock is ever moved by a bill) ------------------------------------------------
+
+def pieces_in_godown(product):
+    return osql("select coalesce(sum(quantity_delta_pieces), 0) from stock_movements where product_id = :p", p=product)[0][0]
+
+
+def test_quantity_describe_matches_the_screens():
+    from app.core.quantity import describe
+    assert describe(600, 12) == "50 cases (600 pieces)" and describe(28, 12) == "2 cases + 4 pieces (28 pieces)" and describe(5, None) == "5 pieces" and describe(12, 12) == "1 case (12 pieces)"
+
+
+def test_manual_bill_is_limited_to_the_godown_stock_and_never_moves_it(client, world, agency):
+    p = world.new_product(price="480.00", per_case=12)
+    world.stock(p, 600)
+    before = pieces_in_godown(p)
+    ok = client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": [L(p, cases=50)]})
+    assert ok.status_code == 201, ok.text                                                       # exactly what is there is accepted
+    for lines in ([L(p, cases=51)], [L(p, cases=50, pieces=1)], [L(p, pieces=601)], [L(p, cases=30), L(p, cases=21, line_type="COMPLEMENTARY")]):
+        r = client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": lines})
+        assert r.status_code == 409 and r.json()["code"] == "INSUFFICIENT_STOCK", (lines, r.text)
+        assert "only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock." in r.json()["message"]
+    assert pieces_in_godown(p) == before                                                         # creating bills never deducts stock
+
+
+def test_partial_case_stock_is_exact_and_a_saved_draft_cannot_be_edited_past_it(client, world, agency):
+    p = world.new_product(price="480.00", per_case=12)
+    world.stock(p, 28)
+    assert client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": [L(p, cases=2, pieces=5)]}).status_code == 409   # 29 > 28
+    d = draft(client, world, [L(p, cases=2, pieces=4)])                                          # 28 is fine, never rounded up to 3 cases
+    bad = client.put(f"{API}/invoices/{d['id']}", headers=H(client, world, "office"), json={"lines": [L(p, cases=3)], "expectedUpdatedAt": d["updatedAt"]})
+    assert bad.status_code == 409 and bad.json()["code"] == "INSUFFICIENT_STOCK" and "2 cases + 4 pieces (28 pieces)" in bad.json()["message"]
+    assert get(client, world, d["id"]).json()["lines"][0]["quantityPieces"] == 28                # the saved draft was not altered
+
+
+def test_a_product_with_no_stock_cannot_be_billed_manually_and_absurd_quantities_are_refused_cleanly(client, world, agency):
+    p = world.new_product(price="480.00", per_case=12)
+    r = client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": [L(p, cases=1)]})
+    assert r.status_code == 409 and "only 0 cases (0 pieces)" in r.json()["message"]
+    for lines in ([L(p, cases=10**12)], [L(p, cases=-1)], [L(p, pieces=-5)]):
+        assert client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": lines}).status_code in (409, 422)
+
+
+def test_concurrent_over_limit_bills_are_all_refused_without_errors_or_stock_movement(client, world, agency):
+    p = world.new_product(price="480.00", per_case=12)
+    world.stock(p, 24)
+    before, out, lock = pieces_in_godown(p), [], threading.Lock()
+
+    def go(cases):
+        r = client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"customerId": str(world.cust1), "lines": [L(p, cases=cases)]})
+        with lock:
+            out.append((cases, r.status_code))
+    ts = [threading.Thread(target=go, args=(c,)) for c in (3, 3, 4, 5, 2, 2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert all(s == (409 if c > 2 else 201) for c, s in out), out                               # 2 cases fit, anything larger is refused; never a 500
+    assert pieces_in_godown(p) == before
+
+
+def test_order_bills_are_not_limited_by_the_godown_because_the_order_already_reserved_the_stock(client, world, agency):
+    stock_godown(client, world, 90)
+    o = order(client, world, cases=1).json()
+    confirm(client, world, o["id"])
+    r = client.post(f"{API}/invoices", headers=H(client, world, "office"), json={"orderId": o["id"]})
+    assert r.status_code in (200, 201), r.text
+
+
+def test_shop_lookup_filters_by_route_together_with_the_search_and_returns_the_summary_fields(client, world, agency):
+    tag = uuid.uuid4().hex[:6]
+    r1 = osql("insert into routes (route_name) values (:n) returning id", n=f"North {tag}")[0][0]
+    r2 = osql("insert into routes (route_name) values (:n) returning id", n=f"South {tag}")[0][0]
+    osql("update customers set route_id = :r where id = :c", r=r1, c=world.cust1)
+    url = f"{API}/invoices/lookup/customers"
+    code, name = osql("select customer_code, shop_name from customers where id = :c", c=world.cust1)[0]
+    mine = next(c for c in client.get(url, params={"search": code}, headers=H(client, world, "office")).json() if c["id"] == str(world.cust1))
+    assert mine["routeId"] == str(r1) and mine["routeName"] == f"North {tag}" and "customerCode" in mine and "ownerName" in mine and "phone" in mine
+    on_r1 = client.get(url, params={"search": "", "routeId": str(r1)}, headers=H(client, world, "office")).json()
+    assert [c["id"] for c in on_r1] == [str(world.cust1)] or str(world.cust1) in [c["id"] for c in on_r1]
+    assert all(c["routeId"] == str(r1) for c in on_r1)
+    assert str(world.cust1) not in [c["id"] for c in client.get(url, params={"search": "", "routeId": str(r2)}, headers=H(client, world, "office")).json()]
+    assert str(world.cust1) in [c["id"] for c in client.get(url, params={"search": code, "routeId": str(r1)}, headers=H(client, world, "office")).json()]       # search + route
+    assert client.get(url, params={"search": code, "routeId": str(r2)}, headers=H(client, world, "office")).json() == []
+    assert str(world.cust1) in [c["id"] for c in client.get(url, params={"search": name, "routeId": str(r1)}, headers=H(client, world, "office")).json()]
+
+
+def test_product_lookup_carries_brand_picture_pack_price_and_godown_stock(client, world, agency):
+    p = world.new_product(price="480.00", per_case=12)
+    world.stock(p, 600)
+    code = osql("select product_code from products where id = :p", p=p)[0][0]
+    hits = client.get(f"{API}/invoices/lookup/products", params={"search": code}, headers=H(client, world, "office")).json()
+    hit = next(h for h in hits if h["productId"] == str(p))
+    assert hit["piecesPerCase"] == 12 and hit["ratePerCase"] == "480.00" and hit["sellablePieces"] == 600 and "brand" in hit and "imageFileId" in hit

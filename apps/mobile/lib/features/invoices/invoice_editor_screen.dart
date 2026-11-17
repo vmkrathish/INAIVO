@@ -1,4 +1,5 @@
 // ignore_for_file: curly_braces_in_flow_control_structures
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,14 +7,19 @@ import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
+import '../common/qty_fields.dart';
 import 'invoice_screens.dart';
 
+/// Distinct from the green "Add": the complementary (free) action.
+const Color _compColor = Color(0xFF0E7490);
+
 class _Line {
-  final String productId, name, code, key; final int perCase; final bool complementary; final String? orderItemId, defaultRate;
+  final String productId, name, code, key; final String? brand, imageFileId; final int perCase; final bool complementary; final String? orderItemId, defaultRate;
   final TextEditingController cases, pieces, rate;
-  _Line({required this.productId, required this.name, required this.code, required this.perCase, required this.complementary, this.orderItemId, this.defaultRate, int c = 0, int p = 0, String r = ''})
+  _Line({required this.productId, required this.name, required this.code, required this.perCase, required this.complementary, this.brand, this.imageFileId, this.orderItemId, this.defaultRate, int c = 0, int p = 0, String r = ''})
       : key = '$productId-${complementary ? 'F' : 'O'}', cases = TextEditingController(text: c == 0 ? '' : '$c'), pieces = TextEditingController(text: p == 0 ? '' : '$p'), rate = TextEditingController(text: r);
   int get c => int.tryParse(cases.text.trim()) ?? 0;
   int get p => int.tryParse(pieces.text.trim()) ?? 0;
@@ -40,8 +46,23 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
   final _key = newKey();   // one idempotency key per screen: a retry can never create a second bill
   final List<_Line> _lines = []; Json? _customer, _loaded; Object? _error; bool _loading = false, _saving = false, _touched = false;
   final _vehicle = TextEditingController(), _notes = TextEditingController(), _payAmount = TextEditingController(), _payRef = TextEditingController(); String _payMethod = 'CASH'; bool _issueNow = true;
-  @override void initState() { super.initState(); if (widget.id != null) _load(); }
-  @override void dispose() { for (final l in _lines) { l.dispose(); } _vehicle.dispose(); _notes.dispose(); _payAmount.dispose(); _payRef.dispose(); super.dispose(); }
+  /// Pieces the godown can still sell per product (a bill made from an order draws on stock the order already reserved, so only manual bills are limited).
+  final Map<String, int> _stock = {}; Timer? _stockTimer;
+  bool get _checkStock => widget.id == null || _loaded?['sourceType'] == 'MANUAL';
+  @override void initState() { super.initState(); if (widget.id != null) _load(); _stockTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshStock()); }
+  @override void dispose() { _stockTimer?.cancel(); for (final l in _lines) { l.dispose(); } _vehicle.dispose(); _notes.dispose(); _payAmount.dispose(); _payRef.dispose(); super.dispose(); }
+
+  Future<void> _refreshStock() async {
+    if (!_checkStock || _lines.isEmpty) return;
+    for (final code in {for (final l in _lines) l.code}.where((c) => c.isNotEmpty)) {
+      try {
+        final hits = await ref.read(apiProvider).list('/invoices/lookup/products', query: {'search': code});
+        if (!mounted) return;
+        setState(() { for (final h in hits) { if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']); } });
+      } catch (_) {/* the server re-checks on save */}
+    }
+  }
+  int? _avail(_Line l) => _checkStock ? _stock[l.productId] : null;
 
   Future<void> _load() async {
     setState(() { _loading = true; _error = null; });
@@ -56,6 +77,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
         }
         _loading = false;
       });
+      _refreshStock();
     } catch (e) { if (mounted) setState(() { _error = e; _loading = false; }); }
   }
 
@@ -66,6 +88,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
     for (final l in _lines) {
       if (l.c + l.p == 0) out.add('${l.name}: enter cases or pieces.');
       if (l.normalized == null) out.add('${l.name}: that quantity is not valid.');
+      else { final av = _avail(l), t = l.normalized!.total; if (av != null && t > av) out.add('${l.name}: only ${describeQty(av, l.perCase)} available in the godown.'); }
       final r = l.rate.text.trim(); if (!l.complementary && r.isNotEmpty && !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(r)) out.add('${l.name}: rate with at most 2 decimals.');
     }
     final pay = _payAmount.text.trim();
@@ -119,11 +142,12 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
             final key = '${h['productId']}-${free ? 'F' : 'O'}';
             if (_lines.any((l) => l.key == key)) { notify(context, 'That product is already on the invoice as ${free ? 'complementary' : 'ordered'}.', error: true); return; }
             _touched = true;
-            _lines.add(_Line(productId: '${h['productId']}', name: s(h['name']), code: s(h['productCode'], ''), perCase: n(h['piecesPerCase']) < 1 ? 1 : n(h['piecesPerCase']), complementary: free, defaultRate: h['ratePerCase'] as String?));
+            if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']);
+            _lines.add(_Line(productId: '${h['productId']}', name: s(h['name']), code: s(h['productCode'], ''), brand: h['brand'] as String?, imageFileId: h['imageFileId'] as String?, perCase: n(h['piecesPerCase']) < 1 ? 1 : n(h['piecesPerCase']), complementary: free, defaultRate: h['ratePerCase'] as String?));
           })),
           const SizedBox(height: 12),
           if (_lines.isEmpty) const EmptyState(title: 'No products yet', body: 'Search above to add the first product.', icon: Icons.inventory_2_outlined)
-          else for (var i = 0; i < _lines.length; i++) _LineEditor(line: _lines[i], onChanged: () => setState(() => _touched = true), onRemove: () => setState(() { _touched = true; _lines.removeAt(i).dispose(); })),
+          else for (var i = 0; i < _lines.length; i++) _LineEditor(key: ObjectKey(_lines[i]), line: _lines[i], available: _avail(_lines[i]), onChanged: () => setState(() => _touched = true), onRemove: () => setState(() { _touched = true; _lines.removeAt(i).dispose(); })),
         ])),
         const SizedBox(height: 16),
         if (widget.id == null) ...[
@@ -138,7 +162,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
           const SizedBox(height: 16),
         ],
         SectionCard(title: 'Details', child: Column(children: [
-          TextField(controller: _vehicle, maxLength: 30, decoration: deco('Vehicle number', help: 'Optional. Printed on the invoice.')), const SizedBox(height: 8),
+          _VehiclePicker(controller: _vehicle, onChanged: () => setState(() => _touched = true)), const SizedBox(height: 12),
           TextField(controller: _notes, maxLength: 500, maxLines: 3, decoration: deco('Note or reference', help: 'Optional. Only staff see this; it is not printed.')),
         ])),
         if (_touched && problems.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(10)),
@@ -149,57 +173,138 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
   }
 }
 
-class _LineEditor extends StatelessWidget {
-  final _Line line; final VoidCallback onChanged, onRemove;
-  const _LineEditor({required this.line, required this.onChanged, required this.onRemove});
+class _LineEditor extends StatefulWidget {
+  final _Line line; final int? available; final VoidCallback onChanged, onRemove;
+  const _LineEditor({super.key, required this.line, required this.available, required this.onChanged, required this.onRemove});
+  @override State<_LineEditor> createState() => _LineEditorState();
+}
+class _LineEditorState extends State<_LineEditor> {
+  bool _over = false;   // the quantity was just cut back to the stock limit: the whole card turns red
   @override
   Widget build(BuildContext context) {
-    final digits = [FilteringTextInputFormatter.digitsOnly];
-    return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Expanded(child: Text(line.name, style: const TextStyle(fontWeight: FontWeight.w700))), if (line.complementary) const StatusChip('Complementary', tone: Tone.info),
-          IconButton(tooltip: 'Remove ${line.name}', onPressed: onRemove, icon: const Icon(Icons.delete_outline, color: InaivoColors.brick))]),
-        Text('${line.code} · ${line.perCase} per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
-        Builder(builder: (_) { final nm = line.normalized, est = line.estimate; if (nm == null || nm.total == 0) return const SizedBox.shrink();
-          return Padding(padding: const EdgeInsets.only(top: 4), child: Text('${piecesText(nm.total)}${line.perCase > 1 && (nm.cases != line.c || nm.loose != line.p) ? ' (counts as ${caseCountText(nm.cases)} + ${piecesText(nm.loose)})' : ''}${est != null ? ' · Line total ${rs(est)}' : ''}', key: const Key('line-total'), style: const TextStyle(fontSize: 12.5))); }),
-        const SizedBox(height: 8),
-        LayoutBuilder(builder: (context, c) {
-          final cases = TextField(controller: line.cases, keyboardType: TextInputType.number, inputFormatters: digits, onChanged: (_) => onChanged(), decoration: deco('Cases'));
-          final pcs = TextField(controller: line.pieces, keyboardType: TextInputType.number, inputFormatters: digits, onChanged: (_) => onChanged(), decoration: deco('Loose pieces'));
-          final rate = line.complementary ? const Padding(padding: EdgeInsets.only(top: 14), child: Text('Free', style: TextStyle(color: InaivoColors.inkMuted)))
-            : TextField(controller: line.rate, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => onChanged(),
-                decoration: deco('Rate per case', hint: line.defaultRate == null ? 'Approved price' : 'Approved ${rs(line.defaultRate)}', prefix: '₹ '));
-          return c.maxWidth < 420 ? Column(children: [Row(children: [Expanded(child: cases), const SizedBox(width: 10), Expanded(child: pcs)]), const SizedBox(height: 10), rate])
-            : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cases), const SizedBox(width: 10), Expanded(child: pcs), const SizedBox(width: 10), Expanded(child: rate)]);
-        }),
+    final line = widget.line, nm = line.normalized, est = line.estimate;
+    return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: _over ? InaivoColors.brickTint : null, border: Border.all(color: _over ? InaivoColors.brick : InaivoColors.line), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          StoredImage(fileId: line.imageFileId, name: line.name, size: 44, viewable: false), const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(line.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (line.complementary) const Padding(padding: EdgeInsets.only(top: 2), child: Align(alignment: Alignment.centerLeft, child: StatusChip('Complementary', tone: Tone.info))),
+            Text('${line.code}${line.brand != null ? ' · ${line.brand}' : ''} · ${line.perCase} per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+          ])),
+          IconButton(tooltip: 'Remove ${line.name}', onPressed: widget.onRemove, icon: const Icon(Icons.delete_outline, color: InaivoColors.brick)),
+        ]),
+        const SizedBox(height: 10),
+        QtyFields(cases: line.cases, loose: line.pieces, perCase: line.perCase, available: widget.available, where: 'in the godown', hideSummary: true, onChanged: widget.onChanged, onWarn: (w) => setState(() => _over = w != null),
+          extra: [line.complementary ? const Padding(padding: EdgeInsets.only(top: 4), child: Text('Rate per case: Free', style: TextStyle(color: InaivoColors.inkMuted)))
+            : TextField(controller: line.rate, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => widget.onChanged(),
+                decoration: deco('Rate per case', hint: line.defaultRate == null ? 'Approved price' : 'Approved ${rs(line.defaultRate)}', prefix: '₹ '))]),
+        if (nm != null && nm.total > 0) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${piecesText(nm.total)} in total${line.perCase > 1 ? ' = ${describeQty(nm.total, line.perCase).replaceAll(RegExp(r' \(.*\)$'), '')}' : ''}${est != null ? ' · Line total ${rs(est)}' : ''}', key: const Key('line-total'), style: const TextStyle(fontSize: 12.5))),
       ]));
   }
 }
 
+/// Shops show only after something is typed (never the whole customer list); a route narrows the matches and both work together.
 class _CustomerPicker extends ConsumerStatefulWidget {
   final Json? value; final ValueChanged<Json?> onChanged;
   const _CustomerPicker({required this.value, required this.onChanged});
   @override ConsumerState<_CustomerPicker> createState() => _CustomerPickerState();
 }
 class _CustomerPickerState extends ConsumerState<_CustomerPicker> {
-  String _q = ''; Future<List<Json>>? _f;
-  @override void initState() { super.initState(); _f = _search(); }
-  Future<List<Json>> _search() => ref.read(apiProvider).list('/invoices/lookup/customers', query: {'search': _q});
+  String _q = '', _route = ''; Future<List<Json>>? _f; int _gen = 0;
+  late final Future<List<Json>> _routes = ref.read(apiProvider).list('/routes');
+  void _search() => _f = _q.isEmpty ? null : ref.read(apiProvider).list('/invoices/lookup/customers', query: {'search': _q, if (_route.isNotEmpty) 'routeId': _route});
   @override
   Widget build(BuildContext context) {
     final v = widget.value;
-    if (v != null) return Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(v['shopName']), style: const TextStyle(fontWeight: FontWeight.w700)), Text('${s(v['customerCode'], '')}${v['city'] != null ? ' · ${v['city']}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted))])),
-      OutlinedButton(onPressed: () => widget.onChanged(null), child: const Text('Change'))]);
+    if (v != null) return _ShopSummary(shop: v, onChange: () => widget.onChanged(null));
+    final routeBox = FutureBuilder<List<Json>>(future: _routes, builder: (c, snap) => DropdownButtonFormField<String>(key: ValueKey('route-$_gen'), initialValue: '', isExpanded: true, decoration: deco('Route', help: snap.hasError ? 'Routes could not be loaded' : null),
+      items: [const DropdownMenuItem(value: '', child: Text('All Routes')), for (final r in (snap.data ?? const <Json>[]).where((r) => r['active'] == true)) DropdownMenuItem(value: '${r['id']}', child: Text('${s(r['name'])}${r['code'] != null ? ' (${r['code']})' : ''}', overflow: TextOverflow.ellipsis))],
+      onChanged: (x) => setState(() { _route = x ?? ''; _search(); })));
+    final clear = OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(110, 44)), onPressed: _q.isEmpty && _route.isEmpty ? null : () => setState(() { _q = ''; _route = ''; _f = null; _gen++; }), icon: const Icon(Icons.restart_alt, size: 18), label: const Text('Clear'));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SearchField(hint: 'Shop, owner, phone or customer ID', onChanged: (t) => setState(() { _q = t; _f = _search(); })),
+      SearchField(key: ValueKey('search-$_gen'), hint: 'Shop, owner, phone or customer ID', onChanged: (t) => setState(() { _q = t; _search(); })),
+      const SizedBox(height: 10),
+      LayoutBuilder(builder: (c, box) => box.maxWidth >= 560 ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: routeBox), const SizedBox(width: 10), Padding(padding: const EdgeInsets.only(top: 4), child: clear)])
+        : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [routeBox, const SizedBox(height: 8), Align(alignment: Alignment.centerLeft, child: clear)])),
       const SizedBox(height: 8),
-      FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
-        if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _search()));
+      if (_q.isEmpty) const Text('Type a shop name, owner, phone number or customer ID to find a shop.', key: Key('shop-hint'), style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))
+      else FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
+        if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(_search));
         if (!snap.hasData) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()));
-        if (snap.data!.isEmpty) return const Padding(padding: EdgeInsets.all(8), child: Text('No shop matches.', style: TextStyle(color: InaivoColors.inkMuted)));
-        return Column(children: [for (final h in snap.data!) ListTile(dense: true, title: Text(s(h['shopName'])), subtitle: Text('${s(h['customerCode'], '')}${h['city'] != null ? ' · ${h['city']}' : ''}'), onTap: () => widget.onChanged(h))]);
+        if (snap.data!.isEmpty) return Padding(padding: const EdgeInsets.all(8), child: Text('No shop matches${_route.isNotEmpty ? ' on this route' : ''}.', style: const TextStyle(color: InaivoColors.inkMuted)));
+        return Column(children: [for (final h in snap.data!) InkWell(key: ValueKey('shop-${h['id']}'), onTap: () => widget.onChanged(h), child: Padding(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(s(h['shopName']), style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text([h['ownerName'], h['phone'], h['customerCode'], h['routeName']].where((x) => x != null && '$x'.isNotEmpty).join(' · '), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+          ]))])))]);
       }),
     ]);
+  }
+}
+
+/// The chosen shop: every fact on its own full-width line, so a long name or ID wraps normally. (The old layout put a theme-wide-minimum "Change" button in a Row next to the
+/// name; the button took all the width and left the name a few pixels, one letter per line.)
+class _ShopSummary extends StatelessWidget {
+  final Json shop; final VoidCallback onChange;
+  const _ShopSummary({required this.shop, required this.onChange});
+  Widget _fact(String label, String? value) => Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    SizedBox(width: 118, child: Text(label, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
+    Expanded(child: Text(value == null || value.isEmpty ? 'Not recorded' : value, softWrap: true, style: const TextStyle(fontWeight: FontWeight.w600)))]));
+  @override
+  Widget build(BuildContext context) {
+    final route = shop['routeName'] == null ? null : '${shop['routeName']}${shop['routeCode'] != null ? ' (${shop['routeCode']})' : ''}';
+    return Container(key: const Key('shop-summary'), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.forestTint.withValues(alpha: .45), borderRadius: BorderRadius.circular(10), border: Border.all(color: InaivoColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(s(shop['shopName']), softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)), const SizedBox(height: 8),
+        _fact('Contact / owner', shop['ownerName'] as String?), _fact('Phone', shop['phone'] as String?), _fact('Customer ID', shop['customerCode'] as String?), _fact('Route', route),
+        Align(alignment: Alignment.centerLeft, child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(130, 44)), onPressed: onChange, child: const Text('Change shop'))),
+      ]));
+  }
+}
+
+/// The active vehicles in a searchable list (plus "No vehicle"). The choice is saved as the vehicle number printed on the invoice; a number typed on an older draft stays selectable.
+class _VehiclePicker extends ConsumerStatefulWidget {
+  final TextEditingController controller; final VoidCallback onChanged;
+  const _VehiclePicker({required this.controller, required this.onChanged});
+  @override ConsumerState<_VehiclePicker> createState() => _VehiclePickerState();
+}
+class _VehiclePickerState extends ConsumerState<_VehiclePicker> {
+  late final Future<List<Json>> _f = ref.read(apiProvider).list('/inventory/vehicles');
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
+    final active = [for (final v in snap.data ?? const <Json>[]) if (v['active'] == true) v], value = widget.controller.text.trim();
+    final known = active.where((v) => s(v['registrationNumber']) == value).toList();
+    final label = value.isEmpty ? 'No vehicle' : (known.isNotEmpty ? '${s(known.first['registrationNumber'])} · ${s(known.first['vehicleName'])}' : value);
+    return InkWell(key: const Key('vehicle-field'), borderRadius: BorderRadius.circular(8), onTap: () async {
+      final pick = await showModalBottomSheet<String>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _VehicleSheet(vehicles: active, current: value, failed: snap.hasError));
+      if (pick != null) { setState(() => widget.controller.text = pick); widget.onChanged(); }
+    }, child: InputDecorator(decoration: deco('Vehicle', help: snap.hasError ? 'Vehicles could not be loaded. Optional; printed on the invoice.' : 'Optional. Printed on the invoice.').copyWith(suffixIcon: const Icon(Icons.arrow_drop_down)), child: Text(label, softWrap: true)));
+  });
+}
+
+class _VehicleSheet extends StatefulWidget {
+  final List<Json> vehicles; final String current; final bool failed;
+  const _VehicleSheet({required this.vehicles, required this.current, required this.failed});
+  @override State<_VehicleSheet> createState() => _VehicleSheetState();
+}
+class _VehicleSheetState extends State<_VehicleSheet> {
+  String _q = '';
+  @override
+  Widget build(BuildContext context) {
+    final needle = _q.trim().toLowerCase(), shown = widget.vehicles.where((v) => needle.isEmpty || s(v['registrationNumber']).toLowerCase().contains(needle) || s(v['vehicleName']).toLowerCase().contains(needle)).toList();
+    final unknown = widget.current.isNotEmpty && !widget.vehicles.any((v) => s(v['registrationNumber']) == widget.current);
+    return Padding(padding: EdgeInsets.only(left: 16, right: 16, bottom: MediaQuery.viewInsetsOf(context).bottom + 16), child: SizedBox(height: MediaQuery.sizeOf(context).height * .6, child: Column(children: [
+      TextField(key: const Key('vehicle-search'), autofocus: false, decoration: const InputDecoration(hintText: 'Search vehicle number or name', prefixIcon: Icon(Icons.search), isDense: true), onChanged: (t) => setState(() => _q = t)),
+      const SizedBox(height: 8),
+      Expanded(child: ListView(children: [
+        ListTile(key: const Key('vehicle-none'), title: const Text('No vehicle'), selected: widget.current.isEmpty, onTap: () => Navigator.pop(context, '')),
+        if (unknown) ListTile(title: Text(widget.current), subtitle: const Text('Entered earlier'), selected: true, onTap: () => Navigator.pop(context, widget.current)),
+        for (final v in shown) ListTile(key: ValueKey('vehicle-${v['id']}'), title: Text(s(v['registrationNumber'])), subtitle: Text(s(v['vehicleName'])), selected: s(v['registrationNumber']) == widget.current, onTap: () => Navigator.pop(context, s(v['registrationNumber']))),
+        if (shown.isEmpty && !widget.failed) const Padding(padding: EdgeInsets.all(12), child: Text('No vehicle matches.', style: TextStyle(color: InaivoColors.inkMuted))),
+        if (widget.failed) const Padding(padding: EdgeInsets.all(12), child: Text('Vehicles could not be loaded.', style: TextStyle(color: InaivoColors.brick))),
+      ])),
+    ])));
   }
 }
 
@@ -212,17 +317,37 @@ class _ProductPickerState extends ConsumerState<_ProductPicker> {
   String _q = ''; Future<List<Json>>? _f;
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    SearchField(hint: 'Add a product: search by name or code', onChanged: (t) => setState(() { _q = t; _f = t.isEmpty ? null : ref.read(apiProvider).list('/invoices/lookup/products', query: {'search': t}); })),
+    SearchField(hint: 'Add a product: search by name, code or brand', onChanged: (t) => setState(() { _q = t; _f = t.isEmpty ? null : ref.read(apiProvider).list('/invoices/lookup/products', query: {'search': t}); })),
     if (_q.isNotEmpty) FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
       if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = ref.read(apiProvider).list('/invoices/lookup/products', query: {'search': _q})));
       if (!snap.hasData) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()));
       if (snap.data!.isEmpty) return const Padding(padding: EdgeInsets.all(8), child: Text('No product matches.', style: TextStyle(color: InaivoColors.inkMuted)));
-      return Column(children: [for (final h in snap.data!) Padding(padding: const EdgeInsets.only(top: 8), child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(s(h['name']), style: const TextStyle(fontWeight: FontWeight.w600)),
-          Text('${s(h['productCode'])} · ${h['piecesPerCase']} per case · ${h['ratePerCase'] != null ? 'approved ${rs(h['ratePerCase'])}' : 'no approved price'}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
-          const SizedBox(height: 6), ActionRow([actionButton('Add', () => widget.onPick(h, false), icon: Icons.add), actionButton('Add as complementary', () => widget.onPick(h, true), icon: Icons.card_giftcard)]),
-        ])))]);
+      return Column(children: [for (final h in snap.data!) _ProductCard(key: ValueKey('hit-${h['productId']}'), hit: h, onPick: widget.onPick)]);
     }),
   ]);
+}
+
+class _ProductCard extends StatelessWidget {
+  final Json hit; final void Function(Json hit, bool complementary) onPick;
+  const _ProductCard({super.key, required this.hit, required this.onPick});
+  @override
+  Widget build(BuildContext context) {
+    final per = n(hit['piecesPerCase']), sellable = hit['sellablePieces'] == null ? null : n(hit['sellablePieces']), none = sellable == 0;
+    final add = FilledButton.icon(key: const Key('add-product'), style: FilledButton.styleFrom(backgroundColor: InaivoColors.forest, minimumSize: const Size(0, 46)), onPressed: none ? null : () => onPick(hit, false), icon: const Icon(Icons.add, size: 18), label: const Text('Add'));
+    final comp = FilledButton.icon(key: const Key('add-complementary'), style: FilledButton.styleFrom(backgroundColor: _compColor, minimumSize: const Size(0, 46)), onPressed: none ? null : () => onPick(hit, true), icon: const Icon(Icons.card_giftcard, size: 18), label: const Text('Add as complementary'));
+    return Padding(padding: const EdgeInsets.only(top: 10), child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          StoredImage(fileId: hit['imageFileId'] as String?, name: s(hit['name']), size: 56, viewable: false), const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(s(hit['name']), softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text('${s(hit['productCode'])}${hit['brand'] != null ? ' · ${hit['brand']}' : ''} · $per ${per == 1 ? 'piece' : 'pieces'} per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+            Text('${hit['ratePerCase'] != null ? 'Approved ${rs(hit['ratePerCase'])} per case' : 'No approved price'}${sellable != null ? ' · ${none ? 'Out of stock in the godown' : '${describeQty(sellable, per)} in the godown'}' : ''}', key: const Key('hit-price'), style: TextStyle(color: none ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5)),
+          ])),
+        ]),
+        const SizedBox(height: 10),
+        LayoutBuilder(builder: (c, box) => box.maxWidth >= 360 ? Row(children: [Expanded(child: add), const SizedBox(width: 10), Expanded(flex: 2, child: comp)])
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [add, const SizedBox(height: 10), comp])),
+      ])));
+  }
 }

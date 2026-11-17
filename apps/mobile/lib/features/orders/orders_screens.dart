@@ -7,6 +7,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
+import '../common/qty_fields.dart';
 
 const _typeLabel = {'CUSTOMER_ORDER': 'Customer order', 'FIELD_SALE': 'Field sale'};
 const _orderTabs = <(String?, String)>[(null, 'All'), ('SUBMITTED', 'Submitted'), ('CONFIRMED', 'Confirmed'), ('INVOICED', 'Invoiced'), ('PARTIALLY_DELIVERED', 'Part delivered'), ('DELIVERED', 'Delivered'), ('CANCELLED', 'Cancelled')];
@@ -246,7 +247,9 @@ class _ProductTileState extends State<ProductTile> {
     for (final x in units) { if (x['unitCode'] == 'PIECE') { pieceU = x; } else { caseU ??= x; } }
     final per = (caseU?['pieceQuantity'] as num?)?.toInt() ?? (p['casePieces'] as num?)?.toInt() ?? 0, limit = (p['orderablePieces'] as num?)?.toInt(), left = limit == null ? null : (limit - widget.inCart < 0 ? 0 : limit - widget.inCart);
     // One shared rule (features/common/qty.dart, same as the server and the web app): extra loose pieces become whole cases.
-    final problem = checkQty(_cases.text, _loose.text, per > 0 ? per : null, left, requireQty: false), norm = problem == null ? normalizeQty(_cases.text, _loose.text, per > 0 ? per : null) : null, total = norm?.total ?? 0;
+    // Without a case unit the product can only be ordered in pieces, so nothing is folded into cases the order could not carry.
+    final perQ = caseU != null && per > 0 ? per : null;
+    final problem = checkQty(_cases.text, _loose.text, perQ, left, requireQty: false), norm = problem == null ? normalizeQty(_cases.text, _loose.text, perQ) : null, total = norm?.total ?? 0;
     final nCases = norm?.cases ?? 0, nLoose = norm?.loose ?? 0;
     final reason = out ? 'Out of stock' : problem ?? (total < 1 ? 'Enter a case or piece quantity' : (nLoose > 0 && pieceU == null ? 'Loose pieces cannot be ordered for this product' : ''));
     final priceNote = p['priced'] == true ? null : 'Price to be confirmed by the agency';
@@ -254,16 +257,12 @@ class _ProductTileState extends State<ProductTile> {
       Row(children: [Expanded(child: Text(fullProductName(p), style: const TextStyle(fontWeight: FontWeight.w700))), if (out) const StatusChip('Out of stock', tone: Tone.bad) else const StatusChip('Available', tone: Tone.good)]),
       Text('${s(p['productCode'])}${p['brand'] != null ? ' · ${p['brand']}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
       if (priceNote != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(priceNote, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))), const SizedBox(height: 10),
-      Row(children: [
-        if (caseU != null) Expanded(child: TextField(controller: _cases, enabled: !out, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)], onChanged: (_) => setState(() {}),
-          decoration: deco('${s(caseU['displayName'])}s${caseU['unitPrice'] == null ? '' : ' · ${money(caseU['unitPrice'])}'}'))),
-        if (caseU != null && pieceU != null) const SizedBox(width: 10),
-        if (pieceU != null) Expanded(child: TextField(controller: _loose, enabled: !out, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)], onChanged: (_) => setState(() {}),
-          decoration: deco('Pieces${pieceU['unitPrice'] == null ? '' : ' · ${money(pieceU['unitPrice'])}'}'))),
-      ]),
+      QtyFields(cases: _cases, loose: _loose, perCase: perQ, available: left, where: 'to order', disabled: out, casesDisabled: caseU == null, looseDisabled: pieceU == null, hideSummary: true, onChanged: () => setState(() {}),
+        casesLabel: caseU == null ? 'Cases' : '${s(caseU['displayName'])}s${caseU['unitPrice'] == null ? '' : ' · ${money(caseU['unitPrice'])}'}',
+        looseLabel: pieceU == null ? 'Pieces' : 'Pieces${pieceU['unitPrice'] == null ? '' : ' · ${money(pieceU['unitPrice'])}'}'),
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: Text(reason.isNotEmpty ? reason : '${piecesText(total)} in total${per > 0 && (nCases != (int.tryParse(_cases.text) ?? 0) || nLoose != (int.tryParse(_loose.text) ?? 0)) ? ' · counts as ${caseCountText(nCases)}${nLoose > 0 ? ' + ${piecesText(nLoose)}' : ''}' : ''}${left != null && !out ? ' · up to ${describeQty(left, per > 0 ? per : null)} available' : ''}', key: const Key('shop-qty-note'), style: TextStyle(color: out || problem != null ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
+        Expanded(child: Text(reason.isNotEmpty ? reason : '${piecesText(total)} in total${left != null && !out ? ' · up to ${describeQty(left, per > 0 ? per : null)} available' : ''}', key: const Key('shop-qty-note'), style: TextStyle(color: out || problem != null ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
         FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(100, 44)), onPressed: reason.isNotEmpty ? null : () {
           widget.onAdd(p, [if (caseU != null && nCases > 0) (caseU, nCases), if (pieceU != null && nLoose > 0) (pieceU, nLoose)]); _cases.clear(); _loose.clear(); setState(() {});
         }, icon: const Icon(Icons.add_shopping_cart, size: 18), label: const Text('Add')),

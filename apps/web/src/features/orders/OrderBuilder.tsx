@@ -1,3 +1,4 @@
+import { QtyFields } from "../../components/QtyFields.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
@@ -113,7 +114,9 @@ function ProductRow({ p, sale, onAdd, limit, inCart }: { p: CatalogueItem; sale:
   const per = caseUnit?.pieceQuantity ?? p.casePieces ?? null;
   const left = limit === undefined ? undefined : Math.max(0, limit - inCart);
   // One shared rule (lib/qty.ts, same as the server): cases x pieces per case + loose, extra loose pieces become whole cases.
-  const chk = check(cases, loose, per, left, false), norm = chk.ok ? split(chk.total, per) : null, total = chk.ok ? chk.total : 0;
+  // Without a case unit the product can only be ordered in pieces, so nothing is folded into cases the order could not carry.
+  const perQ = caseUnit ? per : null;
+  const chk = check(cases, loose, perQ, left, false), norm = chk.ok ? split(chk.total, perQ) : null, total = chk.ok ? chk.total : 0;
   const needsPieceUnit = !!norm && norm.loose > 0 && !pieceUnit;
   const reason = out ? (sale ? "None on your vehicle" : "Out of stock") : sale && !p.priced ? "No approved price yet: ask the office" : !chk.ok ? chk.message : total < 1 ? "Enter a case or piece quantity" : needsPieceUnit ? "Loose pieces cannot be ordered for this product" : "";
   const pack = packLabel(p.casePieces, p.caseLabel);
@@ -125,14 +128,15 @@ function ProductRow({ p, sale, onAdd, limit, inCart }: { p: CatalogueItem; sale:
           {!p.priced && <Badge tone="warn">{sale ? "Price not set" : "Price to be confirmed"}</Badge>}</div>
       </div>
       <div className="x-prod-ctl">
-        {caseUnit && <Field label={`${caseUnit.displayName}s${caseUnit.unitPrice ? ` · ${rupees(caseUnit.unitPrice)}` : ""}`} inputMode="numeric" value={cases} placeholder="0" disabled={out} onChange={e => setCases(e.target.value.replace(/\D/g, "").slice(0, 5))} style={{ width: 96 }} />}
-        {pieceUnit && <Field label={`Pieces${pieceUnit.unitPrice ? ` · ${rupees(pieceUnit.unitPrice)}` : ""}`} inputMode="numeric" value={loose} placeholder="0" disabled={out} onChange={e => setLoose(e.target.value.replace(/\D/g, "").slice(0, 6))} style={{ width: 96 }} />}
+        <QtyFields compact perCase={perQ} cases={cases} loose={loose} disabled={out} casesDisabled={!caseUnit} looseDisabled={!pieceUnit} available={left} where="to order" hideSummary
+          casesLabel={caseUnit ? `${caseUnit.displayName}s${caseUnit.unitPrice ? ` · ${rupees(caseUnit.unitPrice)}` : ""}` : "Cases"}
+          looseLabel={pieceUnit ? `Pieces${pieceUnit.unitPrice ? ` · ${rupees(pieceUnit.unitPrice)}` : ""}` : "Pieces"} onChange={(c, l) => { setCases(c); setLoose(l); }} />
         <Button sm variant="secondary" icon="plus" disabled={!!reason} onClick={() => {
           if (!norm) return;
           onAdd(p, [...(caseUnit && norm.cases > 0 ? [{ unitId: caseUnit.id, qty: norm.cases }] : []), ...(pieceUnit && norm.loose > 0 ? [{ unitId: pieceUnit.id, qty: norm.loose }] : [])]); setCases(""); setLoose("");
         }}>Add</Button>
       </div>
-      <small className={reason && !out && !chk.ok ? "x-err" : out ? "x-err" : "muted"} role={!chk.ok ? "alert" : undefined} style={{ gridColumn: "1 / -1" }}>{reason || (total > 0 ? `${piecesText(total)} in total${norm && per && (norm.cases !== Number(cases || 0) || norm.loose !== Number(loose || 0)) ? ` · counts as ${norm.cases} ${norm.cases === 1 ? "case" : "cases"}${norm.loose ? ` + ${piecesText(norm.loose)}` : ""}` : ""}` : "")}{!reason && left !== undefined && !out && <span className="muted"> · up to {describeQty(left, per)} available</span>}</small>
+      <small className={reason && !out && !chk.ok ? "x-err" : out ? "x-err" : "muted"} role={!chk.ok ? "alert" : undefined} style={{ gridColumn: "1 / -1" }}>{reason || (total > 0 ? `${piecesText(total)} in total` : "")}{!reason && left !== undefined && !out && <span className="muted"> · up to {describeQty(left, per)} available</span>}</small>
     </div>
   );
 }

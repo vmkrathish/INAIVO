@@ -66,6 +66,17 @@ def check_available(total: int, available: int, name: str = "this product") -> N
         raise QuantityError("INSUFFICIENT_STOCK", f"Not enough stock of {name}: {max(available, 0)} pieces available, {total} requested")
 
 
+def describe(total: int, per_case: int | None) -> str:
+    """'50 cases (600 pieces)', '2 cases + 4 pieces (28 pieces)', '5 pieces' when the product has no case size."""
+    def pc(n: int) -> str:
+        return f"{n:,} {'piece' if n == 1 else 'pieces'}"
+    if not per_case or per_case < 1:
+        return pc(total)
+    c, l = split(total, per_case)
+    parts = " + ".join(x for x in ([f"{c:,} {'case' if c == 1 else 'cases'}"] if c > 0 or l == 0 else []) + ([pc(l)] if l > 0 else []))
+    return f"{parts} ({pc(total)})"
+
+
 def threshold_pieces(cases: int, loose: int, per_case: int | None) -> int:
     """Low-stock threshold entered as cases + loose pieces -> the effective piece threshold (0 is allowed: alert only when empty)."""
     return total_pieces(cases, loose, per_case)

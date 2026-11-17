@@ -177,6 +177,8 @@ describe("invoice editor", () => {
   const PRODUCT = { productId: id(10), productCode: "COCA", name: "Coca-Cola 600ml", hsnCode: null, piecesPerCase: 24, ratePerCase: "910.00" };
   const CUST = { id: id(20), shopName: "Anbu Stores", ownerName: "Anbu", customerCode: "CUS-100000000001", city: "Salem", phone: "9700001001" };
   const fillBill = async () => {
+    expect(screen.queryByRole("button", { name: /Anbu Stores/ })).toBeNull();   // no shop list before a search
+    fireEvent.change(screen.getByLabelText("Find a shop"), { target: { value: "anbu" } });
     fireEvent.click(await screen.findByRole("button", { name: /Anbu Stores/ }));
     fireEvent.change(screen.getByLabelText("Add a product"), { target: { value: "coca" } });
     fireEvent.click(await screen.findByRole("button", { name: "Add" }));
@@ -193,7 +195,9 @@ describe("invoice editor", () => {
     fireEvent.click(screen.getByLabelText(/Issue the invoice now/));   // keep it as a draft
     fireEvent.change(screen.getByLabelText("Cases for Coca-Cola 600ml"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Loose pieces for Coca-Cola 600ml"), { target: { value: "30" } });
-    expect(await screen.findByText(/54 pieces \(counts as 2 cases \+ 6 pieces\)/)).toBeTruthy();
+    await waitFor(() => expect((screen.getByLabelText("Cases for Coca-Cola 600ml") as HTMLInputElement).value).toBe("2"));   // the boxes themselves are rewritten
+    expect((screen.getByLabelText("Loose pieces for Coca-Cola 600ml") as HTMLInputElement).value).toBe("6");
+    expect(screen.getByTestId("line-total").textContent).toMatch(/54 pieces in total/);
     await waitFor(() => expect(save().disabled).toBe(false));
     fireEvent.click(save());
     expect(await screen.findByText("detail page")).toBeTruthy();

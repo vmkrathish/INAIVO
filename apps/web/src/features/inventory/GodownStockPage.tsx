@@ -1,3 +1,4 @@
+import { QtyFields } from "../../components/QtyFields.tsx";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -96,10 +97,7 @@ function ThresholdModal({ id, name, at, perCase, onClose }: { id: string; name: 
   return (
     <Modal title={`Low-stock alert: ${name}`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={eff === null || save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
       <div style={{ display: "grid", gap: 12 }}>
-        <div style={{ display: "grid", gap: 8, gridTemplateColumns: "1fr 1fr" }}>
-          <Field label="Low-stock threshold (Cases)" inputMode="numeric" value={cases} disabled={!perCase} onChange={e => setCases(e.target.value.replace(/\D/g, ""))} />
-          <Field label="Low-stock threshold (Loose pieces)" inputMode="numeric" value={loose} onChange={e => setLoose(e.target.value.replace(/\D/g, ""))} />
-        </div>
+        <QtyFields perCase={perCase} cases={cases} loose={loose} casesLabel="Low-stock threshold (Cases)" looseLabel="Low-stock threshold (Loose pieces)" onChange={(c, l) => { setCases(c); setLoose(l); }} hideSummary />
         {eff === null ? <small className="x-err" role="alert">Enter whole numbers.</small> : <small data-testid="effective">Effective alert level: <b>{describeQty(eff, perCase)}</b>. “Low stock” shows when available stock is at or below this.</small>}
         <small className="muted">Currently {describeQty(at, perCase)}. {perCase ? `Pack: ${perCase} pieces per case.` : "This product has no case size, so use loose pieces."}</small>
       </div>
