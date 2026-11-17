@@ -55,7 +55,8 @@ def build_views(db: Session, products: list[Products], principal: Principal) -> 
             "select distinct on (product_id) id, product_id, full_case_price, distributor_case_price, piece_mrp, pieces_per_case, created_at from product_prices "
             "where product_id = any(:ids) and approval_status = 'PENDING' order by product_id, created_at desc"), {"ids": ids})}
         change_counts = {r[0]: r[1] for r in db.execute(text("select product_id, count(*) from product_change_requests where status = 'PENDING' and product_id = any(:ids) group by 1"), {"ids": ids})}
-    staff = principal.has("product:write")  # the distributor price is staff-only (administrator and office staff)
+    staff = principal.has("product:write")
+    cost = principal.has("product:approve")  # the distributor purchase cost is administrator-only: office staff never receive it
     out = []
     for p in products:
         o = opts.get(p.id, {})
@@ -75,13 +76,13 @@ def build_views(db: Session, products: list[Products], principal: Principal) -> 
             "price_effective_from": c.effective_from if c else None,
             "hsn_code": p.hsn_code, "tax_rate": p.tax_rate,
             "packaging": {"pieces_per_case": ppc, "half_case_pieces": o.get("HALF_CASE"), "quarter_case_pieces": o.get("QUARTER_CASE")},
-            "pending_price": {"id": pend.id, "piece_mrp": pend.piece_mrp, "retailer_case_price": pend.full_case_price, "distributor_case_price": pend.distributor_case_price,
+            "pending_price": {"id": pend.id, "piece_mrp": pend.piece_mrp, "retailer_case_price": pend.full_case_price, **({"distributor_case_price": pend.distributor_case_price} if cost else {}),
                               "created_at": pend.created_at,
                               "case_mrp": q2(pend.piece_mrp * (pend.pieces_per_case or ppc)) if pend.piece_mrp is not None and (pend.pieces_per_case or ppc) else None} if pend else None,
             "pending_change_requests": change_counts.get(p.id, 0),
             "rejection_reason": p.rejection_reason,
         })
-        if staff:
+        if cost:
             out[-1]["distributor_case_price"] = shown.distributor_case_price if shown else None
         if principal.role == "SALESMAN":   # read-only product master for a salesman: name, category, brand, manufacturer. No price or tax information at all.
             for k in _SALESMAN_HIDDEN:
@@ -130,7 +131,8 @@ def order_units(db: Session, product_id: UUID) -> list[dict]:
              "amount": line_amount_decimal(price, case.piece_quantity, o.piece_quantity) if price is not None and case else None} for o in opts]
 
 
-def price_history(db: Session, product_id: UUID) -> list[dict]:
+def price_history(db: Session, product_id: UUID, principal: Principal | None = None) -> list[dict]:
+    cost = principal is not None and principal.has("product:approve")
     if db.get(Products, product_id) is None:
         raise not_found("Product")
     ppc = db.scalar(select(ProductPackagingOptions.piece_quantity).where(ProductPackagingOptions.product_id == product_id, ProductPackagingOptions.unit_code == "CASE",
@@ -139,7 +141,7 @@ def price_history(db: Session, product_id: UUID) -> list[dict]:
         "select p.id, p.piece_mrp, p.full_case_price, p.distributor_case_price, p.pieces_per_case, p.approval_status::text as approval_status, p.effective_from, p.effective_to, p.created_at, p.approved_at, p.rejection_reason, "
         "cu.full_name as created_by_name, au.full_name as approved_by_name from product_prices p left join users cu on cu.id = p.created_by left join users au on au.id = p.approved_by "
         "where p.product_id = :p order by p.created_at desc"), {"p": product_id}).mappings().all()
-    return [{"id": r["id"], "piece_mrp": r["piece_mrp"], "retailer_case_price": r["full_case_price"], "distributor_case_price": r["distributor_case_price"], "pieces_per_case": r["pieces_per_case"],
+    return [{"id": r["id"], "piece_mrp": r["piece_mrp"], "retailer_case_price": r["full_case_price"], "distributor_case_price": r["distributor_case_price"] if cost else None, "pieces_per_case": r["pieces_per_case"],
              "case_mrp": q2(r["piece_mrp"] * (r["pieces_per_case"] or ppc)) if r["piece_mrp"] is not None and (r["pieces_per_case"] or ppc) else None,
              "approval_status": r["approval_status"], "effective_from": r["effective_from"], "effective_to": r["effective_to"], "created_by_name": r["created_by_name"],
              "approved_by_name": r["approved_by_name"], "created_at": r["created_at"], "approved_at": r["approved_at"], "rejection_reason": r["rejection_reason"]} for r in rows]

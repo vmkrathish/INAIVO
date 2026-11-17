@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { z } from "zod";
-import { Lookup, optionalEmailError, optionalGstinError, PASSWORD_MIN_LENGTH, PASSWORD_MIN_MESSAGE, phoneError, pinError, Role, shopLocationError, UserDetail, UserOut } from "@inaivo/contracts";
+import { DEFAULT_TEMPORARY_PASSWORD, Lookup, optionalEmailError, optionalGstinError, PASSWORD_MIN_LENGTH, PASSWORD_MIN_MESSAGE, phoneError, pinError, Role, shopLocationError, UserDetail, UserOut } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { generatePassword, ROLE_LABEL } from "../../lib/format.ts";
@@ -23,7 +23,7 @@ export function UserFormPage() {
   const allowed: R[] = [...(can("user:create:staff") ? (["ADMIN", "OFFICE_STAFF", "SALESMAN"] as R[]) : []), ...(can("user:create:customer") ? (["CUSTOMER"] as R[]) : [])];
   const wanted = sp.get("role") as R | null;
   const [role, setRole] = useState<R>(wanted && allowed.includes(wanted) ? wanted : allowed[0] ?? "CUSTOMER");
-  const [f, setF] = useState<F>({ ...blank, password: generatePassword() }), [errs, setErrs] = useState<Partial<Record<keyof F, string>>>({});
+  const [f, setF] = useState<F>({ ...blank, password: DEFAULT_TEMPORARY_PASSWORD }), [errs, setErrs] = useState<Partial<Record<keyof F, string>>>({});
   const [created, setCreated] = useState<{ name: string; phone: string; password: string; id: string } | null>(null);
   const existing = useQuery({ queryKey: ["user", id], queryFn: () => api(`/users/${id}`, {}, UserDetail), enabled: editing });
   const routes = useQuery({ queryKey: ["routes"], queryFn: () => api("/lookups/routes", {}, z.array(Lookup)) });
@@ -77,7 +77,7 @@ export function UserFormPage() {
       <Card><div className="x-card-pad" style={{ display: "grid", gap: 16 }}>
         <Banner tone="success"><b>Share these sign-in details securely.</b> The password is shown only now and is never stored in readable form. They must change it the first time they sign in.</Banner>
         <dl className="x-dl"><dt>Sign in with</dt><dd>{created.phone}</dd><dt>Temporary password</dt><dd><code style={{ fontSize: 17, letterSpacing: ".04em" }}>{created.password}</code> <Button sm variant="secondary" icon="copy" onClick={() => navigator.clipboard?.writeText(created.password).then(() => toast.success("Copied."))}>Copy</Button></dd></dl>
-        <div className="x-actions"><Button variant="secondary" onClick={() => { setCreated(null); setF({ ...blank, password: generatePassword() }); }}>Create another</Button><Button onClick={() => nav(`/users/${created.id}`)}>View account</Button></div>
+        <div className="x-actions"><Button variant="secondary" onClick={() => { setCreated(null); setF({ ...blank, password: DEFAULT_TEMPORARY_PASSWORD }); }}>Create another</Button><Button onClick={() => nav(`/users/${created.id}`)}>View account</Button></div>
       </div></Card>
     </div>
   );
@@ -91,9 +91,9 @@ export function UserFormPage() {
           <section className="x-form-section"><h3>{role === "CUSTOMER" ? "Contact person" : "Account"}</h3><div className="sub">The phone number is what they sign in with.</div>
             <div className="x-form-grid"><Field label="Full name" required value={f.fullName} onChange={set("fullName")} error={errs.fullName} autoFocus /><Field label="Phone number" required inputMode="numeric" help="10 digits. This is the sign-in." autoComplete="tel-national" value={f.phone} onChange={set("phone")} error={errs.phone} />
               <Field label="Email" type="email" help="Optional." value={f.email} onChange={set("email")} error={errs.email} />
-              {!editing && <Field label="Temporary password" required value={f.password} onChange={set("password")} error={errs.password} help="They must change it at first sign-in. A strong one is generated; you can type your own." />}
+              {!editing && <Field label="Temporary password" required value={f.password} onChange={set("password")} error={errs.password} help={f.password === DEFAULT_TEMPORARY_PASSWORD ? "The standard temporary password. They must change it at first sign-in." : "They must change it at first sign-in."} />}
             </div>
-            {!editing && <div style={{ marginTop: 12 }}><Button type="button" variant="ghost" sm icon="refresh" onClick={() => setF(s => ({ ...s, password: generatePassword() }))}>Generate another password</Button></div>}</section>
+            {!editing && <div style={{ marginTop: 12 }}><Button type="button" variant="ghost" sm icon="refresh" onClick={() => setF(s => ({ ...s, password: DEFAULT_TEMPORARY_PASSWORD }))}>Use standard password</Button> <Button type="button" variant="ghost" sm icon="refresh" onClick={() => setF(s => ({ ...s, password: generatePassword() }))}>Generate a random one</Button></div>}</section>
           {role === "CUSTOMER" && <section className="x-form-section"><h3>Shop</h3><div className="sub">Where the agency delivers.</div>
             <div className="x-form-grid"><Field label="Shop name" required value={f.shopName} onChange={set("shopName")} error={errs.shopName} /><Field label="Owner name" required value={f.ownerName} onChange={set("ownerName")} error={errs.ownerName} />
               <div className="full"><TextareaField label="Address" value={f.address} onChange={set("address")} error={errs.address} /></div>

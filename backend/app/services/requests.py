@@ -130,10 +130,7 @@ def approve_customer_request(db: Session, principal: Principal, request_id: UUID
         if route_id is None:
             db.rollback()
             raise bad_request("ROUTE_REQUIRED", "Choose a route so the salesman can serve this customer")
-        if not body.temporary_password:
-            db.rollback()
-            raise bad_request("PASSWORD_REQUIRED", "Set a temporary password for the new customer")
-        create = CreateUserRequest(full_name=row["owner_name"], phone=row["phone"], password=body.temporary_password, role="CUSTOMER", shop_name=row["shop_name"],
+        create = CreateUserRequest(full_name=row["owner_name"], phone=row["phone"], password=body.temporary_password or None, role="CUSTOMER", shop_name=row["shop_name"],
                                    owner_name=row["owner_name"], address=row["address"], city=row["city"], postal_code=row["postal_code"], gstin=row["gstin"],
                                    latitude=row["latitude"], longitude=row["longitude"], route_id=route_id)
         user = usvc.create_user(db, principal, create)   # commits; raises ACCOUNT_EXISTS if the number was registered in the meantime

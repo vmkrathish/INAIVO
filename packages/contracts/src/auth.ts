@@ -15,6 +15,8 @@ export const RefreshRequest = z.object({ refreshToken: z.string() });
 /** The one password-length policy for the web app. Must match backend/app/security/passwords.py and apps/mobile/lib/data/password_policy.dart. */
 export const PASSWORD_MIN_LENGTH = 6;
 export const PASSWORD_MAX_LENGTH = 128;
+/** The standard first password every new account starts with. They must change it at their first sign-in. */
+export const DEFAULT_TEMPORARY_PASSWORD = "srs2026";
 export const PASSWORD_MIN_MESSAGE = `Password must contain at least ${PASSWORD_MIN_LENGTH} characters.`;
 export const ChangePasswordRequest = z.object({
   currentPassword: z.string().min(1, "Enter your current password").max(128),

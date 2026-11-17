@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require
 from app.core.db import get_db
-from app.schemas.catalogue import (OrderUnitOut, PackagingUpdate, PriceHistoryOut, PriceProposal, ProductCreate, ProductOut, ProductUpdate, RejectRequest, RetailerPriceIn, SetImageRequest)
+from app.schemas.catalogue import (OrderUnitOut, PackagingUpdate, PriceHistoryOut, PriceProposal, PricingSave, ProductCreate, ProductOut, ProductUpdate, RejectRequest, RetailerPriceIn, SetImageRequest)
 from app.security.principal import Principal
 from app.services import catalogue as read
 from app.services import products as write
@@ -60,13 +60,20 @@ def order_units(product_id: UUID, principal: Principal = Depends(require("catalo
 
 @router.get("/products/{product_id}/prices", response_model=list[PriceHistoryOut])
 def price_history(product_id: UUID, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
-    return read.price_history(db, product_id)
+    return read.price_history(db, product_id, principal)
 
 
 @router.post("/products/{product_id}/prices", response_model=list[PriceHistoryOut], status_code=201)
 def propose_price(product_id: UUID, body: PriceProposal, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
     write.propose_price(db, principal, product_id, body)
-    return read.price_history(db, product_id)
+    return read.price_history(db, product_id, principal)
+
+
+@router.put("/products/{product_id}/pricing", response_model=ProductOut, response_model_exclude_unset=True)
+def save_pricing(product_id: UUID, body: PricingSave, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    """Administrator only: edit pieces per case, piece MRP, purchase cost and retailer price together. History is preserved; a pending price is edited in place."""
+    write.save_pricing(db, principal, product_id, body)
+    return read.get_product(db, principal, product_id)
 
 
 @router.post("/products/{product_id}/approve", response_model=ProductOut, response_model_exclude_unset=True)
@@ -84,7 +91,7 @@ def reject_product(product_id: UUID, body: RejectRequest, principal: Principal =
 @router.put("/prices/{price_id}/retailer-price", response_model=list[PriceHistoryOut])
 def set_retailer_price(price_id: UUID, body: RetailerPriceIn, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
     """Administrator only: enter the retailer selling price on a price that is waiting for approval (an imported price starts without one)."""
-    return read.price_history(db, write.set_retailer_price(db, principal, price_id, body.retailer_case_price))
+    return read.price_history(db, write.set_retailer_price(db, principal, price_id, body.retailer_case_price), principal)
 
 
 @router.post("/prices/{price_id}/approve", status_code=204)

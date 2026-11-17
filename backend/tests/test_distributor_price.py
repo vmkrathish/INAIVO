@@ -58,10 +58,12 @@ def test_distributor_price_is_staff_only(client, world):
     client.put(f"/api/v1/prices/{pid}/retailer-price", headers=a, json={"retailerCasePrice": "350"})
     client.post(f"/api/v1/prices/{pid}/approve", headers=a)
     client.post(f"/api/v1/products/{p['id']}/approve", headers=a)
-    for who in ("admin", "office"):
-        got = client.get(f"/api/v1/products/{p['id']}", headers=H(client, world, who)).json()
-        assert got["distributorCasePrice"] == "300.00" and got["retailerCasePrice"] == "350.00"
-        assert client.get(f"/api/v1/products/{p['id']}/prices", headers=H(client, world, who)).json()[0]["distributorCasePrice"] == "300.00"
+    got = client.get(f"/api/v1/products/{p['id']}", headers=H(client, world, "admin")).json()   # the purchase cost is administrator-only
+    assert got["distributorCasePrice"] == "300.00" and got["retailerCasePrice"] == "350.00"
+    assert client.get(f"/api/v1/products/{p['id']}/prices", headers=H(client, world, "admin")).json()[0]["distributorCasePrice"] == "300.00"
+    o = client.get(f"/api/v1/products/{p['id']}", headers=H(client, world, "office")).json()   # office keeps MRP and the retailer price for billing, never the cost
+    assert "distributorCasePrice" not in o and o["retailerCasePrice"] == "350.00" and o["pieceMrp"] == "40.00"
+    assert client.get(f"/api/v1/products/{p['id']}/prices", headers=H(client, world, "office")).json()[0]["distributorCasePrice"] is None
     for who in ("salesman", "cust_user1"):
         h = H(client, world, who)
         got = client.get(f"/api/v1/products/{p['id']}", headers=h)
@@ -85,6 +87,7 @@ def test_approvals_queue_shows_distributor_only_to_staff_and_pending_retailer_pr
     assert q.status_code == 200, q.text
     mine = [x for x in q.json()["prices"] if x["productId"] == p["id"]]
     assert mine and mine[0]["retailerCasePrice"] is None and mine[0]["distributorCasePrice"] == "300.00" and mine[0]["caseMrp"] == "400.00"
+    assert [x["distributorCasePrice"] for x in client.get("/api/v1/approvals", headers=H(client, world, "office")).json()["prices"] if x["productId"] == p["id"]] == [None]
     assert client.get("/api/v1/approvals", headers=H(client, world, "cust_user1")).status_code == 403
 
 

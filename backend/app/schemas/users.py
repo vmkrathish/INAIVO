@@ -41,7 +41,8 @@ class CreateUserRequest(CamelModel):
     full_name: str = Field(min_length=1, max_length=150)
     phone: str = Field(min_length=1, max_length=20)
     email: EmailStr | None = None
-    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH, description="A temporary password: the person must change it at first sign-in")
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH,
+                                 description="Optional. Omit it and the account starts with the standard temporary password. Either way the person must change it at first sign-in")
     role: str = Field(pattern=ROLES)
     # customers
     shop_name: str | None = Field(default=None, max_length=200)
@@ -176,7 +177,7 @@ class UpdateUserRequest(CamelModel):
 
 
 class ResetPasswordRequest(CamelModel):
-    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+    new_password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH, description="Omit it to reset to the standard temporary password")
 
 
 class UserListItem(CamelModel):

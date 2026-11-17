@@ -145,6 +145,19 @@ class PriceProposal(CamelModel):
     _m1 = field_validator("piece_mrp", "retailer_case_price", "distributor_case_price")(_money_opt)
 
 
+class PricingSave(CamelModel):
+    """Everything an administrator edits in the Pricing section. Case MRP is not an input: it is always piece MRP x pieces per case."""
+    pieces_per_case: int = Field(ge=1, le=100000)
+    half_case_pieces: int | None = Field(default=None, ge=1)
+    quarter_case_pieces: int | None = Field(default=None, ge=1)
+    piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    retailer_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    distributor_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    approve_now: bool = False
+
+    _m1 = field_validator("piece_mrp", "retailer_case_price", "distributor_case_price")(_money_opt)
+
+
 class RetailerPriceIn(CamelModel):
     retailer_case_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
 

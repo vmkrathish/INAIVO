@@ -55,7 +55,7 @@ export function ProductDetailPage() {
               <div><div className="k">Individual piece MRP</div><div className="v">{p.pieceMrp ? money(p.pieceMrp) : "—"}</div></div>
               <div><div className="k">Total case MRP</div><div className="v">{p.caseMrp ? money(p.caseMrp) : "—"}</div><div className="h">piece MRP × pieces per case</div></div>
               <div><div className="k">Retailer selling price / case</div><div className="v accent">{p.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Pending retailer price</span>}</div>{p.priceEffectiveFrom && <div className="h">in effect since {formatDate(p.priceEffectiveFrom)}</div>}</div>
-              {staff && <div><div className="k">Distributor price / case</div><div className="v">{p.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</div><div className="h">internal; not a selling price</div></div>}
+              {admin && <div><div className="k">Distributor purchase cost / case</div><div className="v">{p.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</div><div className="h">internal; not a selling price</div></div>}
             </div>
             {!p.retailerCasePrice && <div className="muted small" style={{ marginTop: 10 }}>No approved price yet{p.pendingPrice ? " (one is waiting for approval)" : ""}.</div>}
           </div>
@@ -95,14 +95,15 @@ export function ProductDetailPage() {
 }
 
 function PriceHistoryInline({ product }: { product: z.infer<typeof Product> }) {
+  const admin = useCan()("product:approve");
   const q = useQuery({ queryKey: ["prices", product.id], queryFn: () => api(`/products/${product.id}/prices`, {}, z.array(PriceHistory)) });
   if (q.isLoading) return <SkeletonRows rows={3} onRetry={() => q.refetch()} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   return (
-    <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Proposed</th><th className="num">Piece MRP</th><th className="num">Case MRP</th><th className="num">Pieces / case</th><th className="num">Retailer price / case</th><th className="num">Distributor price / case</th><th>Status</th><th>Proposed by</th><th>Approved by</th></tr></thead><tbody>
+    <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Proposed</th><th className="num">Piece MRP</th><th className="num">Case MRP</th><th className="num">Pieces / case</th><th className="num">Retailer price / case</th>{admin && <th className="num">Distributor cost / case</th>}<th>Status</th><th>Proposed by</th><th>Approved by</th></tr></thead><tbody>
       {q.data!.map(h => <tr key={h.id}><td className="lead">{formatDate(h.createdAt)}<div className="muted small">{h.approvalStatus === "APPROVED" ? `Effective ${formatDate(h.effectiveFrom)}${h.effectiveTo ? ` – ${formatDate(h.effectiveTo)}` : " onwards"}` : h.rejectionReason ? `Reason: ${h.rejectionReason}` : "Waiting for approval"}</div></td>
         <td className="num" data-label="Piece MRP">{h.pieceMrp ? money(h.pieceMrp) : "—"}</td><td className="num" data-label="Case MRP">{h.caseMrp ? money(h.caseMrp) : "—"}</td><td className="num" data-label="Pieces / case">{h.piecesPerCase ?? "—"}</td>
-        <td className="num strong" data-label="Retailer price / case">{h.retailerCasePrice ? money(h.retailerCasePrice) : <span className="muted">Pending</span>}</td><td className="num" data-label="Distributor price / case">{h.distributorCasePrice ? money(h.distributorCasePrice) : "—"}</td><td data-label="Status"><StatusBadge status={h.approvalStatus} /></td><td data-label="Proposed by">{h.createdByName ?? "—"}</td><td data-label="Approved by">{h.approvedByName ?? "—"}</td></tr>)}
+        <td className="num strong" data-label="Retailer price / case">{h.retailerCasePrice ? money(h.retailerCasePrice) : <span className="muted">Pending</span>}</td>{admin && <td className="num" data-label="Distributor cost / case">{h.distributorCasePrice ? money(h.distributorCasePrice) : "—"}</td>}<td data-label="Status"><StatusBadge status={h.approvalStatus} /></td><td data-label="Proposed by">{h.createdByName ?? "—"}</td><td data-label="Approved by">{h.approvedByName ?? "—"}</td></tr>)}
     </tbody></table></div>
   );
 }

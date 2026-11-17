@@ -45,14 +45,14 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
   }
 
   Future<void> _reset(String name) async {
-    final pw = TextEditingController(text: generatePassword());
+    final pw = TextEditingController(text: defaultTemporaryPassword);
     String? error;
     final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
       title: Text('Reset password for $name'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('This signs them out everywhere and sets a temporary password they must change at next sign-in.'), const SizedBox(height: 14),
-        TextField(controller: pw, decoration: deco('Temporary password', help: 'At least $minPasswordLength characters. A strong one was generated for you.').copyWith(errorText: error)),
-        TextButton.icon(onPressed: () => set(() => pw.text = generatePassword()), icon: const Icon(Icons.refresh), label: const Text('Generate another')),
+        TextField(controller: pw, decoration: deco('Temporary password', help: 'The standard temporary password is filled in. Or type another of at least $minPasswordLength characters.').copyWith(errorText: error)),
+        Wrap(children: [TextButton.icon(onPressed: () => set(() => pw.text = defaultTemporaryPassword), icon: const Icon(Icons.refresh), label: const Text('Use standard password')), TextButton.icon(onPressed: () => set(() => pw.text = generatePassword()), icon: const Icon(Icons.casino_outlined), label: const Text('Generate a random one'))]),
       ])),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () { final e = validateNewPassword(pw.text); if (e != null) { set(() => error = e); } else { Navigator.pop(c, true); } }, child: const Text('Reset password'))],

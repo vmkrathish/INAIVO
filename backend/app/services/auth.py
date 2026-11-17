@@ -12,7 +12,7 @@ from app.core.db import set_context
 from app.core.errors import AppError, bad_request, conflict, unauthorized
 from app.models import DeviceTokens, FileAssets, RefreshTokens, Users
 from app.security.google import verify_google_id_token
-from app.security.passwords import DUMMY_HASH, hash_password, needs_rehash, verify_password
+from app.security.passwords import DEFAULT_TEMPORARY_PASSWORD, DUMMY_HASH, hash_password, needs_rehash, verify_password
 from app.security.permissions import ROLE_PERMISSIONS, Role
 from app.security.principal import Principal
 from app.security.tokens import create_access_token, hash_token, new_refresh_token
@@ -169,6 +169,8 @@ def validate_new_password(new: str, current: str, user: Users) -> None:
     """Rules for a password a person chooses (the application never sets one for them except as a temporary, must-change value)."""
     if new == current:
         raise bad_request("PASSWORD_UNCHANGED", "Choose a password different from the current one")
+    if new.strip().lower() == DEFAULT_TEMPORARY_PASSWORD:
+        raise bad_request("PASSWORD_IS_DEFAULT", "That is the standard temporary password. Choose your own")
     if len(set(new)) < 5:
         raise bad_request("PASSWORD_TOO_SIMPLE", "Choose a password with more variety")
     low = new.lower()

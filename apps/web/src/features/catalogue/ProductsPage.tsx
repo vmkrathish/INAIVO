@@ -28,7 +28,7 @@ export function ProductsPage() {
   const filtered = !!debounced || !!filters.categoryId || !!filters.brandId || status !== (staff ? "ALL" : "APPROVED");
   return (
     <>
-      <PageHeader title="Products" subtitle="The approved catalogue with piece MRP, case MRP and the retailer's price per case. Staff also see the distributor price." actions={staff ? <LinkButton to="/products/new" icon="plus">Add product</LinkButton> : undefined} />
+      <PageHeader title="Products" subtitle="The approved catalogue with piece MRP, case MRP and the retailer's price per case. Administrators also see the distributor purchase cost." actions={staff ? <LinkButton to="/products/new" icon="plus">Add product</LinkButton> : undefined} />
       <Card>
         <div className="x-toolbar">
           <SearchBox value={search} onChange={setSearch} placeholder="Search name, code or barcode" />
@@ -64,7 +64,7 @@ export function ProductsPage() {
                   <div><dt>Piece MRP</dt><dd>{p.pieceMrp ? money(p.pieceMrp) : "—"}</dd></div>
                   <div><dt>Case MRP</dt><dd>{p.caseMrp ? money(p.caseMrp) : "—"}</dd></div>
                   <div className="key"><dt>Retailer price / case</dt><dd>{p.retailerCasePrice ? money(p.retailerCasePrice) : noPrice ? <Badge tone="warn">Pending retailer price</Badge> : "—"}</dd></div>
-                  {staff && <div><dt>Distributor / case</dt><dd>{p.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</dd></div>}
+                  {can("product:approve") && <div><dt>Distributor cost / case</dt><dd>{p.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</dd></div>}
                 </dl>
               </li>);
           })}</ul>)}

@@ -21,7 +21,7 @@ def get_dashboard(principal: Principal = Depends(require("dashboard:read")), db:
 
 @router.get("/approvals", response_model=ApprovalsOut)
 def get_approvals(principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
-    return approvals.pending(db)
+    return approvals.pending(db, cost_visible=principal.has("product:approve"))
 
 
 def _kind(kind: str) -> str:

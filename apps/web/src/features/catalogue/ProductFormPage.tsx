@@ -8,7 +8,7 @@ import { MasterOut, Product, ProductForm } from "@inaivo/contracts";
 import { api, apiUpload } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { caseMrpText, money, toPaise } from "../../lib/format.ts";
-import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, PageLoader, Skeleton, SelectField, TextareaField, useToast } from "../../components/ui.tsx";
+import { Badge, Banner, Button, Card, errorText, ErrorState, Field, PageHeader, PageLoader, Skeleton, SelectField, TextareaField, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 
 type Values = z.input<typeof ProductForm>;
@@ -24,12 +24,12 @@ export function ProductFormPage() {
   const [file, setFile] = useState<File | null>(null), [approveNow, setApproveNow] = useState(false);
   const p = existing.data;
   useEffect(() => { if (p) reset({ productCode: p.productCode, name: p.name, description: p.description ?? "", barcode: p.barcode ?? "", categoryId: p.categoryId ?? "", brandId: p.brandId ?? "", manufacturerId: p.manufacturerId ?? "",
-    piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pieceMrp ?? "0", retailerCasePrice: p.retailerCasePrice ?? "", distributorCasePrice: p.distributorCasePrice ?? "" }); }, [p, reset]);
+    piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pendingPrice?.pieceMrp ?? p.pieceMrp ?? "0", retailerCasePrice: p.pendingPrice ? (p.pendingPrice.retailerCasePrice ?? "") : (p.retailerCasePrice ?? ""), distributorCasePrice: p.pendingPrice ? (p.pendingPrice.distributorCasePrice ?? "") : (p.distributorCasePrice ?? "") }); }, [p, reset]);
 
   const v = watch();
   const ppc = Number(v.piecesPerCase), half = num(v.halfCasePieces), quarter = num(v.quarterCasePieces);
   const caseMrp = caseMrpText(v.pieceMrp, ppc);
-  const priceError = !editing && caseMrp && toPaise(v.retailerCasePrice) !== null && toPaise(v.retailerCasePrice)! > toPaise(caseMrp)! ? "The retailer price per case cannot be higher than the case MRP." : undefined;
+  const priceError = (!editing || admin) && caseMrp && toPaise(v.retailerCasePrice) !== null && toPaise(v.retailerCasePrice)! > toPaise(caseMrp)! ? "The retailer price per case cannot be higher than the case MRP." : undefined;
   const packError = useMemo(() => {
     if (half !== null && (!Number.isInteger(half) || half >= ppc)) return "The half case must be a whole number of pieces, smaller than the full case.";
     if (quarter !== null && (!Number.isInteger(quarter) || quarter >= ppc || (half !== null && quarter >= half))) return "The quarter case must be a whole number of pieces, smaller than the half case.";
@@ -55,7 +55,15 @@ export function ProductFormPage() {
         if ((f.brandId ?? "") !== (p.brandId ?? "")) { if (f.brandId) body.brandId = f.brandId; else body.clearBrand = true; }
         if ((f.manufacturerId ?? "") !== (p.manufacturerId ?? "")) { if (f.manufacturerId) body.manufacturerId = f.manufacturerId; else body.clearManufacturer = true; }
         if (Object.keys(body).length) await api(`/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }, Product);
-        if (admin && (f.piecesPerCase !== (p.packaging.piecesPerCase ?? 0) || num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces))
+        const base = p.pendingPrice;
+        const pricingChanged = admin && (f.piecesPerCase !== (p.packaging.piecesPerCase ?? 0)
+          || toPaise(f.pieceMrp) !== toPaise(base?.pieceMrp ?? p.pieceMrp ?? "0")
+          || toPaise(f.retailerCasePrice) !== toPaise((base ? base.retailerCasePrice : p.retailerCasePrice) ?? undefined)
+          || toPaise(f.distributorCasePrice) !== toPaise((base ? base.distributorCasePrice : p.distributorCasePrice) ?? undefined));
+        if (pricingChanged)
+          await api(`/products/${p.id}/pricing`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp,
+            retailerCasePrice: f.retailerCasePrice || null, distributorCasePrice: f.distributorCasePrice || null, approveNow: approveNow && !!f.retailerCasePrice }) }, Product);
+        else if (admin && (num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces))
           await api(`/products/${p.id}/packaging`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces) }) }, Product);
       }
       let imageError: string | null = null;   // the product itself is already saved: a picture that fails must not make the person save it twice
@@ -93,26 +101,26 @@ export function ProductFormPage() {
             </div></section>
           <section className="x-form-section"><h3>Packaging</h3><div className="sub">{canEditPackaging ? "Pieces per case, plus optional half and quarter cases for authorised order processing. They never appear as prices in the catalogue." : "Only an administrator can change the packaging."}</div>
             <div className="x-form-grid">
-              <Field label="Total pieces per case" required type="number" min={1} disabled={!canEditPackaging} {...register("piecesPerCase")} error={errors.piecesPerCase?.message as string | undefined} />
-              <div />
               <Field label="Half case (pieces)" type="number" min={1} disabled={!canEditPackaging} help="Optional, e.g. 5 for a 9-piece case." {...register("halfCasePieces")} />
               <Field label="Quarter case (pieces)" type="number" min={1} disabled={!canEditPackaging} help="Optional, e.g. 3 for a 9-piece case." {...register("quarterCasePieces")} error={packError} />
             </div>{packError && <div className="x-err" style={{ marginTop: 8 }}>{packError}</div>}</section>
-          {!editing ? (
-            <section className="x-form-section"><h3>Pricing</h3><div className="sub">Amounts are exact decimals. No tax is assumed; configure tax separately when it is verified.</div>
+          {!editing || admin ? (
+            <section className="x-form-section"><h3>Pricing</h3><div className="sub">Amounts are exact decimals. No tax is assumed; configure tax separately when it is verified.{editing && " A change creates a pending version; the approved price stays in force, and in history, until the new one is approved."}</div>
+              {editing && <div style={{ marginBottom: 12 }}><Badge tone={p?.pendingPrice ? "warn" : "success"}>{p?.pendingPrice ? "Pending approval" : p?.retailerCasePrice ? "Approved" : "No approved price"}</Badge>{p?.pendingPrice && p.retailerCasePrice && <span className="muted small"> &nbsp;Approved price in force: {money(p.retailerCasePrice)} per case</span>}</div>}
               <div className="x-form-grid">
+                <Field label="Pieces per case" required type="number" min={1} step={1} disabled={!canEditPackaging} help="Whole pieces in one full case." {...register("piecesPerCase")} error={errors.piecesPerCase?.message as string | undefined} />
                 <Field label="Individual piece MRP" required prefix="₹" inputMode="decimal" {...register("pieceMrp")} error={errors.pieceMrp?.message} />
-                <Field label="Retailer selling price per case (optional)" prefix="₹" inputMode="decimal" help="Leave empty if not decided yet: an administrator enters it before the price can be approved." {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
-                <Field label="Distributor price per case (optional)" prefix="₹" inputMode="decimal" help="Internal: never shown to retailers and never used as a selling price." {...register("distributorCasePrice")} error={errors.distributorCasePrice?.message} />
+                <Field label="Total case MRP" prefix="₹" readOnly tabIndex={-1} value={caseMrp ?? ""} onChange={() => undefined} help="Calculated: piece MRP × pieces per case. It cannot be edited." />
+                <Field label="Retailer selling price per case" prefix="₹" inputMode="decimal" help="Leave empty if not decided yet: an administrator enters it before the price can be approved." {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
+                <Field label="Distributor purchase cost per case" prefix="₹" inputMode="decimal" help="What the agency pays its supplier. Internal: only administrators see it; it is never a selling price." {...register("distributorCasePrice")} error={errors.distributorCasePrice?.message} />
               </div>
-              <dl className="x-dl" style={{ background: "var(--surface-2)", padding: 14, borderRadius: 10, marginTop: 16 }}><dt>Total case MRP</dt><dd>{caseMrp ? money(caseMrp) : "—"} <span className="muted small">= piece MRP × pieces per case</span></dd></dl>
             </section>
           ) : <section className="x-form-section"><h3>Pricing</h3><div className="sub">Prices change through the approval workflow so every version is kept. Use <b>Propose price</b> on the product page.</div>
-            <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Pending retailer price</span>}</dd><dt>Distributor price per case</dt><dd>{p?.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</dd></dl></section>}
+            <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Pending retailer price</span>}</dd></dl></section>}
           <section className="x-form-section"><h3>Product image</h3><div className="sub">Stored privately and shown through a short-lived secure link.</div>
             <ImagePicker file={file} onFile={setFile} currentFileId={p?.imageFileId} name={v.name || "product"} maxMb={3} /></section>
           <div className="x-form-foot">
-            {!editing && admin && <label className="x-check" style={{ marginRight: "auto" }}><input type="checkbox" checked={approveNow} onChange={e => setApproveNow(e.target.checked)} /><span>Approve immediately</span></label>}
+            {admin && <label className="x-check" style={{ marginRight: "auto" }}><input type="checkbox" checked={approveNow} onChange={e => setApproveNow(e.target.checked)} /><span>{editing ? "Approve the price change immediately" : "Approve immediately"}</span></label>}
             <Button type="button" variant="secondary" onClick={() => nav(editing && p ? `/products/${p.id}` : "/products")}>Cancel</Button>
             <Button type="submit" loading={dis} disabled={!!packError || !!priceError || (approveNow && !v.retailerCasePrice)}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
           </div>

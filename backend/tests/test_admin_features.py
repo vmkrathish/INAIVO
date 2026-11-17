@@ -319,6 +319,8 @@ def test_the_published_api_schema_says_six_to_128_for_every_new_password(client)
     schemas = client.get("/api/openapi.json").json()["components"]["schemas"]
     for schema, field in (("ChangePasswordRequest", "newPassword"), ("ResetPasswordRequest", "newPassword"), ("CreateUserRequest", "password")):
         prop = schemas[schema]["properties"][field]
+        if "anyOf" in prop:   # optional on create / reset: omitted means the standard temporary password
+            prop = next(x for x in prop["anyOf"] if x.get("type") == "string")
         assert (prop["minLength"], prop["maxLength"]) == (6, 128), (schema, field, prop)
     assert schemas["ChangePasswordRequest"]["properties"]["currentPassword"]["minLength"] == 1   # current-password verification untouched
 

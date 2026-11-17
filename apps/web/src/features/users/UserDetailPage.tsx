@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
-import { PASSWORD_MIN_LENGTH, UserDetail } from "@inaivo/contracts";
+import { DEFAULT_TEMPORARY_PASSWORD, PASSWORD_MIN_LENGTH, UserDetail } from "@inaivo/contracts";
 import { api, apiVoid, ApiError } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
@@ -26,7 +26,7 @@ export function UserDetailPage() {
       <PageHeader crumbs={[{ to: "/users", label: "Users" }, { label: u.fullName }]} title={<span style={{ display: "inline-flex", gap: 14, alignItems: "center" }}><span className="x-avatar" style={{ width: 46, height: 46, fontSize: 16 }}>{initials(u.shopName ?? u.fullName)}</span>{u.shopName ?? u.fullName}</span>}
         subtitle={<span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}><Badge tone={u.role === "ADMIN" ? "info" : ""}>{ROLE_LABEL[u.role]}</Badge><StatusBadge status={u.status} />{self && <Badge tone="info">This is you</Badge>}</span>}
         actions={<>{canEdit && <LinkButton to={`/users/${u.id}/edit`} variant="secondary" icon="edit">Edit</LinkButton>}
-          {can("user:reset-password") && !self && <Button variant="secondary" icon="key" onClick={() => { setPw(generatePassword()); setShown(null); setModal("reset"); }}>Reset password</Button>}
+          {can("user:reset-password") && !self && <Button variant="secondary" icon="key" onClick={() => { setPw(DEFAULT_TEMPORARY_PASSWORD); setShown(null); setModal("reset"); }}>Reset password</Button>}
           {canEdit && !self && (u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setModal("deactivate")}>Deactivate</Button> : <Button loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>)}</>} />
       {u.status !== "ACTIVE" && <Banner tone="warn">This account is {u.status.toLowerCase()}. The person cannot sign in.</Banner>}
       <div className="x-grid cols-2">
@@ -48,8 +48,8 @@ export function UserDetailPage() {
       {modal === "deactivate" && <ConfirmDialog title={`Deactivate ${u.fullName}?`} confirmLabel="Deactivate" danger busy={status.isPending} onClose={() => setModal(null)} onConfirm={() => status.mutate("INACTIVE")}><span>They will be signed out of every device immediately and will not be able to sign in again until you activate the account. Nothing is deleted.</span></ConfirmDialog>}
       {modal === "reset" && <Modal title={`Reset password for ${u.fullName}`} onClose={() => setModal(null)} footer={<><Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button><Button loading={reset.isPending} disabled={pw.length < PASSWORD_MIN_LENGTH} onClick={() => reset.mutate()}>Reset password</Button></>}>
         <div style={{ display: "grid", gap: 14 }}><p style={{ margin: 0 }}>This signs them out everywhere and sets a temporary password they must change at next sign-in.</p>
-          <Field label="Temporary password" value={pw} onChange={e => setPw(e.target.value)} help={`At least ${PASSWORD_MIN_LENGTH} characters. A strong one was generated for you.`} />
-          <Button variant="secondary" sm icon="refresh" onClick={() => setPw(generatePassword())}>Generate another</Button></div></Modal>}
+          <Field label="Temporary password" value={pw} onChange={e => setPw(e.target.value)} help={`The standard temporary password is filled in. Or type another of at least ${PASSWORD_MIN_LENGTH} characters.`} />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><Button variant="secondary" sm icon="refresh" onClick={() => setPw(DEFAULT_TEMPORARY_PASSWORD)}>Use standard password</Button><Button variant="secondary" sm icon="refresh" onClick={() => setPw(generatePassword())}>Generate a random one</Button></div></div></Modal>}
     </>
   );
 }

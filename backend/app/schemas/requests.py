@@ -63,7 +63,7 @@ class CustomerRequestCreate(CamelModel):
 
 
 class RequestApprove(CamelModel):
-    temporary_password: str | None = Field(default=None, min_length=8, max_length=72, description="NEW_CUSTOMER only: the customer must change it at first sign-in")
+    temporary_password: str | None = Field(default=None, min_length=6, max_length=72, description="NEW_CUSTOMER only: omit it for the standard temporary password; the customer must change it at first sign-in")
     route_id: UUID | None = None
     note: str | None = Field(default=None, max_length=300)
 

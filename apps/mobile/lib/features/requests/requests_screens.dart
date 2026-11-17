@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
+import '../../data/password_policy.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
@@ -198,10 +199,10 @@ class _CustomerRequestDialog extends ConsumerStatefulWidget {
   @override ConsumerState<_CustomerRequestDialog> createState() => _CustomerRequestDialogState();
 }
 class _CustomerRequestDialogState extends ConsumerState<_CustomerRequestDialog> {
-  late final Future<Json> _f = ref.read(apiProvider).map('/customer-requests/${widget.id}'); String? _mode, _route, _error; final _pw = TextEditingController(), _note = TextEditingController(), _reason = TextEditingController(); bool _busy = false;
+  late final Future<Json> _f = ref.read(apiProvider).map('/customer-requests/${widget.id}'); String? _mode, _route, _error; final _pw = TextEditingController(text: defaultTemporaryPassword), _note = TextEditingController(), _reason = TextEditingController(); bool _busy = false;
   @override void dispose() { _pw.dispose(); _note.dispose(); _reason.dispose(); super.dispose(); }
   Future<void> _go(Json r, bool approve) async {
-    if (approve && r['requestType'] == 'NEW_CUSTOMER' && (_route == null || _pw.text.length < 8)) { setState(() => _error = 'Choose a route and set a temporary password of at least 8 characters.'); return; }
+    if (approve && r['requestType'] == 'NEW_CUSTOMER' && (_route == null || _pw.text.length < minPasswordLength)) { setState(() => _error = 'Choose a route and set a temporary password of at least $minPasswordLength characters.'); return; }
     if (!approve && _reason.text.trim().length < 3) { setState(() => _error = 'Give the salesman a reason (at least 3 characters).'); return; }
     setState(() { _busy = true; _error = null; });
     try {
@@ -225,7 +226,7 @@ class _CustomerRequestDialogState extends ConsumerState<_CustomerRequestDialog> 
       if (_mode == 'approve') ...[
         if (isNew) ...[const SizedBox(height: 8), ref.watch(routeLookupProvider).when(data: (routes) => DropdownButtonFormField<String>(initialValue: _route, isExpanded: true, decoration: deco('Route'), items: [for (final x in routes) DropdownMenuItem(value: '${x['id']}', child: Text(s(x['name'])))], onChanged: (v) => setState(() => _route = v)),
           loading: () => const LinearProgressIndicator(), error: (e, _) => Text(failureText(e))), const SizedBox(height: 8),
-          TextField(controller: _pw, decoration: deco('Temporary password', help: 'Share it with the shop owner. They must change it at first sign-in.'))],
+          TextField(controller: _pw, decoration: deco('Temporary password', help: 'The standard temporary password is filled in. Share it with the shop owner; they must change it at first sign-in.'))],
         const SizedBox(height: 8), TextField(controller: _note, maxLength: 300, decoration: deco('Note (optional)'))],
       if (_mode == 'reject') Padding(padding: const EdgeInsets.only(top: 8), child: TextField(controller: _reason, maxLength: 300, maxLines: 2, decoration: deco('Reason (shown to the salesman)'))),
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),

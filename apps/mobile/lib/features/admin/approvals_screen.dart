@@ -71,7 +71,7 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
             sub: '${p['productCode']} · proposed by ${p['createdByName'] ?? 'unknown'} · ${dateText(p['createdAt'], time: true)}',
             extra: Padding(padding: const EdgeInsets.only(top: 4), child: Text('Piece MRP ${p['pieceMrp'] == null ? '—' : money(p['pieceMrp'])} · Case MRP ${p['caseMrp'] == null ? '—' : money(p['caseMrp'])} · Retailer price / case ${p['retailerCasePrice'] == null ? pendingRetailerPrice : money(p['retailerCasePrice'])}'
               '${p['currentRetailerCasePrice'] == null ? '' : ' (now ${money(p['currentRetailerCasePrice'])})'}'
-              '${p['distributorCasePrice'] == null ? '' : ' · Distributor price / case ${money(p['distributorCasePrice'])}'}')),
+              '${p['distributorCasePrice'] == null ? '' : ' · Distributor cost / case ${money(p['distributorCasePrice'])}'}')),
             action: !admin ? null : p['retailerCasePrice'] != null ? actions('price', '${p['id']}', '${p['productName']} price') : Wrap(spacing: 8, runSpacing: 8, children: [
               OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40), foregroundColor: InaivoColors.brick), onPressed: _busyId == '${p['id']}' ? null : () => _decide('price', '${p['id']}', '${p['productName']} price', approve: false), child: const Text('Reject')),
               FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 40)), onPressed: () => showRetailerPriceDialog(context, ref, priceId: '${p['id']}', productId: '${p['productId']}', name: '${p['productName']}', caseMrp: p['caseMrp'] as String?), child: const Text('Set retailer price')),

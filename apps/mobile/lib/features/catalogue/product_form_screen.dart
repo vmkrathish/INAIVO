@@ -30,10 +30,28 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     _code.text = '${p['productCode']}'; _name.text = '${p['name']}'; _desc.text = '${p['description'] ?? ''}'; _barcode.text = '${p['barcode'] ?? ''}';
     final pk = (p['packaging'] as Map?)?.cast<String, dynamic>() ?? const {};
     _ppc.text = '${pk['piecesPerCase'] ?? ''}'; _half.text = '${pk['halfCasePieces'] ?? ''}'; _quarter.text = '${pk['quarterCasePieces'] ?? ''}';
+    final pend = (p['pendingPrice'] as Map?)?.cast<String, dynamic>();   // an administrator edits the pending version when there is one
+    _mrp.text = '${pend?['pieceMrp'] ?? p['pieceMrp'] ?? ''}';
+    _retail.text = '${(pend != null ? pend['retailerCasePrice'] : p['retailerCasePrice']) ?? ''}';
+    _dist.text = '${(pend != null ? pend['distributorCasePrice'] : p['distributorCasePrice']) ?? ''}';
     _category = p['categoryId'] as String?; _brand = p['brandId'] as String?; _maker = p['manufacturerId'] as String?;
   }
 
   int? _int(String s) => s.trim().isEmpty ? null : int.tryParse(s.trim());
+
+  /// Exact money in paise, or null when empty or not a valid amount.
+  static int? paise(String? t) {
+    final m = RegExp(r'^(\d+)(?:\.(\d{1,2}))?$').firstMatch((t ?? '').trim());
+    if (m == null) return null;
+    return int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '0').padRight(2, '0'));
+  }
+  /// Case MRP = piece MRP x pieces per case, calculated exactly. Null until both are valid.
+  static String? caseMrp(String mrp, String ppc) {
+    final a = paise(mrp), n = int.tryParse(ppc.trim());
+    if (a == null || n == null || n < 1) return null;
+    final t = a * n;
+    return '${t ~/ 100}.${(t % 100).toString().padLeft(2, '0')}';
+  }
 
   Future<void> _save(bool admin) async {
     if (!_form.currentState!.validate()) return;
@@ -59,7 +77,15 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if ((_maker ?? '') != (p['manufacturerId'] ?? '')) { if (_maker == null) { body['clearManufacturer'] = true; } else { body['manufacturerId'] = _maker; } }
         if (body.isNotEmpty) await api.patch('/products/$pid', body);
         final pk = (p['packaging'] as Map?)?.cast<String, dynamic>() ?? const {};
-        if (admin && (int.parse(_ppc.text.trim()) != (pk['piecesPerCase'] ?? 0) || _int(_half.text) != pk['halfCasePieces'] || _int(_quarter.text) != pk['quarterCasePieces'])) {
+        final pend = (p['pendingPrice'] as Map?)?.cast<String, dynamic>();
+        final pricingChanged = admin && (int.parse(_ppc.text.trim()) != (pk['piecesPerCase'] ?? 0)
+          || paise(_mrp.text) != paise('${pend?['pieceMrp'] ?? p['pieceMrp'] ?? '0'}')
+          || paise(_retail.text) != paise((pend != null ? pend['retailerCasePrice'] : p['retailerCasePrice'])?.toString())
+          || paise(_dist.text) != paise((pend != null ? pend['distributorCasePrice'] : p['distributorCasePrice'])?.toString()));
+        if (pricingChanged) {
+          await api.put('/products/$pid/pricing', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text), 'pieceMrp': _mrp.text.trim(),
+            'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'distributorCasePrice': _dist.text.trim().isEmpty ? null : _dist.text.trim(), 'approveNow': _approveNow && _retail.text.trim().isNotEmpty});
+        } else if (admin && (_int(_half.text) != pk['halfCasePieces'] || _int(_quarter.text) != pk['quarterCasePieces'])) {
           await api.put('/products/$pid/packaging', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text)});
         }
       }
@@ -110,16 +136,23 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
       const SizedBox(height: 12),
       TextFormField(controller: _desc, maxLines: 3, maxLength: 2000, decoration: deco('Description (optional)')),
       const SizedBox(height: 12),
-      SectionCard(title: 'Packaging and price', subtitle: editing ? 'Prices change through the Propose price action so they can be approved.' : 'The first price. An administrator can approve it straight away.', child: ResponsiveGrid(maxColumns: 2, children: [
-        field(TextFormField(controller: _ppc, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Pieces per case', help: editing && !admin ? 'Only an administrator can change packaging.' : null),
+      SectionCard(title: 'Packaging and price', subtitle: editing ? (admin ? 'A price change creates a pending version; the approved price and its history are kept until it is approved.' : 'Prices change through the Propose price action so they can be approved.') : 'The first price. An administrator can approve it straight away.', child: ResponsiveGrid(maxColumns: 2, children: [
+        field(TextFormField(controller: _ppc, enabled: !editing || admin, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), decoration: deco('Pieces per case', help: editing && !admin ? 'Only an administrator can change packaging.' : null),
           validator: (v) { final n = int.tryParse((v ?? '').trim()); return n == null || n < 1 ? 'At least 1 whole piece' : (n > 100000 ? 'Too large' : null); })),
         field(TextFormField(controller: _half, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Half-case pieces (optional)'), validator: optInt)),
         field(TextFormField(controller: _quarter, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Quarter-case pieces (optional)'), validator: optInt)),
-        if (!editing) field(TextFormField(controller: _mrp, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: deco('Individual piece MRP', prefix: '₹ '), validator: validateMoney)),
-        if (!editing) field(TextFormField(controller: _retail, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
-          decoration: deco('Retailer selling price per case (optional)', prefix: '₹ ', help: 'Leave empty if not decided: an administrator enters it before the price can be approved.'), validator: validateMoneyOptional)),
-        if (!editing) field(TextFormField(controller: _dist, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: deco('Distributor price per case (optional)', prefix: '₹ ', help: 'Internal: never shown to retailers, never a selling price.'), validator: validateMoneyOptional)),
+        if (!editing || admin) field(TextFormField(controller: _mrp, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}), decoration: deco('Individual piece MRP', prefix: '₹ '), validator: validateMoney)),
+        if (!editing || admin) field(InputDecorator(decoration: deco('Total case MRP', prefix: '₹ ', help: 'Calculated: piece MRP × pieces per case. It cannot be edited.'),
+          child: Text(caseMrp(_mrp.text, _ppc.text) ?? '—', key: const ValueKey('case-mrp'), style: const TextStyle(fontWeight: FontWeight.w600)))),
+        if (!editing || admin) field(TextFormField(controller: _retail, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
+          decoration: deco('Retailer selling price per case', prefix: '₹ ', help: 'Leave empty if not decided: it is needed before a price can be approved. It cannot be higher than the case MRP.'),
+          validator: (v) {
+            final e = validateMoneyOptional(v); if (e != null) return e;
+            final r = paise(v), c = paise(caseMrp(_mrp.text, _ppc.text));
+            return r != null && c != null && r > c ? 'The retailer price cannot be higher than the case MRP.' : null;
+          })),
+        if (admin) field(TextFormField(controller: _dist, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: deco('Distributor purchase cost per case (optional)', prefix: '₹ ', help: 'What the agency pays its supplier. Only administrators see it; never a selling price.'), validator: validateMoneyOptional)),
       ])),
       const SizedBox(height: 12),
       SectionCard(title: 'Image', child: Row(children: [
@@ -129,8 +162,8 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () async { final f = await pickImage(); if (f == null) return; final problem = imageProblem(f, maxBytes: kProductImageMaxBytes); if (problem != null) { if (context.mounted) notify(context, problem, error: true); return; } setState(() => _image = f); }, icon: const Icon(Icons.image_outlined), label: Text(_image == null ? 'Choose image' : 'Choose another')),
         if (_image != null) Flexible(child: Padding(padding: const EdgeInsets.only(left: 12), child: Text(_image!.name, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted)))),
       ])),
-      if (admin && !editing && _retail.text.trim().isNotEmpty) CheckboxListTile(contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, value: _approveNow, onChanged: (v) => setState(() => _approveNow = v ?? false),
-        title: const Text('Approve immediately'), subtitle: const Text('Skip the approval queue. The product and its price go live now.')),
+      if (admin && _retail.text.trim().isNotEmpty) CheckboxListTile(contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, value: _approveNow, onChanged: (v) => setState(() => _approveNow = v ?? false),
+        title: Text(editing ? 'Approve the price change immediately' : 'Approve immediately'), subtitle: Text(editing ? 'Skip the approval queue. The new price goes live now and the old one stays in history.' : 'Skip the approval queue. The product and its price go live now.')),
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
       const SizedBox(height: 16),
       Wrap(spacing: 10, runSpacing: 10, children: [

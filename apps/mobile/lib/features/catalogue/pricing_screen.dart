@@ -45,7 +45,7 @@ class _PriceRow extends ConsumerWidget {
     final prices = [kv('Pieces / case', '${p['piecesPerCase'] ?? '—'}'), kv('Piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp'])),
       kv('Case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp'])),
       p['retailerCasePrice'] == null ? const StatusChip(pendingRetailerPrice, tone: Tone.wait) : kv('Retailer price / case', money(p['retailerCasePrice']), strong: true),
-      kv('Distributor price / case', p['distributorCasePrice'] == null ? '—' : money(p['distributorCasePrice']))];
+      if (p.containsKey('distributorCasePrice')) kv('Distributor cost / case', p['distributorCasePrice'] == null ? '—' : money(p['distributorCasePrice']))];
     final state = p['pendingPrice'] != null ? const StatusChip('Change pending', tone: Tone.wait) : p['retailerCasePrice'] != null ? Text('In effect ${dateText(p['priceEffectiveFrom'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)) : const StatusChip('No approved price');
     final actions = Wrap(spacing: 8, runSpacing: 8, children: [
       OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)), onPressed: () => showPriceHistory(context, p), child: const Text('History')),

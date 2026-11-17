@@ -54,7 +54,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .x-scrim { display: none; }
 
 /* ---- shop-location map ---- */
-.x-map { height: 320px; width: 100%; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; z-index: 0; position: relative; background: var(--surface-2); }
+.x-map { touch-action: none; overscroll-behavior: contain; height: 320px; width: 100%; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; z-index: 0; position: relative; background: var(--surface-2); }
 .x-map.small { height: 260px; }
 .x-locsearch { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 10px; } .x-locsearch .x-field { flex: 1; min-width: 0; }
 .x-lochits { list-style: none; margin: 0 0 10px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); max-height: 200px; overflow-y: auto; }

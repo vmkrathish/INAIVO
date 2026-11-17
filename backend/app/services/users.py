@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.audit.service import audit
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.models import Customers, Users, WalletAccounts
-from app.security.passwords import hash_password
+from app.security.passwords import DEFAULT_TEMPORARY_PASSWORD, hash_password
 from app.security.permissions import Role
 from app.security.principal import Principal
 
@@ -122,7 +122,7 @@ def _set_state(db: Session, customer_id, state: str | None) -> None:
 
 def create_user(db: Session, principal: Principal, req) -> Users:
     _require(principal, "user:create:customer" if req.role == "CUSTOMER" else "user:create:staff")
-    user = Users(full_name=req.full_name.strip(), phone=req.phone, email=req.email.lower() if req.email else None, password_hash=hash_password(req.password),
+    user = Users(full_name=req.full_name.strip(), phone=req.phone, email=req.email.lower() if req.email else None, password_hash=hash_password(req.password or DEFAULT_TEMPORARY_PASSWORD),
                  role=req.role, created_by=principal.user_id, must_change_password=True)  # a password somebody else chose is always temporary
     db.add(user)
     try:
@@ -256,11 +256,16 @@ def update_user(db: Session, principal: Principal, user_id: UUID, req) -> None:
     db.commit()
 
 
-def reset_password(db: Session, principal: Principal, user_id: UUID, new_password: str) -> None:
+def reset_password(db: Session, principal: Principal, user_id: UUID, new_password: str | None = None) -> None:
+    """Sets a temporary password (the standard one unless a different one is given) and forces a change at the next sign-in. The password is only hashed, never
+    stored, returned, logged or audited. Defence in depth: the permission is checked here as well as at the endpoint, and nobody resets their own account this way."""
+    _require(principal, "user:reset-password")
+    if user_id == principal.user_id:
+        raise bad_request("SELF_RESET", "Use Change password to change your own password")
     user = db.get(Users, user_id)
     if user is None:
         raise not_found("User")
-    user.password_hash = hash_password(new_password)
+    user.password_hash = hash_password(new_password or DEFAULT_TEMPORARY_PASSWORD)
     user.must_change_password = True
     user.password_changed_at = None
     user.failed_login_count, user.locked_until = 0, None

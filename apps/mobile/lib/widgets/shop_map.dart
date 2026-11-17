@@ -1,11 +1,16 @@
+import 'dart:math' show Point;
+
 import 'package:dio/dio.dart';
+import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../design/tokens.g.dart';
+import 'app_zoom.dart';
 
-/// Tamil Nadu: where the pilot agency works. Frames the map only; it is never saved as a location.
-const _defaultCenter = LatLng(11.1271, 78.6569);
+/// Sankagiri, Salem District, Tamil Nadu. Where the map first opens; it is never saved as a location and the map can move anywhere.
+const shopMapDefaultCenter = LatLng(11.444814, 78.004414);
+const shopMapDefaultZoom = 13.0;
 const _tiles = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const _userAgent = 'in.inaivo.app';
 
@@ -27,6 +32,38 @@ class _Attribution extends StatelessWidget {
     child: ColoredBox(color: Color(0xCCFFFFFF), child: Padding(padding: EdgeInsets.symmetric(horizontal: 4, vertical: 1), child: Text('© OpenStreetMap contributors', style: TextStyle(fontSize: 10))))));
 }
 
+/// While a finger is on the map the app-wide pinch-to-zoom is paused, so a two-finger pinch zooms the map and never the page around it.
+/// Pinch and scrolling everywhere else in the app are untouched.
+class MapPinchGuard extends StatefulWidget {
+  final Widget child;
+  const MapPinchGuard({super.key, required this.child});
+  @override State<MapPinchGuard> createState() => _MapPinchGuardState();
+}
+
+class _MapPinchGuardState extends State<MapPinchGuard> {
+  int _down = 0; bool _held = false;
+  void _hold() { if (!_held) { _held = true; appZoomSuspended.value++; } }
+  void _release() { if (_held) { _held = false; appZoomSuspended.value--; } }
+  @override void dispose() { _release(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Listener(behavior: HitTestBehavior.translucent,
+    onPointerDown: (_) { _down++; _hold(); },
+    onPointerUp: (_) { _down = (_down - 1).clamp(0, 99); if (_down == 0) _release(); },
+    onPointerCancel: (_) { _down = (_down - 1).clamp(0, 99); if (_down == 0) _release(); },
+    child: widget.child);
+}
+
+/// The shop pin. It can be dragged: [onMove] reports each pixel delta and [onEnd] fires when the finger lifts.
+class _DraggablePin extends StatelessWidget {
+  final void Function(Offset delta) onMove; final VoidCallback onEnd;
+  const _DraggablePin({required this.onMove, required this.onEnd});
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(   // claims the touch at once, so the map underneath neither pans nor zooms while the pin is being moved
+    key: const ValueKey('shop-pin'), behavior: HitTestBehavior.opaque,
+    gestures: {EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(() => EagerGestureRecognizer(), (_) {})},
+    child: Listener(onPointerMove: (e) => onMove(e.delta), onPointerUp: (_) => onEnd(), onPointerCancel: (_) => onEnd(), child: _pin()));
+}
+
 /// Read-only map of a saved shop location.
 class ShopLocationMap extends StatelessWidget {
   final double latitude, longitude; final double height;
@@ -35,8 +72,8 @@ class ShopLocationMap extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = LatLng(latitude, longitude);
     return ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(height: height, child: Stack(children: [
-      FlutterMap(options: MapOptions(initialCenter: p, initialZoom: 16, interactionOptions: const InteractionOptions(flags: InteractiveFlag.drag | InteractiveFlag.pinchZoom | InteractiveFlag.doubleTapZoom)),
-        children: [TileLayer(urlTemplate: _tiles, userAgentPackageName: _userAgent), MarkerLayer(markers: [Marker(point: p, width: 44, height: 44, alignment: Alignment.topCenter, child: _pin())])]),
+      MapPinchGuard(child: FlutterMap(options: MapOptions(initialCenter: p, initialZoom: 16, interactionOptions: const InteractionOptions(flags: InteractiveFlag.drag | InteractiveFlag.pinchZoom | InteractiveFlag.doubleTapZoom)),
+        children: [TileLayer(urlTemplate: _tiles, userAgentPackageName: _userAgent), MarkerLayer(markers: [Marker(point: p, width: 44, height: 44, alignment: Alignment.topCenter, child: _pin())])])),
       const _Attribution(),
     ])));
   }
@@ -53,6 +90,7 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
   final _map = MapController();
   late final _lat = TextEditingController(text: widget.latitude), _lng = TextEditingController(text: widget.longitude), _query = TextEditingController();
   List<Map<String, dynamic>>? _hits; String? _message; bool _busy = false;
+  LatLng? _dragging;   // where the pin is while a finger is moving it; saved when the finger lifts
 
   @override
   void didUpdateWidget(ShopLocationPicker old) {
@@ -66,6 +104,13 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
     if (locationError(widget.latitude, widget.longitude) != null || widget.latitude.isEmpty) return null;
     return LatLng(double.parse(widget.latitude), double.parse(widget.longitude));
   }
+
+  void _dragBy(Offset d) {
+    final p = _dragging ?? _point; if (p == null) return;
+    final cam = _map.camera, at = cam.latLngToScreenPoint(p);
+    setState(() => _dragging = cam.pointToLatLng(Point<double>(at.x + d.dx, at.y + d.dy)));
+  }
+  void _dragEnd() { final d = _dragging; if (d == null) return; setState(() => _dragging = null); _set(d.latitude, d.longitude); }
 
   void _set(double lat, double lng, {bool move = false}) {
     widget.onChanged(lat.toStringAsFixed(6), lng.toStringAsFixed(6));
@@ -91,7 +136,7 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: TextField(controller: _query, textInputAction: TextInputAction.search, onSubmitted: (_) => _search(),
-          decoration: InputDecoration(labelText: 'Find on map', hintText: widget.addressHint.isEmpty ? 'Street, area or landmark' : 'Search the address above, or type another', helperText: 'Optional. Or tap the map to mark the exact shop.'))),
+          decoration: InputDecoration(labelText: 'Find on map', hintText: widget.addressHint.isEmpty ? 'Street, area or landmark' : 'Search the address above, or type another', helperText: 'Optional. Tap the map to place the pin, then drag it to adjust.'))),
         const SizedBox(width: 10),
         Padding(padding: const EdgeInsets.only(top: 4), child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(96, 48)), onPressed: _busy ? null : _search,
           child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Search'))),
@@ -102,8 +147,8 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
           onTap: () { final la = double.tryParse('${h['lat']}'), lo = double.tryParse('${h['lon']}'); if (la != null && lo != null) { _set(la, lo, move: true); setState(() => _hits = null); } })])),
       const SizedBox(height: 12),
       ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(height: 300, child: Stack(children: [
-        FlutterMap(mapController: _map, options: MapOptions(initialCenter: p ?? _defaultCenter, initialZoom: p == null ? 7 : 16, onTap: (_, ll) => _set(ll.latitude, ll.longitude)),
-          children: [TileLayer(urlTemplate: _tiles, userAgentPackageName: _userAgent), if (p != null) MarkerLayer(markers: [Marker(point: p, width: 44, height: 44, alignment: Alignment.topCenter, child: _pin())])]),
+        MapPinchGuard(child: FlutterMap(mapController: _map, options: MapOptions(initialCenter: p ?? shopMapDefaultCenter, initialZoom: p == null ? shopMapDefaultZoom : 16, onTap: (_, ll) => _set(ll.latitude, ll.longitude)),
+          children: [TileLayer(urlTemplate: _tiles, userAgentPackageName: _userAgent), if (p != null) MarkerLayer(markers: [Marker(point: _dragging ?? p, width: 44, height: 44, alignment: Alignment.topCenter, child: _DraggablePin(onMove: _dragBy, onEnd: _dragEnd))])])),
         const _Attribution(),
       ]))),
       const SizedBox(height: 12),

@@ -49,7 +49,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
   @override
   void initState() {
     super.initState();
-    _c['password']!.text = generatePassword();
+    _c['password']!.text = defaultTemporaryPassword;
   }
   @override void dispose() { for (final c in _c.values) { c.dispose(); } super.dispose(); }
 
@@ -128,7 +128,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
     final allowed = [if (me.can('user:create:staff')) ...['ADMIN', 'OFFICE_STAFF', 'SALESMAN'], if (me.can('user:create:customer')) 'CUSTOMER'];
     if (!_editing && !_loaded) { _loaded = true; _role = widget.initialRole != null && allowed.contains(widget.initialRole) ? widget.initialRole! : (allowed.isEmpty ? 'CUSTOMER' : allowed.first); }
     if (!_editing && allowed.isEmpty) return const ErrorPanel(ApiFailure(FailureKind.other, 'You do not have permission to create users.'));
-    if (_created != null) return _CreatedPanel(info: _created!, onAnother: () => setState(() { _created = null; _c['password']!.text = generatePassword(); for (final k in _c.keys) { if (k != 'password') _c[k]!.clear(); } _lat = _lng = _routeId = _vehicleId = ''; }));
+    if (_created != null) return _CreatedPanel(info: _created!, onAnother: () => setState(() { _created = null; _c['password']!.text = defaultTemporaryPassword; for (final k in _c.keys) { if (k != 'password') _c[k]!.clear(); } _lat = _lng = _routeId = _vehicleId = ''; }));
     if (_editing) {
       final q = ref.watch(userDetailProvider(widget.id!));
       if (q.isLoading) return const LoadingPanel(label: 'Loading user');
@@ -152,8 +152,8 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
           _field('fullName', 'Full name', required: true, onChanged: (_) => setState(() {})),
           _field('phone', 'Phone number', required: true, type: TextInputType.phone, formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)], help: '10 digits. This is the sign-in.', check: Rules.phone),
           _field('email', 'Email', help: 'Optional.', type: TextInputType.emailAddress, check: Rules.optionalEmail),
-          if (!_editing) _field('password', 'Temporary password', required: true, help: 'They must change it at first sign-in. A strong one is generated; you can type your own.', check: validateNewPassword),
-          if (!_editing) _Full(Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => setState(() => _c['password']!.text = generatePassword()), icon: const Icon(Icons.refresh), label: const Text('Generate another password')))),
+          if (!_editing) _field('password', 'Temporary password', required: true, help: 'The standard temporary password. They must change it at first sign-in; you can type another.', check: validateNewPassword),
+          if (!_editing) _Full(Align(alignment: Alignment.centerLeft, child: Wrap(children: [TextButton.icon(onPressed: () => setState(() => _c['password']!.text = defaultTemporaryPassword), icon: const Icon(Icons.refresh), label: const Text('Use standard password')), TextButton.icon(onPressed: () => setState(() => _c['password']!.text = generatePassword()), icon: const Icon(Icons.casino_outlined), label: const Text('Generate a random one'))]))),
         ]),
         if (_role == 'CUSTOMER') ...[
           _section('Shop', 'Where the agency delivers.', [

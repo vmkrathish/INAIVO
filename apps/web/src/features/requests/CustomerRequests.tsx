@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CustomerRequest, CustomerRequestDetail, CustomerRequestList, SaleCustomer } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
+import { DEFAULT_TEMPORARY_PASSWORD } from "@inaivo/contracts";
 import { formatDateTime, generatePassword } from "../../lib/format.ts";
 import { Banner, Button, Card, EmptyState, ErrorState, errorText, Field, Modal, PageHeader, Pager, SearchBox, Segmented, SelectField, SkeletonRows, TextareaField, useToast } from "../../components/ui.tsx";
 import { useDebounced } from "../inventory/shared.tsx";
@@ -93,7 +94,7 @@ function RequestDrawer({ id, reviewer, onClose }: { id: string; reviewer: boolea
   const toast = useToast(), refresh = useRequestsRefresh();
   const d = useQuery({ queryKey: [REQ, "customer", "detail", id], queryFn: () => api(`/customer-requests/${id}`, {}, CustomerRequestDetail), ...live });
   const routes = useQuery({ queryKey: ["routes"], queryFn: () => api("/lookups/routes", {}, z.array(Route)), enabled: reviewer });
-  const [route, setRoute] = useState(""), [pw, setPw] = useState(""), [reason, setReason] = useState(""), [note, setNote] = useState(""), [mode, setMode] = useState<"approve" | "reject" | null>(null), [err, setErr] = useState("");
+  const [route, setRoute] = useState(""), [pw, setPw] = useState<string>(DEFAULT_TEMPORARY_PASSWORD), [reason, setReason] = useState(""), [note, setNote] = useState(""), [mode, setMode] = useState<"approve" | "reject" | null>(null), [err, setErr] = useState("");
   const r = d.data;
   useEffect(() => { if (r?.routeId && !route) setRoute(r.routeId); }, [r, route]);
   const done = (m: string) => { refresh(); toast.success(m); onClose(); };
@@ -111,7 +112,7 @@ function RequestDrawer({ id, reviewer, onClose }: { id: string; reviewer: boolea
     ["Requested location", r.latitude && r.longitude ? `${r.latitude}, ${r.longitude}` : null], ["Note", r.notes]] : [];
   return (
     <Modal title={r ? r.requestNumber : "Request"} onClose={onClose} wide footer={r && reviewer && r.status === "PENDING" ? (mode === null ? <><Button variant="secondary" onClick={onClose}>Close</Button><Button variant="danger-outline" onClick={() => { setErr(""); setMode("reject"); }}>Reject</Button><Button onClick={() => { setErr(""); setMode("approve"); }}>Approve</Button></>
-      : mode === "approve" ? <><Button variant="secondary" onClick={() => setMode(null)}>Back</Button><Button loading={approve.isPending} onClick={() => { if (r.requestType === "NEW_CUSTOMER" && (!route || pw.length < 8)) return setErr("Choose a route and set a temporary password of at least 8 characters."); approve.mutate(); }}>Confirm approval</Button></>
+      : mode === "approve" ? <><Button variant="secondary" onClick={() => setMode(null)}>Back</Button><Button loading={approve.isPending} onClick={() => { if (r.requestType === "NEW_CUSTOMER" && (!route || pw.length < 6)) return setErr("Choose a route and set a temporary password of at least 6 characters."); approve.mutate(); }}>Confirm approval</Button></>
       : <><Button variant="secondary" onClick={() => setMode(null)}>Back</Button><Button variant="danger" loading={reject.isPending} onClick={() => { if (reason.trim().length < 3) return setErr("Give the salesman a reason (at least 3 characters)."); reject.mutate(); }}>Confirm rejection</Button></>) : <Button variant="secondary" onClick={onClose}>Close</Button>}>
       {d.isLoading ? <SkeletonRows /> : d.isError || !r ? <ErrorState error={d.error} onRetry={() => d.refetch()} /> : (
         <div style={{ display: "grid", gap: 14 }}>
@@ -122,7 +123,7 @@ function RequestDrawer({ id, reviewer, onClose }: { id: string; reviewer: boolea
           {mode === "approve" && <div style={{ display: "grid", gap: 12 }}>
             {r.requestType === "NEW_CUSTOMER" && <>
               <SelectField label="Route" required value={route} onChange={e => setRoute(e.target.value)} placeholder="Choose a route" options={(routes.data ?? []).map(x => ({ value: x.id, label: x.name }))} />
-              <Field label="Temporary password" required value={pw} onChange={e => setPw(e.target.value)} help="Share it with the shop owner. They must change it at first sign-in." /><div><Button sm variant="secondary" onClick={() => setPw(generatePassword())}>Generate one</Button></div></>}
+              <Field label="Temporary password" required value={pw} onChange={e => setPw(e.target.value)} help="The standard temporary password is filled in. Share it with the shop owner; they must change it at first sign-in." /><div><Button sm variant="secondary" onClick={() => setPw(generatePassword())}>Generate one</Button></div></>}
             <TextareaField label="Note (optional)" value={note} onChange={e => setNote(e.target.value)} maxLength={300} /></div>}
           {mode === "reject" && <TextareaField label="Reason (shown to the salesman)" value={reason} onChange={e => setReason(e.target.value)} maxLength={300} help="The request and its details stay on record." />}
           {err && <small className="x-err" role="alert">{err}</small>}
