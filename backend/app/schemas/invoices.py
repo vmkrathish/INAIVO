@@ -31,6 +31,28 @@ class InvoiceLineIn(CamelModel):
         return self
 
 
+class InvoiceDiscountIn(CamelModel):
+    """The discount on this invoice: FIXED rupees or PERCENT of the bill amount; NONE removes it. Validated again in the database."""
+    type: Literal["FIXED", "PERCENT", "NONE"]
+    value: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("99999999.99"))
+    reason: str | None = Field(default=None, max_length=300)
+
+    @field_validator("value")
+    @classmethod
+    def _two_places(cls, v):
+        if v != v.quantize(Decimal("0.01")):
+            raise ValueError("The discount can have at most 2 decimal places")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.type == "PERCENT" and self.value > 100:
+            raise ValueError("A percentage discount cannot be more than 100")
+        if self.type != "NONE" and self.value == 0:
+            raise ValueError("Enter the discount, or choose No discount")
+        return self
+
+
 def _unique_lines(lines):
     keys = [(line.product_id, line.line_type, line.order_item_id) for line in lines]
     if len(keys) != len(set(keys)):
@@ -43,6 +65,7 @@ class InvoiceDraftCreate(CamelModel):
     order_id: UUID | None = None
     customer_id: UUID | None = None
     lines: list[InvoiceLineIn] | None = Field(default=None, max_length=200)
+    discount: InvoiceDiscountIn | None = None
     vehicle_number: str | None = Field(default=None, max_length=30)
     notes: str | None = Field(default=None, max_length=500)
 
@@ -59,6 +82,7 @@ class InvoiceDraftCreate(CamelModel):
 
 class InvoiceDraftSave(CamelModel):
     lines: list[InvoiceLineIn] | None = Field(default=None, min_length=1, max_length=200)
+    discount: InvoiceDiscountIn | None = None
     vehicle_number: str | None = Field(default=None, max_length=30)
     notes: str | None = Field(default=None, max_length=500)
     expected_updated_at: datetime | None = Field(default=None, description="The updatedAt you loaded; a newer edit by someone else is refused")

@@ -70,6 +70,7 @@ def migrated():
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
         if _column_exists("invoice_items", "piece_rate"):
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0029_discounts_payments_policy.down.sql"), encoding="utf-8").read())   # 0029 sits on top of 0027: its rollback runs first
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0027_invoice_case_piece_qty.down.sql"), encoding="utf-8").read())   # 0027 sits on top of everything: its rollback runs first
         if _table_exists("route_dispatches"):
             _run_sql("drop table route_dispatch_events, route_dispatch_notifications, route_dispatch_invoices, route_dispatch_routes, route_dispatches, dispatch_day_counters cascade")   # 0022 sits on top of everything (test data only: its rollback refuses to drop history)
@@ -121,6 +122,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0022_route_dispatch.up.sql"), encoding="utf-8").read())  # consolidated route dispatch
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0023_purge_demo_customer.up.sql"), encoding="utf-8").read())  # permanent removal of one demonstration customer
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0027_invoice_case_piece_qty.up.sql"), encoding="utf-8").read())  # combined case + piece quantity: per-piece MRP / rate and the new amount formula
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0029_discounts_payments_policy.up.sql"), encoding="utf-8").read())  # discounts, complementary authorisation, payment overflow
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

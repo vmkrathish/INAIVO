@@ -49,7 +49,7 @@ def test_inward_is_pending_until_an_administrator_approves_once(client, world):
     assert again.status_code == 409 and bal(world.godown, world.product) == 21  # never double-posted
     assert osql("select count(*) from stock_movements where reference_id = :i and movement_type = 'INWARD_APPROVED'", i=d["id"])[0][0] == 1
 
-    row = next(x for x in client.get(f"{API}/stock", headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
+    row = next(x for x in client.get(f"{API}/stock", params={"limit": 500}, headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
     assert (row["cases"], row["loosePieces"], row["totalPieces"], row["status"]) == (2, 3, 21, "IN_STOCK")
     assert row["lastMovementAt"] is not None
 

@@ -1,12 +1,12 @@
 import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
-import { DEFAULT_TEMPORARY_PASSWORD, PASSWORD_MIN_LENGTH, UserDetail } from "@inaivo/contracts";
+import { DEFAULT_TEMPORARY_PASSWORD, DiscountPolicy, PASSWORD_MIN_LENGTH, UserDetail, discountError } from "@inaivo/contracts";
 import { api, apiVoid, ApiError } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime, generatePassword, initials, money, ROLE_LABEL } from "../../lib/format.ts";
-import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, LinkButton, Modal, PageHeader, PageLoader, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
+import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, LinkButton, Modal, PageHeader, PageLoader, SelectField, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
 
 const ShopLocationMap = lazy(() => import("../../components/map/ShopLocationMap.tsx"));
 
@@ -37,6 +37,7 @@ export function UserDetailPage() {
         {u.customer && <Card><CardHead title="Shop" /><div className="x-card-pad"><dl className="x-dl">
           <dt>Shop name</dt><dd>{u.customer.shopName}</dd><dt>Owner</dt><dd>{u.customer.ownerName}</dd><dt>GSTIN</dt><dd>{u.customer.gstin ?? <span className="muted">Not provided</span>}</dd>
           <dt>Address</dt><dd>{u.customer.address}, {u.customer.city} {u.customer.postalCode}</dd><dt>Route</dt><dd>{u.customer.routeName ?? "—"}</dd><dt>Credit limit</dt><dd>{money(u.customer.creditLimit)}</dd></dl></div></Card>}
+        {u.customer && (me.role === "ADMIN" || me.role === "OFFICE_STAFF") && <DiscountPolicyCard userId={u.id} />}
         {u.customer && <Card><CardHead title="Shop location" sub={u.customer.latitude != null ? "Saved map pin" : undefined} action={canEdit ? <LinkButton to={`/users/${u.id}/edit`} variant="secondary" sm icon="edit">{u.customer.latitude != null ? "Change" : "Add"}</LinkButton> : undefined} /><div className="x-card-pad">
           {u.customer.latitude != null && u.customer.longitude != null ? <div style={{ display: "grid", gap: 10 }}><Suspense fallback={<Skeleton h={260} />}><ShopLocationMap latitude={u.customer.latitude} longitude={u.customer.longitude} label={u.customer.shopName} /></Suspense>
             <div className="small"><span className="muted">Latitude, longitude:</span> <code>{u.customer.latitude.toFixed(6)}, {u.customer.longitude.toFixed(6)}</code> · <a href={`https://www.openstreetmap.org/?mlat=${u.customer.latitude}&mlon=${u.customer.longitude}#map=17/${u.customer.latitude}/${u.customer.longitude}`} target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a></div></div>
@@ -51,5 +52,33 @@ export function UserDetailPage() {
           <Field label="Temporary password" value={pw} onChange={e => setPw(e.target.value)} help={`The standard temporary password is filled in. Or type another of at least ${PASSWORD_MIN_LENGTH} characters.`} />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><Button variant="secondary" sm icon="refresh" onClick={() => setPw(DEFAULT_TEMPORARY_PASSWORD)}>Use standard password</Button><Button variant="secondary" sm icon="refresh" onClick={() => setPw(generatePassword())}>Generate a random one</Button></div></div></Modal>}
     </>
+  );
+}
+
+
+/** A shop's standing discount (admin / office staff). It is copied onto each new invoice draft for the shop; the invoice's own discount always wins and can be changed per bill. */
+function DiscountPolicyCard({ userId }: { userId: string }) {
+  const qc = useQueryClient(), toast = useToast();
+  const q = useQuery({ queryKey: ["discount-policy", userId], queryFn: () => api(`/customers/${userId}/discount-policy`, {}, DiscountPolicy), staleTime: 0 });
+  const [type, setType] = useState<"NONE" | "FIXED" | "PERCENT" | null>(null), [value, setValue] = useState<string | null>(null);
+  const t = type ?? q.data?.type ?? "NONE", v = value ?? (q.data?.value ?? "");
+  const err = discountError(t, v);
+  const save = useMutation({
+    mutationFn: () => api(`/customers/${userId}/discount-policy`, { method: "PUT", body: JSON.stringify({ type: t, value: t === "NONE" ? "0" : v.trim() }) }, DiscountPolicy),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["discount-policy", userId] }); setType(null); setValue(null); toast.success("The shop's discount policy was saved."); },
+    onError: e => toast.error(errorText(e)),
+  });
+  if (q.isLoading) return null;
+  if (q.isError) return <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
+  const dirty = type !== null || value !== null;
+  return (
+    <Card data-testid="discount-policy">
+      <CardHead title="Discount policy" sub="A standing discount for this shop. It is copied onto each new invoice; you can still change or remove it on any bill, and a discount set on a bill is never overridden." />
+      <div className="x-card-pad x-form-grid">
+        <SelectField label="Discount type" value={t} onChange={e => setType(e.target.value as "NONE" | "FIXED" | "PERCENT")} options={[{ value: "NONE", label: "No standing discount" }, { value: "FIXED", label: "Fixed amount (Rs.)" }, { value: "PERCENT", label: "Percentage (%)" }]} />
+        {t !== "NONE" && <Field label={t === "PERCENT" ? "Percentage off (%)" : "Amount off (Rs.)"} inputMode="decimal" value={v} error={err ?? undefined} onChange={e => setValue(e.target.value.replace(/[^\d.]/g, ""))} />}
+        <div className="full"><Button loading={save.isPending} disabled={!dirty || !!err} onClick={() => save.mutate()}>Save discount policy</Button></div>
+      </div>
+    </Card>
   );
 }

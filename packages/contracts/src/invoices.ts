@@ -20,6 +20,7 @@ export const InvoiceList = z.object({ items: z.array(InvoiceRow), total: Int, is
 export const InvoiceLine = z.object({
   lineNo: Int.nullable(), productId: Id, productCode: z.string().nullable(), productName: z.string(), hsnCode: z.string().nullable(), quantityPieces: Int, piecesPerCase: Int.nullable(),
   ratePerCase: Money.nullable(), unitPrice: Money, pieceMrp: Money.nullable().optional(), pieceRate: Money.nullable().optional(), lineTotal: Money, taxRate: Money, cgstAmount: Money, sgstAmount: Money, igstAmount: Money, lineType: InvoiceLineType, orderItemId: Id.nullable(),
+  discountShare: Money.nullable().optional(), authorisedAt: z.string().nullable().optional(), authorisedByName: z.string().nullable().optional(),
 });
 export type InvoiceLine = z.infer<typeof InvoiceLine>;
 
@@ -33,6 +34,9 @@ export const InvoiceDetail = z.object({
   replacesInvoiceId: Id.nullable(), replacesNumber: z.string().nullable(), replacedById: Id.nullable(), versionId: Id, versionNumber: Int,
   subtotal: Money, cgstTotal: Money, sgstTotal: Money, igstTotal: Money, roundOff: Money, grandTotal: Money, balancePayable: Money, creditAvailable: Money, amountPayable: Money,
   paymentStatus: z.enum(["UNPAID", "PARTIALLY_PAID", "PAID"]), paidTotal: Money, outstanding: Money.nullable(),
+  discountTotal: Money.nullable().optional(), discountType: z.enum(["FIXED", "PERCENT"]).nullable().optional(), discountValue: Money.nullable().optional(), discountReason: z.string().nullable().optional(),
+  discountSource: z.enum(["INVOICE", "CUSTOMER_POLICY"]).nullable().optional(), discountAppliedAt: z.string().nullable().optional(), discountAppliedByName: z.string().nullable().optional(),
+  receivedOnInvoice: Money.nullable().optional(), previousOutstanding: Money.nullable().optional(), totalPayable: Money.nullable().optional(), remainingBalance: Money.nullable().optional(),
   lines: z.array(InvoiceLine), payments: z.array(InvoicePayment), blockers: z.array(z.string()).optional(), canIssue: z.boolean().optional(), billRequestNumber: z.string().nullable().optional(),
   amountInWords: z.string().nullable().optional(), isSnapshot: z.boolean(), agency: InvoiceParty, buyer: InvoiceParty, taxEnabled: z.boolean(),
 });
@@ -48,3 +52,16 @@ export const InvoiceLineInput = z.object({
 export type InvoiceLineInput = z.infer<typeof InvoiceLineInput>;
 
 export const PAYMENT_METHODS = ["CASH", "UPI", "BANK_TRANSFER", "OTHER"] as const;
+
+/** The invoice's own discount, as the office sends it: FIXED rupees or PERCENT of the bill amount; NONE removes it. The server re-checks and computes the amount. */
+export const InvoiceDiscountInput = z.object({ type: z.enum(["FIXED", "PERCENT", "NONE"]), value: z.string().regex(/^\d+(\.\d{1,2})?$/, "Amount with at most 2 decimals"), reason: z.string().max(300).optional() });
+export type InvoiceDiscountInput = z.infer<typeof InvoiceDiscountInput>;
+export function discountError(type: "FIXED" | "PERCENT" | "NONE", value: string, billAmount?: number): string | null {
+  if (type === "NONE") return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(value.trim())) return "Enter the discount as a positive amount with at most 2 decimals";
+  const n = Number(value);
+  if (n <= 0) return "Enter the discount, or choose No discount";
+  if (type === "PERCENT" && n > 100) return "A percentage discount cannot be more than 100";
+  if (type === "FIXED" && billAmount !== undefined && n > billAmount) return "The discount cannot be more than the bill amount";
+  return null;
+}

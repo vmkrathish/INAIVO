@@ -84,12 +84,12 @@ def test_requires_sign_in(client, world):
     assert client.patch(URL, json={"fullName": "A B"}).status_code in (401, 403)
 
 
-def test_customer_shop_record_is_not_touched_by_a_sign_in_phone_change(client, world):
+def test_customer_shop_phone_follows_a_sign_in_phone_change(client, world):
     h, uid = who(client, world, "cust_user1")
     new_phone = phone()
     r = client.patch(URL, headers=h, json={"fullName": "Customer One", "phone": new_phone, "currentPassword": PW})
     assert r.status_code == 200, r.text
-    assert osql("select phone from customers where id = :c", c=world.cust1)[0][0] == "9000000000"   # the shop contact number is managed by staff
+    assert osql("select phone from customers where id = :c", c=world.cust1)[0][0] == new_phone   # the shop contact number follows the sign-in phone, so the two never disagree
 
 
 def test_the_change_is_audited_without_values(client, world):

@@ -94,8 +94,8 @@ def test_up_to_twelve_rows_fit_one_page_with_the_whole_bottom_block(rows):
     pdf = render_invoice_pdf(ctx(rows))
     assert pages(pdf) == 1
     t = text(pdf, 1)
-    for needle in ("For SRS Agency", "Authorized Signatory", "Recipient's Signature", "Total Invoice", "Round Off", "Gross Amount", "Credit Available", "Balance Payable",
-                   "Amount Payable", "Amount in words", "Declaration", "Thank you for your business", "This is a Computer generated document"):
+    for needle in ("For SRS Agency", "Authorized Signatory", "Recipient's Signature", "Gross Product Amount", "Round Off", "Current Invoice Amount", "Previous Outstanding", "Payment Received", "Remaining Balance",
+                   "Total Payable", "Amount in words", "Declaration", "Thank you for your business", "This is a Computer generated document"):
         assert needle in t, needle
 
 
@@ -105,9 +105,9 @@ def test_longer_invoices_carry_the_bottom_block_only_on_the_last_page_together_w
     n = pages(pdf)
     assert n >= 2
     for p in range(1, n):
-        assert "Amount Payable" not in text(pdf, p) and "Recipient's Signature" not in text(pdf, p)
+        assert "Total Payable" not in text(pdf, p) and "Recipient's Signature" not in text(pdf, p)
     last = text(pdf, n)
-    assert "Amount Payable" in last and "Recipient's Signature" in last
+    assert "Total Payable" in last and "Recipient's Signature" in last
     assert re.search(r"^\s*\d+\.\s+Item", last, re.M), "the totals page must not be a page without product rows"
     assert sum(len(re.findall(r"^\s*\d+\.\s+Item", text(pdf, p), re.M)) for p in range(1, n + 1)) == rows
 

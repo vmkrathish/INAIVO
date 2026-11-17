@@ -253,9 +253,9 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     for i, line in enumerate(_wrap(c, addr, "Helvetica", 8, 215, 2)):
         c.drawString(LEFT + 14, y3 - 24 - 52 - i * 10, line)
     c.setFont("Helvetica", 8)
-    rows = [("Owner", by.get("owner_name")), ("Retailer ID", by.get("customer_code")), ("Contact", by.get("phone")), ("Route", by.get("route"))]
-    for i, (k, v) in enumerate(rows):
-        c.drawString(LEFT + 243, y3 - 24 - 14 - i * 14, f"{k:<11} : {_t(v or '')}")
+    rows = [("Owner", by.get("owner_name")), ("Retailer ID", by.get("customer_code")), ("Contact", by.get("phone")), ("Route", by.get("route")), ("GSTIN", by.get("gstin"))]
+    for i, (k, v) in enumerate(rows):   # the buyer's own GST number (from their profile / the issued snapshot); blank when they have none
+        c.drawString(LEFT + 243, y3 - 24 - 13 - i * 12, f"{k:<11} : {_t(v or '')}")
     return y3 - 24 - bh - 14
 
 
@@ -322,21 +322,29 @@ def _bottom(c: canvas.Canvas, ctx: dict) -> None:
     c.drawString(LEFT + 80, top - 22, "( Authorized Signatory )")
     c.setFont("Helvetica-Bold", 10)
     c.drawString(LEFT + 70, 138, "Recipient's Signature")
-    rows = [("Total Invoice", money(t["subtotal"]))]
+    z = Decimal(0)
+    dt = Decimal(t.get("discount_total") or 0)
+    rows = [("Gross Product Amount", money(t["subtotal"]))]
+    if dt > 0:
+        dl = "Discount" + (f" ({Decimal(t['discount_value']).normalize():f}%)" if t.get("discount_type") == "PERCENT" and t.get("discount_value") is not None else "")
+        rows.append((dl, "- " + money(dt)))
     if ctx.get("tax_enabled"):
         if Decimal(t["cgst"]) or Decimal(t["sgst"]):
             rows += [("CGST", money(t["cgst"])), ("SGST", money(t["sgst"]))]
         if Decimal(t["igst"]):
             rows.append(("IGST", money(t["igst"])))
     ro = Decimal(t["round_off"])
-    rows += [("Round Off", f"({'-' if ro < 0 else '+'} {abs(ro):.2f})"), ("Gross Amount", money(t["gross"])), ("Credit Available", money(t["credit_available"])),
-             ("Balance Payable", money(t["balance_payable"])), ("Amount Payable", money(t["amount_payable"]))]
+    prev = Decimal(t.get("balance_payable") or 0)
+    got = Decimal(t.get("received") or 0)
+    rows += [("Round Off", f"({'-' if ro < 0 else '+'} {abs(ro):.2f})"), ("Current Invoice Amount", money(t["gross"])), ("Previous Outstanding", money(prev)),
+             ("Total Payable", money(t["amount_payable"])), ("Payment Received", "- " + money(got)), ("Remaining Balance", money(Decimal(t["amount_payable"]) - got))]
     y = top
     for label, value in rows:
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(RIGHT - 190, y, label)
-        c.drawString(RIGHT - 105, y, ": " + value)
-        y -= 16
+        bold = label in ("Current Invoice Amount", "Total Payable", "Remaining Balance")
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", 9)
+        c.drawString(RIGHT - 215, y, label)
+        c.drawString(RIGHT - 95, y, ": " + value)
+        y -= 14
     c.setFont("Helvetica-Bold", 10)
     c.drawString(LEFT + 10, 100, "Amount in words: ")
     c.setFont("Helvetica", 9)

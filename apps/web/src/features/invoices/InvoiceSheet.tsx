@@ -17,13 +17,17 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
   const mark = inv.displayStatus === "DRAFT" ? "DRAFT" : inv.displayStatus === "CANCELLED" ? "CANCELLED" : null;
   const tax = inv.taxEnabled;
   const roundOff = Number(inv.roundOff);
-  const rows: [string, string][] = [["Total Invoice", rs(inv.subtotal)]];
+  // Same lines and order as the printed PDF: every figure is the server's (the screen never recomputes money).
+  const disc = Number(inv.discountTotal ?? 0);
+  const rows: [string, string][] = [["Gross Product Amount", rs(inv.subtotal)]];
+  if (disc > 0) rows.push([`Discount${inv.discountType === "PERCENT" && inv.discountValue ? ` (${Number(inv.discountValue)}%)` : ""}`, `- ${rs(inv.discountTotal)}`]);
   if (tax) {
     if (Number(inv.igstTotal) > 0) rows.push(["IGST", rs(inv.igstTotal)]);
     else rows.push(["CGST", rs(inv.cgstTotal)], ["SGST", rs(inv.sgstTotal)]);
   }
-  rows.push(["Round Off", `(${roundOff < 0 ? "-" : "+"} ${Math.abs(roundOff).toFixed(2)})`], ["Gross Amount", rs(inv.grandTotal)], ["Credit Available", rs(inv.creditAvailable)],
-    ["Balance Payable", rs(inv.balancePayable)], ["Amount Payable", rs(inv.amountPayable)]);
+  const received = inv.receivedOnInvoice ?? "0.00", payable = inv.totalPayable ?? inv.amountPayable;
+  rows.push(["Round Off", `(${roundOff < 0 ? "-" : "+"} ${Math.abs(roundOff).toFixed(2)})`], ["Current Invoice Amount", rs(inv.grandTotal)], ["Previous Outstanding", rs(inv.previousOutstanding ?? inv.balancePayable)],
+    ["Total Payable", rs(payable)], ["Payment Received", `- ${rs(received)}`], ["Remaining Balance", rs(inv.remainingBalance ?? (Number(payable) - Number(received)).toFixed(2))]);
   const name = s(ag.displayName) || s(ag.legalName);
   return (
     <article className="x-sheet" aria-label={`Invoice ${inv.invoiceNumber ?? "draft"}`} data-testid="invoice-sheet">
@@ -53,7 +57,7 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
         <div><span className="muted">Buyer info:</span><h3>{s(by.shopName).toUpperCase()}</h3><div>Address: {buyerAddress}</div></div>
         <dl>
           <dt>Owner</dt><dd>{s(by.ownerName) || "—"}</dd><dt>Retailer ID</dt><dd>{s(by.customerCode) || "—"}</dd>
-          <dt>Contact</dt><dd>{s(by.phone) || "—"}</dd><dt>Route</dt><dd>{s(by.route) || "—"}</dd>
+          <dt>Contact</dt><dd>{s(by.phone) || "—"}</dd><dt>Route</dt><dd>{s(by.route) || "—"}</dd><dt>GSTIN</dt><dd data-testid="buyer-gstin">{s(by.gstin) || ""}</dd>
         </dl>
       </section>
       <div className="x-sheet-table-wrap">

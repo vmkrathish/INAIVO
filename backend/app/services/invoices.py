@@ -56,7 +56,8 @@ def _approved_case_price(db: Session, product_id: UUID) -> Decimal | None:
                               and (effective_to is null or effective_to > now()) order by effective_from desc limit 1"""), {"p": product_id}).scalar()
 
 
-def _build_lines(db: Session, lines) -> list[dict]:
+def _build_lines(db: Session, lines, actor: UUID | None = None, existing: dict | None = None) -> list[dict]:
+    """existing maps (product, pieces) of this draft's complementary lines to who authorised them and when, so re-saving keeps the original authorisation."""
     out = []
     for ln in lines:
         ppc = _case_size(db, ln.product_id)
@@ -71,8 +72,13 @@ def _build_lines(db: Session, lines) -> list[dict]:
             if rate is None:
                 name = db.execute(text("select name from products where id = :p"), {"p": ln.product_id}).scalar() or "A product"
                 raise bad_request("NO_APPROVED_PRICE", f"{name} has no approved price: enter the rate for this invoice, or have the price approved")
-        out.append({"product_id": str(ln.product_id), "quantity_pieces": ln.cases * int(ppc) + ln.pieces, "rate_per_case": str(rate), "line_type": ln.line_type,
-                    "order_item_id": str(ln.order_item_id) if ln.order_item_id else None})
+        pcs = ln.cases * int(ppc) + ln.pieces
+        row = {"product_id": str(ln.product_id), "quantity_pieces": pcs, "rate_per_case": str(rate), "line_type": ln.line_type,
+               "order_item_id": str(ln.order_item_id) if ln.order_item_id else None}
+        if ln.line_type == "COMPLEMENTARY":
+            by, at = (existing or {}).get((str(ln.product_id), pcs), (actor, None))
+            row["authorised_by"], row["authorised_at"] = (str(by) if by else None), (at.isoformat() if at else None)
+        out.append(row)
     return out
 
 
@@ -135,9 +141,11 @@ select i.id, i.invoice_number, i.status, {DISPLAY_STATUS} as display_status, i.c
        (select r.id from invoices r where r.replaces_invoice_id = i.id and r.status <> 'CANCELLED' limit 1) as replaced_by_id,
        i.current_version_id as version_id, v.version_number, v.subtotal, v.cgst_total, v.sgst_total, v.igst_total, v.round_off,
        v.grand_total, v.balance_payable, v.credit_available, v.amount_payable, v.payment_status, v.snapshot,
+       v.discount_total, v.discount_type, v.discount_value, v.discount_reason, v.discount_source, v.discount_applied_at, du.full_name as discount_applied_by_name,
+       coalesce((select sum(p.amount) from payments p where p.context_invoice_id = i.id and p.status = 'CONFIRMED'), 0) as received_on_invoice,
        coalesce((select sum(a.allocated_amount) from payment_allocations a where a.invoice_id = i.id), 0) as paid_total
 from invoices i join customers c on c.id = i.customer_id left join orders o on o.id = i.order_id left join invoices rep on rep.id = i.replaces_invoice_id
-left join invoice_versions v on v.id = i.current_version_id
+left join invoice_versions v on v.id = i.current_version_id left join users du on du.id = v.discount_applied_by
 """
 
 
@@ -151,17 +159,24 @@ def _parties_live(db: Session, customer_id: UUID) -> tuple[dict, dict, bool]:
     return ag, dict(by) if by else {}, bool(ag.get("tax_enabled"))
 
 
-def get_invoice(db: Session, principal: Principal, invoice_id: UUID) -> dict:
+def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: bool = True) -> dict:
     row = db.execute(text(_SELECT + " where i.id = :i"), {"i": invoice_id}).mappings().first()   # row-level security hides other customers' invoices and every draft from non-staff
     if row is None:
         raise not_found("Invoice")
     inv = dict(row)
     lines = [dict(r) for r in db.execute(text("""select line_no, product_id, product_code_snapshot as product_code, product_name_snapshot as product_name, hsn_code_snapshot as hsn_code,
-                  quantity_pieces, pieces_per_case, rate_per_case, unit_price, piece_mrp, piece_rate, line_total, tax_rate, cgst_amount, sgst_amount, igst_amount, line_type, order_item_id
+                  quantity_pieces, pieces_per_case, rate_per_case, unit_price, piece_mrp, piece_rate, line_total, tax_rate, cgst_amount, sgst_amount, igst_amount, line_type, order_item_id, discount as discount_share, authorised_at,
+                  (select u.full_name from users u where u.id = authorised_by) as authorised_by_name
            from invoice_items where invoice_version_id = :v order by line_no nulls last, id"""), {"v": inv["version_id"]}).mappings()]
     inv["lines"] = lines
     inv["outstanding"] = inv["grand_total"] - inv["paid_total"] if inv["grand_total"] is not None and inv["status"] != "DRAFT" else None
+    inv["previous_outstanding"] = inv["balance_payable"] if inv["status"] != "DRAFT" or inv["balance_payable"] is not None else None
+    inv["total_payable"] = inv["amount_payable"]
+    inv["remaining_balance"] = (inv["amount_payable"] - inv["received_on_invoice"]) if inv["amount_payable"] is not None else None
     inv["payments"] = []
+    if principal.role == "CUSTOMER":   # a customer sees the payments against their own invoice (row-level security already limits which invoices they can open)
+        inv["payments"] = [dict(r) for r in db.execute(text("""select p.id, p.payment_reference, p.payment_method as method, a.allocated_amount as amount, p.transaction_reference as reference, p.received_at
+                  from payment_allocations a join payments p on p.id = a.payment_id where a.invoice_id = :i order by p.received_at"""), {"i": invoice_id}).mappings()]
     if principal.is_staff:
         inv["payments"] = [dict(r) for r in db.execute(text("""select p.id, p.payment_reference, p.payment_method as method, a.allocated_amount as amount, p.transaction_reference as reference, p.received_at
                   from payment_allocations a join payments p on p.id = a.payment_id where a.invoice_id = :i order by p.received_at"""), {"i": invoice_id}).mappings()]
@@ -172,6 +187,9 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID) -> dict:
             if inv["order_id"] and db.execute(text("select to_regclass('public.bill_requests') is not null")).scalar() else None
     else:
         inv.pop("notes", None)
+    if redact and principal.role == "SALESMAN":   # salesmen see the invoice, not the balances behind it (the printed document itself is unchanged)
+        for k in ("previous_outstanding", "total_payable", "remaining_balance", "received_on_invoice"):
+            inv[k] = None
     inv["is_snapshot"] = inv["status"] != "DRAFT" and bool(inv["snapshot"])
     if inv["status"] == "DRAFT" or not inv["snapshot"]:
         ag, by, tax = _parties_live(db, inv["customer_id"])
@@ -217,6 +235,34 @@ def list_invoices(db: Session, principal: Principal, *, status: str | None, cust
 
 # ---- drafts and lifecycle --------------------------------------------------------------------------------------------------------------------------------------
 
+def _guard_staff_only(principal: Principal, lines, discount) -> None:
+    """Discounts and complementary goods are given by the administrator or office staff only (the API role check, not just the screen)."""
+    if discount is not None and discount.type != "NONE" or any(ln.line_type == "COMPLEMENTARY" for ln in (lines or [])):
+        from app.services.shop import require_discount_rights
+        require_discount_rights(principal)
+
+
+def _set_discount(db: Session, principal: Principal, invoice_id: UUID, dtype: str, value, reason: str | None, source: str) -> None:
+    """Stores the invoice's discount and re-totals the draft in the database (rules and rounding live there). The audit row records who, what and how much was actually taken off."""
+    _run(db, principal, "select invoice_set_discount(:i, :t, :v, :r, :s)", {"i": invoice_id, "t": dtype, "v": value, "r": reason, "s": source},
+         action="invoice.discount_set", invoice_id=invoice_id, detail={"type": dtype, "value": str(value), "reason": reason, "source": source})
+    amount = db.execute(text("select v.discount_total from invoices i join invoice_versions v on v.id = i.current_version_id where i.id = :i"), {"i": invoice_id}).scalar()
+    audit(db, actor_id=principal.user_id, action="invoice.discount_applied", entity_type="invoice", entity_id=invoice_id,
+          detail={"type": dtype, "value": str(value), "amount": str(amount), "reason": reason, "source": source})
+    db.commit()
+
+
+def _apply_initial_discount(db: Session, principal: Principal, invoice_id: UUID, discount) -> None:
+    if discount is not None:
+        _set_discount(db, principal, invoice_id, discount.type, discount.value, discount.reason, "INVOICE")
+        return
+    if principal.role not in ("ADMIN", "OFFICE_STAFF"):
+        return
+    pol = db.execute(text("select c.discount_type, c.discount_value from invoices i join customers c on c.id = i.customer_id where i.id = :i"), {"i": invoice_id}).first()
+    if pol and pol[0]:
+        _set_discount(db, principal, invoice_id, pol[0], pol[1], "Shop discount policy", "CUSTOMER_POLICY")
+
+
 def create_draft(db: Session, principal: Principal, req, key: str | None) -> tuple[dict, bool]:
     existing = None
     if req.order_id:
@@ -225,10 +271,13 @@ def create_draft(db: Session, principal: Principal, req, key: str | None) -> tup
         existing = db.execute(text("select id from invoices where created_by = :u and idempotency_key = :k"), {"u": principal.user_id, "k": key}).scalar()
     if not req.order_id and req.lines:
         check_manual_stock(db, req.lines)
-    lines = json.dumps(_build_lines(db, req.lines)) if req.lines else None
+    _guard_staff_only(principal, req.lines, req.discount)
+    lines = json.dumps(_build_lines(db, req.lines, principal.user_id)) if req.lines else None
     inv_id = _run(db, principal, "select invoice_create_draft(:c, :o, :k, cast(:l as jsonb), :v, :n)",
                   {"c": req.customer_id, "o": req.order_id, "k": key, "l": lines, "v": req.vehicle_number, "n": req.notes}, action="invoice.draft_created",
                   detail={"order_id": str(req.order_id) if req.order_id else None})
+    if existing is None:   # a brand-new draft: the invoice's own discount, else the shop's standing policy copied onto it
+        _apply_initial_discount(db, principal, inv_id, req.discount)
     return get_invoice(db, principal, inv_id), existing is not None
 
 
@@ -247,7 +296,10 @@ def create_draft_from_bill_request(db: Session, principal: Principal, request_id
 def save_draft(db: Session, principal: Principal, invoice_id: UUID, req) -> dict:
     if req.lines and db.execute(text("select source_type from invoices where id = :i"), {"i": invoice_id}).scalar() == "MANUAL":
         check_manual_stock(db, req.lines)
-    lines = json.dumps(_build_lines(db, req.lines)) if req.lines else None
+    _guard_staff_only(principal, req.lines, req.discount)
+    existing = {(str(r[0]), int(r[1])): (r[2], r[3]) for r in db.execute(text("""select i.product_id, i.quantity_pieces, i.authorised_by, i.authorised_at from invoice_items i
+              join invoices v on v.current_version_id = i.invoice_version_id where v.id = :i and i.line_type = 'COMPLEMENTARY'"""), {"i": invoice_id})}
+    lines = json.dumps(_build_lines(db, req.lines, principal.user_id, existing)) if req.lines else None
     fields = req.model_fields_set
     cur = db.execute(text("select vehicle_number, notes from invoices where id = :i"), {"i": invoice_id}).first()
     if cur is None:
@@ -256,6 +308,8 @@ def save_draft(db: Session, principal: Principal, invoice_id: UUID, req) -> dict
     notes = req.notes if "notes" in fields else cur[1]
     _run(db, principal, "select invoice_save_draft(:i, cast(:l as jsonb), :v, :n, :e)", {"i": invoice_id, "l": lines, "v": vehicle, "n": notes, "e": req.expected_updated_at},
          action="invoice.draft_saved", invoice_id=invoice_id, detail={"lines": len(req.lines) if req.lines else None})
+    if "discount" in fields and req.discount is not None:
+        _set_discount(db, principal, invoice_id, req.discount.type, req.discount.value, req.discount.reason, "INVOICE")
     return get_invoice(db, principal, invoice_id)
 
 
@@ -313,7 +367,9 @@ def pdf_context(db: Session, storage: SupabaseStorage | None, inv: dict) -> dict
     return {"status": inv["status"], "invoice_number": inv["invoice_number"], "invoice_date": inv["issued_at"] or datetime.now(timezone.utc), "agency": agency, "buyer": inv["buyer"],
             "vehicle_number": inv["vehicle_number"], "tax_enabled": inv["tax_enabled"], "lines": lines, "logo": _fetch_logo(db, storage, agency.get("logo_file_id")),
             "totals": {"subtotal": inv["subtotal"], "cgst": inv["cgst_total"], "sgst": inv["sgst_total"], "igst": inv["igst_total"], "round_off": inv["round_off"], "gross": inv["grand_total"],
-                       "balance_payable": inv["balance_payable"], "credit_available": inv["credit_available"], "amount_payable": inv["amount_payable"]}}
+                       "balance_payable": inv["balance_payable"], "credit_available": inv["credit_available"], "amount_payable": inv["amount_payable"],
+                       "discount_total": inv.get("discount_total"), "discount_type": inv.get("discount_type"), "discount_value": inv.get("discount_value"),
+                       "received": inv.get("received_on_invoice") or 0}}
 
 
 def _filename(inv: dict) -> str:
@@ -323,7 +379,7 @@ def _filename(inv: dict) -> str:
 def ensure_pdf(db: Session, storage: SupabaseStorage | None, principal: Principal, invoice_id: UUID) -> tuple[bytes, str, bool]:
     """Returns (pdf bytes, file name, False). The PDF is rendered from the saved invoice every time it is opened or downloaded and is never stored anywhere:
     an issued invoice reads its frozen snapshot, so a regenerated copy is identical to the one issued."""
-    inv = get_invoice(db, principal, invoice_id)
+    inv = get_invoice(db, principal, invoice_id, redact=False)
     return render_invoice_pdf(pdf_context(db, storage, inv)), _filename(inv), False
 
 
@@ -381,5 +437,6 @@ def public_pdf(db: Session, storage: SupabaseStorage | None, token: str) -> tupl
     ctx = {"status": doc["status"], "invoice_number": doc["invoice_number"], "invoice_date": datetime.fromisoformat(doc["issued_at"]), "agency": agency, "buyer": snap["buyer"],
            "vehicle_number": doc["vehicle_number"], "tax_enabled": bool(snap.get("tax_enabled")), "lines": lines, "logo": logo,
            "totals": {"subtotal": dec("subtotal"), "cgst": dec("cgst_total"), "sgst": dec("sgst_total"), "igst": dec("igst_total"), "round_off": dec("round_off"), "gross": dec("grand_total"),
-                      "balance_payable": dec("balance_payable"), "credit_available": dec("credit_available"), "amount_payable": dec("amount_payable")}}
+                      "balance_payable": dec("balance_payable"), "credit_available": dec("credit_available"), "amount_payable": dec("amount_payable"),
+                      "discount_total": dec("discount_total"), "discount_type": doc.get("discount_type"), "discount_value": dec("discount_value"), "received": dec("received") or 0}}
     return render_invoice_pdf(ctx), f"{doc['invoice_number']}.pdf"

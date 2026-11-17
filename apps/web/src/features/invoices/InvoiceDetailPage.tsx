@@ -61,8 +61,8 @@ export function InvoiceDetailPage() {
       <div className="x-inv-stack-page">
         <Card className="no-print">
           <div className="x-inv-meta"><InvoiceBadge status={st} />
-            <span>Gross <b>{rs(inv.grandTotal)}</b></span><span>Amount payable <b>{rs(inv.amountPayable)}</b></span>
-            {live_ && <span>Paid <b>{rs(inv.paidTotal)}</b></span>}{live_ && inv.outstanding != null && <span>Outstanding <b>{rs(inv.outstanding)}</b></span>}
+            <span>Current invoice <b>{rs(inv.grandTotal)}</b></span>{inv.previousOutstanding != null && <span>Previous outstanding <b>{rs(inv.previousOutstanding)}</b></span>}<span>Total payable <b>{rs(inv.totalPayable ?? inv.amountPayable)}</b></span>
+            {live_ && <span>Paid <b>{rs(inv.paidTotal)}</b></span>}{live_ && inv.outstanding != null && <span>This invoice still due <b>{rs(inv.outstanding)}</b></span>}{live_ && inv.remainingBalance != null && <span>Remaining balance <b>{rs(inv.remainingBalance)}</b></span>}
             {inv.orderId && <Link to={`/orders/${inv.orderId}`}>Order {inv.orderNumber}</Link>}</div>
           {draft && !inv.canIssue && blockers.length > 0 && manage && <div className="x-card-pad"><Banner tone="warn"><b>This draft cannot be issued yet.</b><ul className="x-inv-blockers">{blockers.map(b => <li key={b}>{b}</li>)}</ul></Banner></div>}
           {draft && <div className="x-card-pad"><Banner tone="info">This is a draft preview. It has no invoice number and is not a tax invoice until it is issued. Issuing freezes it and does not change stock.</Banner></div>}
@@ -71,7 +71,7 @@ export function InvoiceDetailPage() {
           {manage && inv.notes && <div className="x-card-pad muted">Note: {inv.notes}</div>}
         </Card>
         <FitSheet><InvoiceSheet inv={inv} /></FitSheet>
-        {manage && inv.payments.length > 0 && (
+        {inv.payments.length > 0 && (
           <Card className="no-print"><CardHead title="Payments" />
             <div className="x-table-wrap"><table className="x-table cards" aria-label="Payments"><thead><tr><th>Reference</th><th>Method</th><th>Received</th><th className="num">Amount</th></tr></thead><tbody>
               {inv.payments.map(p => <tr key={p.id}><td className="lead">{p.paymentReference}{p.reference && <div className="muted small">{p.reference}</div>}</td><td data-label="Method">{METHOD_LABEL[p.method] ?? p.method}</td><td data-label="Received">{formatDateTime(p.receivedAt)}</td><td className="num strong" data-label="Amount">{rs(p.amount)}</td></tr>)}
@@ -97,7 +97,7 @@ function PaymentDialog({ id, outstanding, onClose, onDone }: { id: string; outst
   return (
     <Modal title="Record payment" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button loading={pay.isPending} disabled={!valid} onClick={() => pay.mutate()}>Record payment</Button></>}>
       <div style={{ display: "grid", gap: 14 }}>
-        <Field label="Amount received" prefix="₹" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} error={amount && !valid ? "Enter an amount with at most 2 decimals" : undefined} help={outstanding ? `Outstanding: ${rs(outstanding)}` : undefined} />
+        <Field label="Amount received" prefix="₹" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} error={amount && !valid ? "Enter an amount with at most 2 decimals" : undefined} help={outstanding ? `This invoice still due: ${rs(outstanding)}. Anything more settles the shop\u2019s older unpaid invoices, oldest first.` : undefined} />
         <SelectField label="Method" value={method} onChange={e => setMethod(e.target.value)} options={PAYMENT_METHODS.map(m => ({ value: m, label: METHOD_LABEL[m]! }))} />
         <Field label="Reference" value={ref} onChange={e => setRef(e.target.value)} help="Optional: UPI transaction id, cheque number, and so on." maxLength={150} />
       </div>

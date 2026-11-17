@@ -372,8 +372,8 @@ def test_pdf_is_rendered_on_demand_never_stored_and_matches_the_reference_layout
     assert "no-store" in r.headers["cache-control"] and not fake.data
     text_ = pdf_text(r.content)
     for expected in (iss["invoiceNumber"], "KONGU MAHAL", "Retailer ID : CUS-1000", "Owner", "Vehicle no.: TN 52 L 1392", "GSTIN NO: 33BBUPK9981Q1ZC", "FSSAI NO: \u2014", "Sno.", "Product Description",
-                     "Qty", "Piece MRP", "Piece Rate", "Case Rate", "Amount", "24qty", "2.06", "0.18", "Complementary", "Rs.5,460.00", "Total Invoice", "Round Off", "Gross Amount", "Credit Available",
-                     "Balance Payable", "Amount Payable", "Five Thousand, Four Hundred And Sixty Rupees Only", "Declaration:", DECL[:40], "Authorized Signatory", "Recipient's Signature",
+                     "Qty", "Piece MRP", "Piece Rate", "Case Rate", "Amount", "24qty", "2.06", "0.18", "Complementary", "Rs.5,460.00", "Gross Product Amount", "Round Off", "Current Invoice Amount",
+                     "Previous Outstanding", "Total Payable", "Five Thousand, Four Hundred And Sixty Rupees Only", "Declaration:", DECL[:40], "Authorized Signatory", "Recipient's Signature",
                      "Page: 1 of 1", "This is a Computer generated document", "UPI ID:", "kumarsrs2977@oksbi"):
         assert expected in text_, expected
     assert "Time:" in text_ and "Date:" in text_
@@ -403,7 +403,7 @@ def test_many_lines_paginate_with_the_totals_on_the_last_page(client, world, age
     t = pdf_text(client.get(f"{API}/invoices/{iss['id']}/pdf", headers=H(client, world, "office")).content)
     pages = re.findall(r"Page: (\d+) of (\d+)", t)
     assert len(pages) >= 2 and pages[-1][0] == pages[-1][1] == str(len(pages))
-    assert t.count("Amount Payable") == 1 and "Rs.4,500.00" in t and t.count("6qty") == 45
+    assert t.count("Total Payable") == 1 and "Rs.4,500.00" in t and t.count("6qty") == 45
 
 
 def test_pdf_survives_unconfigured_storage_and_never_blocks_issue(client, world, agency, drinks):

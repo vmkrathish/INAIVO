@@ -94,8 +94,9 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              chip(st), Text('Gross ${rs(inv['grandTotal'])}'), Text('Payable ${rs(inv['amountPayable'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
-              if (live) Text('Paid ${rs(inv['paidTotal'])}'), if (live && inv['outstanding'] != null) Text('Outstanding ${rs(inv['outstanding'])}'),
+              chip(st), Text('Invoice ${rs(inv['grandTotal'])}'), if (inv['previousOutstanding'] != null) Text('Previous ${rs(inv['previousOutstanding'])}'),
+              Text('Total payable ${rs(inv['totalPayable'] ?? inv['amountPayable'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (live) Text('Paid on this invoice ${rs(inv['paidTotal'])}'), if (live && inv['remainingBalance'] != null) Text('Remaining ${rs(inv['remainingBalance'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
             ]),
             if (draft && inv['canIssue'] != true && blockers.isNotEmpty && manage) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.wait, title: 'This draft cannot be issued yet.', lines: blockers)),
             if (draft) const Padding(padding: EdgeInsets.only(top: 12), child: _Banner(tone: Tone.info, title: 'This is a draft preview. It has no invoice number and is not a tax invoice until it is issued. Issuing freezes it and does not change stock.')),
@@ -121,7 +122,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
           SectionCard(title: 'Items', child: _Lines(inv: inv)),
           const SizedBox(height: 16),
           SectionCard(title: 'Totals', child: _Totals(inv: inv)),
-          if (manage && rows(inv['payments']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Payments', child: SimpleTable(headers: const ['Reference', 'Method', 'Received', 'Amount'], numeric: const {3},
+          if (rows(inv['payments']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Payments', child: SimpleTable(headers: const ['Reference', 'Method', 'Received', 'Amount'], numeric: const {3},
             data: [for (final p in rows(inv['payments'])) ['${p['paymentReference']}${p['reference'] != null ? ' · ${p['reference']}' : ''}', _methodLabel['${p['method']}'] ?? '${p['method']}', dateText(p['receivedAt'], time: true), rs(p['amount'])]]))],
         ]));
     });
@@ -234,6 +235,9 @@ class InvoiceLinesTable extends StatelessWidget {
   }
 }
 
+/// "5.00" -> "5", "7.50" -> "7.5": a percentage reads naturally on the invoice.
+String trimPercent(String v) => v.contains('.') ? v.replaceFirst(RegExp(r'\.?0+$'), '') : v;
+
 class _Totals extends StatelessWidget {
   final Json inv;
   const _Totals({required this.inv});
@@ -242,13 +246,22 @@ class _Totals extends StatelessWidget {
     final tax = inv['taxEnabled'] == true;
     Widget row(String k, Object? v, {bool bold = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
       Flexible(child: Text(k, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w400))), const SizedBox(width: 12), Text(rs(v), style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w400))]));
-    return Column(children: [
-      row('Subtotal', inv['subtotal']),
-      if (tax) ...[row('CGST', inv['cgstTotal']), row('SGST', inv['sgstTotal']), if (n(double.tryParse('${inv['igstTotal']}')) != 0) row('IGST', inv['igstTotal'])],
-      row('Round off', inv['roundOff']), row('Grand total', inv['grandTotal'], bold: true),
-      if ((double.tryParse('${inv['balancePayable']}') ?? 0) != 0) row('Previous balance', inv['balancePayable']),
-      if ((double.tryParse('${inv['creditAvailable']}') ?? 0) != 0) row('Credit available', inv['creditAvailable']),
-      row('Amount payable', inv['amountPayable'], bold: true),
+    double d(Object? v) => double.tryParse('${v ?? ''}') ?? 0;
+    final disc = d(inv['discountTotal']), received = d(inv['receivedOnInvoice']);
+    final dtype = inv['discountType'], dval = inv['discountValue'];
+    final discLabel = dtype == 'PERCENT' && dval != null ? 'Discount (${trimPercent('$dval')}%)' : 'Discount';
+    // Same order and wording as the invoice PDF and the web sheet. The figures come from the server; nothing is recalculated here.
+    final previous = inv['previousOutstanding'] ?? inv['balancePayable'], payable = inv['totalPayable'] ?? inv['amountPayable'];
+    final remaining = inv['remainingBalance'] ?? payable;
+    return Column(key: const Key('invoice-totals'), children: [
+      row('Gross Product Amount', inv['subtotal']),
+      if (disc > 0) row(discLabel, '-${inv['discountTotal']}'),
+      if (tax) ...[row('CGST', inv['cgstTotal']), row('SGST', inv['sgstTotal']), if (d(inv['igstTotal']) != 0) row('IGST', inv['igstTotal'])],
+      row('Round Off', inv['roundOff']), row('Current Invoice Amount', inv['grandTotal'], bold: true),
+      row('Previous Outstanding', previous),
+      row('Total Payable', payable, bold: true),
+      row('Payment Received', received > 0 ? '-${inv['receivedOnInvoice']}' : '0.00'),
+      row('Remaining Balance', remaining, bold: true),
       if (inv['amountInWords'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Align(alignment: Alignment.centerLeft, child: Text('${inv['amountInWords']}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)))),
     ]);
   }

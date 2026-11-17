@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MyProfileIn, UserOut, optionalEmailError, phoneError, requiredError } from "@inaivo/contracts";
 import { api, ApiError, apiUpload } from "../../lib/api.ts";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
+import { MyShopCard } from "./MyShopCard.tsx";
 import { useAuth } from "../../lib/auth-store.ts";
 import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, PageLoader, SignedImage, useToast, Viewable } from "../../components/ui.tsx";
 
@@ -87,6 +88,7 @@ export function MyProfilePage() {
           <div className="x-form-foot"><Button type="submit" loading={mut.isPending} disabled={!isDirty}>Save changes</Button></div>
         </form>
       </Card>
+      {role === "CUSTOMER" && <div style={{ marginTop: 16 }}><MyShopCard /></div>}
     </div>
   );
 }

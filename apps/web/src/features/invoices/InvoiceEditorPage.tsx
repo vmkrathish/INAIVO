@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { InvoiceDetail, RouteRow, Vehicle } from "@inaivo/contracts";
+import { InvoiceDetail, RouteRow, Vehicle, discountError } from "@inaivo/contracts";
 import { api, ApiError } from "../../lib/api.ts";
 import { Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, PageHeader, SelectField, SkeletonRows, TextareaField, Thumb, useToast } from "../../components/ui.tsx";
 import { INV, rs, useInvoicesRefresh } from "./shared.tsx";
@@ -52,10 +52,12 @@ export function InvoiceEditorPage() {
   const [customer, setCustomer] = useState<z.infer<typeof CustomerHit> | null>(null), [lines, setLines] = useState<Line[]>([]), [vehicle, setVehicle] = useState(""), [notes, setNotes] = useState("");
   const [payMethod, setPayMethod] = useState("CASH"), [payAmount, setPayAmount] = useState(""), [payRef, setPayRef] = useState(""), [issueNow, setIssueNow] = useState(true);
   const [loadedFor, setLoadedFor] = useState<string | null>(null), [touched, setTouched] = useState(false);
+  const [discType, setDiscType] = useState<"NONE" | "FIXED" | "PERCENT">("NONE"), [discValue, setDiscValue] = useState(""), [discReason, setDiscReason] = useState(""), [discDirty, setDiscDirty] = useState(false);
   useEffect(() => {
     const d = existing.data;
     if (!d || loadedFor === d.updatedAt) return;
     setLoadedFor(d.updatedAt); setVehicle(d.vehicleNumber ?? ""); setNotes(d.notes ?? "");
+    setDiscType(d.discountType ?? "NONE"); setDiscValue(d.discountValue ?? ""); setDiscReason(d.discountReason ?? ""); setDiscDirty(false);
     setLines(d.lines.map((l, i) => {
       const per = l.piecesPerCase ?? 1;
       return { key: `${l.productId}-${i}`, productId: l.productId, name: l.productName, code: l.productCode ?? "", perCase: per, qty: formatQty(l.quantityPieces, per), pieceMrp: l.pieceMrp ?? null,
@@ -74,10 +76,17 @@ export function InvoiceEditorPage() {
 
   const body = () => ({
     vehicleNumber: vehicle.trim() || undefined, notes: notes.trim() || undefined,
+    ...(converting && discDirty ? { discount: { type: discType, value: discType === "NONE" ? "0" : discValue.trim(), reason: discReason.trim() || undefined } } : {}),
     lines: lines.map(l => { const q = parseQty(l.qty, l.perCase), n = q.ok ? q : { cases: 0, loose: 0 }; return { productId: l.productId, cases: n.cases, pieces: n.loose, lineType: l.lineType, ...(l.lineType === "ORDERED" && l.rate.trim() ? { ratePerCase: l.rate.trim() } : {}), ...(l.orderItemId ? { orderItemId: l.orderItemId } : {}) }; }),
   });
+  const converting = existing.data?.sourceType === "ORDER";   // the discount belongs to turning an order into an invoice, not to the Create Bill screen
+  const estSubtotal = lines.reduce((t, l) => t + (toPaise(estimateLine(l) ?? "") ?? 0n), 0n);
+  const discErr = converting ? discountError(discType, discValue, Number(estSubtotal) / 100) : null;
+  const discPaise = BigInt(Math.round(Number(discValue || "0") * 100));   // whole paise; percent is value x 100 hundredths of a percent
+  const estDiscount = discType === "NONE" || discErr || !discValue.trim() ? 0n : discType === "PERCENT" ? (estSubtotal * discPaise + 5000n) / 10000n : discPaise;
   const problems = (() => {
     const out: string[] = [];
+    if (discErr) out.push(discErr);
     if (!id && !customer) out.push("Choose the shop.");
     if (lines.length === 0) out.push("Add at least one product.");
     lines.forEach((l, i) => {
@@ -163,6 +172,18 @@ export function InvoiceEditorPage() {
               </div>
             </div>)}
         </Card>
+        {converting && <Card>
+          <CardHead title="Discount" sub="Optional. Give this shop a fixed amount or a percentage off the bill. It is shown separately on the invoice and recorded with your name and the time." />
+          <div className="x-card-pad x-form-grid">
+            <SelectField label="Discount type" value={discType} onChange={e => { setDiscType(e.target.value as "NONE" | "FIXED" | "PERCENT"); setDiscDirty(true); setTouched(true); }}
+              options={[{ value: "NONE", label: "No discount" }, { value: "FIXED", label: "Fixed amount (Rs.)" }, { value: "PERCENT", label: "Percentage (%)" }]} />
+            {discType !== "NONE" && <Field label={discType === "PERCENT" ? "Percentage off (%)" : "Amount off (Rs.)"} inputMode="decimal" value={discValue} error={discErr ?? undefined}
+              onChange={e => { setDiscValue(e.target.value.replace(/[^\d.]/g, "")); setDiscDirty(true); setTouched(true); }} />}
+            {discType !== "NONE" && <div className="full"><Field label="Reason or remarks" value={discReason} maxLength={300} onChange={e => { setDiscReason(e.target.value); setDiscDirty(true); }} help="Optional, e.g. negotiated rate or festival offer." /></div>}
+            {d?.discountSource === "CUSTOMER_POLICY" && !discDirty && <div className="full"><Banner tone="info">This is the shop's standing discount, copied onto this bill. Change or remove it here if this bill is different.</Banner></div>}
+            <div className="full small muted" data-testid="discount-estimate">Bill amount {rs(fromPaise(estSubtotal))}{estDiscount > 0n ? ` · discount ${rs(fromPaise(estDiscount))} · after discount ${rs(fromPaise(estSubtotal - estDiscount))}` : ""}. The final amounts, tax and round-off are calculated by the server when you save.</div>
+          </div>
+        </Card>}
         {!d && <Card><CardHead title="Payment received (optional)" sub="Leave the amount empty if nothing was paid yet. It is recorded against the invoice number once issued." /><div className="x-card-pad x-form-grid">
           <SelectField label="Payment method" value={payMethod} onChange={e => setPayMethod(e.target.value)} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank transfer" }, { value: "OTHER", label: "Other" }]} />
           <Field label="Amount received (Rs.)" inputMode="decimal" value={payAmount} onChange={e => setPayAmount(e.target.value.replace(/[^\d.]/g, ""))} />

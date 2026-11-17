@@ -33,6 +33,21 @@ class _Line {
   }
   void dispose() { qty.dispose(); rate.dispose(); }
 }
+/// Mirrors the server and the web rules (packages/contracts discountError). The server remains the authority.
+String? discountProblem(String type, String raw, int billPaise) {
+  if (type == 'NONE') return null;
+  final v = raw.trim();
+  if (v.isEmpty) return 'Enter the discount.';
+  if (v.startsWith('-')) return 'The discount must be a positive number.';
+  final m = RegExp(r'^(\d+)(?:\.(\d*))?$').firstMatch(v);
+  if (m == null) return 'Enter a number.';
+  if ((m.group(2) ?? '').length > 2) return 'Use at most 2 decimals.';
+  final p = _paise(v) ?? 0;
+  if (p == 0) return 'The discount must be more than zero. Choose No discount instead.';
+  if (type == 'PERCENT' && p > 10000) return 'A percentage cannot be more than 100.';
+  if (type == 'FIXED' && p > billPaise) return 'The discount cannot be more than the bill amount.';
+  return null;
+}
 int? _paise(String v) { final m = RegExp(r'^(\d+)(?:\.(\d{1,2}))?$').firstMatch(v.trim()); return m == null ? null : int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '').padRight(2, '0')); }
 
 /// New manual invoice (customer + products) or edit of an existing draft. The server computes every amount and refuses a stale save.
@@ -48,8 +63,19 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
   /// Pieces the godown can still sell per product (a bill made from an order draws on stock the order already reserved, so only manual bills are limited).
   final Map<String, int> _stock = {}; Timer? _stockTimer;
   bool get _checkStock => widget.id == null || _loaded?['sourceType'] == 'MANUAL';
+  // Discount: offered only while converting an order into an invoice, never on Create Bill. Sent only when changed, so a save can never apply it twice.
+  String _discType = 'NONE'; final _discValue = TextEditingController(), _discReason = TextEditingController(); bool _discDirty = false;
+  bool get _discountAllowed => widget.id != null && _loaded?['sourceType'] == 'ORDER';
+  /// Whole-rupee-and-paise estimate of the bill for the screen only; the server computes the real discount.
+  int get _estSubtotalPaise { var t = 0; for (final l in _lines) { if (l.complementary) continue; final e = _paise(l.estimate ?? ''); if (e != null) t += e; } return t; }
+  String? get _discountError => discountProblem(_discType, _discValue.text, _estSubtotalPaise);
+  int get _estDiscountPaise {
+    if (_discType == 'NONE' || _discountError != null || _discValue.text.trim().isEmpty) return 0;
+    final v = _paise(_discValue.text.trim()) ?? 0;
+    return _discType == 'PERCENT' ? (_estSubtotalPaise * v + 5000) ~/ 10000 : v;
+  }
   @override void initState() { super.initState(); if (widget.id != null) _load(); _stockTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshStock()); }
-  @override void dispose() { _stockTimer?.cancel(); for (final l in _lines) { l.dispose(); } _vehicle.dispose(); _notes.dispose(); _payAmount.dispose(); _payRef.dispose(); super.dispose(); }
+  @override void dispose() { _stockTimer?.cancel(); for (final l in _lines) { l.dispose(); } _discValue.dispose(); _discReason.dispose(); _vehicle.dispose(); _notes.dispose(); _payAmount.dispose(); _payRef.dispose(); super.dispose(); }
 
   Future<void> _refreshStock() async {
     if (!_checkStock || _lines.isEmpty) return;
@@ -70,6 +96,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       if (!mounted) return;
       setState(() {
         _loaded = d; _vehicle.text = s(d['vehicleNumber'], ''); _notes.text = s(d['notes'], '');
+        if (d['discountType'] == 'FIXED' || d['discountType'] == 'PERCENT') { _discType = '${d['discountType']}'; _discValue.text = '${d['discountValue'] ?? ''}'; _discReason.text = s(d['discountReason'], ''); }
         for (final l in rows(d['lines'])) {
           final per = l['piecesPerCase'] == null ? 1 : n(l['piecesPerCase']), q = n(l['quantityPieces']), free = l['lineType'] == 'COMPLEMENTARY';
           _lines.add(_Line(productId: '${l['productId']}', name: s(l['productName']), code: s(l['productCode'], ''), perCase: per, complementary: free, orderItemId: l['orderItemId'] as String?, q: formatQty(q, per), pieceMrp: l['pieceMrp'] as String?, r: free ? '' : '${l['ratePerCase'] ?? ''}'));
@@ -90,6 +117,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       else { final av = _avail(l); if (av != null && q.total > av) out.add('${l.name}: only ${describeQty(av, l.perCase)} available in the godown.'); }
       final r = l.rate.text.trim(); if (!l.complementary && r.isNotEmpty && !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(r)) out.add('${l.name}: rate with at most 2 decimals.');
     }
+    if (_discountAllowed && _discDirty) { final e = _discountError; if (e != null) out.add(e); }
     final pay = _payAmount.text.trim();
     if (widget.id == null && pay.isNotEmpty && (_paise(pay) == null || _paise(pay) == 0)) out.add('Enter the payment received as a number with at most 2 decimals.');
     if (widget.id == null && pay.isNotEmpty && !_issueNow) out.add('A payment can only be recorded on an issued invoice. Turn on “Issue the invoice now”.');
@@ -104,7 +132,8 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       final api = ref.read(apiProvider);
       Json d; var step = 'saved'; String? failure;
       if (widget.id != null) {
-        d = await api.put('/invoices/${widget.id}', {'lines': lines, 'vehicleNumber': _vehicle.text.trim().isEmpty ? null : _vehicle.text.trim(), 'notes': _notes.text.trim().isEmpty ? null : _notes.text.trim(), 'expectedUpdatedAt': _loaded?['updatedAt']}) as Json;
+        d = await api.put('/invoices/${widget.id}', {'lines': lines, 'vehicleNumber': _vehicle.text.trim().isEmpty ? null : _vehicle.text.trim(), 'notes': _notes.text.trim().isEmpty ? null : _notes.text.trim(), 'expectedUpdatedAt': _loaded?['updatedAt'],
+          if (_discountAllowed && _discDirty) 'discount': {'type': _discType, if (_discType != 'NONE') 'value': _discValue.text.trim(), if (_discType != 'NONE' && _discReason.text.trim().isNotEmpty) 'reason': _discReason.text.trim()}}) as Json;
       } else {
         d = await api.postWith('/invoices', {'customerId': _customer!['id'], 'lines': lines, if (_vehicle.text.trim().isNotEmpty) 'vehicleNumber': _vehicle.text.trim(), if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim()}, headers: {'Idempotency-Key': _key}) as Json;
         if (_issueNow) {
@@ -122,6 +151,24 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       }
     } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
     finally { if (mounted) setState(() => _saving = false); }
+  }
+
+  Widget _discountCard() {
+    final err = _discDirty || _discValue.text.isNotEmpty ? _discountError : null, est = _estDiscountPaise;
+    return SectionCard(key: const Key('discount-card'), title: 'Discount', subtitle: 'Optional. A fixed amount or a percentage off this shop’s bill. It is shown separately on the invoice and recorded with your name and the time.', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      DropdownButtonFormField<String>(key: const Key('discount-type'), initialValue: _discType, decoration: deco('Discount type'),
+        items: const [DropdownMenuItem(value: 'NONE', child: Text('No discount')), DropdownMenuItem(value: 'FIXED', child: Text('Fixed amount (₹)')), DropdownMenuItem(value: 'PERCENT', child: Text('Percentage (%)'))],
+        onChanged: (v) => setState(() { _discType = v ?? 'NONE'; _discDirty = true; _touched = true; })),
+      if (_discType != 'NONE') ...[
+        const SizedBox(height: 10),
+        TextField(key: const Key('discount-value'), controller: _discValue, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]'))],
+          onChanged: (_) => setState(() { _discDirty = true; _touched = true; }), decoration: deco(_discType == 'PERCENT' ? 'Percentage off (%)' : 'Amount off (₹)').copyWith(errorText: err, errorMaxLines: 3)),
+        const SizedBox(height: 10),
+        TextField(key: const Key('discount-reason'), controller: _discReason, maxLength: 300, onChanged: (_) => setState(() { _discDirty = true; _touched = true; }), decoration: deco('Reason or remarks', help: 'Optional, e.g. festival offer.')),
+      ],
+      Text('Bill amount ${rs(paiseText(_estSubtotalPaise))}${est > 0 ? ' · discount ${rs(paiseText(est))} · after discount ${rs(paiseText(_estSubtotalPaise - est))}' : ''}. The server calculates the final figures.', key: const Key('discount-estimate'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+      if (_loaded?['discountSource'] == 'CUSTOMER_POLICY' && !_discDirty) const Padding(padding: EdgeInsets.only(top: 8), child: Text('This is the shop’s standing discount, copied onto this bill. Change or remove it here if this bill is different.', style: TextStyle(color: InaivoColors.slate, fontSize: 12.5))),
+    ]));
   }
 
   @override
@@ -149,6 +196,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
           else for (var i = 0; i < _lines.length; i++) _LineEditor(key: ObjectKey(_lines[i]), line: _lines[i], available: _avail(_lines[i]), onChanged: () => setState(() => _touched = true), onRemove: () => setState(() { _touched = true; _lines.removeAt(i).dispose(); })),
         ])),
         const SizedBox(height: 16),
+        if (_discountAllowed) ...[_discountCard(), const SizedBox(height: 16)],
         if (widget.id == null) ...[
           SectionCard(title: 'Payment received (optional)', subtitle: 'Leave the amount empty if nothing was paid yet. It is recorded against the invoice number once issued.', child: Column(children: [
             DropdownButtonFormField<String>(initialValue: _payMethod, decoration: deco('Payment method'), items: const [DropdownMenuItem(value: 'CASH', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI')), DropdownMenuItem(value: 'BANK_TRANSFER', child: Text('Bank transfer')), DropdownMenuItem(value: 'OTHER', child: Text('Other'))], onChanged: (v) => setState(() => _payMethod = v ?? 'CASH')),

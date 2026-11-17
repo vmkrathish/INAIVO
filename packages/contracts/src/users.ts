@@ -39,3 +39,13 @@ export function shopLocationError(lat: string, lng: string): string | null {
   if (!Number.isFinite(y) || y < -180 || y > 180) return "Longitude must be a number between -180 and 180.";
   return null;
 }
+
+/** The signed-in customer's own shop profile (GET / PATCH /customers/me). */
+export const MyShop = z.object({
+  customerId: z.string().uuid(), customerCode: z.string().nullable().optional(), shopName: z.string(), ownerName: z.string().nullable(), contactPerson: z.string().nullable(), phone: z.string().nullable(),
+  email: z.string().nullable(), address: z.string().nullable(), city: z.string().nullable(), postalCode: z.string().nullable(), state: z.string().nullable(), gstin: z.string().nullable(),
+  latitude: z.number().nullable(), longitude: z.number().nullable(), routeName: z.string().nullable().optional(),
+});
+export type MyShop = z.infer<typeof MyShop>;
+export const DiscountPolicy = z.object({ type: z.enum(["FIXED", "PERCENT", "NONE"]), value: z.string().nullable().optional() });
+export type DiscountPolicy = z.infer<typeof DiscountPolicy>;

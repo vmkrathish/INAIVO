@@ -1,3 +1,4 @@
+import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -217,6 +218,8 @@ def update_my_profile(db: Session, principal, full_name: str, phone: str, email:
     except IntegrityError:
         db.rollback()
         raise conflict("PROFILE_CONFLICT", "That phone number or email address is already used by another account")
+    if user.role.value == "CUSTOMER" and phone != before["phone"]:   # the shop record carries the phone printed on invoices: keep it in step with the sign-in phone
+        db.execute(text("select customer_update_own_shop(cast(:c as jsonb))"), {"c": json.dumps({"phone": phone})})
     audit(db, actor_id=principal.user_id, action="auth.profile_updated", entity_type="user", entity_id=principal.user_id,
           detail={"changed": [k for k, old in before.items() if old != {"full_name": full_name, "phone": phone, "email": new_email}[k]]})
     db.commit()
