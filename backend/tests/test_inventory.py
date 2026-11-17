@@ -263,19 +263,21 @@ def test_vehicle_management_is_admin_only_and_assignment_rules(client, world):
 def test_stock_status_and_low_threshold(client, world):
     stocked(client, world, 50)
     adm = H(client, world, "admin")
+    code = osql("select product_code from products where id = :p", p=world.product)[0][0]   # the test database keeps every product from earlier runs, so look this one up by its own code
     def status():
-        return next(x for x in client.get(f"{API}/stock", headers=adm).json()["items"] if x["productId"] == str(world.product))["status"]
+        return next(x for x in client.get(f"{API}/stock", params={"search": code}, headers=adm).json()["items"] if x["productId"] == str(world.product))["status"]
     assert status() == "IN_STOCK"  # 50 > one case (9)
     assert client.put(f"{API}/products/{world.product}/low-stock", headers=adm, json={"pieces": 60}).status_code == 204
     assert status() == "LOW"
-    flt = client.get(f"{API}/stock", params={"status": "LOW", "search": "Sample"}, headers=adm).json()
+    flt = client.get(f"{API}/stock", params={"status": "LOW", "search": code}, headers=adm).json()
     assert any(x["productId"] == str(world.product) for x in flt["items"]) and flt["summary"]["low"] >= 1
 
 
 def test_godown_stock_is_available_category_wise_with_search_filter_and_matching_quantities(client, world):
     stocked(client, world, 50)
     adm = H(client, world, "admin")
-    body = client.get(f"{API}/stock", headers=adm).json()
+    code = osql("select product_code from products where id = :p", p=world.product)[0][0]
+    body = client.get(f"{API}/stock", params={"search": code}, headers=adm).json()
     row = next(x for x in body["items"] if x["productId"] == str(world.product))
     cat = osql("select c.id, c.name from products p join categories c on c.id = p.category_id where p.id = :p", p=world.product)[0]
     assert row["categoryId"] == str(cat[0]) and row["category"] == cat[1] and row["totalPieces"] == 50
@@ -283,8 +285,16 @@ def test_godown_stock_is_available_category_wise_with_search_filter_and_matching
     assert group["name"] == cat[1] and group["totalPieces"] == sum(x["totalPieces"] for x in body["items"] if x["categoryId"] == str(cat[0]))
     assert group["products"] == sum(1 for x in body["items"] if x["categoryId"] == str(cat[0]))
     only = client.get(f"{API}/stock", params={"categoryId": str(cat[0])}, headers=adm).json()
-    assert only["items"] and all(x["categoryId"] == str(cat[0]) for x in only["items"]) and {c["id"] for c in only["categories"]} == {c["id"] for c in body["categories"]}
+    assert only["items"] and all(x["categoryId"] == str(cat[0]) for x in only["items"]) and {c["id"] for c in only["categories"]} == {c["id"] for c in client.get(f"{API}/stock", headers=adm).json()["categories"]}
     assert client.get(f"{API}/stock", params={"categoryId": str(uuid.uuid4())}, headers=adm).json()["items"] == []
-    assert any(x["productId"] == str(world.product) for x in client.get(f"{API}/stock", params={"search": cat[1]}, headers=adm).json()["items"])   # the category name is searchable
+    found = False   # the category name is searchable (the test database keeps products from earlier runs, so walk the pages instead of assuming the first one)
+    for offset in range(0, 5000, 200):
+        page = client.get(f"{API}/stock", params={"search": cat[1], "limit": 200, "offset": offset}, headers=adm).json()["items"]
+        if any(x["productId"] == str(world.product) for x in page):
+            found = True
+            break
+        if len(page) < 200:
+            break
+    assert found
     for who in ("office", "salesman"):    # read access follows the existing inventory permission
         assert client.get(f"{API}/stock", headers=H(client, world, who)).status_code in (200, 403)

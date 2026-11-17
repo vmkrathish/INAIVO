@@ -5,29 +5,26 @@ import { z } from "zod";
 import { InvoiceDetail, RouteRow, Vehicle } from "@inaivo/contracts";
 import { api, ApiError } from "../../lib/api.ts";
 import { Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, PageHeader, SelectField, SkeletonRows, TextareaField, Thumb, useToast } from "../../components/ui.tsx";
-import { QtyFields } from "../../components/QtyFields.tsx";
 import { INV, rs, useInvoicesRefresh } from "./shared.tsx";
 import { newKey } from "../orders/shared.tsx";
-import { describe as describeQty, normalize, piecesText, totalFor } from "../../lib/qty.ts";
+import { describe as describeQty, describeProduct, formatQty, lineAmountPaise, parseQty, pieceRatePaise, piecesText } from "../../lib/qty.ts";
 import { fromPaise, toPaise } from "../../lib/format.ts";
 
-const ProductHit = z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), hsnCode: z.string().nullable(), piecesPerCase: z.number().int(), ratePerCase: z.string().nullable(),
+const ProductHit = z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), hsnCode: z.string().nullable(), piecesPerCase: z.number().int(), ratePerCase: z.string().nullable(), pieceMrp: z.string().nullable().optional(),
   brand: z.string().nullable().optional(), imageFileId: z.string().uuid().nullable().optional(), sellablePieces: z.number().int().optional() });
 const CustomerHit = z.object({ id: z.string().uuid(), shopName: z.string(), ownerName: z.string().nullable().optional(), customerCode: z.string(), city: z.string().nullable().optional(), phone: z.string().nullable().optional(),
   routeId: z.string().uuid().nullable().optional(), routeName: z.string().nullable().optional(), routeCode: z.string().nullable().optional() });
 type Hit = z.infer<typeof ProductHit>;
 
-interface Line { key: string; productId: string; name: string; code: string; brand?: string | null; imageFileId?: string | null; perCase: number; cases: string; pieces: string; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string }
-const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
-const whole = (v: string) => /^\d{0,7}$/.test(v.trim());
-/** Estimated line amount for the screen only (the server computes the real one): rate per case x pieces / pieces per case, whole paise, half up. */
+interface Line { key: string; productId: string; name: string; code: string; brand?: string | null; imageFileId?: string | null; perCase: number; qty: string; pieceMrp: string | null; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string }
+/** Estimated line amount for the screen only (the server computes the real one): whole cases x case rate + loose pieces x piece rate, in whole paise. */
 function estimateLine(l: Line): string | null {
   if (l.lineType === "COMPLEMENTARY") return "0.00";
-  const rate = toPaise((l.rate.trim() || l.defaultRate) ?? ""), t = totalFor(l.cases, l.pieces, l.perCase);
-  if (rate === null || t === null) return null;
-  const per = BigInt(Math.max(1, l.perCase)), n = rate * BigInt(t);
-  return fromPaise((n * 2n + per) / (per * 2n));
+  const rate = toPaise((l.rate.trim() || l.defaultRate) ?? ""), q = parseQty(l.qty, l.perCase);
+  if (rate === null || !q.ok) return null;
+  return fromPaise(lineAmountPaise(rate, q.cases, q.loose, l.perCase));
 }
+const casesAndPieces = (c: number, l: number) => `${c} ${c === 1 ? "case" : "cases"}${l > 0 ? ` + ${l} ${l === 1 ? "piece" : "pieces"}` : ""}`;
 const rateOk = (v: string) => v.trim() === "" || /^\d+(\.\d{1,2})?$/.test(v.trim());
 
 function useDebounced<T>(value: T, ms = 250): T {
@@ -61,7 +58,7 @@ export function InvoiceEditorPage() {
     setLoadedFor(d.updatedAt); setVehicle(d.vehicleNumber ?? ""); setNotes(d.notes ?? "");
     setLines(d.lines.map((l, i) => {
       const per = l.piecesPerCase ?? 1;
-      return { key: `${l.productId}-${i}`, productId: l.productId, name: l.productName, code: l.productCode ?? "", perCase: per, cases: String(Math.floor(l.quantityPieces / per)), pieces: String(l.quantityPieces % per),
+      return { key: `${l.productId}-${i}`, productId: l.productId, name: l.productName, code: l.productCode ?? "", perCase: per, qty: formatQty(l.quantityPieces, per), pieceMrp: l.pieceMrp ?? null,
         rate: l.lineType === "COMPLEMENTARY" ? "" : (l.ratePerCase ?? ""), defaultRate: null, lineType: l.lineType, orderItemId: l.orderItemId ?? undefined };
     }));
   }, [existing.data, loadedFor]);
@@ -77,17 +74,16 @@ export function InvoiceEditorPage() {
 
   const body = () => ({
     vehicleNumber: vehicle.trim() || undefined, notes: notes.trim() || undefined,
-    lines: lines.map(l => { const n = normalize(l.cases, l.pieces, l.perCase) ?? { cases: num(l.cases), loose: num(l.pieces) }; return { productId: l.productId, cases: n.cases, pieces: n.loose, lineType: l.lineType, ...(l.lineType === "ORDERED" && l.rate.trim() ? { ratePerCase: l.rate.trim() } : {}), ...(l.orderItemId ? { orderItemId: l.orderItemId } : {}) }; }),
+    lines: lines.map(l => { const q = parseQty(l.qty, l.perCase), n = q.ok ? q : { cases: 0, loose: 0 }; return { productId: l.productId, cases: n.cases, pieces: n.loose, lineType: l.lineType, ...(l.lineType === "ORDERED" && l.rate.trim() ? { ratePerCase: l.rate.trim() } : {}), ...(l.orderItemId ? { orderItemId: l.orderItemId } : {}) }; }),
   });
   const problems = (() => {
     const out: string[] = [];
     if (!id && !customer) out.push("Choose the shop.");
     if (lines.length === 0) out.push("Add at least one product.");
     lines.forEach((l, i) => {
-      if (!whole(l.cases) || !whole(l.pieces)) out.push(`Line ${i + 1}: use whole numbers.`);
-      else if (num(l.cases) + num(l.pieces) < 1) out.push(`Line ${i + 1}: enter a quantity.`);
-      else if (totalFor(l.cases, l.pieces, l.perCase) === null) out.push(`Line ${i + 1}: that quantity is not valid.`);
-      else { const av = sellable(l.productId), t = totalFor(l.cases, l.pieces, l.perCase); if (av !== undefined && t !== null && t > av) out.push(`Line ${i + 1}: only ${describeQty(av, l.perCase)} available in the godown.`); }
+      const q = parseQty(l.qty, l.perCase);
+      if (!q.ok) out.push(`Line ${i + 1}: ${q.message}.`);
+      else { const av = sellable(l.productId); if (av !== undefined && q.total > av) out.push(`Line ${i + 1}: only ${describeQty(av, l.perCase)} available in the godown.`); }
       if (!rateOk(l.rate)) out.push(`Line ${i + 1}: the rate can have at most 2 decimals.`);
       if (l.lineType === "ORDERED" && !l.rate.trim() && l.defaultRate === null && !existing.data) out.push(`Line ${i + 1}: ${l.name} has no approved price, so enter a rate.`);
     });
@@ -126,7 +122,7 @@ export function InvoiceEditorPage() {
   if (existing.data && existing.data.status !== "DRAFT") return <Card><EmptyState icon="file" title="This invoice is no longer a draft" action={<Link className="x-btn" to={`/invoices/${id}`}>View invoice</Link>}>An issued invoice is never edited. Cancel it and re-issue it as a new draft if something must change.</EmptyState></Card>;
 
   const set = (k: string, patch: Partial<Line>) => { setTouched(true); setLines(ls => ls.map(l => (l.key === k ? { ...l, ...patch } : l))); };
-  const add = (h: Hit, lineType: Line["lineType"] = "ORDERED") => { setTouched(true); setLines(ls => [...ls, { key: `${h.productId}-${Date.now()}`, productId: h.productId, name: h.name, code: h.productCode, brand: h.brand, imageFileId: h.imageFileId, perCase: h.piecesPerCase, cases: "1", pieces: "0", rate: "", defaultRate: h.ratePerCase, lineType }]); };
+  const add = (h: Hit, lineType: Line["lineType"] = "ORDERED") => { setTouched(true); setLines(ls => [...ls, { key: `${h.productId}-${Date.now()}`, productId: h.productId, name: h.name, code: h.productCode, brand: h.brand, imageFileId: h.imageFileId, perCase: h.piecesPerCase, qty: "1", pieceMrp: h.pieceMrp ?? null, rate: "", defaultRate: h.ratePerCase, lineType }]); };
   const d = existing.data;
   return (
     <>
@@ -135,24 +131,36 @@ export function InvoiceEditorPage() {
       <div style={{ display: "grid", gap: 16 }}>
         {!d && <Card><CardHead title="Shop" /><div className="x-card-pad"><CustomerPicker value={customer} onChange={c => { setCustomer(c); setTouched(true); }} /></div></Card>}
         <Card>
-          <CardHead title="Products" sub="Quantity is cases plus loose pieces. Leave the rate empty to use the approved price; it is never guessed." />
+          <CardHead title="Products" sub="Type the quantity as cases.pieces: 3 = 3 cases, 0.03 = 3 loose pieces, 5.02 = 5 cases and 2 pieces. Leave the case rate empty to use the approved price; it is never guessed." />
           <div className="x-card-pad"><ProductPicker onPick={h => add(h)} onPickFree={h => add(h, "COMPLEMENTARY")} /></div>
           {lines.length === 0 ? <EmptyState icon="package" title="No products yet">Search above to add the first product.</EmptyState> : (
-            <div className="x-card-pad" style={{ display: "grid", gap: 12 }} role="group" aria-label="Invoice lines">
-              {lines.map((l, i) => { const n = normalize(l.cases, l.pieces, l.perCase), est = estimateLine(l); return (
-                <div key={l.key} className="x-qty-card" data-testid="invoice-line">
-                  <div className="x-line-head">
-                    <Thumb fileId={l.imageFileId} name={l.name} viewable={false} />
-                    <div className="info"><b>{l.name}</b>{l.lineType === "COMPLEMENTARY" && <> <span className="x-tag">Complementary</span></>}<div className="muted small">{l.code}{l.brand ? ` · ${l.brand}` : ""} · {l.perCase} per case</div></div>
-                    <Button variant="ghost" sm aria-label={`Remove line ${i + 1}`} onClick={() => { setTouched(true); setLines(ls => ls.filter(x => x.key !== l.key)); }}>Remove</Button>
-                  </div>
-                  <QtyFields perCase={l.perCase} cases={l.cases} loose={l.pieces} casesAria={`Cases for ${l.name}`} looseAria={`Loose pieces for ${l.name}`} available={sellable(l.productId)} where="in the godown"
-                    onChange={(c, p) => set(l.key, { cases: c, pieces: p })} hideSummary>
-                    {l.lineType === "COMPLEMENTARY" ? <div className="x-field"><label>Rate per case</label><span className="muted" style={{ lineHeight: "40px" }}>Free</span></div> :
-                      <Field label="Rate per case" aria-label={`Rate per case for ${l.name}`} inputMode="decimal" placeholder={l.defaultRate ? `Approved ${rs(l.defaultRate)}` : "Approved price"} value={l.rate} onChange={e => set(l.key, { rate: e.target.value })} />}
-                  </QtyFields>
-                  {n && n.total > 0 && <div className="small" data-testid="line-total">{piecesText(n.total)} in total{l.perCase > 1 ? ` = ${describeQty(n.total, l.perCase).replace(/ \(.*\)$/, "")}` : ""}{est !== null && <> · Line total <b>{rs(est)}</b></>}</div>}
-                </div>); })}
+            <div className="x-card-pad">
+              <div className="x-inv-table-wrap" role="group" aria-label="Invoice lines">
+                <table className="x-inv-table">
+                  <thead><tr><th className="c">Sno.</th><th className="l">Product Description</th><th className="r">Qty</th><th className="r">Piece MRP</th><th className="r">Piece Rate</th><th className="r">Case Rate</th><th className="r">Amount</th></tr></thead>
+                  <tbody>
+                    {lines.map((l, i) => { const q = parseQty(l.qty, l.perCase), est = estimateLine(l), caseP = toPaise((l.rate.trim() || l.defaultRate) ?? ""), av = sellable(l.productId);
+                      const over = q.ok && av !== undefined && q.total > av, bad = !q.ok || over, free = l.lineType === "COMPLEMENTARY"; return (
+                      <tr key={l.key} data-testid="invoice-line" className={bad ? "bad" : undefined}>
+                        <td className="c">{i + 1}</td>
+                        <td className="l">
+                          <div className="x-line-head"><Thumb fileId={l.imageFileId} name={l.name} viewable={false} />
+                            <div className="info"><b data-testid="line-description">{describeProduct(l.name, l.perCase, free)}</b>
+                              <div className="muted small">{l.code}{l.brand ? ` · ${l.brand}` : ""}</div>
+                              <Button variant="ghost" sm aria-label={`Remove line ${i + 1}`} onClick={() => { setTouched(true); setLines(ls => ls.filter(x => x.key !== l.key)); }}>Remove</Button></div></div>
+                        </td>
+                        <td className="r"><input className="x-input x-qty-input" inputMode="decimal" autoComplete="off" placeholder="0" aria-label={`Qty for ${l.name}`} aria-invalid={bad || undefined} value={l.qty}
+                            onChange={e => set(l.key, { qty: e.target.value.replace(/\s/g, "") })} />
+                          <div className={`small ${bad ? "x-err" : "muted"}`} data-testid="qty-hint" role={bad ? "alert" : undefined}>{!q.ok ? q.message : over ? `Only ${describeQty(av!, l.perCase)} in the godown` : `${casesAndPieces(q.cases, q.loose)} = ${piecesText(q.total)}`}</div></td>
+                        <td className="r">{l.pieceMrp ? rs(l.pieceMrp) : "—"}</td>
+                        <td className="r" data-testid="piece-rate">{free ? rs("0.00") : caseP === null ? "—" : rs(fromPaise(pieceRatePaise(caseP, l.perCase)))}</td>
+                        <td className="r">{free ? <span className="muted">Free</span> :
+                          <input className="x-input x-rate-input" inputMode="decimal" aria-label={`Case rate for ${l.name}`} placeholder={l.defaultRate ? rs(l.defaultRate).replace("Rs.", "") : "Rate"} value={l.rate} onChange={e => set(l.key, { rate: e.target.value })} />}</td>
+                        <td className="r" data-testid="line-total"><b>{est !== null ? rs(est) : "—"}</b></td>
+                      </tr>); })}
+                  </tbody>
+                </table>
+              </div>
             </div>)}
         </Card>
         {!d && <Card><CardHead title="Payment received (optional)" sub="Leave the amount empty if nothing was paid yet. It is recorded against the invoice number once issued." /><div className="x-card-pad x-form-grid">

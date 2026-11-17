@@ -67,12 +67,15 @@ void main() {
     final add = t.widget<FilledButton>(find.byKey(const Key('add-product'))), comp = t.widget<FilledButton>(find.byKey(const Key('add-complementary')));
     expect(add.style!.backgroundColor!.resolve({}), isNot(comp.style!.backgroundColor!.resolve({})));
     await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
-    final cases = find.byKey(const Key('qty-cases')); await t.ensureVisible(cases);
-    await t.enterText(cases, '53'); await t.pumpAndSettle();
-    expect(t.widget<TextField>(cases).controller!.text, '50');
-    expect(find.text('Only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock.'), findsOneWidget);
-    await t.enterText(find.byKey(const Key('qty-loose')), '13'); await t.pumpAndSettle();
-    expect(t.widget<TextField>(cases).controller!.text, '50');
+    final qty = find.byKey(const Key('qty-field')); await t.ensureVisible(qty);
+    expect(t.widget<TextField>(qty).controller!.text, '1');                       // a new line starts at one case
+    await t.enterText(qty, '53'); await t.pumpAndSettle();
+    expect(find.text('Only 50 cases (600 pieces) in the godown'), findsOneWidget);   // nothing is rewritten: a clear message instead
+    expect(t.widget<TextField>(qty).controller!.text, '53');
+    await t.enterText(qty, '49.11'); await t.pumpAndSettle();
+    expect(find.text('49 cases + 11 pieces = 599 pieces'), findsOneWidget);
+    await t.enterText(qty, '50.01'); await t.pumpAndSettle();
+    expect(find.text('Only 50 cases (600 pieces) in the godown'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
 }

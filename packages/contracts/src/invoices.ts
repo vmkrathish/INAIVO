@@ -19,7 +19,7 @@ export const InvoiceList = z.object({ items: z.array(InvoiceRow), total: Int, is
 
 export const InvoiceLine = z.object({
   lineNo: Int.nullable(), productId: Id, productCode: z.string().nullable(), productName: z.string(), hsnCode: z.string().nullable(), quantityPieces: Int, piecesPerCase: Int.nullable(),
-  ratePerCase: Money.nullable(), unitPrice: Money, lineTotal: Money, taxRate: Money, cgstAmount: Money, sgstAmount: Money, igstAmount: Money, lineType: InvoiceLineType, orderItemId: Id.nullable(),
+  ratePerCase: Money.nullable(), unitPrice: Money, pieceMrp: Money.nullable().optional(), pieceRate: Money.nullable().optional(), lineTotal: Money, taxRate: Money, cgstAmount: Money, sgstAmount: Money, igstAmount: Money, lineType: InvoiceLineType, orderItemId: Id.nullable(),
 });
 export type InvoiceLine = z.infer<typeof InvoiceLine>;
 

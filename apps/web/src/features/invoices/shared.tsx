@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "../../components/ui.tsx";
 import { apiBlob } from "../../lib/api.ts";
-import { money } from "../../lib/format.ts";
+import { fromPaise, money, toPaise } from "../../lib/format.ts";
+import { formatQty, pieceRatePaise } from "../../lib/qty.ts";
 
 /** One cache root for invoices. Changing an invoice also refreshes the order list (an order shows its invoice) and the dashboard. */
 export const INV = "invoices";
@@ -17,11 +18,9 @@ const TONE: Record<string, ["" | "success" | "warn" | "danger" | "info", string]
 };
 export const InvoiceBadge = ({ status }: { status: string }) => { const [tone, label] = TONE[status] ?? ["", status]; return <Badge tone={tone}>{label}</Badge>; };
 
-/** Quantity as the SRS invoice prints it: whole cases "03", cases and loose pieces "02.06". Mirrors the server's PDF. */
-export function qtyText(pieces: number, perCase: number | null | undefined, complementary = false): string {
-  const n = Math.max(perCase ?? 1, 1), cases = Math.floor(pieces / n), loose = pieces % n, two = (v: number) => String(v).padStart(2, "0");
-  if (loose === 0) return complementary ? `${cases}.0` : two(cases);
-  return cases === 0 ? `0.${two(loose)}` : `${two(cases)}.${two(loose)}`;
+/** Quantity in the combined notation the invoice prints: "3" = 3 cases, "5.02" = 5 cases + 2 pieces, "0.03" = 3 loose pieces. Mirrors the server's PDF. */
+export function qtyText(pieces: number, perCase: number | null | undefined, _complementary = false): string {
+  return formatQty(pieces, perCase);
 }
 
 /** "Rs." with Indian digit grouping, as printed on the invoice. */
@@ -57,4 +56,10 @@ export function printPdfBlob(blob: Blob): Promise<"printed" | "opened"> {
     frame.src = url;
     document.body.appendChild(frame);
   });
+}
+
+/** Piece rate for a line stored before per-piece figures were kept: case rate / pieces per case, to the paisa (display only; the stored amount is never recomputed). */
+export function derivedPieceRate(ratePerCase: string | null | undefined, perCase: number | null | undefined): string | null {
+  const p = toPaise(ratePerCase ?? undefined);
+  return p === null ? null : fromPaise(pieceRatePaise(p, perCase ?? 1));
 }

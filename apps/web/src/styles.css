@@ -434,7 +434,8 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-sheet-table-wrap { border: 1px solid #333; border-top: 0; }
 .x-sheet-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .x-sheet-table th, .x-sheet-table td { border: 1px solid #333; padding: 6px 8px; text-align: center; }
-.x-sheet-table th { background: #e9e9e9; } .x-sheet-table .l { text-align: left; } .x-sheet-table .r { text-align: right; }
+.x-sheet-table th { background: #e9e9e9; } .x-sheet-table .l { text-align: left; } .x-sheet-table .r { text-align: right; font-variant-numeric: tabular-nums; } .x-sheet-table .c { text-align: center; }
+.x-sheet-table th:nth-child(1) { width: 44px; } .x-sheet-table th:nth-child(3) { width: 58px; } .x-sheet-table th:nth-child(4), .x-sheet-table th:nth-child(5) { width: 80px; } .x-sheet-table th:nth-child(6) { width: 86px; } .x-sheet-table th:nth-child(7) { width: 96px; }
 .x-sheet-foot { display: flex; justify-content: space-between; gap: 16px; border: 1px solid #333; border-top: 0; padding: 12px; font-size: 12px; }
 .x-sheet-sign { display: grid; gap: 28px; align-content: start; } .x-sheet-line { margin-top: 18px; }
 .x-sheet-totals { margin: 0; display: grid; gap: 4px; min-width: 250px; } .x-sheet-totals div { display: flex; gap: 8px; } .x-sheet-totals dt { width: 120px; font-weight: 700; } .x-sheet-totals dd { margin: 0; }
@@ -549,3 +550,15 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-price-block.retail .x-price-tag{background:var(--forest);border-color:var(--forest);color:#fff}
 .x-price-tag.lock{background:#b7791f;border-color:#b7791f;color:#fff}
 .x-price-state{margin-top:10px}
+
+/* invoice editor lines: the same seven columns as the invoice; scrolls sideways on a narrow screen, Qty and Amount stay in the table */
+.x-inv-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; -webkit-overflow-scrolling: touch; }
+.x-inv-table { width: 100%; min-width: 780px; border-collapse: collapse; font-size: 14px; }
+.x-inv-table th, .x-inv-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.x-inv-table th { background: var(--surface-2, #f3f4f6); font-weight: 600; white-space: nowrap; }
+.x-inv-table .l { text-align: left; } .x-inv-table .r { text-align: right; font-variant-numeric: tabular-nums; } .x-inv-table .c { text-align: center; width: 48px; }
+.x-inv-table th:nth-child(3), .x-inv-table td:nth-child(3) { width: 130px; } .x-inv-table th:nth-child(4), .x-inv-table th:nth-child(5), .x-inv-table td:nth-child(4), .x-inv-table td:nth-child(5) { width: 92px; }
+.x-inv-table th:nth-child(6), .x-inv-table td:nth-child(6) { width: 112px; } .x-inv-table th:nth-child(7), .x-inv-table td:nth-child(7) { width: 112px; }
+.x-inv-table tr.bad { background: var(--danger-50); }
+.x-inv-table .x-qty-input, .x-inv-table .x-rate-input { width: 100%; text-align: right; }
+.x-inv-table .x-line-head .info { min-width: 160px; }

@@ -1,7 +1,7 @@
 """Server-side A4 invoice PDF in the SRS Agencies layout (reportlab, no system libraries). Pure rendering: takes a context dict, returns bytes.
 
 Layout follows the reference invoice: a boxed header (logo, agency, invoice id and date), contact / GSTIN / FSSAI, a UPI QR box, the buyer block, the item table
-(S.No, Product Description, QTY, Rate, Amount, Product Type), the totals block, signature lines, amount in words and the agency's own declaration.
+(Sno., Product Description, Qty, Piece MRP, Piece Rate, Case Rate, Amount), the totals block, signature lines, amount in words and the agency's own declaration.
 Nothing is invented: the declaration prints only when the agency has configured one, the QR only when it has a UPI id.
 """
 import logging
@@ -20,7 +20,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from app.domain.invoice_calc import amount_in_words, format_qty, money
+from app.domain.invoice_calc import amount_in_words, format_qty, money, piece_rate
 
 W, H = A4
 LEFT, RIGHT = 20.0, W - 20.0
@@ -262,10 +262,8 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
 def _columns(tax: bool) -> list[tuple[str, float, str]]:
     """(title, width, align) summing to the table width."""
     full = RIGHT - LEFT
-    if tax:
-        cols = [("S.No", 34, "c"), ("Product Description", 190, "l"), ("HSN", 56, "c"), ("QTY", 50, "c"), ("Rate", 58, "r"), ("Amount", 66, "r"), ("Product Type", 0, "c")]
-    else:
-        cols = [("S.No", 44, "c"), ("Product Description", 205, "l"), ("QTY", 60, "c"), ("Rate", 70, "r"), ("Amount", 80, "r"), ("Product Type", 0, "c")]
+    # Sno | Product Description | Qty | Piece MRP | Piece Rate | Case Rate | Amount (the same on every invoice, with or without GST; tax is shown in the totals block)
+    cols = [("Sno.", 32, "c"), ("Product Description", 0, "l"), ("Qty", 50, "r"), ("Piece MRP", 62, "r"), ("Piece Rate", 62, "r"), ("Case Rate", 68, "r"), ("Amount", 76, "r")]
     used = sum(w for _, w, _ in cols)
     return [(t, (full - used) if w == 0 else w, a) for t, w, a in cols]
 
@@ -294,10 +292,9 @@ def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: floa
         c.rect(LEFT, y - ROW, RIGHT - LEFT, ROW)
         x = LEFT
         c.setFont("Times-Roman", 9)
-        cells = [f"{ln['line_no']}.", ln["description"]]
-        if tax:
-            cells.append(ln.get("hsn") or "")
-        cells += [format_qty(ln["pieces"], ln["ppc"], ln["line_type"] == "COMPLEMENTARY"), f"{Decimal(ln['rate']):.2f}", f"{Decimal(ln['amount']):.2f}", LABELS.get(ln["line_type"], ln["line_type"])]
+        mrp = ln.get("piece_mrp")
+        cells = [f"{ln['line_no']}.", ln["description"], format_qty(ln["pieces"], ln["ppc"]), "-" if mrp is None else f"{Decimal(mrp):.2f}", f"{(Decimal(ln['piece_rate']) if ln.get('piece_rate') is not None else piece_rate(Decimal(ln['rate']), ln['ppc'])):.2f}",
+                 f"{Decimal(ln['rate']):.2f}", f"{Decimal(ln['amount']):.2f}"]
         for (title, w, a), cell in zip(cols, cells):
             if x > LEFT:
                 c.line(x, y, x, y - ROW)

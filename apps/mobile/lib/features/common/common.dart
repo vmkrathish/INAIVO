@@ -8,6 +8,7 @@ import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import 'qty.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -19,13 +20,8 @@ String s(Object? v, [String empty = '—']) => v == null || '$v'.isEmpty ? empty
 int n(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
 List<Json> rows(Object? v) => ((v as List?) ?? const []).cast<Json>();
 
-/// Quantity as printed on the SRS invoice: whole cases "03", cases and loose pieces "02.06".
-String qtyText(int pieces, int? perCase, {bool complementary = false}) {
-  final per = (perCase ?? 1) < 1 ? 1 : perCase!, cases = pieces ~/ per, loose = pieces % per;
-  String two(int v) => v.toString().padLeft(2, '0');
-  if (loose == 0) return complementary ? '$cases.0' : two(cases);
-  return cases == 0 ? '0.${two(loose)}' : '${two(cases)}.${two(loose)}';
-}
+/// Quantity in the combined notation the invoice prints: "3" = 3 cases, "5.02" = 5 cases + 2 pieces, "0.03" = 3 loose pieces.
+String qtyText(int pieces, int? perCase, {bool complementary = false}) => formatQty(pieces, perCase);
 
 /// "3 cases + 6 pcs" for stock screens.
 String casesText(int pieces, int? perCase) {

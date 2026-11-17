@@ -90,3 +90,52 @@ export function reconcile(cases: string | number, loose: string | number, perCas
   const n = split(total, per || null);
   return { cases: per ? keepTyped(cs, n.cases) : "", loose: keepTyped(ls, n.loose), total, capped, message };
 }
+
+
+/* ------------------------------------------------------------------------------------------------------------------------------------------------------------
+ * Combined case + piece notation (invoices / bills). Mirrors backend/app/domain/invoice_calc.py (parse_qty, format_qty, piece_rate, line_amount).
+ * The digits after the point are LOOSE PIECES, not a fraction of a case: "3" = 3 cases, "0.03" = 3 pieces, "5.02" = 5 cases + 2 pieces, "10.11" = 10 cases + 11 pieces.
+ * The encoded text is never converted to a number: it is split as text, and all arithmetic is on integers (cases, loose pieces, paise).
+ * ---------------------------------------------------------------------------------------------------------------------------------------------------------- */
+export type QtyParse = { ok: true; cases: number; loose: number; total: number } | { ok: false; message: string };
+
+export function parseQty(text: string, perCase: number | null | undefined): QtyParse {
+  const t = (text ?? "").trim();
+  if (t === "") return { ok: false, message: "Enter a quantity" };
+  if (t.startsWith("-")) return { ok: false, message: "Quantity cannot be negative" };
+  const m = /^(\d{0,6})(?:\.(\d{0,3}))?$/.exec(t);
+  if (!m || (m[1] === "" && !m[2])) return { ok: false, message: "Enter cases, or cases.pieces such as 5.02 (5 cases and 2 pieces)" };
+  const cases = Number(m[1] || 0), loose = Number(m[2] || 0), ppc = Math.max(perCase ?? 1, 1);
+  if (loose > 0 && loose >= ppc) {
+    return { ok: false, message: ppc > 1 ? `Loose pieces (${loose}) must be fewer than the pack size (${ppc}). Enter ${cases + Math.floor(loose / ppc)}.${String(loose % ppc).padStart(2, "0")} instead.`
+      : "This product is sold only in whole cases, so there are no loose pieces" };
+  }
+  const total = cases * ppc + loose;
+  if (total < 1) return { ok: false, message: "Enter a quantity greater than zero" };
+  return { ok: true, cases, loose, total };
+}
+
+/** Total pieces -> "3", "5.02", "0.03", "10.11" (loose pieces always two digits). */
+export function formatQty(total: number, perCase: number | null | undefined): string {
+  const ppc = Math.max(perCase ?? 1, 1), cases = Math.floor(total / ppc), loose = total % ppc;
+  return loose === 0 ? String(cases) : `${cases}.${String(loose).padStart(2, "0")}`;
+}
+
+/** Rate of one piece in paise: case rate / pieces per case, half up (what the invoice prints and bills loose pieces at). */
+export function pieceRatePaise(casePaise: bigint, perCase: number): bigint {
+  const per = BigInt(Math.max(1, perCase));
+  return (casePaise * 2n + per) / (per * 2n);
+}
+
+/** whole cases x case rate + loose pieces x piece rate, in paise. */
+export function lineAmountPaise(casePaise: bigint, cases: number, loose: number, perCase: number): bigint {
+  const looseCost = BigInt(loose) * pieceRatePaise(casePaise, perCase);
+  return BigInt(cases) * casePaise + (looseCost > casePaise ? casePaise : looseCost);   // loose pieces never cost more than one whole case
+}
+
+/** "Bisleri 1L" + 12 -> "Bisleri 1L 12qty" (catalogue name = brand + variety + volume; pieces per case from the packaging). */
+export function describeProduct(name: string, perCase: number | null | undefined, complementary = false): string {
+  const base = (name ?? "").trim();
+  const full = perCase && perCase >= 1 && !/\d+\s*qty$/i.test(base) ? `${base} ${perCase}qty` : base;
+  return complementary ? `${full} (Complementary)` : full;
+}

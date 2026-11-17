@@ -106,3 +106,60 @@ Reconciled reconcileQty(String? cases, String? loose, int? perCase, {int? availa
   final n = splitPieces(total, per > 0 ? per : null);
   return Reconciled(per > 0 ? _keepTyped(cs, n.cases) : '', _keepTyped(ls, n.loose), total, capped, message);
 }
+
+
+// ------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Combined case + piece notation (invoices / bills). Mirrors apps/web/src/lib/qty.ts and backend/app/domain/invoice_calc.py; all three are tested against
+// packages/contracts/qty-vectors.json. The digits after the point are LOOSE PIECES, not a fraction of a case: "3" = 3 cases, "0.03" = 3 pieces,
+// "5.02" = 5 cases + 2 pieces, "10.11" = 10 cases + 11 pieces. The text is split, never converted to a number; every sum is on integers (cases, pieces, paise).
+
+class QtyParse {
+  final int cases, loose, total; final String? message;
+  const QtyParse.ok(this.cases, this.loose, this.total) : message = null;
+  const QtyParse.error(String this.message) : cases = 0, loose = 0, total = 0;
+  bool get ok => message == null;
+  @override
+  bool operator ==(Object other) => other is QtyParse && other.cases == cases && other.loose == loose && other.total == total && other.message == message;
+  @override
+  int get hashCode => Object.hash(cases, loose, total, message);
+  @override
+  String toString() => ok ? 'QtyParse($cases cases + $loose loose = $total)' : 'QtyParse.error($message)';
+}
+
+final RegExp _qtyShape = RegExp(r'^(\d{0,6})(?:\.(\d{0,3}))?$');
+
+QtyParse parseQty(String? text, int? perCase) {
+  final t = (text ?? '').trim();
+  if (t.isEmpty) return const QtyParse.error('Enter a quantity');
+  if (t.startsWith('-')) return const QtyParse.error('Quantity cannot be negative');
+  final m = _qtyShape.firstMatch(t);
+  if (m == null || ((m.group(1) ?? '').isEmpty && (m.group(2) ?? '').isEmpty)) return const QtyParse.error('Enter cases, or cases.pieces such as 5.02 (5 cases and 2 pieces)');
+  final cases = int.tryParse(m.group(1) ?? '') ?? 0, loose = int.tryParse(m.group(2) ?? '') ?? 0, ppc = (perCase ?? 1) < 1 ? 1 : perCase!;
+  if (loose > 0 && loose >= ppc) {
+    return QtyParse.error(ppc > 1 ? 'Loose pieces ($loose) must be fewer than the pack size ($ppc). Enter ${cases + loose ~/ ppc}.${(loose % ppc).toString().padLeft(2, '0')} instead.'
+        : 'This product is sold only in whole cases, so there are no loose pieces');
+  }
+  final total = cases * ppc + loose;
+  if (total < 1) return const QtyParse.error('Enter a quantity greater than zero');
+  return QtyParse.ok(cases, loose, total);
+}
+
+/// Total pieces -> "3", "5.02", "0.03", "10.11" (loose pieces always two digits).
+String formatQty(int total, int? perCase) {
+  final ppc = (perCase ?? 1) < 1 ? 1 : perCase!, cases = total ~/ ppc, loose = total % ppc;
+  return loose == 0 ? '$cases' : '$cases.${loose.toString().padLeft(2, '0')}';
+}
+
+/// Rate of one piece in paise: case rate / pieces per case, half up (what the invoice prints and loose pieces are billed at).
+int pieceRatePaise(int casePaise, int perCase) { final per = perCase < 1 ? 1 : perCase; return (casePaise * 2 + per) ~/ (per * 2); }
+
+/// whole cases x case rate + loose pieces x piece rate, in paise.
+int lineAmountPaise(int casePaise, int cases, int loose, int perCase) { final looseCost = loose * pieceRatePaise(casePaise, perCase); return cases * casePaise + (looseCost > casePaise ? casePaise : looseCost); }   // loose pieces never cost more than one whole case
+
+String paiseText(int p) => '${p ~/ 100}.${(p % 100).toString().padLeft(2, '0')}';
+
+/// "Bisleri 1L" + 12 -> "Bisleri 1L 12qty" (catalogue name = brand + variety + volume; pieces per case from the packaging).
+String describeProduct(String name, int? perCase, {bool complementary = false}) {
+  final base = name.trim(), full = perCase != null && perCase >= 1 && !RegExp(r'\d+\s*qty$', caseSensitive: false).hasMatch(base) ? '$base ${perCase}qty' : base;
+  return complementary ? '$full (Complementary)' : full;
+}

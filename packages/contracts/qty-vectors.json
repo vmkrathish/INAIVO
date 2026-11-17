@@ -1,0 +1,285 @@
+{
+ "_comment": "Shared test vectors for the combined case + piece Qty notation. The Python backend, the React app and the Flutter app must all agree with every row. Digits after the point are LOOSE PIECES, not a fraction of a case.",
+ "parse": [
+  {
+   "text": "3",
+   "perCase": 12,
+   "cases": 3,
+   "loose": 0,
+   "total": 36
+  },
+  {
+   "text": "0.03",
+   "perCase": 12,
+   "cases": 0,
+   "loose": 3,
+   "total": 3
+  },
+  {
+   "text": "0.05",
+   "perCase": 24,
+   "cases": 0,
+   "loose": 5,
+   "total": 5
+  },
+  {
+   "text": "5.02",
+   "perCase": 12,
+   "cases": 5,
+   "loose": 2,
+   "total": 62
+  },
+  {
+   "text": "3.05",
+   "perCase": 9,
+   "cases": 3,
+   "loose": 5,
+   "total": 32
+  },
+  {
+   "text": "10.11",
+   "perCase": 12,
+   "cases": 10,
+   "loose": 11,
+   "total": 131
+  },
+  {
+   "text": ".05",
+   "perCase": 12,
+   "cases": 0,
+   "loose": 5,
+   "total": 5
+  },
+  {
+   "text": "7.",
+   "perCase": 12,
+   "cases": 7,
+   "loose": 0,
+   "total": 84
+  },
+  {
+   "text": "2.10",
+   "perCase": 12,
+   "cases": 2,
+   "loose": 10,
+   "total": 34
+  }
+ ],
+ "reject": [
+  {
+   "text": "0.12",
+   "perCase": 12,
+   "message": "fewer than the pack size"
+  },
+  {
+   "text": "5.14",
+   "perCase": 12,
+   "message": "Enter 6.02"
+  },
+  {
+   "text": "1.09",
+   "perCase": 9,
+   "message": "fewer than the pack size"
+  },
+  {
+   "text": "0",
+   "perCase": 12,
+   "message": "greater than zero"
+  },
+  {
+   "text": "0.00",
+   "perCase": 12,
+   "message": "greater than zero"
+  },
+  {
+   "text": "",
+   "perCase": 12,
+   "message": "Enter a quantity"
+  },
+  {
+   "text": "-3",
+   "perCase": 12,
+   "message": "negative"
+  },
+  {
+   "text": "-0.03",
+   "perCase": 12,
+   "message": "negative"
+  },
+  {
+   "text": "1.2.3",
+   "perCase": 12,
+   "message": "cases.pieces"
+  },
+  {
+   "text": "abc",
+   "perCase": 12,
+   "message": "cases.pieces"
+  },
+  {
+   "text": "1e3",
+   "perCase": 12,
+   "message": "cases.pieces"
+  },
+  {
+   "text": "3,5",
+   "perCase": 12,
+   "message": "cases.pieces"
+  },
+  {
+   "text": "1.0000",
+   "perCase": 12,
+   "message": "cases.pieces"
+  },
+  {
+   "text": ".",
+   "perCase": 12,
+   "message": "cases.pieces"
+  }
+ ],
+ "format": [
+  {
+   "total": 36,
+   "perCase": 12,
+   "text": "3"
+  },
+  {
+   "total": 3,
+   "perCase": 12,
+   "text": "0.03"
+  },
+  {
+   "total": 62,
+   "perCase": 12,
+   "text": "5.02"
+  },
+  {
+   "total": 131,
+   "perCase": 12,
+   "text": "10.11"
+  },
+  {
+   "total": 32,
+   "perCase": 9,
+   "text": "3.05"
+  },
+  {
+   "total": 54,
+   "perCase": 24,
+   "text": "2.06"
+  },
+  {
+   "total": 18,
+   "perCase": 24,
+   "text": "0.18"
+  }
+ ],
+ "amount": [
+  {
+   "text": "3",
+   "perCase": 12,
+   "caseRate": "150.00",
+   "pieceRate": "12.50",
+   "amount": "450.00"
+  },
+  {
+   "text": "0.03",
+   "perCase": 9,
+   "caseRate": "810.00",
+   "pieceRate": "90.00",
+   "amount": "270.00"
+  },
+  {
+   "text": "5.02",
+   "perCase": 12,
+   "caseRate": "150.00",
+   "pieceRate": "12.50",
+   "amount": "775.00"
+  },
+  {
+   "text": "10.11",
+   "perCase": 12,
+   "caseRate": "150.00",
+   "pieceRate": "12.50",
+   "amount": "1637.50"
+  },
+  {
+   "text": "3.05",
+   "perCase": 9,
+   "caseRate": "810.00",
+   "pieceRate": "90.00",
+   "amount": "2880.00"
+  },
+  {
+   "text": "2.07",
+   "perCase": 24,
+   "caseRate": "100.00",
+   "pieceRate": "4.17",
+   "amount": "229.19"
+  },
+  {
+   "text": "2.06",
+   "perCase": 24,
+   "caseRate": "910.00",
+   "pieceRate": "37.92",
+   "amount": "2047.52"
+  },
+  {
+   "text": "0.23",
+   "perCase": 24,
+   "caseRate": "0.60",
+   "pieceRate": "0.03",
+   "amount": "0.60"
+  },
+  {
+   "text": "1.23",
+   "perCase": 24,
+   "caseRate": "0.60",
+   "pieceRate": "0.03",
+   "amount": "1.20"
+  },
+  {
+   "text": "0.23",
+   "perCase": 24,
+   "caseRate": "910.00",
+   "pieceRate": "37.92",
+   "amount": "872.16"
+  },
+  {
+   "text": "0.01",
+   "perCase": 3,
+   "caseRate": "100.00",
+   "pieceRate": "33.33",
+   "amount": "33.33"
+  },
+  {
+   "text": "0.02",
+   "perCase": 3,
+   "caseRate": "100.00",
+   "pieceRate": "33.33",
+   "amount": "66.66"
+  },
+  {
+   "text": "0.05",
+   "perCase": 6,
+   "caseRate": "100.00",
+   "pieceRate": "16.67",
+   "amount": "83.35"
+  },
+  {
+   "text": "0.01",
+   "perCase": 40,
+   "caseRate": "100.00",
+   "pieceRate": "2.50",
+   "amount": "2.50"
+  },
+  {
+   "text": "0.03",
+   "perCase": 12,
+   "caseRate": "100.05",
+   "pieceRate": "8.34",
+   "amount": "25.02"
+  }
+ ],
+ "_rule": "piece rate = round_half_up(case rate / pieces per case, 2dp); amount = cases x case rate + min(loose x piece rate, case rate)"
+}

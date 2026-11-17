@@ -119,40 +119,37 @@ describe("Create Bill: product cards", () => {
     mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "sprite" } });
     fireEvent.click((await screen.findAllByRole("button", { name: /Add as complementary/ }))[1]!);
     const lineCard = await screen.findByTestId("invoice-line");
-    expect(within(lineCard).getByText(/Complementary/)).toBeTruthy(); expect(within(lineCard).queryByLabelText(/Rate per case/)).toBeNull();
+    expect(within(lineCard).getByText(/Complementary/)).toBeTruthy(); expect(within(lineCard).queryByLabelText(/Case rate for/)).toBeNull();
   });
 });
 
-describe("Create Bill: cases + loose pieces are rewritten and capped to the stock", () => {
+describe("Create Bill: the combined Qty field and the godown stock", () => {
   const addCoke = async () => {
     mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
     fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
-    const c = await screen.findByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement, l = screen.getByLabelText("Loose pieces for " + PRODUCT.name) as HTMLInputElement;
-    fireEvent.change(c, { target: { value: "" } });   // a new line starts at 1 case: start from empty boxes
-    await waitFor(() => expect(c.value).toBe(""));
-    return { c, l };
+    const q = await screen.findByLabelText("Qty for " + PRODUCT.name) as HTMLInputElement;
+    expect(q.value).toBe("1");                                  // a new line starts at one case
+    return q;
   };
-  it.each([["13", "1", "1"], ["24", "2", "0"], ["25", "2", "1"]])("12 per case: %s loose becomes %s cases + %s", async (loose, ec, el) => {
-    const { c, l } = await addCoke(); fireEvent.change(l, { target: { value: loose } });
-    await waitFor(() => expect([c.value, l.value]).toEqual([ec, el]));
-    expect(screen.queryByText(/counts as/)).toBeNull();
+  const hint = () => screen.getByTestId("qty-hint").textContent;
+  it.each([["3", "3 cases = 36 pieces"], ["0.03", "0 cases + 3 pieces = 3 pieces"], ["5.02", "5 cases + 2 pieces = 62 pieces"], ["10.11", "10 cases + 11 pieces = 131 pieces"]])("12 per case: %s reads as %s", async (typed, expected) => {
+    const q = await addCoke(); fireEvent.change(q, { target: { value: typed } });
+    expect(hint()).toBe(expected); expect(q.value).toBe(typed);   // what was typed is kept exactly
   });
-  it("adds loose pieces to existing cases (2 cases + 13 loose = 3 + 1)", async () => {
-    const { c, l } = await addCoke(); fireEvent.change(c, { target: { value: "2" } }); fireEvent.change(l, { target: { value: "13" } });
-    await waitFor(() => expect([c.value, l.value]).toEqual(["3", "1"]));
+  it.each([["0.12", /fewer than the pack size \(12\)/], ["1.14", /Enter 2\.02 instead/], ["-3", /cannot be negative/], ["0", /greater than zero/], ["1.2.3", /cases\.pieces/], ["abc", /cases\.pieces/], ["", /Enter a quantity/]])("rejects %j with a clear message", async (typed, message) => {
+    const q = await addCoke(); fireEvent.change(q, { target: { value: typed } });
+    expect(hint()).toMatch(message); expect(q.getAttribute("aria-invalid")).toBe("true");
   });
-  it("caps 53 cases to the 50 cases (600 pieces) in the godown, turns the card red, and clears when reduced", async () => {
-    const { c, l } = await addCoke(); fireEvent.change(c, { target: { value: "53" } });
-    await waitFor(() => expect([c.value, l.value]).toEqual(["50", "0"]));
-    expect((await screen.findByTestId("qty-warning")).textContent).toBe("Only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock.");
-    expect(screen.getByTestId("invoice-line").querySelector(".x-qty--over")).toBeTruthy();
-    expect((screen.getByRole("button", { name: /Save and issue invoice|Save draft and preview/ }) as HTMLButtonElement).disabled).toBe(true);   // no shop yet; never because of the capped quantity
-    fireEvent.change(c, { target: { value: "40" } });
-    await waitFor(() => expect(screen.queryByTestId("qty-warning")).toBeNull());
-  });
-  it("caps loose pieces too (700 loose = 50 cases + 0)", async () => {
-    const { c, l } = await addCoke(); fireEvent.change(l, { target: { value: "700" } });
-    await waitFor(() => expect([c.value, l.value]).toEqual(["50", "0"])); expect(screen.getByTestId("qty-warning")).toBeTruthy();
+  it("warns when the quantity is more than the 50 cases (600 pieces) in the godown, and clears when reduced", async () => {
+    const q = await addCoke(); fireEvent.change(q, { target: { value: "53" } });
+    expect((await screen.findByTestId("qty-hint")).textContent).toBe("Only 50 cases (600 pieces) in the godown");
+    expect(screen.getByTestId("invoice-line").className).toContain("bad");
+    fireEvent.change(q, { target: { value: "40" } });
+    await waitFor(() => expect(hint()).toBe("40 cases = 480 pieces"));
+    fireEvent.change(q, { target: { value: "49.11" } });          // 49 cases + 11 pieces = 599 pieces: still within stock
+    expect(hint()).toBe("49 cases + 11 pieces = 599 pieces");
+    fireEvent.change(q, { target: { value: "50.01" } });          // one piece too many
+    expect(hint()).toBe("Only 50 cases (600 pieces) in the godown");
   });
 });
 

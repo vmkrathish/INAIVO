@@ -85,16 +85,16 @@ def sql_err(fn):
 
 def test_pure_calculations_match_the_reference_invoices():
     assert line_amount(D("910"), 3 * 24, 24) == D("2730.00")
-    assert line_amount(D("910"), 2 * 24 + 6, 24) == D("2047.50")
-    assert line_amount(D("910"), 18, 24) == D("682.50")
+    assert line_amount(D("910"), 2 * 24 + 6, 24) == D("2047.52")                        # 2 x 910 + 6 x 37.92 (piece rate = 910 / 24 to the paisa)
+    assert line_amount(D("910"), 18, 24) == D("682.56")
     assert line_amount(D("0"), 48, 24) == D("0.00")                                     # complementary
     t = totals([(D("2730.00"), D(0), D(0), D(0)), (D("2047.50"), D(0), D(0), D(0)), (D("682.50"), D(0), D(0), D(0)), (D(0), D(0), D(0), D(0))],
                balance_payable=D("21950"), credit_limit=D("37020"))
     assert t["subtotal"] == D("5460.00") and t["gross"] == D("5460.00") and t["round_off"] == D("0.00")
-    assert t["amount_payable"] == D("27410.00") and t["credit_available"] == D("9610.00")   # the figures printed on reference A
+    assert t["amount_payable"] == D("27410.00") and t["credit_available"] == D("9610.00")   # totals arithmetic is unchanged (reference A figures)
     assert totals([(D("100.40"), D(0), D(0), D(0))])["round_off"] == D("-0.40") and totals([(D("100.50"), D(0), D(0), D(0))])["gross"] == D("101.00")
-    assert format_qty(72, 24) == "03" and format_qty(54, 24) == "02.06" and format_qty(18, 24) == "0.18"
-    assert format_qty(48, 24, True) == "2.0" and format_qty(48, 24) == "02" and format_qty(30, 24, True) == "01.06" and format_qty(0, 24) == "00"
+    assert format_qty(72, 24) == "3" and format_qty(54, 24) == "2.06" and format_qty(18, 24) == "0.18"
+    assert format_qty(48, 24, True) == "2" and format_qty(30, 24) == "1.06" and format_qty(0, 24) == "0"
     assert amount_in_words(D("5460")) == "Five Thousand, Four Hundred And Sixty Rupees Only"
     assert amount_in_words(D("30000")) == "Thirty Thousand Rupees Only"
     assert amount_in_words(D("125000.50")) == "One Lakh, Twenty Five Thousand Rupees And Fifty Paise Only"
@@ -104,13 +104,13 @@ def test_pure_calculations_match_the_reference_invoices():
 def test_manual_draft_computes_the_reference_totals_in_the_database(client, world, agency, drinks):
     d = draft(client, world, [L(drinks["coca"], cases=3), L(drinks["fanta"], cases=2, pieces=6), L(drinks["sprite"], pieces=18), L(drinks["bisleri"], cases=2, line_type="COMPLEMENTARY")])
     assert d["status"] == "DRAFT" and d["invoiceNumber"] is None and d["displayStatus"] == "DRAFT"
-    assert [ln["lineTotal"] for ln in d["lines"]] == ["2730.00", "2047.50", "682.50", "0.00"]
-    assert d["subtotal"] == "5460.00" and d["grandTotal"] == "5460.00" and d["roundOff"] == "0.00" and d["balancePayable"] == "0.00" and d["amountPayable"] == "5460.00"
+    assert [ln["lineTotal"] for ln in d["lines"]] == ["2730.00", "2047.52", "682.56", "0.00"]
+    assert d["subtotal"] == "5460.08" and d["grandTotal"] == "5460.00" and d["roundOff"] == "-0.08" and d["balancePayable"] == "0.00" and d["amountPayable"] == "5460.00"
     assert [ln["lineType"] for ln in d["lines"]][-1] == "COMPLEMENTARY" and d["lines"][-1]["ratePerCase"] == "0.00"
     assert [ln["quantityPieces"] for ln in d["lines"]] == [72, 54, 18, 48]
-    # a rate that does not divide evenly is rounded half up once per line, and the whole invoice to the rupee
+    # a rate that does not divide evenly: loose pieces are billed at the piece rate (100 / 24 = 4.17), and the whole invoice is rounded to the rupee
     odd = draft(client, world, [L(drinks["coca"], pieces=7, rate="100.00")])
-    assert odd["lines"][0]["lineTotal"] == "29.17" and odd["subtotal"] == "29.17" and odd["roundOff"] == "-0.17" and odd["grandTotal"] == "29.00"
+    assert odd["lines"][0]["lineTotal"] == "29.19" and odd["subtotal"] == "29.19" and odd["roundOff"] == "-0.19" and odd["grandTotal"] == "29.00"
 
 
 def test_rates_default_to_the_approved_price_and_are_never_invented(client, world, agency, drinks):
@@ -371,8 +371,8 @@ def test_pdf_is_rendered_on_demand_never_stored_and_matches_the_reference_layout
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.headers["content-disposition"].startswith("attachment") and iss["invoiceNumber"] in r.headers["content-disposition"]
     assert "no-store" in r.headers["cache-control"] and not fake.data
     text_ = pdf_text(r.content)
-    for expected in (iss["invoiceNumber"], "KONGU MAHAL", "Retailer ID : CUS-1000", "Owner", "Vehicle no.: TN 52 L 1392", "GSTIN NO: 33BBUPK9981Q1ZC", "FSSAI NO: \u2014", "S.No", "Product Description",
-                     "QTY", "Rate", "Amount", "Product Type", "03", "02.06", "0.18", "2.0", "Complementary", "Ordered", "Rs.5,460.00", "Total Invoice", "Round Off", "Gross Amount", "Credit Available",
+    for expected in (iss["invoiceNumber"], "KONGU MAHAL", "Retailer ID : CUS-1000", "Owner", "Vehicle no.: TN 52 L 1392", "GSTIN NO: 33BBUPK9981Q1ZC", "FSSAI NO: \u2014", "Sno.", "Product Description",
+                     "Qty", "Piece MRP", "Piece Rate", "Case Rate", "Amount", "24qty", "2.06", "0.18", "Complementary", "Rs.5,460.00", "Total Invoice", "Round Off", "Gross Amount", "Credit Available",
                      "Balance Payable", "Amount Payable", "Five Thousand, Four Hundred And Sixty Rupees Only", "Declaration:", DECL[:40], "Authorized Signatory", "Recipient's Signature",
                      "Page: 1 of 1", "This is a Computer generated document", "UPI ID:", "kumarsrs2977@oksbi"):
         assert expected in text_, expected
@@ -403,7 +403,7 @@ def test_many_lines_paginate_with_the_totals_on_the_last_page(client, world, age
     t = pdf_text(client.get(f"{API}/invoices/{iss['id']}/pdf", headers=H(client, world, "office")).content)
     pages = re.findall(r"Page: (\d+) of (\d+)", t)
     assert len(pages) >= 2 and pages[-1][0] == pages[-1][1] == str(len(pages))
-    assert t.count("Amount Payable") == 1 and "Rs.4,500.00" in t and t.count("Ordered") == 45
+    assert t.count("Amount Payable") == 1 and "Rs.4,500.00" in t and t.count("6qty") == 45
 
 
 def test_pdf_survives_unconfigured_storage_and_never_blocks_issue(client, world, agency, drinks):
@@ -537,7 +537,7 @@ def test_a_posted_bill_request_becomes_one_invoice_without_a_second_deduction(cl
     r2 = client.post(f"{API}/invoices/from-bill-request/{posted['id']}", headers=H(client, world, "admin"))
     assert r1.status_code == 201 and r2.status_code == 200 and r1.json()["id"] == r2.json()["id"]
     d = r1.json()
-    assert d["billRequestNumber"] and d["orderNumber"] and d["subtotal"] == "366.67" and d["grandTotal"] == "367.00" and d["roundOff"] == "0.33" and len(d["lines"]) == 2
+    assert d["billRequestNumber"] and d["orderNumber"] and d["subtotal"] == "366.66" and d["grandTotal"] == "367.00" and d["roundOff"] == "0.34" and len(d["lines"]) == 2
     done = issue(client, world, d["id"])
     assert done.status_code == 200
     assert int(osql("select coalesce(sum(quantity_pieces), 0) from stock_balances where stock_location_id = :l and product_id = :p", l=world.vloc, p=world.product)[0][0]) == vehicle_before

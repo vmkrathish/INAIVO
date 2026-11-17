@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import audit
 from app.core.errors import AppError, bad_request, conflict, not_found
-from app.domain.invoice_calc import amount_in_words, money
+from app.domain.invoice_calc import amount_in_words, describe_product, money, piece_rate
 from app.security.principal import Principal
 from app.core import quantity as qty
 from app.services.inventory import _case_size, _sqlstate, sellable_pieces, translate
@@ -105,7 +105,9 @@ def lookup_products(db: Session, search: str | None, limit: int = 40) -> list[di
     like = f"%{(search or '').strip()}%"
     rows = db.execute(text("""select p.id as product_id, p.product_code, p.name, p.hsn_code, o.piece_quantity as pieces_per_case, br.name as brand, p.image_file_id,
                   (select pp.full_case_price from product_prices pp where pp.product_id = p.id and pp.approval_status = 'APPROVED' and pp.effective_from <= now()
-                      and (pp.effective_to is null or pp.effective_to > now()) order by pp.effective_from desc limit 1) as rate_per_case
+                      and (pp.effective_to is null or pp.effective_to > now()) order by pp.effective_from desc limit 1) as rate_per_case,
+                  (select pp.piece_mrp from product_prices pp where pp.product_id = p.id and pp.approval_status = 'APPROVED' and pp.effective_from <= now()
+                      and (pp.effective_to is null or pp.effective_to > now()) order by pp.effective_from desc limit 1) as piece_mrp
            from products p join product_packaging_options o on o.product_id = p.id and o.unit_code = 'CASE' and o.active left join brands br on br.id = p.brand_id
            where p.status = 'APPROVED' and (:e or p.name ilike :s or p.product_code ilike :s or br.name ilike :s) order by p.name limit :n"""), {"s": like, "e": not (search or "").strip(), "n": limit}).mappings().all()
     sell = sellable_pieces(db, [r["product_id"] for r in rows])
@@ -155,7 +157,7 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID) -> dict:
         raise not_found("Invoice")
     inv = dict(row)
     lines = [dict(r) for r in db.execute(text("""select line_no, product_id, product_code_snapshot as product_code, product_name_snapshot as product_name, hsn_code_snapshot as hsn_code,
-                  quantity_pieces, pieces_per_case, rate_per_case, unit_price, line_total, tax_rate, cgst_amount, sgst_amount, igst_amount, line_type, order_item_id
+                  quantity_pieces, pieces_per_case, rate_per_case, unit_price, piece_mrp, piece_rate, line_total, tax_rate, cgst_amount, sgst_amount, igst_amount, line_type, order_item_id
            from invoice_items where invoice_version_id = :v order by line_no nulls last, id"""), {"v": inv["version_id"]}).mappings()]
     inv["lines"] = lines
     inv["outstanding"] = inv["grand_total"] - inv["paid_total"] if inv["grand_total"] is not None and inv["status"] != "DRAFT" else None
@@ -293,11 +295,21 @@ def _fetch_logo(db: Session, storage: SupabaseStorage | None, file_id) -> bytes 
         return None
 
 
+def _pdf_line(ln: dict) -> dict:
+    """One printed row: Sno | Product Description | Qty | Piece MRP | Piece Rate | Case Rate | Amount. Lines written before migration 0027 have no stored piece MRP / rate:
+    the MRP prints as '-' and the piece rate is derived from the case rate (display only; their stored amounts are untouched)."""
+    ppc = int(ln["pieces_per_case"] or 1)
+    rate = Decimal(str(ln["rate_per_case"] if ln["rate_per_case"] is not None else ln["unit_price"]))
+    pr = ln.get("piece_rate")
+    return {"line_no": ln["line_no"], "description": describe_product(ln["product_name"], ln["pieces_per_case"], ln["line_type"] == "COMPLEMENTARY"), "hsn": ln["hsn_code"],
+            "pieces": int(ln["quantity_pieces"]), "ppc": ppc, "rate": rate, "piece_mrp": None if ln.get("piece_mrp") is None else Decimal(str(ln["piece_mrp"])),
+            "piece_rate": Decimal(str(pr)) if pr is not None else piece_rate(rate, ppc), "amount": Decimal(str(ln["line_total"])), "line_type": ln["line_type"]}
+
+
 def pdf_context(db: Session, storage: SupabaseStorage | None, inv: dict) -> dict:
     """The invoice's own data (buyer, lines, tax, totals, payments) comes from its saved record or snapshot; the AGENCY block and logo always come from the current saved Agency Profile."""
     agency = _parties_live(db, inv["customer_id"])[0]
-    lines = [{"line_no": ln["line_no"], "description": ln["product_name"], "hsn": ln["hsn_code"], "pieces": int(ln["quantity_pieces"]), "ppc": int(ln["pieces_per_case"] or 1),
-              "rate": ln["rate_per_case"] if ln["rate_per_case"] is not None else ln["unit_price"], "amount": ln["line_total"], "line_type": ln["line_type"]} for ln in inv["lines"]]
+    lines = [_pdf_line(ln) for ln in inv["lines"]]
     return {"status": inv["status"], "invoice_number": inv["invoice_number"], "invoice_date": inv["issued_at"] or datetime.now(timezone.utc), "agency": agency, "buyer": inv["buyer"],
             "vehicle_number": inv["vehicle_number"], "tax_enabled": inv["tax_enabled"], "lines": lines, "logo": _fetch_logo(db, storage, agency.get("logo_file_id")),
             "totals": {"subtotal": inv["subtotal"], "cgst": inv["cgst_total"], "sgst": inv["sgst_total"], "igst": inv["igst_total"], "round_off": inv["round_off"], "gross": inv["grand_total"],
@@ -355,9 +367,7 @@ def public_pdf(db: Session, storage: SupabaseStorage | None, token: str) -> tupl
     if not doc or not doc.get("snapshot"):
         raise not_found("Invoice")
     snap = doc["snapshot"]
-    lines = [{"line_no": ln["line_no"], "description": ln["product_name"], "hsn": ln["hsn_code"], "pieces": int(ln["quantity_pieces"]), "ppc": int(ln["pieces_per_case"] or 1),
-              "rate": Decimal(str(ln["rate_per_case"] if ln["rate_per_case"] is not None else ln["unit_price"])), "amount": Decimal(str(ln["line_total"])), "line_type": ln["line_type"]}
-             for ln in doc["lines"]]
+    lines = [_pdf_line(ln) for ln in doc["lines"]]
     dec = lambda k: None if doc.get(k) is None else Decimal(str(doc[k]))   # noqa: E731
     live = doc.get("agency")                     # the current Agency Profile (migration 0018); an older database falls back to the profile saved in the invoice snapshot
     agency = live if live else snap["agency"]

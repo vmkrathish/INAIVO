@@ -7,6 +7,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
+import '../common/qty.dart';
 import 'pdf_actions.dart';
 
 const _statusOptions = <(String?, String)>[(null, 'All'), ('DRAFT', 'Draft'), ('ISSUED', 'Issued'), ('PARTIALLY_PAID', 'Part paid'), ('PAID', 'Paid'), ('CANCELLED', 'Cancelled')];
@@ -190,19 +191,46 @@ class _Logo extends ConsumerWidget {
   }
 }
 
+/// The seven invoice columns, in this order on every screen size: Sno. | Product Description | Qty | Piece MRP | Piece Rate | Case Rate | Amount.
+/// Fixed column widths inside a sideways scroller keep the columns aligned however narrow the screen is.
 class _Lines extends StatelessWidget {
   final Json inv;
   const _Lines({required this.inv});
   @override
   Widget build(BuildContext context) {
-    final lines = rows(inv['lines']), tax = inv['taxEnabled'] == true;
+    final lines = rows(inv['lines']);
     if (lines.isEmpty) return const Text('No products yet.', style: TextStyle(color: InaivoColors.inkMuted));
-    return SimpleTable(headers: ['Product', 'Qty', 'Rate / case', 'Amount', if (tax) 'Tax %'], numeric: {1, 2, 3, if (tax) 4}, data: [
-      for (final l in lines) [
-        '${s(l['productName'])}${l['lineType'] == 'COMPLEMENTARY' ? ' (complementary)' : ''}',
-        qtyText(n(l['quantityPieces']), l['piecesPerCase'] == null ? null : n(l['piecesPerCase']), complementary: l['lineType'] == 'COMPLEMENTARY'),
-        l['lineType'] == 'COMPLEMENTARY' ? 'Free' : rs(l['ratePerCase']), rs(l['lineTotal']), if (tax) s(l['taxRate']),
-      ]]);
+    return InvoiceLinesTable(lines: lines);
+  }
+}
+
+class InvoiceLinesTable extends StatelessWidget {
+  final List<Json> lines;
+  const InvoiceLinesTable({super.key, required this.lines});
+  static const headers = ['Sno.', 'Product Description', 'Qty', 'Piece MRP', 'Piece Rate', 'Case Rate', 'Amount'];
+  static const _widths = <int, TableColumnWidth>{0: FixedColumnWidth(44), 1: FixedColumnWidth(210), 2: FixedColumnWidth(66), 3: FixedColumnWidth(84), 4: FixedColumnWidth(84), 5: FixedColumnWidth(92), 6: FixedColumnWidth(104)};
+  /// Piece rate of a line written before per-piece figures were stored: case rate / pieces per case, to the paisa (display only).
+  static String _pieceRate(Json l) {
+    if (l['pieceRate'] != null) return rs(l['pieceRate']);
+    final m = RegExp(r'^(\d+)(?:\.(\d{1,2}))?$').firstMatch('${l['ratePerCase'] ?? ''}');
+    if (m == null) return '—';
+    final frac = (m.group(2) ?? '').padRight(2, '0');
+    return rs(paiseText(pieceRatePaise(int.parse(m.group(1)!) * 100 + int.parse(frac.isEmpty ? '0' : frac), l['piecesPerCase'] == null ? 1 : n(l['piecesPerCase']))));
+  }
+  static List<String> cells(Json l, int i) {
+    final per = l['piecesPerCase'] == null ? null : n(l['piecesPerCase']), free = l['lineType'] == 'COMPLEMENTARY';
+    return ['${l['lineNo'] ?? i + 1}', describeProduct(s(l['productName']), per, complementary: free), qtyText(n(l['quantityPieces']), per), l['pieceMrp'] == null ? '—' : rs(l['pieceMrp']), _pieceRate(l), rs(l['ratePerCase']), rs(l['lineTotal'])];
+  }
+  @override
+  Widget build(BuildContext context) {
+    const head = TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5);
+    Widget cell(String t, int col, {TextStyle? style}) => Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), child: Text(t, textAlign: col == 0 ? TextAlign.center : col == 1 ? TextAlign.start : TextAlign.end, softWrap: true, style: style));
+    return SingleChildScrollView(key: const Key('invoice-lines-scroll'), scrollDirection: Axis.horizontal, child: Table(key: const Key('invoice-lines-table'), columnWidths: _widths, defaultVerticalAlignment: TableCellVerticalAlignment.top,
+      border: const TableBorder(horizontalInside: BorderSide(color: InaivoColors.line), bottom: BorderSide(color: InaivoColors.line)),
+      children: [
+        TableRow(decoration: const BoxDecoration(color: InaivoColors.forestTint), children: [for (var c = 0; c < headers.length; c++) cell(headers[c], c, style: head)]),
+        for (var i = 0; i < lines.length; i++) TableRow(children: [for (final e in cells(lines[i], i).indexed) cell(e.$2, e.$1, style: e.$1 == 6 ? const TextStyle(fontWeight: FontWeight.w600) : null)]),
+      ]));
   }
 }
 

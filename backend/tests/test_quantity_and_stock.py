@@ -117,8 +117,9 @@ def test_low_stock_alert_uses_the_effective_threshold_and_stock_figures_are_dist
     _stock(client, world, p, 100)
     adm = H(client, world, "admin")
     assert client.put(f"{INV}/products/{p}/low-stock", headers=adm, json={"cases": 2, "loose": 4}).status_code == 204   # 28
+    code = osql("select product_code from products where id = :i", i=p)[0][0]   # every test product is named "Sample product", so searching by name finds a different page as the test database fills up
     def row():
-        page = client.get(f"{INV}/stock", params={"limit": 500, "search": "Sample"}, headers=adm).json()["items"]
+        page = client.get(f"{INV}/stock", params={"limit": 500, "search": code}, headers=adm).json()["items"]
         return next(x for x in page if x["productId"] == str(p))
     assert row()["status"] == "IN_STOCK" and row()["lowStockAt"] == 28
     r = row()

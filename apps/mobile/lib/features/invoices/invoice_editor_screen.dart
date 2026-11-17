@@ -10,29 +10,28 @@ import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
-import '../common/qty_fields.dart';
 import 'invoice_screens.dart';
 
 /// Distinct from the green "Add": the complementary (free) action.
 const Color _compColor = Color(0xFF0E7490);
 
 class _Line {
-  final String productId, name, code, key; final String? brand, imageFileId; final int perCase; final bool complementary; final String? orderItemId, defaultRate;
-  final TextEditingController cases, pieces, rate;
-  _Line({required this.productId, required this.name, required this.code, required this.perCase, required this.complementary, this.brand, this.imageFileId, this.orderItemId, this.defaultRate, int c = 0, int p = 0, String r = ''})
-      : key = '$productId-${complementary ? 'F' : 'O'}', cases = TextEditingController(text: c == 0 ? '' : '$c'), pieces = TextEditingController(text: p == 0 ? '' : '$p'), rate = TextEditingController(text: r);
-  int get c => int.tryParse(cases.text.trim()) ?? 0;
-  int get p => int.tryParse(pieces.text.trim()) ?? 0;
-  Normalized? get normalized => normalizeQty(cases.text, pieces.text, perCase);
-  /// Estimated line amount for the screen only (the server computes the real one): rate per case x pieces / pieces per case, whole paise, half up.
+  final String productId, name, code, key; final String? brand, imageFileId, pieceMrp; final int perCase; final bool complementary; final String? orderItemId, defaultRate;
+  final TextEditingController qty, rate;
+  _Line({required this.productId, required this.name, required this.code, required this.perCase, required this.complementary, this.brand, this.imageFileId, this.orderItemId, this.defaultRate, this.pieceMrp, String q = '1', String r = ''})
+      : key = '$productId-${complementary ? 'F' : 'O'}', qty = TextEditingController(text: q), rate = TextEditingController(text: r);
+  /// The Qty text split into whole cases and loose pieces (never multiplied as a number).
+  QtyParse get parsed => parseQty(qty.text, perCase);
+  int? get caseRatePaise => _paise((rate.text.trim().isNotEmpty ? rate.text.trim() : defaultRate) ?? '');
+  String? get pieceRate { if (complementary) return '0.00'; final c = caseRatePaise; return c == null ? null : paiseText(pieceRatePaise(c, perCase)); }
+  /// Estimated line amount for the screen only (the server computes the real one): whole cases x case rate + loose pieces x piece rate, whole paise.
   String? get estimate {
     if (complementary) return '0.00';
-    final rt = _paise((rate.text.trim().isNotEmpty ? rate.text.trim() : defaultRate) ?? ''), t = totalFor(cases.text, pieces.text, perCase);
-    if (rt == null || t == null) return null;
-    final per = perCase < 1 ? 1 : perCase, v = (rt * t * 2 + per) ~/ (per * 2);
-    return '${v ~/ 100}.${(v % 100).toString().padLeft(2, '0')}';
+    final c = caseRatePaise, q = parsed;
+    if (c == null || !q.ok) return null;
+    return paiseText(lineAmountPaise(c, q.cases, q.loose, perCase));
   }
-  void dispose() { cases.dispose(); pieces.dispose(); rate.dispose(); }
+  void dispose() { qty.dispose(); rate.dispose(); }
 }
 int? _paise(String v) { final m = RegExp(r'^(\d+)(?:\.(\d{1,2}))?$').firstMatch(v.trim()); return m == null ? null : int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '').padRight(2, '0')); }
 
@@ -73,7 +72,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
         _loaded = d; _vehicle.text = s(d['vehicleNumber'], ''); _notes.text = s(d['notes'], '');
         for (final l in rows(d['lines'])) {
           final per = l['piecesPerCase'] == null ? 1 : n(l['piecesPerCase']), q = n(l['quantityPieces']), free = l['lineType'] == 'COMPLEMENTARY';
-          _lines.add(_Line(productId: '${l['productId']}', name: s(l['productName']), code: s(l['productCode'], ''), perCase: per, complementary: free, orderItemId: l['orderItemId'] as String?, c: q ~/ per, p: q % per, r: free ? '' : '${l['ratePerCase'] ?? ''}'));
+          _lines.add(_Line(productId: '${l['productId']}', name: s(l['productName']), code: s(l['productCode'], ''), perCase: per, complementary: free, orderItemId: l['orderItemId'] as String?, q: formatQty(q, per), pieceMrp: l['pieceMrp'] as String?, r: free ? '' : '${l['ratePerCase'] ?? ''}'));
         }
         _loading = false;
       });
@@ -86,9 +85,9 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
     if (widget.id == null && _customer == null) out.add('Choose a shop.');
     if (_lines.isEmpty) out.add('Add at least one product.');
     for (final l in _lines) {
-      if (l.c + l.p == 0) out.add('${l.name}: enter cases or pieces.');
-      if (l.normalized == null) out.add('${l.name}: that quantity is not valid.');
-      else { final av = _avail(l), t = l.normalized!.total; if (av != null && t > av) out.add('${l.name}: only ${describeQty(av, l.perCase)} available in the godown.'); }
+      final q = l.parsed;
+      if (!q.ok) out.add('${l.name}: ${q.message}.');
+      else { final av = _avail(l); if (av != null && q.total > av) out.add('${l.name}: only ${describeQty(av, l.perCase)} available in the godown.'); }
       final r = l.rate.text.trim(); if (!l.complementary && r.isNotEmpty && !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(r)) out.add('${l.name}: rate with at most 2 decimals.');
     }
     final pay = _payAmount.text.trim();
@@ -100,7 +99,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
   Future<void> _save() async {
     if (_saving) return;   // never submit twice
     setState(() { _saving = true; _touched = true; });
-    final lines = [for (final l in _lines) {'productId': l.productId, 'cases': l.normalized?.cases ?? l.c, 'pieces': l.normalized?.loose ?? l.p, 'lineType': l.complementary ? 'COMPLEMENTARY' : 'ORDERED', if (!l.complementary && l.rate.text.trim().isNotEmpty) 'ratePerCase': l.rate.text.trim(), if (l.orderItemId != null) 'orderItemId': l.orderItemId}];
+    final lines = [for (final l in _lines) {'productId': l.productId, 'cases': l.parsed.cases, 'pieces': l.parsed.loose, 'lineType': l.complementary ? 'COMPLEMENTARY' : 'ORDERED', if (!l.complementary && l.rate.text.trim().isNotEmpty) 'ratePerCase': l.rate.text.trim(), if (l.orderItemId != null) 'orderItemId': l.orderItemId}];
     try {
       final api = ref.read(apiProvider);
       Json d; var step = 'saved'; String? failure;
@@ -143,7 +142,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
             if (_lines.any((l) => l.key == key)) { notify(context, 'That product is already on the invoice as ${free ? 'complementary' : 'ordered'}.', error: true); return; }
             _touched = true;
             if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']);
-            _lines.add(_Line(productId: '${h['productId']}', name: s(h['name']), code: s(h['productCode'], ''), brand: h['brand'] as String?, imageFileId: h['imageFileId'] as String?, perCase: n(h['piecesPerCase']) < 1 ? 1 : n(h['piecesPerCase']), complementary: free, defaultRate: h['ratePerCase'] as String?));
+            _lines.add(_Line(productId: '${h['productId']}', name: s(h['name']), code: s(h['productCode'], ''), brand: h['brand'] as String?, imageFileId: h['imageFileId'] as String?, perCase: n(h['piecesPerCase']) < 1 ? 1 : n(h['piecesPerCase']), complementary: free, defaultRate: h['ratePerCase'] as String?, pieceMrp: h['pieceMrp'] as String?));
           })),
           const SizedBox(height: 12),
           if (_lines.isEmpty) const EmptyState(title: 'No products yet', body: 'Search above to add the first product.', icon: Icons.inventory_2_outlined)
@@ -179,27 +178,36 @@ class _LineEditor extends StatefulWidget {
   @override State<_LineEditor> createState() => _LineEditorState();
 }
 class _LineEditorState extends State<_LineEditor> {
-  bool _over = false;   // the quantity was just cut back to the stock limit: the whole card turns red
+  Widget _stat(String label, String value, {Key? key, bool bold = false}) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+    Text(label, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5)), const SizedBox(height: 2), Text(value, key: key, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w500, fontSize: 14))]));
   @override
   Widget build(BuildContext context) {
-    final line = widget.line, nm = line.normalized, est = line.estimate;
-    return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: _over ? InaivoColors.brickTint : null, border: Border.all(color: _over ? InaivoColors.brick : InaivoColors.line), borderRadius: BorderRadius.circular(10)),
+    final line = widget.line, q = line.parsed, est = line.estimate, av = widget.available, over = q.ok && av != null && q.total > av, bad = !q.ok || over;
+    final hint = !q.ok ? q.message! : over ? 'Only ${describeQty(av, line.perCase)} in the godown' : '${q.cases} ${q.cases == 1 ? 'case' : 'cases'}${q.loose > 0 ? ' + ${q.loose} ${q.loose == 1 ? 'piece' : 'pieces'}' : ''} = ${piecesText(q.total)}';
+    return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: bad ? InaivoColors.brickTint : null, border: Border.all(color: bad ? InaivoColors.brick : InaivoColors.line), borderRadius: BorderRadius.circular(10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           StoredImage(fileId: line.imageFileId, name: line.name, size: 44, viewable: false), const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(line.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-            if (line.complementary) const Padding(padding: EdgeInsets.only(top: 2), child: Align(alignment: Alignment.centerLeft, child: StatusChip('Complementary', tone: Tone.info))),
-            Text('${line.code}${line.brand != null ? ' · ${line.brand}' : ''} · ${line.perCase} per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+            Text(describeProduct(line.name, line.perCase, complementary: line.complementary), key: const Key('line-description'), softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text('${line.code}${line.brand != null ? ' · ${line.brand}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
           ])),
           IconButton(tooltip: 'Remove ${line.name}', onPressed: widget.onRemove, icon: const Icon(Icons.delete_outline, color: InaivoColors.brick)),
         ]),
         const SizedBox(height: 10),
-        QtyFields(cases: line.cases, loose: line.pieces, perCase: line.perCase, available: widget.available, where: 'in the godown', hideSummary: true, onChanged: widget.onChanged, onWarn: (w) => setState(() => _over = w != null),
-          extra: [line.complementary ? const Padding(padding: EdgeInsets.only(top: 4), child: Text('Rate per case: Free', style: TextStyle(color: InaivoColors.inkMuted)))
-            : TextField(controller: line.rate, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => widget.onChanged(),
-                decoration: deco('Rate per case', hint: line.defaultRate == null ? 'Approved price' : 'Approved ${rs(line.defaultRate)}', prefix: '₹ '))]),
-        if (nm != null && nm.total > 0) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${piecesText(nm.total)} in total${line.perCase > 1 ? ' = ${describeQty(nm.total, line.perCase).replaceAll(RegExp(r' \(.*\)$'), '')}' : ''}${est != null ? ' · Line total ${rs(est)}' : ''}', key: const Key('line-total'), style: const TextStyle(fontSize: 12.5))),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: TextField(key: const Key('qty-field'), controller: line.qty, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.end,
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]'))], onChanged: (_) { setState(() {}); widget.onChanged(); },
+            decoration: deco('Qty', hint: '3, 0.03 or 5.02').copyWith(errorText: bad ? hint : null, helperText: bad ? null : hint, helperMaxLines: 3, errorMaxLines: 3))),
+          const SizedBox(width: 10),
+          Expanded(child: line.complementary ? const Padding(padding: EdgeInsets.only(top: 16), child: Text('Case rate: Free', textAlign: TextAlign.end, style: TextStyle(color: InaivoColors.inkMuted)))
+            : TextField(key: const Key('case-rate-field'), controller: line.rate, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.end, inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) { setState(() {}); widget.onChanged(); },
+                decoration: deco('Case rate', hint: line.defaultRate == null ? 'Approved price' : 'Approved ${rs(line.defaultRate)}', prefix: '₹ '))),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          _stat('Piece MRP', line.pieceMrp == null ? '—' : rs(line.pieceMrp)), _stat('Piece Rate', line.pieceRate == null ? '—' : rs(line.pieceRate), key: const Key('piece-rate')),
+          _stat('Amount', est == null ? '—' : rs(est), key: const Key('line-total'), bold: true)]),
       ]));
   }
 }

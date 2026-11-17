@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { InvoiceDetail } from "@inaivo/contracts";
 import { SignedImage } from "../../components/ui.tsx";
 import { formatDate } from "../../lib/format.ts";
-import { qtyText, rs } from "./shared.tsx";
+import { derivedPieceRate, qtyText, rs } from "./shared.tsx";
+import { describeProduct } from "../../lib/qty.ts";
 
 type Party = Record<string, unknown>;
 const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -57,11 +58,12 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
       </section>
       <div className="x-sheet-table-wrap">
         <table className="x-sheet-table" aria-label="Invoice items">
-          <thead><tr><th>S.No</th><th className="l">Product Description</th>{tax && <th>HSN</th>}<th>QTY</th><th className="r">Rate</th><th className="r">Amount</th><th>Product Type</th></tr></thead>
+          <thead><tr><th className="c">Sno.</th><th className="l">Product Description</th><th className="r">Qty</th><th className="r">Piece MRP</th><th className="r">Piece Rate</th><th className="r">Case Rate</th><th className="r">Amount</th></tr></thead>
           <tbody>
             {inv.lines.map((l, i) => (
-              <tr key={`${l.productId}-${l.lineType}-${i}`}><td>{l.lineNo ?? i + 1}</td><td className="l">{l.productName}</td>{tax && <td>{l.hsnCode ?? "—"}</td>}
-                <td>{qtyText(l.quantityPieces, l.piecesPerCase, l.lineType === "COMPLEMENTARY")}</td><td className="r">{rs(l.ratePerCase)}</td><td className="r">{rs(l.lineTotal)}</td><td>{l.lineType === "COMPLEMENTARY" ? "Complementary" : "Ordered"}</td></tr>
+              <tr key={`${l.productId}-${l.lineType}-${i}`} data-testid="invoice-row"><td className="c">{l.lineNo ?? i + 1}</td><td className="l">{describeProduct(l.productName, l.piecesPerCase, l.lineType === "COMPLEMENTARY")}</td>
+                <td className="r">{qtyText(l.quantityPieces, l.piecesPerCase)}</td><td className="r">{l.pieceMrp ? rs(l.pieceMrp) : "—"}</td><td className="r">{rs(l.pieceRate ?? derivedPieceRate(l.ratePerCase, l.piecesPerCase))}</td>
+                <td className="r">{rs(l.ratePerCase)}</td><td className="r">{rs(l.lineTotal)}</td></tr>
             ))}
           </tbody>
         </table>
