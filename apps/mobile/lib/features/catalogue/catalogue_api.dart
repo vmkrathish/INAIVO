@@ -164,7 +164,7 @@ String? validateMoney(String? v) => (v == null || !_moneyRe.hasMatch(v.trim())) 
 String? validateMoneyOptional(String? v) => (v == null || v.trim().isEmpty) ? null : validateMoney(v);
 
 /// What is shown while an administrator has not entered the retailer selling price.
-const pendingRetailerPrice = 'Pending retailer price';
+const pendingRetailerPrice = 'Price not yet approved';
 
 /// Status chip tone for a product.
 Widget productStatus(String s) => StatusChip.status(s);

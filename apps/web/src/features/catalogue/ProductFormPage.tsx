@@ -8,7 +8,7 @@ import { MasterOut, Product, ProductForm } from "@inaivo/contracts";
 import { api, apiUpload } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { caseMrpText, money, toPaise } from "../../lib/format.ts";
-import { Badge, Banner, Button, Card, errorText, ErrorState, Field, PageHeader, PageLoader, Skeleton, SelectField, TextareaField, useToast } from "../../components/ui.tsx";
+import { Badge, Banner, Button, Card, errorText, ErrorState, Field, PageHeader, PageLoader, Modal, Skeleton, SelectField, TextareaField, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 
 type Values = z.input<typeof ProductForm>;
@@ -38,6 +38,19 @@ export function ProductFormPage() {
   }, [half, quarter, ppc]);
   const canEditPackaging = !editing || admin;
   const approvedByOffice = editing && !admin && p && p.status !== "PENDING" && p.status !== "REJECTED";
+
+  const [confirm, setConfirm] = useState<z.output<typeof ProductForm> | null>(null);
+  const retailerPaise = toPaise(v.retailerCasePrice), costPaise = toPaise(v.distributorCasePrice);
+  const pieceSelling = retailerPaise !== null && ppc > 0 ? (Number(retailerPaise) / ppc / 100).toFixed(2) : null;
+  const sameAmount = retailerPaise !== null && retailerPaise === costPaise;
+  const belowCost = retailerPaise !== null && costPaise !== null && retailerPaise < costPaise;
+  /** Which of the two price types differ from what is stored (a new product: whichever is entered). The Admin confirms those, each named for what it is, before anything is saved. */
+  const touched = (f: z.output<typeof ProductForm>) => {
+    const base = p?.pendingPrice;
+    const curR = (base ? base.retailerCasePrice : p?.retailerCasePrice) ?? undefined, curD = (base ? base.distributorCasePrice : p?.distributorCasePrice) ?? undefined;
+    return { retailer: toPaise(f.retailerCasePrice) !== toPaise(curR), cost: toPaise(f.distributorCasePrice) !== toPaise(curD) };
+  };
+  const submit = (f: z.output<typeof ProductForm>) => { const t = touched(f); if (admin && (t.retailer || t.cost)) setConfirm(f); else save.mutate(f); };
 
   const save = useMutation({
     mutationFn: async (f: z.output<typeof ProductForm>) => {
@@ -84,7 +97,7 @@ export function ProductFormPage() {
         subtitle={editing ? undefined : admin ? "As the administrator you can approve the product straight away." : "A new product goes to an administrator for approval before it appears in the catalogue."} />
       {approvedByOffice && <Banner tone="info">This product is approved, so your changes are sent to an administrator and only take effect once approved.</Banner>}
       <Card>
-        <form onSubmit={handleSubmit(f => save.mutate(f as z.output<typeof ProductForm>))} noValidate>
+        <form onSubmit={handleSubmit(f => submit(f as z.output<typeof ProductForm>))} noValidate>
           <section className="x-form-section"><h3>Basic information</h3><div className="sub">How the product is named and identified.</div>
             <div className="x-form-grid">
               <Field label="Product name" required {...register("name")} error={errors.name?.message} autoFocus />
@@ -106,17 +119,37 @@ export function ProductFormPage() {
             </div>{packError && <div className="x-err" style={{ marginTop: 8 }}>{packError}</div>}</section>
           {!editing || admin ? (
             <section className="x-form-section"><h3>Pricing</h3><div className="sub">Amounts are exact decimals. No tax is assumed; configure tax separately when it is verified.{editing && " A change creates a pending version; the approved price stays in force, and in history, until the new one is approved."}</div>
-              {editing && <div style={{ marginBottom: 12 }}><Badge tone={p?.pendingPrice ? "warn" : "success"}>{p?.pendingPrice ? "Pending approval" : p?.retailerCasePrice ? "Approved" : "No approved price"}</Badge>{p?.pendingPrice && p.retailerCasePrice && <span className="muted small"> &nbsp;Approved price in force: {money(p.retailerCasePrice)} per case</span>}</div>}
-              <div className="x-form-grid">
-                <Field label="Pieces per case" required type="number" min={1} step={1} disabled={!canEditPackaging} help="Whole pieces in one full case." {...register("piecesPerCase")} error={errors.piecesPerCase?.message as string | undefined} />
-                <Field label="Individual piece MRP" required prefix="₹" inputMode="decimal" {...register("pieceMrp")} error={errors.pieceMrp?.message} />
-                <Field label="Total case MRP" prefix="₹" readOnly tabIndex={-1} value={caseMrp ?? ""} onChange={() => undefined} help="Calculated: piece MRP × pieces per case. It cannot be edited." />
-                <Field label="Retailer selling price per case" prefix="₹" inputMode="decimal" help="Leave empty if not decided yet: an administrator enters it before the price can be approved." {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
-                <Field label="Distributor purchase cost per case" prefix="₹" inputMode="decimal" help="What the agency pays its supplier. Internal: only administrators see it; it is never a selling price." {...register("distributorCasePrice")} error={errors.distributorCasePrice?.message} />
+              <div className="x-price-block mrp" data-testid="price-mrp">
+                <h4>Maximum Retail Price <span className="x-price-tag">Printed on the pack</span></h4>
+                <p>The price printed on the product. It is a ceiling, not what anyone is charged.</p>
+                <div className="x-form-grid">
+                  <Field label="Pieces per case" required type="number" min={1} step={1} disabled={!canEditPackaging} help="Whole pieces in one full case." {...register("piecesPerCase")} error={errors.piecesPerCase?.message as string | undefined} />
+                  <Field label="Individual piece MRP" required prefix="₹" inputMode="decimal" help="Per piece, as printed." {...register("pieceMrp")} error={errors.pieceMrp?.message} />
+                  <Field label="Total case MRP" prefix="₹" readOnly tabIndex={-1} value={caseMrp ?? ""} onChange={() => undefined} help="Calculated: piece MRP × pieces per case. It cannot be edited." />
+                </div>
               </div>
+              <div className="x-price-block retail" data-testid="price-retail">
+                <h4>A. Retail Selling Price <span className="x-price-tag">Charged to the retailer</span></h4>
+                <p>What the <b>retailer pays the agency</b> for one case. Shown to office staff, salesmen and customers once approved.</p>
+                <div className="x-form-grid">
+                  <Field label="Retailer selling price per case" prefix="₹" inputMode="decimal" help="Leave empty if not decided yet: it must be entered before the price can be approved." {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
+                  <Field label="Selling price per piece (calculated)" prefix="₹" readOnly tabIndex={-1} value={pieceSelling ?? ""} onChange={() => undefined} help="Retailer price per case ÷ pieces per case. Not entered by hand." />
+                </div>
+                {editing && <div className="x-price-state">{p?.pendingPrice ? <Badge tone="warn">Pending approval</Badge> : p?.retailerCasePrice ? <Badge tone="success">Approved</Badge> : <Badge tone="">Price not yet approved</Badge>}{p?.pendingPrice && p.retailerCasePrice && <span className="muted small"> &nbsp;Approved price in force: {money(p.retailerCasePrice)} per case</span>}</div>}
+              </div>
+              <div className="x-price-block cost" data-testid="price-cost">
+                <h4>B. Agency Purchase Cost <span className="x-price-tag lock">🔒 Administrator only</span></h4>
+                <p>What the <b>agency pays its supplier</b> for one case. Internal: never shown to office staff, salesmen or customers, and never a selling price.</p>
+                <div className="x-form-grid">
+                  <Field label="Distributor purchase cost per case" prefix="₹" inputMode="decimal" help="Your cost. Leave empty if not known." {...register("distributorCasePrice")} error={errors.distributorCasePrice?.message} />
+                </div>
+                {editing && p?.distributorCasePrice && <div className="x-price-state muted small">Recorded cost: {money(p.distributorCasePrice)} per case</div>}
+              </div>
+              {sameAmount && <Banner tone="warn">The retailer selling price and the agency purchase cost are the same amount (₹{v.retailerCasePrice}). Check that each figure is in the right section: A is what the retailer pays you, B is what you pay your supplier.</Banner>}
+              {belowCost && <Banner tone="warn">The retailer selling price is lower than your purchase cost, so each case would be sold at a loss.</Banner>}
             </section>
           ) : <section className="x-form-section"><h3>Pricing</h3><div className="sub">Prices change through the approval workflow so every version is kept. Use <b>Propose price</b> on the product page.</div>
-            <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Pending retailer price</span>}</dd></dl></section>}
+            <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Price not yet approved</span>}</dd></dl></section>}
           <section className="x-form-section"><h3>Product image</h3><div className="sub">Stored privately and shown through a short-lived secure link.</div>
             <ImagePicker file={file} onFile={setFile} currentFileId={p?.imageFileId} name={v.name || "product"} maxMb={3} /></section>
           <div className="x-form-foot">
@@ -126,6 +159,15 @@ export function ProductFormPage() {
           </div>
         </form>
       </Card>
+      {confirm && (() => { const t = touched(confirm); return (
+        <Modal title="Confirm the prices" onClose={() => setConfirm(null)} footer={<><Button variant="secondary" onClick={() => setConfirm(null)}>Go back</Button><Button loading={dis} onClick={() => { const f = confirm; setConfirm(null); save.mutate(f); }}>{approveNow && confirm.retailerCasePrice ? "Confirm and approve" : "Confirm and save"}</Button></>}>
+          <p style={{ marginTop: 0 }}>Please check that each amount is the right <b>kind</b> of price.</p>
+          <div className="x-price-block retail" style={{ margin: "8px 0" }}><h4>A. Retail Selling Price {t.retailer && <span className="x-price-tag">Changed</span>}</h4>
+            <p style={{ margin: 0 }}>The retailer pays the agency <b>{confirm.retailerCasePrice ? `₹${confirm.retailerCasePrice}` : "(not set)"}</b> per case{confirm.retailerCasePrice && ppc > 0 ? <> (₹{pieceSelling} per piece)</> : null}.</p></div>
+          <div className="x-price-block cost" style={{ margin: "8px 0" }}><h4>B. Agency Purchase Cost <span className="x-price-tag lock">🔒 Admin only</span> {t.cost && <span className="x-price-tag">Changed</span>}</h4>
+            <p style={{ margin: 0 }}>The agency pays its supplier <b>{confirm.distributorCasePrice ? `₹${confirm.distributorCasePrice}` : "(not set)"}</b> per case.</p></div>
+          {approveNow && confirm.retailerCasePrice ? <p className="muted small">The retailer price will be approved immediately.</p> : <p className="muted small">The retailer price stays pending until an administrator approves it.</p>}
+        </Modal>); })()}
     </>
   );
 }

@@ -49,7 +49,7 @@ export function PriceHistoryModal({ product, onClose }: { product: P; onClose: (
           {q.data!.map(h => <tr key={h.id}>
             <td className="lead">{formatDate(h.createdAt)}<div className="muted small">{h.approvalStatus === "APPROVED" ? `In effect ${formatDate(h.effectiveFrom)}${h.effectiveTo ? ` to ${formatDate(h.effectiveTo)}` : " onwards"}` : h.rejectionReason ? `Reason: ${h.rejectionReason}` : "Waiting for approval"}</div></td>
             <td className="num" data-label="Piece MRP">{h.pieceMrp ? money(h.pieceMrp) : "—"}</td><td className="num" data-label="Case MRP">{h.caseMrp ? money(h.caseMrp) : "—"}{h.piecesPerCase && <div className="muted small">{h.piecesPerCase} pcs/case</div>}</td>
-            <td className="num strong" data-label="Retailer / case">{h.retailerCasePrice ? money(h.retailerCasePrice) : <Badge tone="warn">Pending retailer price</Badge>}</td>{cost && <td className="num" data-label="Distributor cost / case">{h.distributorCasePrice ? money(h.distributorCasePrice) : "—"}</td>}<td data-label="Status"><StatusBadge status={h.approvalStatus} /></td>
+            <td className="num strong" data-label="Retailer / case">{h.retailerCasePrice ? money(h.retailerCasePrice) : <Badge tone="warn">Price not yet approved</Badge>}</td>{cost && <td className="num" data-label="Distributor cost / case">{h.distributorCasePrice ? money(h.distributorCasePrice) : "—"}</td>}<td data-label="Status"><StatusBadge status={h.approvalStatus} /></td>
             <td data-label="By" className="small">{h.createdByName ?? "—"}{h.approvedByName && <div className="muted">approved: {h.approvedByName}</div>}</td></tr>)}
         </tbody></table></div>)}
     </Modal>

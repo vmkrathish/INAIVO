@@ -27,7 +27,7 @@ describe("products screen: every state ends", () => {
     expect(await screen.findByText("Bisleri Water 1L")).toBeTruthy();
     expect(screen.getByText("SRS-1")).toBeTruthy();
     expect(screen.getByText("₹210.00")).toBeTruthy();
-    expect(screen.getByText("Pending retailer price")).toBeTruthy();   // the product with no retailer price yet
+    expect(screen.getByText("Price not yet approved")).toBeTruthy();   // the product with no retailer price yet
     expect(screen.getByText("2 products")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();                   // the loader is gone
   });

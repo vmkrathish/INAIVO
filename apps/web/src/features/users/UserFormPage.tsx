@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { z } from "zod";
 import { DEFAULT_TEMPORARY_PASSWORD, Lookup, optionalEmailError, optionalGstinError, PASSWORD_MIN_LENGTH, PASSWORD_MIN_MESSAGE, phoneError, pinError, Role, shopLocationError, UserDetail, UserOut } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
+import { AddressSync, type GeoAddress } from "../../lib/geo.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { generatePassword, ROLE_LABEL } from "../../lib/format.ts";
 import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, SelectField, Segmented, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
@@ -33,6 +34,14 @@ export function UserFormPage() {
     postalCode: u.customer?.postalCode ?? "", state: u.customer?.state ?? "", gstin: u.customer?.gstin ?? "", creditLimit: u.customer?.creditLimit ?? "", routeId: u.customer?.routeId ?? (u.salesman?.routeMode === "ALL" ? ALL_ROUTES : u.salesman?.routeId) ?? "", vehicleId: u.salesman?.vehicleId ?? "",
     latitude: u.customer?.latitude != null ? String(u.customer.latitude) : "", longitude: u.customer?.longitude != null ? String(u.customer.longitude) : "" }); } }, [u]);
   const set = (k: keyof F) => (e: { target: { value: string } }) => { setF(s => ({ ...s, [k]: e.target.value })); setErrs(s => ({ ...s, [k]: undefined })); };
+  const [addrSync] = useState(() => new AddressSync());   // keeps the Address field and the map pin consistent (see lib/geo.ts)
+  /** The address for a newly chosen map position replaces the Address text (editable afterwards); city and PIN are only filled when still empty. */
+  const applyAddress = (a: GeoAddress) => {
+    if (!a.address) return;
+    const pin = a.components?.postcode?.replace(/\D/g, "") ?? "";
+    setF(s => ({ ...s, address: a.address!, city: s.city.trim() ? s.city : a.components?.town_or_city ?? a.components?.locality ?? s.city, postalCode: s.postalCode.trim() || pin.length !== 6 ? s.postalCode : pin }));
+    setErrs(s => ({ ...s, address: undefined }));
+  };
 
   const validate = () => {
     const e: Partial<Record<keyof F, string>> = {};
@@ -96,13 +105,13 @@ export function UserFormPage() {
             {!editing && <div style={{ marginTop: 12 }}><Button type="button" variant="ghost" sm icon="refresh" onClick={() => setF(s => ({ ...s, password: DEFAULT_TEMPORARY_PASSWORD }))}>Use standard password</Button> <Button type="button" variant="ghost" sm icon="refresh" onClick={() => setF(s => ({ ...s, password: generatePassword() }))}>Generate a random one</Button></div>}</section>
           {role === "CUSTOMER" && <section className="x-form-section"><h3>Shop</h3><div className="sub">Where the agency delivers.</div>
             <div className="x-form-grid"><Field label="Shop name" required value={f.shopName} onChange={set("shopName")} error={errs.shopName} /><Field label="Owner name" required value={f.ownerName} onChange={set("ownerName")} error={errs.ownerName} />
-              <div className="full"><TextareaField label="Address" value={f.address} onChange={set("address")} error={errs.address} /></div>
+              <div className="full"><TextareaField label="Address" value={f.address} onChange={e => { addrSync.userEdited(); set("address")(e); }} error={errs.address} help="Filled from the map when you pick a location; you can edit it." /></div>
               <Field label="City" required value={f.city} onChange={set("city")} error={errs.city} /><Field label="PIN code" required value={f.postalCode} onChange={set("postalCode")} error={errs.postalCode} /><Field label="State" value={f.state} onChange={set("state")} help="Optional. Used for the place of supply on invoices." />
               <Field label="GSTIN" help="Optional. Leave empty if not supplied." value={f.gstin} onChange={e => set("gstin")({ target: { value: e.target.value.toUpperCase() } })} error={errs.gstin} />
               <Field label="Credit limit" prefix="₹" inputMode="decimal" help="Optional. Leave empty for no credit." value={f.creditLimit} onChange={set("creditLimit")} error={errs.creditLimit} />
               <SelectField label="Route" placeholder="No route yet" options={rLook} value={f.routeId} onChange={set("routeId")} /></div></section>}
-          {role === "CUSTOMER" && <section className="x-form-section"><h3>Shop location <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>(optional)</span></h3><div className="sub">Mark the shop on the map so deliveries and routes can use it later. You can add or change it any time. Your device location is never requested.</div>
-            <Suspense fallback={<Skeleton h={320} />}><ShopLocationPicker latitude={f.latitude} longitude={f.longitude} addressHint={[f.address, f.city, f.postalCode].filter(Boolean).join(", ")} onChange={(latitude, longitude) => { setF(s => ({ ...s, latitude, longitude })); setErrs(s => ({ ...s, latitude: undefined, longitude: undefined })); }} /></Suspense>
+          {role === "CUSTOMER" && <section className="x-form-section"><h3>Shop location <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>(optional)</span></h3><div className="sub">Mark the shop on the map so deliveries and routes can use it later. Click Use current location (your device location is only requested when you click it), click the map, or drag the pin; the address above is filled in for you.</div>
+            <Suspense fallback={<Skeleton h={320} />}><ShopLocationPicker latitude={f.latitude} longitude={f.longitude} sync={addrSync} onAddress={applyAddress} addressHint={[f.address, f.city, f.postalCode].filter(Boolean).join(", ")} onChange={(latitude, longitude) => { setF(s => ({ ...s, latitude, longitude })); setErrs(s => ({ ...s, latitude: undefined, longitude: undefined })); }} /></Suspense>
             {(errs.latitude || errs.longitude) && <small className="x-err">{errs.latitude ?? errs.longitude}</small>}</section>}
           {role === "SALESMAN" && <section className="x-form-section"><h3>Assignments</h3><div className="sub">Optional now; you can change them any time. A vehicle can have one salesman at a time.</div>
             <div className="x-form-grid"><SelectField label="Route" placeholder="No route yet" options={salesmanRoutes} value={f.routeId} onChange={set("routeId")} help={f.routeId === ALL_ROUTES ? "Can work every active route, including routes added later." : f.routeId ? "Limited to this route only." : "Nothing assigned: this salesman cannot work any route yet."} /><SelectField label="Vehicle" placeholder="No vehicle yet" options={vLook} value={f.vehicleId} onChange={set("vehicleId")} /></div></section>}

@@ -63,7 +63,7 @@ export function ProductsPage() {
                   <div><dt>Pieces / case</dt><dd>{p.piecesPerCase ?? "—"}</dd></div>
                   <div><dt>Piece MRP</dt><dd>{p.pieceMrp ? money(p.pieceMrp) : "—"}</dd></div>
                   <div><dt>Case MRP</dt><dd>{p.caseMrp ? money(p.caseMrp) : "—"}</dd></div>
-                  <div className="key"><dt>Retailer price / case</dt><dd>{p.retailerCasePrice ? money(p.retailerCasePrice) : noPrice ? <Badge tone="warn">Pending retailer price</Badge> : "—"}</dd></div>
+                  <div className="key"><dt>Retailer price / case</dt><dd>{p.retailerCasePrice ? money(p.retailerCasePrice) : noPrice ? <Badge tone="warn">Price not yet approved</Badge> : "—"}</dd></div>
                   {can("product:approve") && <div><dt>Distributor cost / case</dt><dd>{p.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</dd></div>}
                 </dl>
               </li>);

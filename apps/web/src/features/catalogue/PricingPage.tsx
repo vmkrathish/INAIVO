@@ -28,7 +28,7 @@ export function PricingPage() {
               <tr key={p.id}>
                 <td className="lead"><div className="x-cell-product"><Thumb fileId={p.imageFileId} name={p.name} /><div><Link className="name" to={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.productCode} · <StatusBadge status={p.status} /></div></div></div></td>
                 <td className="num" data-label="Pieces / case">{p.piecesPerCase ?? "—"}</td><td className="num" data-label="Piece MRP">{p.pieceMrp ? money(p.pieceMrp) : "—"}</td><td className="num" data-label="Case MRP">{p.caseMrp ? money(p.caseMrp) : "—"}</td>
-                <td className="num strong" data-label="Retailer price / case">{p.retailerCasePrice ? money(p.retailerCasePrice) : <Badge tone="warn">Pending retailer price</Badge>}</td>
+                <td className="num strong" data-label="Retailer price / case">{p.retailerCasePrice ? money(p.retailerCasePrice) : <Badge tone="warn">Price not yet approved</Badge>}</td>
                 {cost && <td className="num" data-label="Distributor cost / case">{p.distributorCasePrice ? money(p.distributorCasePrice) : "—"}</td>}
                 <td data-label="Price status">{p.pendingPrice ? <Badge tone="warn">Change pending</Badge> : p.retailerCasePrice ? <span className="muted small">In effect {formatDate(p.priceEffectiveFrom)}</span> : <Badge>No approved price</Badge>}</td>
                 <td data-label="" style={{ whiteSpace: "nowrap" }}><Button sm variant="secondary" onClick={() => setHistory(p)}>History</Button> <Button sm disabled={!!p.pendingPrice} onClick={() => setPrice(p)}>Propose price</Button></td>

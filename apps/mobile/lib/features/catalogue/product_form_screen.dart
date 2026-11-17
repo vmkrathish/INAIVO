@@ -53,8 +53,56 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     return '${t ~/ 100}.${(t % 100).toString().padLeft(2, '0')}';
   }
 
+  /// Selling price per piece = retailer price per case ÷ pieces per case (two decimals, display only).
+  String? pieceSelling() {
+    final r = paise(_retail.text), n = int.tryParse(_ppc.text.trim());
+    if (r == null || n == null || n < 1) return null;
+    final v = (r / n).round();
+    return '${v ~/ 100}.${(v % 100).toString().padLeft(2, '0')}';
+  }
+
+  Widget _priceBlock({Key? key, required Color color, required Color border, required String tag, required Color tagColor, required String title, required String text, required List<Widget> children, bool dashed = false}) =>
+    Container(key: key, margin: const EdgeInsets.only(top: 12), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(8),
+      border: Border(left: BorderSide(color: border, width: 5), top: BorderSide(color: border, width: dashed ? 2 : 1), right: BorderSide(color: border, width: dashed ? 2 : 1), bottom: BorderSide(color: border, width: dashed ? 2 : 1))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text(title, style: InaivoType.textHeading.copyWith(fontSize: 16)),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: tagColor, borderRadius: BorderRadius.circular(99)), child: Text(tag.toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600))),
+        ]),
+        Padding(padding: const EdgeInsets.only(top: 4, bottom: 12), child: Text(text, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13))),
+        ...children,
+      ]));
+
+  Widget _priceWarning(String t) => Container(margin: const EdgeInsets.only(top: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)), child: Text(t, style: const TextStyle(color: InaivoColors.amber)));
+
+  /// Which price types differ from what is stored (a new product: whichever is entered).
+  ({bool retailer, bool cost}) _touched() {
+    final p = _orig, pend = (p?['pendingPrice'] as Map?)?.cast<String, dynamic>();
+    final curR = (pend != null ? pend['retailerCasePrice'] : p?['retailerCasePrice'])?.toString(), curD = (pend != null ? pend['distributorCasePrice'] : p?['distributorCasePrice'])?.toString();
+    return (retailer: paise(_retail.text) != paise(curR), cost: paise(_dist.text) != paise(curD));
+  }
+
+  /// Before an administrator saves a price, each amount is shown under its own name so the two kinds cannot be confused.
+  Future<bool> _confirmPrices() async {
+    final t = _touched();
+    if (!t.retailer && !t.cost) return true;
+    final r = _retail.text.trim(), c = _dist.text.trim();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(key: const ValueKey('confirm-prices'), title: const Text('Confirm the prices'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Please check that each amount is the right kind of price.'), const SizedBox(height: 12),
+      Container(width: double.infinity, padding: const EdgeInsets.all(10), decoration: const BoxDecoration(color: Color(0xFFE8F3EC), border: Border(left: BorderSide(color: InaivoColors.forest, width: 5))),
+        child: Text('A. Retail Selling Price${t.retailer ? ' (changed)' : ''}\nThe retailer pays the agency ${r.isEmpty ? '(not set)' : '₹$r'} per case${r.isEmpty || pieceSelling() == null ? '' : ' (₹${pieceSelling()} per piece)'}.')),
+      const SizedBox(height: 10),
+      Container(width: double.infinity, padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFFFFF6E0), border: Border.all(color: const Color(0xFFB7791F), width: 2)),
+        child: Text('B. Agency Purchase Cost — administrator only${t.cost ? ' (changed)' : ''}\nThe agency pays its supplier ${c.isEmpty ? '(not set)' : '₹$c'} per case.')),
+      const SizedBox(height: 10),
+      Text(_approveNow && r.isNotEmpty ? 'The retailer price will be approved immediately.' : 'The retailer price stays pending until an administrator approves it.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+    ])), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Go back')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(_approveNow && r.isNotEmpty ? 'Confirm and approve' : 'Confirm and save'))]));
+    return ok == true;
+  }
+
   Future<void> _save(bool admin) async {
     if (!_form.currentState!.validate()) return;
+    if (admin && !await _confirmPrices()) return;
     setState(() { _busy = true; _error = null; });
     final api = ref.read(apiProvider), editing = widget.id != null;
     try {
@@ -144,16 +192,29 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if (!editing || admin) field(TextFormField(controller: _mrp, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}), decoration: deco('Individual piece MRP', prefix: '₹ '), validator: validateMoney)),
         if (!editing || admin) field(InputDecorator(decoration: deco('Total case MRP', prefix: '₹ ', help: 'Calculated: piece MRP × pieces per case. It cannot be edited.'),
           child: Text(caseMrp(_mrp.text, _ppc.text) ?? '—', key: const ValueKey('case-mrp'), style: const TextStyle(fontWeight: FontWeight.w600)))),
-        if (!editing || admin) field(TextFormField(controller: _retail, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
+      ])),
+      const SizedBox(height: 12),
+      if (!editing || admin) _priceBlock(key: const ValueKey('price-retail'), color: const Color(0xFFE8F3EC), border: InaivoColors.forest, tag: 'Charged to the retailer', tagColor: InaivoColors.forest, title: 'A. Retail Selling Price',
+        text: 'What the retailer pays the agency for one case. Shown to office staff, salesmen and customers once approved.', children: [
+        TextFormField(controller: _retail, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
           decoration: deco('Retailer selling price per case', prefix: '₹ ', help: 'Leave empty if not decided: it is needed before a price can be approved. It cannot be higher than the case MRP.'),
           validator: (v) {
             final e = validateMoneyOptional(v); if (e != null) return e;
             final r = paise(v), c = paise(caseMrp(_mrp.text, _ppc.text));
             return r != null && c != null && r > c ? 'The retailer price cannot be higher than the case MRP.' : null;
-          })),
-        if (admin) field(TextFormField(controller: _dist, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: deco('Distributor purchase cost per case (optional)', prefix: '₹ ', help: 'What the agency pays its supplier. Only administrators see it; never a selling price.'), validator: validateMoneyOptional)),
-      ])),
+          }),
+        const SizedBox(height: 12),
+        InputDecorator(decoration: deco('Selling price per piece (calculated)', prefix: '₹ ', help: 'Retailer price per case ÷ pieces per case. Not entered by hand.'),
+          child: Text(pieceSelling() ?? '—', key: const ValueKey('piece-selling'), style: const TextStyle(fontWeight: FontWeight.w600))),
+        if (editing) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_orig?['pendingPrice'] != null ? 'Pending approval' : _orig?['retailerCasePrice'] != null ? 'Approved' : 'Price not yet approved', style: const TextStyle(fontWeight: FontWeight.w600))),
+      ]),
+      if (admin) _priceBlock(key: const ValueKey('price-cost'), color: const Color(0xFFFFF6E0), border: const Color(0xFFB7791F), dashed: true, tag: '🔒 Administrator only', tagColor: const Color(0xFFB7791F), title: 'B. Agency Purchase Cost',
+        text: 'What the agency pays its supplier for one case. Internal: never shown to office staff, salesmen or customers, and never a selling price.', children: [
+        TextFormField(controller: _dist, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
+          decoration: deco('Distributor purchase cost per case (optional)', prefix: '₹ ', help: 'Your cost. Leave empty if not known.'), validator: validateMoneyOptional),
+      ]),
+      if (admin && paise(_retail.text) != null && paise(_retail.text) == paise(_dist.text)) _priceWarning('The retailer selling price and the agency purchase cost are the same amount (₹${_retail.text.trim()}). Check that each figure is in the right section: A is what the retailer pays you, B is what you pay your supplier.'),
+      if (admin && paise(_retail.text) != null && paise(_dist.text) != null && paise(_retail.text)! < paise(_dist.text)!) _priceWarning('The retailer selling price is lower than your purchase cost, so each case would be sold at a loss.'),
       const SizedBox(height: 12),
       SectionCard(title: 'Image', child: Row(children: [
         if (_image != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(_image!.bytes, width: 64, height: 64, fit: BoxFit.cover))

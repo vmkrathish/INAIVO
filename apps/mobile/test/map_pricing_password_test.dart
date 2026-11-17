@@ -122,6 +122,31 @@ void main() {
       expect(find.text('The retailer price cannot be higher than the case MRP.'), findsNothing);
     });
 
+    testWidgets('the retail selling price and the agency purchase cost are separate, labelled blocks; the piece selling price is calculated', (t) async {
+      t.view.physicalSize = const Size(900, 3000); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+      await t.pumpWidget(_form(_admin)); await t.pumpAndSettle();
+      final retail = find.byKey(const ValueKey('price-retail')), cost = find.byKey(const ValueKey('price-cost'));
+      expect(find.descendant(of: retail, matching: find.text('A. Retail Selling Price')), findsOneWidget);
+      expect(find.descendant(of: retail, matching: find.text('CHARGED TO THE RETAILER')), findsOneWidget);
+      expect(find.descendant(of: cost, matching: find.text('B. Agency Purchase Cost')), findsOneWidget);
+      expect(find.descendant(of: cost, matching: find.textContaining('ADMINISTRATOR ONLY')), findsOneWidget);
+      expect(find.descendant(of: retail, matching: find.widgetWithText(TextFormField, 'Retailer selling price per case')), findsOneWidget);
+      expect(find.descendant(of: retail, matching: find.textContaining('Distributor')), findsNothing);   // never in the same block
+      await t.enterText(find.widgetWithText(TextFormField, 'Individual piece MRP'), '30');
+      await t.enterText(find.widgetWithText(TextFormField, 'Pieces per case'), '9');
+      await t.enterText(find.widgetWithText(TextFormField, 'Retailer selling price per case'), '220'); await t.pump();
+      expect(t.widget<Text>(find.byKey(const ValueKey('piece-selling'))).data, '24.44');
+      await t.enterText(find.widgetWithText(TextFormField, 'Distributor purchase cost per case (optional)'), '220'); await t.pump();
+      expect(find.textContaining('are the same amount'), findsOneWidget);
+    });
+
+    testWidgets('office staff get neither the cost block nor its text', (t) async {
+      t.view.physicalSize = const Size(900, 2400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+      await t.pumpWidget(_form(_office)); await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('price-cost')), findsNothing);
+      expect(find.textContaining('Agency Purchase Cost'), findsNothing);
+    });
+
     testWidgets('office staff never see the distributor purchase cost field', (t) async {
       t.view.physicalSize = const Size(900, 2400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
       await t.pumpWidget(_form(_office)); await t.pumpAndSettle();

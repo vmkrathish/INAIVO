@@ -537,3 +537,15 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-btn.x-btn-comp { background: #0e7490; border-color: #0e7490; color: #fff; } .x-btn.x-btn-comp:hover:not(:disabled) { background: #0b5e75; }
 .x-inv-hits .x-prod-hit { display: grid; }
 .x-line-head { display: flex; gap: 12px; align-items: flex-start; } .x-line-head .info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* Pricing form: three price kinds that must never be mistaken for one another */
+.x-price-block{border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin:12px 0;background:var(--surface-2)}
+.x-price-block h4{margin:0 0 2px;font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.x-price-block>p{margin:0 0 12px;color:var(--muted);font-size:13px}
+.x-price-block.retail{background:var(--forest-50);border-color:var(--forest);border-left-width:5px}
+.x-price-block.cost{background:#fff6e0;border:2px dashed #b7791f;color:#4a3410}
+.x-price-block.cost>p{color:#6b4a14}
+.x-price-tag{font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:var(--surface);border:1px solid var(--line);color:var(--muted)}
+.x-price-block.retail .x-price-tag{background:var(--forest);border-color:var(--forest);color:#fff}
+.x-price-tag.lock{background:#b7791f;border-color:#b7791f;color:#fff}
+.x-price-state{margin-top:10px}

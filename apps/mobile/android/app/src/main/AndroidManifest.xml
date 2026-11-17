@@ -2,6 +2,9 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Talks to the INAIVO API over HTTPS. Nothing else is requested. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Device location is requested only when the person taps "Use current location" on the shop form. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <!-- Push notifications are not implemented yet (the Firebase packages are present but unused). Drop the permissions they add. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove"/>
     <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove"/>
