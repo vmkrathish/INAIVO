@@ -6,6 +6,7 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../common/qty.dart';
 
 const _typeLabel = {'CUSTOMER_ORDER': 'Customer order', 'FIELD_SALE': 'Field sale'};
 const _orderTabs = <(String?, String)>[(null, 'All'), ('SUBMITTED', 'Submitted'), ('CONFIRMED', 'Confirmed'), ('INVOICED', 'Invoiced'), ('PARTIALLY_DELIVERED', 'Part delivered'), ('DELIVERED', 'Delivered'), ('CANCELLED', 'Cancelled')];
@@ -151,7 +152,7 @@ class ShopScreen extends ConsumerStatefulWidget {
   @override ConsumerState<ShopScreen> createState() => _ShopState();
 }
 class _ShopState extends ConsumerState<ShopScreen> {
-  String _q = ''; final _notes = TextEditingController(); String? _error; bool _busy = false; String _key = newKey();
+  String _q = ''; final _notes = TextEditingController(); String? _error; bool _busy = false; String _key = newKey(); final _limits = <String, (int, int?)>{};   // productId -> (pieces per case, orderable pieces) from the catalogue on screen
   @override void dispose() { _notes.dispose(); super.dispose(); }
   /// Case quantity and loose pieces become two lines of the same product; each unit keeps its own conversion.
   void _add(Json p, List<(Json, int)> parts) {
@@ -164,9 +165,20 @@ class _ShopState extends ConsumerState<ShopScreen> {
     }
     ref.read(cartProvider.notifier).state = cart;
   }
+  int _inCart(List<CartLine> cart, String productId) => cart.where((l) => l.productId == productId).fold(0, (t, l) => t + l.qty * l.pieces);
+  /// The first product whose cart quantity is more than the customer-orderable stock (immediate feedback; the server re-checks the order).
+  String? _overLimit(List<CartLine> cart) {
+    for (final id in cart.map((l) => l.productId).toSet()) {
+      final lim = _limits[id]; if (lim == null || lim.$2 == null) continue;
+      final have = _inCart(cart, id);
+      if (have > lim.$2!) return '${cart.firstWhere((l) => l.productId == id).name}: only ${describeQty(lim.$2! < 0 ? 0 : lim.$2!, lim.$1)} available; your cart has ${describeQty(have, lim.$1)}.';
+    }
+    return null;
+  }
   Future<void> _place() async {
     final cart = ref.read(cartProvider);
     if (cart.isEmpty) { setState(() => _error = 'Add at least one product.'); return; }
+    final over = _overLimit(cart); if (over != null) { setState(() => _error = over); return; }
     setState(() { _busy = true; _error = null; });
     try {
       final o = await ref.read(apiProvider).postWith('/orders', {if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(), 'items': [for (final l in cart) {'productId': l.productId, 'packagingOptionId': l.unitId, 'quantity': l.qty}]}, headers: {'Idempotency-Key': _key}) as Json;
@@ -177,30 +189,31 @@ class _ShopState extends ConsumerState<ShopScreen> {
   }
   @override
   Widget build(BuildContext context) {
-    final cart = ref.watch(cartProvider), pending = cart.any((l) => l.unitPrice == null);
+    final cart = ref.watch(cartProvider), pending = cart.any((l) => l.unitPrice == null), over = _overLimit(cart);
     return PageScaffold(title: 'Shop', subtitle: "Prices are the agency's approved prices.", child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (cart.isNotEmpty) SectionCard(title: 'Your order', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (var i = 0; i < cart.length; i++) ListTile(contentPadding: EdgeInsets.zero, title: Text(cart[i].name), subtitle: Text('${cart[i].qty} × ${cart[i].unitName} (${cart[i].qty * cart[i].pieces} pcs) · ${cart[i].unitPrice == null ? 'price to be confirmed' : money(cart[i].unitPrice)}'),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(tooltip: 'Fewer ${cart[i].name}', icon: const Icon(Icons.remove_circle_outline), onPressed: () { final c = [...cart]; if (c[i].qty > 1) { c[i] = c[i].withQty(c[i].qty - 1); } else { c.removeAt(i); } ref.read(cartProvider.notifier).state = c; }),
-            IconButton(tooltip: 'More ${cart[i].name}', icon: const Icon(Icons.add_circle_outline), onPressed: () { final c = [...cart]; c[i] = c[i].withQty(c[i].qty + 1); ref.read(cartProvider.notifier).state = c; }),
+            IconButton(tooltip: 'More ${cart[i].name}', icon: const Icon(Icons.add_circle_outline), onPressed: (_limits[cart[i].productId]?.$2 != null && _inCart(cart, cart[i].productId) + cart[i].pieces > _limits[cart[i].productId]!.$2!) ? null : () { final c = [...cart]; c[i] = c[i].withQty(c[i].qty + 1); ref.read(cartProvider.notifier).state = c; }),
           ])),
         const Divider(), Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(pending ? 'Estimated total (priced items)' : 'Estimated total', style: const TextStyle(fontWeight: FontWeight.w600)), Text(money(_estimate(cart)), style: const TextStyle(fontWeight: FontWeight.w700))]),
         Text(pending ? 'Some items have no price yet. The agency confirms the price when it confirms your order.' : 'The final total is calculated by the server when the order is placed.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
         const SizedBox(height: 8), TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Note for the agency (optional)')),
-        if (_error != null) Text(_error!, style: const TextStyle(color: InaivoColors.brick)),
-        const SizedBox(height: 8), Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(180, 48)), onPressed: _busy ? null : _place, icon: const Icon(Icons.check), label: Text(_busy ? 'Placing…' : 'Place order'))),
+        if (over != null) Text(over, key: const Key('cart-over-limit'), style: const TextStyle(color: InaivoColors.brick)),
+        if (_error != null && _error != over) Text(_error!, style: const TextStyle(color: InaivoColors.brick)),
+        const SizedBox(height: 8), Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(180, 48)), onPressed: _busy || over != null ? null : _place, icon: const Icon(Icons.check), label: Text(_busy ? 'Placing…' : 'Place order'))),
       ])),
       if (cart.isNotEmpty) const SizedBox(height: 16),
       SearchField(hint: 'Search products', onChanged: (v) => setState(() => _q = v)), const SizedBox(height: 12),
-      _Catalogue(key: ValueKey(_q), search: _q, onAdd: _add),
+      _Catalogue(key: ValueKey(_q), search: _q, onAdd: _add, inCart: (id) => _inCart(cart, id), onLimits: (m) { _limits.addAll(m); }),
     ]));
   }
 }
 
 class _Catalogue extends ConsumerStatefulWidget {
-  final String search; final void Function(Json product, List<(Json, int)> parts) onAdd;
-  const _Catalogue({super.key, required this.search, required this.onAdd});
+  final String search; final void Function(Json product, List<(Json, int)> parts) onAdd; final int Function(String productId) inCart; final void Function(Map<String, (int, int?)>) onLimits;
+  const _Catalogue({super.key, required this.search, required this.onAdd, required this.inCart, required this.onLimits});
   @override ConsumerState<_Catalogue> createState() => _CatalogueState();
 }
 class _CatalogueState extends ConsumerState<_Catalogue> {
@@ -211,14 +224,15 @@ class _CatalogueState extends ConsumerState<_Catalogue> {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go()));
     if (!snap.hasData) return const LoadingPanel();
     if (snap.data!.isEmpty) return const EmptyState(title: 'No products found', icon: Icons.search_off);
-    return Column(children: [for (final p in snap.data!) Padding(padding: const EdgeInsets.only(bottom: 10), child: ProductTile(key: ValueKey('${p['productId']}'), p: p, onAdd: widget.onAdd))]);
+    widget.onLimits({for (final p in snap.data!) '${p['productId']}': ((p['casePieces'] as num?)?.toInt() ?? 0, (p['orderablePieces'] as num?)?.toInt())});
+    return Column(children: [for (final p in snap.data!) Padding(padding: const EdgeInsets.only(bottom: 10), child: ProductTile(key: ValueKey('${p['productId']}'), p: p, onAdd: widget.onAdd, inCart: widget.inCart('${p['productId']}')))]);
   });
 }
 
 /// One product with separate Case/Tray and Piece quantity boxes. Add is disabled only for a stated reason.
 class ProductTile extends StatefulWidget {
-  final Json p; final void Function(Json, List<(Json, int)>) onAdd;
-  const ProductTile({super.key, required this.p, required this.onAdd});
+  final Json p; final void Function(Json, List<(Json, int)>) onAdd; final int inCart;
+  const ProductTile({super.key, required this.p, required this.onAdd, this.inCart = 0});
   @override State<ProductTile> createState() => _ProductTileState();
 }
 class _ProductTileState extends State<ProductTile> {
@@ -230,8 +244,11 @@ class _ProductTileState extends State<ProductTile> {
     if (units.isEmpty) return RecordCard(title: fullProductName(p), subtitle: s(p['productCode']), lines: const ['Not available to order yet.']);
     Json? caseU, pieceU;
     for (final x in units) { if (x['unitCode'] == 'PIECE') { pieceU = x; } else { caseU ??= x; } }
-    final nCases = int.tryParse(_cases.text) ?? 0, nLoose = int.tryParse(_loose.text) ?? 0, per = (caseU?['pieceQuantity'] as num?)?.toInt() ?? 0;
-    final reason = out ? 'Out of stock' : (nCases + nLoose < 1 ? 'Enter a case or piece quantity' : '');
+    final per = (caseU?['pieceQuantity'] as num?)?.toInt() ?? (p['casePieces'] as num?)?.toInt() ?? 0, limit = (p['orderablePieces'] as num?)?.toInt(), left = limit == null ? null : (limit - widget.inCart < 0 ? 0 : limit - widget.inCart);
+    // One shared rule (features/common/qty.dart, same as the server and the web app): extra loose pieces become whole cases.
+    final problem = checkQty(_cases.text, _loose.text, per > 0 ? per : null, left, requireQty: false), norm = problem == null ? normalizeQty(_cases.text, _loose.text, per > 0 ? per : null) : null, total = norm?.total ?? 0;
+    final nCases = norm?.cases ?? 0, nLoose = norm?.loose ?? 0;
+    final reason = out ? 'Out of stock' : problem ?? (total < 1 ? 'Enter a case or piece quantity' : (nLoose > 0 && pieceU == null ? 'Loose pieces cannot be ordered for this product' : ''));
     final priceNote = p['priced'] == true ? null : 'Price to be confirmed by the agency';
     return Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [Expanded(child: Text(fullProductName(p), style: const TextStyle(fontWeight: FontWeight.w700))), if (out) const StatusChip('Out of stock', tone: Tone.bad) else const StatusChip('Available', tone: Tone.good)]),
@@ -246,7 +263,7 @@ class _ProductTileState extends State<ProductTile> {
       ]),
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: Text(reason.isNotEmpty ? reason : (nCases > 0 ? '$nCases × $per${nLoose > 0 ? ' + $nLoose pcs' : ''} = ${nCases * per + nLoose} pieces' : '$nLoose pieces'), style: TextStyle(color: out ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
+        Expanded(child: Text(reason.isNotEmpty ? reason : '${piecesText(total)} in total${per > 0 && (nCases != (int.tryParse(_cases.text) ?? 0) || nLoose != (int.tryParse(_loose.text) ?? 0)) ? ' · counts as ${caseCountText(nCases)}${nLoose > 0 ? ' + ${piecesText(nLoose)}' : ''}' : ''}${left != null && !out ? ' · up to ${describeQty(left, per > 0 ? per : null)} available' : ''}', key: const Key('shop-qty-note'), style: TextStyle(color: out || problem != null ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
         FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(100, 44)), onPressed: reason.isNotEmpty ? null : () {
           widget.onAdd(p, [if (caseU != null && nCases > 0) (caseU, nCases), if (pieceU != null && nLoose > 0) (pieceU, nLoose)]); _cases.clear(); _loose.clear(); setState(() {});
         }, icon: const Icon(Icons.add_shopping_cart, size: 18), label: const Text('Add')),

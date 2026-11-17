@@ -113,17 +113,39 @@ class LoadFormScreen extends ConsumerStatefulWidget {
 class _LoadFormState extends ConsumerState<LoadFormScreen> {
   final _lines = <QtyLine>[]; final _notes = TextEditingController(); String? _vehicle; String _direction = 'LOAD'; bool _busy = false; late final Future<List<Json>> _vehicles = ref.read(apiProvider).list('/inventory/vehicles');
   @override void dispose() { _notes.dispose(); for (final l in _lines) { l.dispose(); } super.dispose(); }
-  bool get _ok => _vehicle != null && _lines.isNotEmpty && _lines.every((l) => l.c + l.l > 0);
+  // What can actually be taken: godown stock for a load, the vehicle's stock for an unload. Keyed by product; missing = still being fetched.
+  final _avail = <String, int?>{}; int _gen = 0; List<Json> _vlist = const [];
+  bool get _ok => _vehicle != null && !linesInvalid(_lines, available: _avail);
+  void _reset() { _gen++; _avail.clear(); _ensureStock(); }
+  Future<void> _ensureStock() async {
+    final gen = _gen, direction = _direction, vehicle = _vehicle;
+    for (final l in _lines) {
+      if (_avail.containsKey(l.productId)) continue;
+      if (direction == 'UNLOAD' && vehicle == null) continue;
+      try {
+        final d = await ref.read(apiProvider).map('/inventory/stock/${l.productId}');
+        if (!mounted || gen != _gen) return;
+        int? have;
+        if (direction == 'LOAD') {
+          final g = rows(d['godown']); have = g.isEmpty ? 0 : n(g.first['availablePieces']) - n(g.first['pendingOutPieces']);
+        } else {
+          final loc = _vlist.firstWhere((v) => '${v['id']}' == vehicle, orElse: () => const {})['locationId'];
+          final v = rows(d['vehicles']).where((r) => '${r['locationId']}' == '$loc'); have = v.isEmpty ? 0 : n(v.first['totalPieces']) - n(v.first['pendingOutPieces']);
+        }
+        setState(() => _avail[l.productId] = have! < 0 ? 0 : have);
+      } catch (_) { if (mounted && gen == _gen) setState(() => _avail[l.productId] = 0); }   // unknown stock blocks the submit, never allows it
+    }
+  }
   @override
   Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'Load / unload a vehicle', subtitle: 'Submitted for approval. Stock moves when it is approved.', actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SectionCard(title: 'Details', child: Column(children: [
-        FutureBuilder<List<Json>>(future: _vehicles, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _vehicle, isExpanded: true, decoration: deco('Vehicle', help: snap.hasError ? 'Vehicles could not be loaded' : null),
-          items: [for (final v in (snap.data ?? const <Json>[]).where((v) => v['active'] == true)) DropdownMenuItem(value: '${v['id']}', child: Text('${s(v['vehicleName'])} · ${s(v['registrationNumber'])}', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _vehicle = v))),
-        const SizedBox(height: 10), ChoiceRow(options: const [('LOAD', 'Load onto vehicle'), ('UNLOAD', 'Unload to godown')], value: _direction, onChanged: (v) => setState(() => _direction = v ?? 'LOAD')),
+        FutureBuilder<List<Json>>(future: _vehicles, builder: (c, snap) { _vlist = snap.data ?? const []; return DropdownButtonFormField<String>(initialValue: _vehicle, isExpanded: true, decoration: deco('Vehicle', help: snap.hasError ? 'Vehicles could not be loaded' : null),
+          items: [for (final v in (snap.data ?? const <Json>[]).where((v) => v['active'] == true)) DropdownMenuItem(value: '${v['id']}', child: Text('${s(v['vehicleName'])} · ${s(v['registrationNumber'])}', overflow: TextOverflow.ellipsis))], onChanged: (v) { setState(() => _vehicle = v); _reset(); }); }),
+        const SizedBox(height: 10), ChoiceRow(options: const [('LOAD', 'Load onto vehicle'), ('UNLOAD', 'Unload to godown')], value: _direction, onChanged: (v) { setState(() => _direction = v ?? 'LOAD'); _reset(); }),
         const SizedBox(height: 10), TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Notes')),
       ])),
-      const SizedBox(height: 16), SectionCard(title: 'Products', child: QtyLinesEditor(lines: _lines, onChanged: () => setState(() {}))), const SizedBox(height: 16),
+      const SizedBox(height: 16), SectionCard(title: 'Products', child: QtyLinesEditor(lines: _lines, available: _avail, availableLabel: _direction == 'LOAD' ? 'Available in godown' : 'On this vehicle', onChanged: () { setState(() {}); _ensureStock(); })), const SizedBox(height: 16),
       Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(200, 48)), icon: const Icon(Icons.send_outlined), label: Text(_busy ? 'Submitting…' : 'Submit for approval'), onPressed: _ok && !_busy ? () async {
         setState(() => _busy = true);
         try {

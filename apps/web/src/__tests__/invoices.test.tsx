@@ -176,25 +176,46 @@ describe("invoice detail", () => {
 describe("invoice editor", () => {
   const PRODUCT = { productId: id(10), productCode: "COCA", name: "Coca-Cola 600ml", hsnCode: null, piecesPerCase: 24, ratePerCase: "910.00" };
   const CUST = { id: id(20), shopName: "Anbu Stores", ownerName: "Anbu", customerCode: "CUS-100000000001", city: "Salem", phone: "9700001001" };
-  it("builds a manual draft: pick a shop, add a product, validate the quantity, and POST cases/pieces/rate for the server to price", async () => {
-    as(OFFICE);
-    serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT] : m === "POST" && u.endsWith("/invoices") ? detail({ id: id(52), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null }) : null);
-    mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /><Route path="/invoices/:id" element={<div>detail page</div>} /></Routes>, "/invoices/new");
-    const save = () => screen.getByRole("button", { name: /Save draft and preview/ }) as HTMLButtonElement;
-    expect(save().disabled).toBe(true);
+  const fillBill = async () => {
     fireEvent.click(await screen.findByRole("button", { name: /Anbu Stores/ }));
     fireEvent.change(screen.getByLabelText("Add a product"), { target: { value: "coca" } });
     fireEvent.click(await screen.findByRole("button", { name: "Add" }));
     expect((screen.getByLabelText("Rate per case for Coca-Cola 600ml") as HTMLInputElement).placeholder).toContain("Rs.910.00");   // the approved price is shown, never typed in for them
-    fireEvent.change(screen.getByLabelText("Cases for Coca-Cola 600ml"), { target: { value: "2" } });
+  };
+  const mountNew = () => mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /><Route path="/invoices/:id" element={<div>detail page</div>} /></Routes>, "/invoices/new");
+  it("builds a manual draft: loose pieces become whole cases, the total is shown, and the server prices it", async () => {
+    as(OFFICE);
+    serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT] : m === "POST" && u.endsWith("/invoices") ? detail({ id: id(52), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null }) : null)
+    mountNew();
+    const save = () => screen.getByRole("button", { name: /Save and issue invoice|Save draft and preview/ }) as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
+    await fillBill();
+    fireEvent.click(screen.getByLabelText(/Issue the invoice now/));   // keep it as a draft
+    fireEvent.change(screen.getByLabelText("Cases for Coca-Cola 600ml"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Loose pieces for Coca-Cola 600ml"), { target: { value: "30" } });
-    expect(await screen.findByText(/loose pieces must be fewer than 24/)).toBeTruthy(); expect(save().disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Loose pieces for Coca-Cola 600ml"), { target: { value: "6" } });
+    expect(await screen.findByText(/54 pieces \(counts as 2 cases \+ 6 pieces\)/)).toBeTruthy();
     await waitFor(() => expect(save().disabled).toBe(false));
     fireEvent.click(save());
     expect(await screen.findByText("detail page")).toBeTruthy();
     const post = calls.find(c => c.method === "POST" && c.url.endsWith("/invoices"))!;
-    expect(JSON.parse(post.body!)).toEqual({ customerId: id(20), lines: [{ productId: id(10), cases: 2, pieces: 6, lineType: "ORDERED" }] });   // no rate sent: the server uses the approved price
+    expect(JSON.parse(post.body!)).toEqual({ customerId: id(20), lines: [{ productId: id(10), cases: 2, pieces: 6, lineType: "ORDERED" }] });   // normalised; no rate sent: the server uses the approved price
+    expect(calls.some(c => c.url.endsWith("/issue"))).toBe(false);
+  });
+  it("Create Bill saves, issues through the invoice workflow and records the payment received", async () => {
+    as(OFFICE);
+    serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT]
+      : m === "POST" && u.endsWith("/invoices") ? detail({ id: id(52), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null })
+      : m === "POST" && u.endsWith(`/invoices/${id(52)}/issue`) ? detail({ id: id(52) }) : m === "POST" && u.endsWith(`/invoices/${id(52)}/payments`) ? detail({ id: id(52) }) : null);
+    mountNew();
+    await fillBill();
+    fireEvent.change(screen.getByLabelText("Cases for Coca-Cola 600ml"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "500" } });
+    const btn = await screen.findByRole("button", { name: /Save, issue and record payment/ });
+    fireEvent.click(btn);
+    expect(await screen.findByText("detail page")).toBeTruthy();
+    const order = calls.filter(c => c.method === "POST").map(c => c.url.replace(/^.*\/invoices/, "/invoices"));
+    expect(order.slice(-3)).toEqual(["/invoices", `/invoices/${id(52)}/issue`, `/invoices/${id(52)}/payments`]);
+    expect(JSON.parse(calls.find(c => c.url.endsWith("/payments"))!.body!)).toEqual({ amount: "500", method: "CASH" });
   });
   it("an issued invoice cannot be edited: the editor says so and links to the invoice", async () => {
     as(OFFICE); serve(u => (u.endsWith(`/invoices/${id(50)}`) ? detail() : null));

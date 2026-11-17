@@ -48,12 +48,15 @@ def product_stock(product_id: UUID, _: Principal = Depends(_READ), db: Session =
 
 
 class LowStockIn(CamelModel):
+    """Either `pieces`, or `cases` + `loose` (converted by the server with the product's own case size). All empty = clear the threshold."""
     pieces: int | None = Field(default=None, ge=0, le=10_000_000)
+    cases: int | None = Field(default=None, ge=0, le=1_000_000)
+    loose: int | None = Field(default=None, ge=0, le=10_000_000)
 
 
 @router.put("/products/{product_id}/low-stock", status_code=204)
 def low_stock(product_id: UUID, body: LowStockIn, principal: Principal = Depends(_WRITE), db: Session = Depends(get_db)):
-    svc.set_low_stock(db, principal, product_id, body.pieces)
+    svc.set_low_stock(db, principal, product_id, body.pieces, body.cases, body.loose)
 
 
 # ---- inward ------------------------------------------------------------------------------------------------------------------------------------------------

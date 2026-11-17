@@ -39,6 +39,7 @@ import { ClosingPage } from "./features/orders/ClosingPage.tsx";
 import { InvoicesPage } from "./features/invoices/InvoicesPage.tsx";
 import { InvoiceDetailPage } from "./features/invoices/InvoiceDetailPage.tsx";
 import { InvoiceEditorPage } from "./features/invoices/InvoiceEditorPage.tsx";
+import { RoutesPage } from "./features/routes/RoutesPage.tsx";
 import { MyProfilePage } from "./features/auth/MyProfilePage.tsx";
 
 /** A direct URL to a screen the role may not use. The server refuses the data anyway (403/404); this keeps the person on a clear page instead of an empty shell. */
@@ -148,10 +149,11 @@ export function App() {
         <Route path="closing" element={<ClosingPage />} />
         <Route path="my-stock" element={<MyStockPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
-        <Route path="agency" element={<AgencyPage />} />
+        <Route path="agency" element={<NotSalesman><AgencyPage /></NotSalesman>} />
+        <Route path="routes" element={<Guard anyOf={["route:read", "route:manage"]}><RoutesPage /></Guard>} />
         <Route path="my-profile" element={<MyProfilePage />} />
         <Route path="change-password" element={<ChangePasswordPage />} />
-        <Route path="settings/profile" element={<Navigate to="/agency" replace />} />
+        <Route path="settings/profile" element={<Navigate to="/my-profile" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

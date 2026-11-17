@@ -402,7 +402,10 @@ def test_agency_owner_name_round_trip(client, world):
     admin = H(client, world, "admin")
     r = client.put("/api/v1/agency/profile", headers=admin, json={**PROFILE, "ownerName": "M Kumar"})
     assert r.status_code == 200 and r.json()["ownerName"] == "M Kumar"
-    assert client.get("/api/v1/agency/profile", headers=H(client, world, "salesman")).json()["ownerName"] == "M Kumar"
+    assert client.get("/api/v1/agency/profile", headers=H(client, world, "office")).json()["ownerName"] == "M Kumar"
+    for who in ("salesman", "cust_user1"):   # no Agency Profile for them: the API gives only what the app header shows (name and logo)
+        got = client.get("/api/v1/agency/profile", headers=H(client, world, who)).json()
+        assert all(got.get(k) is None for k in ("ownerName", "legalName", "gstin", "phone", "email", "addressBlock"))
     assert client.put("/api/v1/agency/profile", headers=H(client, world, "office"), json={**PROFILE, "ownerName": "Hacker"}).status_code == 403
     assert client.put("/api/v1/agency/profile", headers=admin, json={k: v for k, v in PROFILE.items() if k != "ownerName"}).status_code == 422  # required
 

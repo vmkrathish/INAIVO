@@ -36,10 +36,11 @@ const navGroups = <NavGroup>[
   NavGroup('Business Operations', [NavItem('Shop', Icons.storefront_outlined, path: '/shop', perm: 'order:place'),
     NavItem('Bill Requests', Icons.receipt_long_outlined, path: '/bill-requests', anyOf: ['request:bill:create', 'request:review'], badge: NavBadge.billRequests),
     NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests),
-    NavItem('Orders', Icons.shopping_cart_outlined, path: '/orders', perm: 'order:read'), NavItem('Invoices', Icons.description_outlined, path: '/invoices', perm: 'invoice:read'),
+    NavItem('Orders', Icons.shopping_cart_outlined, path: '/orders', perm: 'order:read'), NavItem('Create Bill', Icons.add_card_outlined, path: '/invoices/new', perm: 'invoice:manage'), NavItem('Invoices', Icons.description_outlined, path: '/invoices', perm: 'invoice:read'),
+    NavItem('Routes', Icons.route_outlined, path: '/routes', anyOf: ['route:read', 'route:manage']),
     NavItem('Deliveries', Icons.local_shipping_outlined), NavItem('Payments', Icons.account_balance_wallet_outlined), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
     NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read')]),
-  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency'), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
+  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency', hideFor: ['SALESMAN', 'CUSTOMER']), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
     NavItem('Settings', Icons.tune)]),
 ];
 
@@ -49,9 +50,9 @@ final approvalsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref)
 final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/requests/counts'));
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
-  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/agency': 'Agency profile', '/my-profile': 'My profile', '/change-password': 'Change password',
+  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
   '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
-  '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/shop': 'Shop', '/bill-requests': 'Bill requests', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'New invoice', '/returns': 'Returns', '/closing': 'Daily closing'};
+  '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/shop': 'Shop', '/bill-requests': 'Bill requests', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'Create bill', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.
 final exitAppProvider = Provider<void Function()>((ref) => () { SystemNavigator.pop(); });
@@ -138,7 +139,7 @@ class _ExitPrompt extends StatelessWidget {
 class _Sidebar extends ConsumerWidget {
   final String location; final void Function(String) onNavigate;
   const _Sidebar({required this.location, required this.onNavigate});
-  bool _active(NavItem i) => i.path == '/' ? location == '/' : (i.path != null && (location == i.path || location.startsWith('${i.path}/')));
+  bool _active(NavItem i) => i.path == '/' ? location == '/' : (i.path != null && (location == i.path || location.startsWith('${i.path}/')) && !(i.path == '/invoices' && location == '/invoices/new'));
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider);
@@ -205,7 +206,7 @@ class _Header extends ConsumerWidget {
     final insets = EdgeInsets.only(top: mq.padding.top, left: showMenu ? mq.padding.left : 0, right: mq.padding.right);
 
     final agencyChip = InkWell(
-      borderRadius: BorderRadius.circular(99), onTap: () => context.go('/agency'),
+      borderRadius: BorderRadius.circular(99), onTap: (user?.role == 'SALESMAN' || user?.role == 'CUSTOMER') ? null : () => context.go('/agency'),   // only staff can open the Agency Profile; others just see the branding
       child: Container(
         constraints: BoxConstraints(maxWidth: phone ? 168 : 280), padding: const EdgeInsets.fromLTRB(5, 4, 12, 4),
         decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),

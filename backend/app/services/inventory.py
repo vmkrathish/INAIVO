@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit.service import audit
+from app.core import quantity as qty
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
 
@@ -70,11 +71,11 @@ def pieces_for(db: Session, product_id: UUID, cases: int, loose: int) -> tuple[i
     if row[0] != "APPROVED":
         raise bad_request("PRODUCT_NOT_APPROVED", "Only approved products can hold stock")
     per_case = _case_size(db, product_id)
-    if cases and not per_case:
-        raise bad_request("NO_CASE_SIZE", "This product has no case size set, so enter loose pieces only")
-    total = cases * (per_case or 0) + loose
-    if total <= 0:
-        raise bad_request("QUANTITY_REQUIRED", "Enter a quantity greater than zero")
+    try:
+        total = qty.total_pieces(cases, loose, per_case)
+        qty.check_available(total, total)   # only the "greater than zero" rule here; stock is checked by the caller against the real balance
+    except qty.QuantityError as e:
+        raise bad_request(e.code, e.message) from e
     return total, per_case
 
 
@@ -181,9 +182,15 @@ def locations(db: Session) -> list[dict]:
     return [dict(r) for r in db.execute(text("select l.id, l.name, l.location_type::text as location_type, l.active, l.vehicle_id from stock_locations l order by l.location_type, l.name")).mappings()]
 
 
-def set_low_stock(db: Session, principal: Principal, product_id: UUID, pieces: int | None) -> None:
+def set_low_stock(db: Session, principal: Principal, product_id: UUID, pieces: int | None, cases: int | None = None, loose: int | None = None) -> None:
+    """The threshold is stored as ONE effective piece count. It can be given as pieces, or as cases + loose pieces (converted with the product's own case size here)."""
     if db.execute(text("select 1 from products where id = :p"), {"p": product_id}).first() is None:
         raise not_found("Product")
+    if cases is not None or loose is not None:
+        try:
+            pieces = qty.threshold_pieces(cases or 0, loose or 0, _case_size(db, product_id))
+        except qty.QuantityError as e:
+            raise bad_request(e.code, e.message) from e
     db.execute(text("update products set low_stock_pieces = :v where id = :p"), {"v": pieces, "p": product_id})
     audit(db, actor_id=principal.user_id, action="inventory.low_stock_set", entity_type="product", entity_id=product_id, detail={"low_stock_pieces": pieces})
     db.commit()
@@ -433,13 +440,15 @@ def create_load(db: Session, principal: Principal, req) -> dict:
     for it in req.items:
         total, _ = pieces_for(db, it.product_id, it.cases, it.loose)
         source = godown if req.direction == "LOAD" else v["location_id"]
+        # serialise requests that compete for the same product at the same place: the check below and the insert then see each other's pending quantities
+        db.execute(text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"stock:{it.product_id}:{source}"})
         pending = db.execute(text("""select coalesce(sum(i.quantity_pieces), 0) from vehicle_load_items i join vehicle_loads l on l.id = i.vehicle_load_id
                                      where l.status = 'PENDING' and i.product_id = :p and ((l.direction = 'LOAD' and l.godown_location_id = :s) or (l.direction = 'UNLOAD' and l.vehicle_id = :ve))"""),
                              {"p": it.product_id, "s": source, "ve": req.vehicle_id}).scalar_one()
         have = _balance(db, it.product_id, source)
         if have - int(pending) < total:
             name = db.execute(text("select name from products where id = :p"), {"p": it.product_id}).scalar()
-            raise conflict("INSUFFICIENT_STOCK", f"Not enough stock of {name}: {max(have - int(pending), 0)} pieces available")
+            raise conflict("INSUFFICIENT_STOCK", f"Not enough stock of {name}: {max(have - int(pending), 0)} pieces available, {total} requested")
         lines.append((it.product_id, total))
     load_id = db.execute(text("""insert into vehicle_loads (load_number, vehicle_id, salesman_id, direction, status, created_by, godown_location_id, notes)
                                  values (:n, :v, :s, :d, 'PENDING', :u, :g, :notes) returning id"""),
@@ -641,6 +650,13 @@ def my_movements(db: Session, principal: Principal, *, product_id: UUID | None, 
 
 
 # ---- customer: availability only -------------------------------------------------------------------------------------------------------------------------
+
+def sellable_pieces(db: Session, product_ids: list[UUID]) -> dict[UUID, int]:
+    """Pieces a customer may still order per product (godown stock not already promised). Used only to validate; the quantity never leaves the server."""
+    if not product_ids:
+        return {}
+    return {r[0]: int(r[1]) for r in db.execute(text("select product_id, sellable_pieces from inventory_sellable(cast(:ids as uuid[]))"), {"ids": product_ids}).all()}
+
 
 def availability(db: Session, product_ids: list[UUID] | None) -> list[dict]:
     """Status only. Quantities, costs and locations never leave the server on this path."""

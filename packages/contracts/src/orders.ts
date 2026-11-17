@@ -35,7 +35,7 @@ export type OrderDetail = z.infer<typeof OrderDetail>;
 export const CatalogueUnit = z.object({ id: Id, unitCode: z.string(), displayName: z.string(), pieceQuantity: Int, unitPrice: Money.nullable() });
 export const CatalogueItem = z.object({
   productId: Id, productCode: z.string(), name: z.string(), brand: z.string().nullable(), priced: z.boolean(), casePieces: Int.nullable().optional(), caseLabel: z.string().nullable().optional(), units: z.array(CatalogueUnit),
-  availability: z.enum(["AVAILABLE", "OUT_OF_STOCK"]).optional(), onVehiclePieces: Int.optional(),
+  availability: z.enum(["AVAILABLE", "OUT_OF_STOCK"]).optional(), onVehiclePieces: Int.optional(), orderablePieces: Int.optional(),
 });
 export type CatalogueItem = z.infer<typeof CatalogueItem>;
 

@@ -189,6 +189,7 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
     prices = {r[0]: r[1] for r in db.execute(text("""select distinct on (product_id) product_id, full_case_price from product_prices where approval_status = 'APPROVED' and effective_from <= now()
                                                      and (effective_to is null or effective_to > now()) and product_id = any(cast(:ids as uuid[])) order by product_id, effective_from desc"""), {"ids": ids}).all()}
     status = {a["product_id"]: a["status"] for a in inv.availability(db, ids)} if customer else {}
+    orderable = inv.sellable_pieces(db, ids) if customer else {}
     on_vehicle: dict = {}
     if not customer:
         loc = _vehicle_location(db)
@@ -206,6 +207,7 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
                           "unit_price": str(line_amount_decimal(price, int(case["piece_quantity"]), int(u["piece_quantity"]))) if priced else None} for u in mine]}
         if customer:
             row["availability"] = status.get(r["id"], "OUT_OF_STOCK")
+            row["orderable_pieces"] = max(0, int(orderable.get(r["id"], 0)))   # early feedback only; place_order re-checks. Nothing is reserved by showing it.
         else:
             row["on_vehicle_pieces"] = on_vehicle.get(r["id"], 0)
         if not mine:
@@ -224,10 +226,17 @@ def place_order(db: Session, principal: Principal, req, key: str) -> tuple[dict,
     if existing:
         return get_order(db, principal, existing), True
     lines = _price_lines(db, req.items, customer=True, allow_unpriced=True)
-    avail = {a["product_id"]: a["status"] for a in inv.availability(db, [UUID(line["productId"]) for line in lines])}
+    ids = list({UUID(line["productId"]) for line in lines})
+    sellable = inv.sellable_pieces(db, ids)
+    asked: dict[str, int] = {}
+    for line in lines:                         # a case line and a loose-piece line of the same product are added together
+        asked[line["productId"]] = asked.get(line["productId"], 0) + int(line["pieces"])
     for line in lines:
-        if avail.get(UUID(line["productId"])) == "OUT_OF_STOCK":
+        have = sellable.get(UUID(line["productId"]), 0)
+        if have <= 0:
             raise conflict("OUT_OF_STOCK", f"{line['name']} is out of stock right now")
+        if asked[line["productId"]] > have:   # authoritative check: the screen only gives early feedback. Nothing is deducted or reserved here.
+            raise conflict("INSUFFICIENT_STOCK", f"Only {have} pieces of {line['name']} are available; you asked for {asked[line['productId']]}")
     sub = _totals(lines)
     try:
         oid = db.execute(text("""insert into orders (order_number, customer_id, status, subtotal, grand_total, notes, created_by, client_key)

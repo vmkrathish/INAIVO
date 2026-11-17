@@ -47,7 +47,8 @@ describe("Godown stock", () => {
     mount(<GodownStockPage />);
     const r = (await screen.findByText("Sample Soap")).closest("tr")!;
     expect(within(r).getByText("In stock")).toBeTruthy();
-    expect(within(r).getByText("21")).toBeTruthy();
+    expect(within(r).getByText("Physical stock: 2 cases + 3 pieces (21 pieces)")).toBeTruthy();   // units are always spelled out
+    expect(within(r).getByText(/Reserved: 0 pieces · Damaged: 0 pieces/)).toBeTruthy();
     expect(within(r).getAllByText("2").length).toBeGreaterThan(0);
     expect(screen.getByText("Out of stock", { selector: "span.x-badge" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Low/ }));
@@ -217,6 +218,7 @@ describe("Godown stock and order reservations", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ items: [row({ reservedPieces: 6, availablePieces: 15 })], total: 1, summary }));
     mount(<GodownStockPage />);
     const r = (await screen.findByText("Sample Soap")).closest("tr")!;
-    expect(within(r).getByText(/6 reserved for orders · 15 available/)).toBeTruthy();
+    expect(within(r).getByText(/Reserved: 6 pieces/)).toBeTruthy();
+    expect(within(r).getByText("Available: 1 case + 6 pieces (15 pieces)")).toBeTruthy();
   });
 });

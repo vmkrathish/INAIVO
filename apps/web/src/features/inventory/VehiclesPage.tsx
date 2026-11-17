@@ -1,13 +1,13 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Load, LoadList, StockList, UserPage, Vehicle } from "@inaivo/contracts";
+import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { Load, LoadList, ProductStock, StockList, UserPage, Vehicle } from "@inaivo/contracts";
 import { z } from "zod";
 import { api, apiVoid } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, StatusBadge, TextareaField, useToast } from "../../components/ui.tsx";
-import { emptyLine, INV, Line, LinesEditor, linesToItems, live, pieces, Qty, StockBadge, useApprovedProducts, useInventoryRefresh } from "./shared.tsx";
+import { Availability, emptyLine, INV, Line, LinesEditor, linesInvalid, linesToItems, live, pieces, Qty, StockBadge, useApprovedProducts, useInventoryRefresh } from "./shared.tsx";
 
 const LIMIT = 25;
 
@@ -114,17 +114,27 @@ function NewLoad({ vehicle, direction, onClose }: { vehicle: Vehicle; direction:
     onSuccess: r => { refresh(); toast.success(r.status === "APPROVED" ? `${r.loadNumber} done. Stock moved.` : `${r.loadNumber} sent for administrator approval.`); onClose(); },
     onError: e => { refresh(); setErr(errorText(e)); },
   });
+  const ids = [...new Set(lines.map(l => l.productId).filter(Boolean))];
+  const stock = useQueries({ queries: ids.map(id => ({ queryKey: [INV, "stock", "product", id], queryFn: () => api(`/inventory/stock/${id}`, {}, ProductStock), ...live })) });
+  const avail: Availability = pid => {
+    const i = ids.indexOf(pid), d = i >= 0 ? stock[i]?.data : undefined;
+    if (!d) return stock[i]?.isError ? 0 : undefined;
+    const row = load ? d.godown[0] : d.vehicles.find(r => r.locationId === vehicle.locationId || r.location === vehicle.vehicleName);
+    return row ? Math.max(0, (load ? row.availablePieces : row.totalPieces) - row.pendingOutPieces) : 0;
+  };
+  const invalid = linesInvalid(lines, products.data ?? [], avail, products.isLoading);
   const submit = () => {
     setErr("");
+    if (save.isPending || invalid) return;
     const built = linesToItems(lines, products.data ?? []);
     if ("error" in built) return setErr(built.error);
     save.mutate({ vehicleId: vehicle.id, direction, notes: notes.trim() || null, items: built.items });
   };
   return (
-    <Modal title={`${load ? "Load onto" : "Unload from"} ${vehicle.vehicleName}`} onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={submit}>{admin ? (load ? "Load vehicle" : "Unload vehicle") : "Submit for approval"}</Button></>}>
+    <Modal title={`${load ? "Load onto" : "Unload from"} ${vehicle.vehicleName}`} onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={invalid} onClick={submit}>{admin ? (load ? "Load vehicle" : "Unload vehicle") : "Submit for approval"}</Button></>}>
       <div style={{ display: "grid", gap: 14 }}>
         <Banner tone="info">{load ? "Stock leaves the godown and goes onto this vehicle" : "Stock leaves this vehicle and returns to the godown"}{admin ? " as soon as you confirm." : " once an administrator approves."} {vehicle.salesmanName && <>Salesman: <b>{vehicle.salesmanName}</b>.</>}</Banner>
-        <LinesEditor lines={lines} onChange={setLines} />
+        <LinesEditor lines={lines} onChange={setLines} available={avail} availableLabel={load ? "Available in godown" : "On this vehicle"} />
         <TextareaField label="Notes (optional)" value={notes} maxLength={500} onChange={e => setNotes(e.target.value)} />
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>

@@ -7,7 +7,8 @@ import { fromPaise, toPaise } from "../../lib/format.ts";
 import { Badge, Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, SearchBox, SelectField, SkeletonRows, TextareaField, useToast } from "../../components/ui.tsx";
 import { idem, live, ORD, rupees, useActionKey, useOrdersRefresh } from "./shared.tsx";
 import { useDebounced } from "../inventory/shared.tsx";
-import { fullProductName, packLabel, totalPieces } from "../../lib/pack.ts";
+import { fullProductName, packLabel } from "../../lib/pack.ts";
+import { check, describe as describeQty, piecesText, split } from "../../lib/qty.ts";
 
 interface CartLine { productId: string; name: string; code: string; unitId: string; unitName: string; unitPrice: string | null; qty: number; pieces: number }
 const CART_KEY = "inaivo.cart.v1";
@@ -42,6 +43,7 @@ export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale"; onDone:
     setErr("");
     if (sale && !customer) return setErr("Choose the shop you are selling to.");
     if (cart.length === 0) return setErr("Add at least one product.");
+    if (overLimit) return setErr(overLimit);
     if (sale && cart.some(l => l.unitPrice === null)) return setErr("One of the products has no approved price yet. Remove it to continue.");
     place.mutate();
   };
@@ -60,6 +62,16 @@ export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale"; onDone:
     });
   };
   const items = cat.data ?? [];
+  /** Pieces this person may still take, per product (customer: orderable stock; salesman: on the vehicle). The server re-checks every order. */
+  const limitOf = (p: CatalogueItem) => (sale ? p.onVehiclePieces : p.orderablePieces);
+  const inCart = (productId: string) => cart.filter(l => l.productId === productId).reduce((n, l) => n + l.qty * l.pieces, 0);
+  const overLimit = (() => {
+    for (const id of new Set(cart.map(l => l.productId))) {
+      const p = items.find(x => x.productId === id), lim = p ? limitOf(p) : undefined;
+      if (p && lim !== undefined && inCart(id) > lim) return `${p.name}: only ${describeQty(Math.max(0, lim), p.casePieces)} available; your cart has ${describeQty(inCart(id), p.casePieces)}.`;
+    }
+    return "";
+  })();
   return (
     <div className="x-order-grid">
       <Card>
@@ -69,7 +81,7 @@ export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale"; onDone:
         <div className="x-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search product" /></div>
         {cat.isLoading ? <SkeletonRows onRetry={() => cat.refetch()} /> : cat.isError ? <ErrorState error={cat.error} onRetry={() => cat.refetch()} /> : items.length === 0 ? (
           <EmptyState icon="package" title={q ? "No products match" : sale ? "Nothing on your vehicle" : "No products yet"}>{q ? "Try a different search." : sale ? "Ask the office to load stock onto your vehicle." : "Products appear here once the agency adds them."}</EmptyState>
-        ) : <div className="x-prod-list">{items.map(p => <ProductRow key={p.productId} p={p} sale={sale} onAdd={add} />)}</div>}
+        ) : <div className="x-prod-list">{items.map(p => <ProductRow key={p.productId} p={p} sale={sale} onAdd={add} limit={limitOf(p)} inCart={inCart(p.productId)} />)}</div>}
       </Card>
       <Card className="x-cart">
         <CardHead title={sale ? "This sale" : "Your cart"} sub={cart.length ? `${cart.length} ${cart.length === 1 ? "item" : "items"}` : "Nothing added yet"} />
@@ -85,38 +97,42 @@ export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale"; onDone:
           {cart.some(l => l.unitPrice === null) && <Banner tone="info">Some items have no price yet. The agency confirms the price when it confirms your order.</Banner>}
           <TextareaField label="Note (optional)" value={notes} maxLength={500} onChange={e => setNotes(e.target.value)} />
           {!sale && <Banner tone="info">The agency confirms your order and keeps the stock for you. You pay only after delivery, as agreed with the agency.</Banner>}
+          {overLimit && <small className="x-err" role="alert">{overLimit}</small>}
           {err && <small className="x-err" role="alert">{err}</small>}
-          <Button block loading={place.isPending} onClick={submit} icon={sale ? "check" : "cart"}>{sale ? "Record sale" : "Place order"}</Button>
+          <Button block loading={place.isPending} disabled={!!overLimit || place.isPending} onClick={submit} icon={sale ? "check" : "cart"}>{sale ? "Record sale" : "Place order"}</Button>
         </div>
       </Card>
     </div>
   );
 }
 
-function ProductRow({ p, sale, onAdd }: { p: CatalogueItem; sale: boolean; onAdd: (p: CatalogueItem, parts: { unitId: string; qty: number }[]) => void }) {
+function ProductRow({ p, sale, onAdd, limit, inCart }: { p: CatalogueItem; sale: boolean; onAdd: (p: CatalogueItem, parts: { unitId: string; qty: number }[]) => void; limit?: number; inCart: number }) {
   const caseUnit = p.units.find(u => u.unitCode === "CASE") ?? p.units.find(u => u.unitCode !== "PIECE"), pieceUnit = p.units.find(u => u.unitCode === "PIECE");
   const [cases, setCases] = useState(""), [loose, setLoose] = useState("");
   const out = sale ? (p.onVehiclePieces ?? 0) <= 0 : p.availability === "OUT_OF_STOCK";
-  const nCases = Number(cases || 0), nLoose = Number(loose || 0);
-  const total = totalPieces(nCases, nLoose, caseUnit?.pieceQuantity);
-  // Why Add is unavailable, in plain words: out of stock (or none on the vehicle) blocks; a missing price blocks only a sale (customers order, the agency prices at confirmation)
-  const reason = out ? (sale ? "None on your vehicle" : "Out of stock") : sale && !p.priced ? "No approved price yet: ask the office" : nCases + nLoose < 1 ? "Enter a case or piece quantity" : "";
+  const per = caseUnit?.pieceQuantity ?? p.casePieces ?? null;
+  const left = limit === undefined ? undefined : Math.max(0, limit - inCart);
+  // One shared rule (lib/qty.ts, same as the server): cases x pieces per case + loose, extra loose pieces become whole cases.
+  const chk = check(cases, loose, per, left, false), norm = chk.ok ? split(chk.total, per) : null, total = chk.ok ? chk.total : 0;
+  const needsPieceUnit = !!norm && norm.loose > 0 && !pieceUnit;
+  const reason = out ? (sale ? "None on your vehicle" : "Out of stock") : sale && !p.priced ? "No approved price yet: ask the office" : !chk.ok ? chk.message : total < 1 ? "Enter a case or piece quantity" : needsPieceUnit ? "Loose pieces cannot be ordered for this product" : "";
   const pack = packLabel(p.casePieces, p.caseLabel);
   return (
     <div className="x-prod-row">
       <div style={{ minWidth: 0 }}>
         <b>{p.name}</b>{pack && <span className="muted small"> – {pack}</span>}<div className="muted small">{p.productCode}{p.brand ? ` · ${p.brand}` : ""}</div>
-        <div style={{ marginTop: 4 }}>{sale ? <Badge tone={out ? "danger" : "success"}>{out ? "None on vehicle" : `${p.onVehiclePieces} on vehicle`}</Badge> : <Badge tone={out ? "danger" : "success"}>{out ? "Out of stock" : "Available"}</Badge>}
+        <div style={{ marginTop: 4 }}>{sale ? <Badge tone={out ? "danger" : "success"}>{out ? "None on vehicle" : `${piecesText(p.onVehiclePieces ?? 0)} on vehicle`}</Badge> : <Badge tone={out ? "danger" : "success"}>{out ? "Out of stock" : "Available"}</Badge>}
           {!p.priced && <Badge tone="warn">{sale ? "Price not set" : "Price to be confirmed"}</Badge>}</div>
       </div>
       <div className="x-prod-ctl">
         {caseUnit && <Field label={`${caseUnit.displayName}s${caseUnit.unitPrice ? ` · ${rupees(caseUnit.unitPrice)}` : ""}`} inputMode="numeric" value={cases} placeholder="0" disabled={out} onChange={e => setCases(e.target.value.replace(/\D/g, "").slice(0, 5))} style={{ width: 96 }} />}
         {pieceUnit && <Field label={`Pieces${pieceUnit.unitPrice ? ` · ${rupees(pieceUnit.unitPrice)}` : ""}`} inputMode="numeric" value={loose} placeholder="0" disabled={out} onChange={e => setLoose(e.target.value.replace(/\D/g, "").slice(0, 6))} style={{ width: 96 }} />}
         <Button sm variant="secondary" icon="plus" disabled={!!reason} onClick={() => {
-          onAdd(p, [...(caseUnit && nCases > 0 ? [{ unitId: caseUnit.id, qty: nCases }] : []), ...(pieceUnit && nLoose > 0 ? [{ unitId: pieceUnit.id, qty: nLoose }] : [])]); setCases(""); setLoose("");
+          if (!norm) return;
+          onAdd(p, [...(caseUnit && norm.cases > 0 ? [{ unitId: caseUnit.id, qty: norm.cases }] : []), ...(pieceUnit && norm.loose > 0 ? [{ unitId: pieceUnit.id, qty: norm.loose }] : [])]); setCases(""); setLoose("");
         }}>Add</Button>
       </div>
-      <small className={reason && !out ? "muted" : out ? "x-err" : "muted"} style={{ gridColumn: "1 / -1" }}>{reason || (caseUnit && nCases > 0 ? `${nCases} ${caseUnit.displayName.toLowerCase()}${nCases > 1 ? "s" : ""} × ${caseUnit.pieceQuantity}${nLoose ? ` + ${nLoose} pcs` : ""} = ${total} pieces` : nLoose > 0 ? `${nLoose} pieces` : "")}</small>
+      <small className={reason && !out && !chk.ok ? "x-err" : out ? "x-err" : "muted"} role={!chk.ok ? "alert" : undefined} style={{ gridColumn: "1 / -1" }}>{reason || (total > 0 ? `${piecesText(total)} in total${norm && per && (norm.cases !== Number(cases || 0) || norm.loose !== Number(loose || 0)) ? ` · counts as ${norm.cases} ${norm.cases === 1 ? "case" : "cases"}${norm.loose ? ` + ${piecesText(norm.loose)}` : ""}` : ""}` : "")}{!reason && left !== undefined && !out && <span className="muted"> · up to {describeQty(left, per)} available</span>}</small>
     </div>
   );
 }

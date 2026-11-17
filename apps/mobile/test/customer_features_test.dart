@@ -23,7 +23,7 @@ void main() {
     await t.enterText(find.byType(TextField).first, '2');
     await t.enterText(find.byType(TextField).last, '6');
     await t.pump();
-    expect(find.text('2 × 12 + 6 pcs = 30 pieces'), findsOneWidget);
+    expect(find.textContaining('30 pieces in total'), findsOneWidget);
     await t.tap(find.text('Add'));
     await t.pump();
     expect(added.single.map((e) => (e.$1['unitCode'], e.$2)).toList(), [('CASE', 2), ('PIECE', 6)]);

@@ -8,6 +8,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'qty_lines.dart';
+import '../common/qty.dart';
 
 /// Approve / reject for stock inward, vehicle loads and adjustments. Rejecting needs a reason. The server decides who may.
 Future<bool> decide(BuildContext context, WidgetRef ref, String path, {required String noun}) async {
@@ -49,8 +50,10 @@ class _GodownState extends ConsumerState<GodownStockScreen> {
           },
           itemBuilder: (c, r) => RecordCard(title: s(r['productName']), subtitle: '${s(r['productCode'])}${r['brand'] != null ? ' · ${r['brand']}' : ''}${r['category'] != null ? ' · ${r['category']}' : ''}',
             trailing: chip(r['status'] as String?),
-            lines: ['${casesText(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))} · ${whole(r['totalPieces'])} pcs in ${s(r['location'])}',
-              'Available ${whole(r['availablePieces'])} · Reserved ${whole(r['reservedPieces'])} · Damaged ${whole(r['damagedPieces'])}${n(r['pendingInwardPieces']) > 0 ? ' · Incoming ${whole(r['pendingInwardPieces'])}' : ''}'],
+            lines: ['Physical stock: ${describeQty(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))} · ${s(r['location'])}',
+              'Reserved: ${piecesText(n(r['reservedPieces']))} · Damaged: ${piecesText(n(r['damagedPieces']))}${n(r['pendingInwardPieces']) > 0 ? ' · Incoming: ${piecesText(n(r['pendingInwardPieces']))}' : ''}',
+              'Available: ${describeQty(n(r['availablePieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))}',
+              'Alert at or below: ${describeQty(n(r['lowStockAt']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))}'],
             onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ProductStockSheet(row: r, canEdit: write, onSaved: () => setState(() => _gen++))))),
       ]));
   }
@@ -63,8 +66,10 @@ class _ProductStockSheet extends ConsumerStatefulWidget {
 }
 class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
   late final Future<Json> _f = ref.read(apiProvider).map('/inventory/stock/${widget.row['productId']}');
-  late final _low = TextEditingController(text: '${widget.row['lowStockAt'] ?? ''}'); bool _busy = false;
-  @override void dispose() { _low.dispose(); super.dispose(); }
+  int? get _per { final v = widget.row['piecesPerCase']; return v == null || n(v) < 1 ? null : n(v); }
+  late final _lowCases = TextEditingController(text: _per == null ? '0' : '${n(widget.row['lowStockAt']) ~/ _per!}'), _lowLoose = TextEditingController(text: _per == null ? '${n(widget.row['lowStockAt'])}' : '${n(widget.row['lowStockAt']) % _per!}'); bool _busy = false;
+  int? get _effective => thresholdPieces(_lowCases.text, _lowLoose.text, _per);
+  @override void dispose() { _lowCases.dispose(); _lowLoose.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16), child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Text(s(widget.row['productName']), style: InaivoType.textHeading), Text(s(widget.row['productCode']), style: const TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 12),
@@ -72,19 +77,23 @@ class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
       if (snap.hasError) return ErrorPanel(snap.error!);
       if (!snap.hasData) return const LoadingPanel();
       final all = [...rows(snap.data!['godown']), ...rows(snap.data!['vehicles'])];
-      return SimpleTable(headers: const ['Location', 'Stock', 'Reserved', 'Available'], numeric: const {1, 2, 3}, data: [for (final r in all) [s(r['location']), casesText(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), whole(r['reservedPieces']), whole(r['availablePieces'])]]);
+      return SimpleTable(headers: const ['Location', 'Physical stock', 'Reserved', 'Damaged', 'Available'], numeric: const {1, 2, 3, 4}, data: [for (final r in all) [s(r['location']), describeQty(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), piecesText(n(r['reservedPieces'])), piecesText(n(r['damagedPieces'])), describeQty(n(r['availablePieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))]]);
     }),
     if (widget.canEdit) ...[
       const SizedBox(height: 14),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: TextField(controller: _low, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: deco('Low-stock level (pieces)', help: 'Shown as Low at or below this.'))),
-        const SizedBox(width: 10), Padding(padding: const EdgeInsets.only(top: 6), child: FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(90, 48)), onPressed: _busy ? null : () async {
-          setState(() => _busy = true);
-          final ok = await runAction(context, () => ref.read(apiProvider).put('/inventory/products/${widget.row['productId']}/low-stock', {'pieces': int.tryParse(_low.text.trim()) ?? 0}), success: 'Low-stock level saved.');
-          if (!context.mounted) return;
-          if (ok) { widget.onSaved(); Navigator.pop(context); } else { setState(() => _busy = false); }
-        }, child: const Text('Save'))),
+        Expanded(child: TextField(enabled: _per != null, controller: _lowCases, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], onChanged: (_) => setState(() {}), decoration: deco('Low-stock threshold (Cases)'))),
+        const SizedBox(width: 10),
+        Expanded(child: TextField(controller: _lowLoose, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], onChanged: (_) => setState(() {}), decoration: deco('Low-stock threshold (Loose pieces)'))),
       ]),
+      Padding(padding: const EdgeInsets.only(top: 6), child: Text(_effective == null ? 'Enter whole numbers.' : 'Effective alert level: ${describeQty(_effective!, _per)}. “Low” shows when available stock is at or below this.', key: const Key('effective-threshold'), style: TextStyle(color: _effective == null ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
+      const SizedBox(height: 8),
+      FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 48)), onPressed: _busy || _effective == null ? null : () async {
+        setState(() => _busy = true);
+        final ok = await runAction(context, () => ref.read(apiProvider).put('/inventory/products/${widget.row['productId']}/low-stock', {'cases': int.tryParse(_lowCases.text.trim()) ?? 0, 'loose': int.tryParse(_lowLoose.text.trim()) ?? 0}), success: 'Low-stock level saved.');
+        if (!context.mounted) return;
+        if (ok) { widget.onSaved(); Navigator.pop(context); } else { setState(() => _busy = false); }
+      }, child: const Text('Save alert level')),
     ],
   ])));
 }

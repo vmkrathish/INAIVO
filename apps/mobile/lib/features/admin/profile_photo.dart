@@ -66,7 +66,7 @@ class _ProfilePhotoState extends ConsumerState<ProfilePhotoCard> {
     final user = ref.watch(authUserProvider), id = user?.avatarFileId;
     return SectionCard(title: 'Profile photo', subtitle: 'Shown next to your name in the header. Only you and agency staff can see it.', child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
       Container(key: const ValueKey('profile-photo'), width: 72, height: 72, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(shape: BoxShape.circle, color: InaivoColors.forestTint),
-        child: id != null ? StoredImage(viewable: false, fileId: id, name: user?.fullName ?? 'Profile photo', size: 72, round: true) : Center(child: Text(initialsOf(user?.fullName ?? ''), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: InaivoColors.forest)))),
+        child: id != null ? StoredImage(viewable: true, fileId: id, name: user?.fullName ?? 'Profile photo', size: 72, round: true) : Center(child: Text(initialsOf(user?.fullName ?? ''), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: InaivoColors.forest)))),
       const SizedBox(width: 16),
       Expanded(child: Wrap(spacing: 8, runSpacing: 8, children: [
         OutlinedButton.icon(key: const Key('photo-camera'), onPressed: _busy ? null : () => _change(true), icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Take photo')),

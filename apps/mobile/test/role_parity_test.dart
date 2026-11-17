@@ -17,13 +17,13 @@ import 'package:inaivo/features/shell/app_shell.dart';
 
 // Permissions mirror backend/app/security/permissions.py for each role.
 const _office = ['user:read:customer', 'inventory:read', 'inventory:write', 'order:manage', 'order:read', 'return:manage', 'closing:review', 'request:review',
-  'invoice:read', 'invoice:manage', 'invoice:share', 'product:write', 'catalogue:read'];
-const adminUser = AuthUser(id: '1', fullName: 'Admin', role: 'ADMIN', phone: '1', permissions: [..._office, 'user:read', 'user:create:staff', 'inventory:approve', 'invoice:cancel', 'agency:write']);
+  'invoice:read', 'invoice:manage', 'invoice:share', 'product:write', 'catalogue:read', 'route:read', 'agency:read'];
+const adminUser = AuthUser(id: '1', fullName: 'Admin', role: 'ADMIN', phone: '1', permissions: [..._office, 'user:read', 'user:create:staff', 'inventory:approve', 'invoice:cancel', 'agency:write', 'route:manage']);
 const officeUser = AuthUser(id: '2', fullName: 'Office', role: 'OFFICE_STAFF', phone: '2', permissions: _office);
 const salesUser = AuthUser(id: '3', fullName: 'Salesman', role: 'SALESMAN', phone: '3',
-  permissions: ['stock:mine', 'user:read:customer', 'order:read', 'sale:read', 'closing:read', 'closing:submit', 'request:customer:create', 'request:bill:create', 'invoice:read', 'invoice:share', 'catalogue:read']);
+  permissions: ['stock:mine', 'user:read:customer', 'order:read', 'sale:read', 'closing:read', 'closing:submit', 'request:customer:create', 'request:bill:create', 'invoice:read', 'invoice:share', 'catalogue:read', 'route:read', 'agency:read']);
 const customerUser = AuthUser(id: '4', fullName: 'Shop', role: 'CUSTOMER', phone: '4',
-  permissions: ['order:read', 'order:place', 'return:read', 'return:request', 'invoice:read', 'invoice:share', 'catalogue:read']);
+  permissions: ['order:read', 'order:place', 'return:read', 'return:request', 'invoice:read', 'invoice:share', 'catalogue:read', 'agency:read']);
 
 /// Answers by path and records every request so a test can assert exactly what was sent.
 class Server implements HttpClientAdapter {
@@ -82,10 +82,10 @@ void size(WidgetTester t, double w, [double h = 1800]) { t.view.physicalSize = S
 void main() {
   group('navigation per role mirrors the web nav', () {
     for (final (user, shown, hidden) in [
-      (adminUser, ['Godown Stock', 'Users'], <String>[]),
-      (officeUser, ['Godown Stock', 'Customers', 'Categories', 'Brands', 'Manufacturers'], ['Users']),
-      (salesUser, ['Orders'], ['Godown Stock', 'Users', 'Pricing']),
-      (customerUser, ['Orders', 'Products'], ['Godown Stock', 'Users', 'Pricing', 'Categories', 'Brands', 'Manufacturers']),
+      (adminUser, ['Godown Stock', 'Users', 'Agency Profile', 'Create Bill', 'Routes', 'My Profile'], <String>[]),
+      (officeUser, ['Godown Stock', 'Customers', 'Categories', 'Brands', 'Manufacturers', 'Agency Profile', 'Create Bill', 'Routes'], ['Users']),
+      (salesUser, ['Orders', 'My Profile', 'Routes', 'Bill Requests'], ['Godown Stock', 'Users', 'Pricing', 'Agency Profile', 'Create Bill']),
+      (customerUser, ['Orders', 'Products', 'My Profile'], ['Godown Stock', 'Users', 'Pricing', 'Categories', 'Brands', 'Manufacturers', 'Agency Profile', 'Create Bill', 'Routes']),
     ]) {
       testWidgets(user.role, (t) async {
         size(t, 1280, 2600);

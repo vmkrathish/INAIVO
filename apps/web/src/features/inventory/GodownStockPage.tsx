@@ -6,14 +6,15 @@ import { api, apiVoid } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Button, Card, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, SearchBox, Segmented, SkeletonRows, StatCard, useToast } from "../../components/ui.tsx";
-import { INV, live, pieces, Qty, StockBadge, useDebounced, useInventoryRefresh } from "./shared.tsx";
+import { describe as describeQty, piecesText, thresholdPieces } from "../../lib/qty.ts";
+import { INV, live, Qty, StockBadge, useDebounced, useInventoryRefresh } from "./shared.tsx";
 
 type Filter = "ALL" | StockStatus;
 
 export function GodownStockPage() {
   const can = useCan(), write = can("inventory:write");
   const [search, setSearch] = useState(""), q = useDebounced(search), [status, setStatus] = useState<Filter>("ALL"), [category, setCategory] = useState("ALL");
-  const [detail, setDetail] = useState<{ id: string; name: string } | null>(null), [threshold, setThreshold] = useState<{ id: string; name: string; at: number } | null>(null);
+  const [detail, setDetail] = useState<{ id: string; name: string } | null>(null), [threshold, setThreshold] = useState<{ id: string; name: string; at: number; perCase: number | null } | null>(null);
   const list = useQuery({
     queryKey: [INV, "stock", q, status, category],
     queryFn: () => api(`/inventory/stock?${new URLSearchParams({ ...(q ? { search: q } : {}), ...(status !== "ALL" ? { status } : {}), ...(category !== "ALL" ? { categoryId: category } : {}) })}`, {}, StockList),
@@ -40,7 +41,7 @@ export function GodownStockPage() {
           <EmptyState icon="warehouse" title={filtered ? "No products match" : "No stock yet"}>{filtered ? "Try a different search or filter." : "Stock appears here once a stock inward is approved."}</EmptyState>
         ) : (
           <div className="x-table-wrap"><table className="x-table cards" aria-label="Godown stock"><thead><tr>
-            <th>Product</th><th>Category</th><th>Brand</th><th className="num">Per case</th><th className="num">Cases</th><th className="num">Loose</th><th className="num">Total pieces</th><th>Status</th><th>Last movement</th><th>Location</th><th /></tr></thead><tbody>
+            <th>Product</th><th>Category</th><th>Brand</th><th className="num">Per case</th><th className="num">Cases</th><th className="num">Loose</th><th className="num">Stock (cases and pieces)</th><th>Status</th><th>Last movement</th><th>Location</th><th /></tr></thead><tbody>
             {rows.map(r => (
               <tr key={`${r.productId}-${r.locationId}`}>
                 <td className="lead"><button className="name x-linkbtn" onClick={() => setDetail({ id: r.productId, name: r.productName })}>{r.productName}</button><div className="muted small">{r.productCode}</div></td>
@@ -49,11 +50,17 @@ export function GodownStockPage() {
                 <td className="num" data-label="Per case">{r.piecesPerCase ?? "—"}</td>
                 <td className="num" data-label="Cases">{r.cases}</td>
                 <td className="num" data-label="Loose">{r.loosePieces}</td>
-                <td className="num strong" data-label="Total pieces">{r.totalPieces.toLocaleString("en-IN")}{(r.pendingInwardPieces > 0 || r.pendingOutPieces > 0) && <div className="muted small">{r.pendingInwardPieces > 0 && `+${r.pendingInwardPieces} awaiting approval`}{r.pendingOutPieces > 0 && ` · ${r.pendingOutPieces} reserved for loading`}</div>}{r.reservedPieces > 0 && <div className="muted small">{r.reservedPieces.toLocaleString("en-IN")} reserved for orders · {r.availablePieces.toLocaleString("en-IN")} available</div>}</td>
+                <td className="num strong" data-label="Stock" style={{ minWidth: 230 }}>
+                  <div>Physical stock: {describeQty(r.totalPieces, r.piecesPerCase)}</div>
+                  <div className="muted small" style={{ fontWeight: 400 }}>Reserved: {piecesText(r.reservedPieces)} · Damaged: {piecesText(r.damagedPieces)}</div>
+                  <div style={{ fontWeight: 600 }}>Available: {describeQty(r.availablePieces, r.piecesPerCase)}</div>
+                  <div className="muted small" style={{ fontWeight: 400 }}>Alert at or below: {describeQty(r.lowStockAt, r.piecesPerCase)}</div>
+                  {(r.pendingInwardPieces > 0 || r.pendingOutPieces > 0) && <div className="muted small" style={{ fontWeight: 400 }}>{r.pendingInwardPieces > 0 && `+${piecesText(r.pendingInwardPieces)} awaiting approval`}{r.pendingOutPieces > 0 && ` · ${piecesText(r.pendingOutPieces)} reserved for loading`}</div>}
+                </td>
                 <td data-label="Status"><StockBadge status={r.status} /></td>
                 <td data-label="Last movement" className="muted">{formatDateTime(r.lastMovementAt)}</td>
                 <td data-label="Location">{r.location}</td>
-                <td className="num">{write && <Button sm variant="ghost" onClick={() => setThreshold({ id: r.productId, name: r.productName, at: r.lowStockAt })}>Alert level</Button>}</td>
+                <td className="num">{write && <Button sm variant="ghost" onClick={() => setThreshold({ id: r.productId, name: r.productName, at: r.lowStockAt, perCase: r.piecesPerCase })}>Alert level</Button>}</td>
               </tr>))}
           </tbody></table></div>)}
         {!list.isLoading && rows.length > 0 && <div className="x-pager"><span>{list.data?.total} {list.data?.total === 1 ? "product" : "products"}</span></div>}
@@ -71,23 +78,31 @@ function ProductStockModal({ id, name, onClose }: { id: string; name: string; on
     <Modal title={name} onClose={onClose} wide footer={<><Link className="x-btn secondary" to={`/inventory/movements?productId=${id}`} onClick={onClose}>View movements</Link><Button onClick={onClose}>Close</Button></>}>
       {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : all.length === 0 ? <EmptyState icon="warehouse" title="Not held anywhere yet" /> : (
         <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Location</th><th className="num">Stock</th><th className="num">Total pieces</th><th className="num">Waiting for approval</th><th className="num">Damaged (all time)</th></tr></thead><tbody>
-          {all.map(r => <tr key={r.locationId}><td className="lead">{r.location}</td><td className="num" data-label="Stock"><Qty cases={r.cases} loose={r.loosePieces} perCase={r.piecesPerCase} /></td><td className="num strong" data-label="Total pieces">{r.totalPieces}</td>
-            <td className="num" data-label="Waiting for approval">{r.pendingInwardPieces ? `+${r.pendingInwardPieces} in` : "—"}{r.pendingOutPieces ? ` · ${r.pendingOutPieces} out` : ""}</td><td className="num" data-label="Damaged">{r.damagedPieces || "—"}</td></tr>)}
+          {all.map(r => <tr key={r.locationId}><td className="lead">{r.location}</td><td className="num" data-label="Stock"><Qty cases={r.cases} loose={r.loosePieces} perCase={r.piecesPerCase} /></td><td className="num strong" data-label="Total pieces">{piecesText(r.totalPieces)}</td>
+            <td className="num" data-label="Waiting for approval">{r.pendingInwardPieces ? `+${piecesText(r.pendingInwardPieces)} in` : "—"}{r.pendingOutPieces ? ` · ${piecesText(r.pendingOutPieces)} out` : ""}</td><td className="num" data-label="Damaged">{r.damagedPieces ? piecesText(r.damagedPieces) : "—"}</td></tr>)}
         </tbody></table></div>)}
     </Modal>
   );
 }
 
-function ThresholdModal({ id, name, at, onClose }: { id: string; name: string; at: number; onClose: () => void }) {
-  const [v, setV] = useState(String(at)), toast = useToast(), refresh = useInventoryRefresh();
-  const ok = /^\d{1,8}$/.test(v.trim());
+function ThresholdModal({ id, name, at, perCase, onClose }: { id: string; name: string; at: number; perCase: number | null; onClose: () => void }) {
+  const init = perCase ? { c: Math.floor(at / perCase), l: at % perCase } : { c: 0, l: at };
+  const [cases, setCases] = useState(String(init.c)), [loose, setLoose] = useState(String(init.l)), toast = useToast(), refresh = useInventoryRefresh();
+  const eff = thresholdPieces(cases, loose, perCase);
   const save = useMutation({
-    mutationFn: () => apiVoid(`/inventory/products/${id}/low-stock`, { method: "PUT", body: JSON.stringify({ pieces: Number(v) }) }),
+    mutationFn: () => apiVoid(`/inventory/products/${id}/low-stock`, { method: "PUT", body: JSON.stringify({ cases: Number(cases || 0), loose: Number(loose || 0) }) }),
     onSuccess: () => { refresh(); toast.success("Alert level saved"); onClose(); }, onError: e => toast.error(errorText(e)),
   });
   return (
-    <Modal title={`Low-stock alert: ${name}`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Save</Button></>}>
-      <Field label="Show “Low stock” at or below (pieces)" inputMode="numeric" value={v} onChange={e => setV(e.target.value.replace(/\D/g, ""))} error={ok ? undefined : "Enter a whole number"} help={`Currently ${pieces(at)}. By default this is one case.`} />
+    <Modal title={`Low-stock alert: ${name}`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={eff === null || save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
+      <div style={{ display: "grid", gap: 12 }}>
+        <div style={{ display: "grid", gap: 8, gridTemplateColumns: "1fr 1fr" }}>
+          <Field label="Low-stock threshold (Cases)" inputMode="numeric" value={cases} disabled={!perCase} onChange={e => setCases(e.target.value.replace(/\D/g, ""))} />
+          <Field label="Low-stock threshold (Loose pieces)" inputMode="numeric" value={loose} onChange={e => setLoose(e.target.value.replace(/\D/g, ""))} />
+        </div>
+        {eff === null ? <small className="x-err" role="alert">Enter whole numbers.</small> : <small data-testid="effective">Effective alert level: <b>{describeQty(eff, perCase)}</b>. “Low stock” shows when available stock is at or below this.</small>}
+        <small className="muted">Currently {describeQty(at, perCase)}. {perCase ? `Pack: ${perCase} pieces per case.` : "This product has no case size, so use loose pieces."}</small>
+      </div>
     </Modal>
   );
 }

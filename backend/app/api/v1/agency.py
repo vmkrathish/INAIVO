@@ -15,7 +15,13 @@ router = APIRouter(prefix="/agency", tags=["agency"])
 def get_profile(principal: Principal = Depends(require("agency:read")), db: Session = Depends(get_db)):
     """The administrator gets the full, editable profile. Everyone else gets the read-only identity card: no invoice or tax configuration leaves the server."""
     profile = svc.get_profile(db)
-    return svc.profile_payload(db, profile) if principal.has("agency:write") else svc.card_payload(db, profile)
+    if principal.has("agency:write"):
+        return svc.profile_payload(db, profile)
+    card = svc.card_payload(db, profile)
+    if principal.role in ("SALESMAN", "CUSTOMER"):   # they have no Agency Profile screen: the name and logo shown in the app header plus the public UPI payment details
+        # (the UPI id and payee name stay: salesmen collect and customers pay with them, and they are public payment details)
+        return {k: card[k] for k in ("display_name", "logo_file_id", "upi_id", "upi_payee_name")}
+    return card
 
 
 @router.put("/profile", response_model=AgencyProfileOut)

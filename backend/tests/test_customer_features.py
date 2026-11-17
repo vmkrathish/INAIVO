@@ -46,8 +46,8 @@ def test_reservation_after_confirmation_uses_the_combined_pieces_only(client, wo
     assert confirm(client, world, o["id"]).status_code == 200
     assert sum(int(r[0]) for r in osql("select reserved_pieces from stock_reservations where order_id = :o", o=o["id"])) == 21
     assert bal(world.godown, world.product) == 40                                   # reserving never moves stock
-    too_much = place(client, world, world.product, [("CASE", 3)]).json()           # 27 pieces; only 19 are unreserved
-    assert confirm(client, world, too_much["id"]).status_code == 409                # over-ordering is refused when the agency reserves stock
+    too_much = place(client, world, world.product, [("CASE", 3)])                   # 27 pieces; only 19 are still orderable
+    assert too_much.status_code == 409 and too_much.json()["code"] == "INSUFFICIENT_STOCK"   # over-ordering is refused when it is placed (and again when the agency reserves)
 
 
 # ---- price not set yet ---------------------------------------------------------------------------------------------------------------------------------------------

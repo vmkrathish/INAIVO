@@ -69,6 +69,9 @@ def migrated():
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
+        if _table_exists("route_stops"):
+            _run_sql("delete from route_stops")   # test data only: the 0021 rollback refuses to drop a table that holds stops
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0021_routes_management.down.sql"), encoding="utf-8").read())   # 0021 sits on top of everything: its rollback runs first
         _run_sql("drop function if exists purge_inactive_product(uuid, uuid)")   # 0020 sits on top of everything: its rollback runs first
         if _column_exists("users", "avatar_file_id"):
             _run_sql("update order_items set unit_price = coalesce(unit_price, 0), line_total = coalesce(line_total, 0)")   # test data only: lets the 0019 rollback below run its normal path
@@ -109,6 +112,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.up.sql"), encoding="utf-8").read())  # shared PDF prints the live Agency Profile
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0019_customer_features.up.sql"), encoding="utf-8").read())  # profile photo link, price-pending order lines
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0020_purge_inactive_product.up.sql"), encoding="utf-8").read())  # permanent removal of never-used inactive products
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0021_routes_management.up.sql"), encoding="utf-8").read())  # routes management: codes, vehicle, stops
     if PROPOSED:
         raw = _owner.raw_connection()
         try:
@@ -209,7 +213,8 @@ class World:
         pid = osql("insert into products (product_code, name, category_id, tax_rate, status, created_by, approved_by, approved_at) "
                    "values (:c, 'Sample product', :cat, 5, :st, :a, case when :ap then :a end, case when :ap then now() end) returning id",
                    c=code, cat=cat, st=status, a=self.admin, ap=approved)[0][0]
-        for unit, name, qty in (("CASE", "Case", per_case), ("HALF_CASE", "Half case", half), ("QUARTER_CASE", "Quarter case", quarter), ("PIECE", "Piece", 1)):
+        opts = (("CASE", "Case", per_case), ("PIECE", "Piece", 1)) if per_case == 1 else (("CASE", "Case", per_case), ("HALF_CASE", "Half case", half), ("QUARTER_CASE", "Quarter case", quarter), ("PIECE", "Piece", 1))   # a 1-piece case has no half or quarter
+        for unit, name, qty in opts:
             osql("insert into product_packaging_options (product_id, unit_code, display_name, piece_quantity) values (:p, :u, :n, :q)", p=pid, u=unit, n=name, q=qty)
         osql("insert into product_prices (product_id, full_case_price, piece_price, effective_from, approval_status, approved_by, approved_at, created_by) "
              "values (:p, cast(:pr as numeric), round(cast(:pr as numeric) / cast(:pc as integer), 4), now() - interval '1 day', :s, case when :ap then :a end, case when :ap then now() end, :a)",

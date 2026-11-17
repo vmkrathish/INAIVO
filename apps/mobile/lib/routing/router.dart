@@ -7,6 +7,7 @@ import '../features/auth/forgot_password_screen.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/admin/agency_screen.dart';
+import '../features/routes/routes_screen.dart';
 import '../features/admin/my_profile_screen.dart';
 import '../features/admin/approvals_screen.dart';
 import '../features/admin/change_password_screen.dart';
@@ -85,7 +86,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/manufacturers', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN', 'CUSTOMER'], child: MastersScreen(kind: 'manufacturers')))),
           GoRoute(path: '/pricing', pageBuilder: (_, s) => _page(s, const PricingScreen())),
           GoRoute(path: '/approvals', pageBuilder: (_, s) => _page(s, const ApprovalsScreen())),
-          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const AgencyScreen())),
+          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN', 'CUSTOMER'], child: AgencyScreen()))),
+          GoRoute(path: '/routes', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['route:read', 'route:manage'], child: RoutesScreen()))),
           GoRoute(path: '/my-profile', pageBuilder: (_, s) => _page(s, const MyProfileScreen())),
           GoRoute(path: '/change-password', pageBuilder: (_, s) => _page(s, const ChangePasswordScreen())),
           GoRoute(path: '/users', pageBuilder: (_, s) => _page(s, const UsersScreen())),

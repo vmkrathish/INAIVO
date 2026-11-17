@@ -70,7 +70,7 @@ describe("Customer shop", () => {
     expect(screen.getByText(/12 Qty \/ Case/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Cases/i), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText(/^Pieces/i), { target: { value: "6" } });
-    expect(screen.getByText(/2 cases × 12 \+ 6 pcs = 30 pieces/)).toBeTruthy();
+    expect(screen.getByText(/30 pieces in total/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
     fireEvent.click(screen.getByRole("button", { name: /place order/i }));
     await waitFor(() => expect(posts.length).toBe(1));

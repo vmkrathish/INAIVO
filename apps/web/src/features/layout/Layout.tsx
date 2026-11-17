@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,11 +23,17 @@ const NAV: { title: string; items: Item[] }[] = [
     { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },
     { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
     { to: "/my-stock", label: "My Stock", icon: "warehouse", perm: "stock:mine" }] },
-  { title: "Business Operations", items: [{ to: "/shop", label: "Shop", icon: "store", perm: "order:place" }, { to: "/bill-requests", label: "Bill Requests", icon: "rupee", anyOf: ["request:bill:create", "request:review"], badge: "billreq" }, { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }, { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" }] },
-  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/agency", label: "Agency Profile", icon: "building" }, { to: "/my-profile", label: "My Profile", icon: "user" }, { label: "Settings", icon: "sliders" }] },
+  { title: "Business Operations", items: [{ to: "/shop", label: "Shop", icon: "store", perm: "order:place" }, { to: "/bill-requests", label: "Bill Requests", icon: "rupee", anyOf: ["request:bill:create", "request:review"], badge: "billreq" }, { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }, { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices/new", label: "Create Bill", icon: "plus", perm: "invoice:manage" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" }] },
+  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/agency", label: "Agency Profile", icon: "building", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/my-profile", label: "My Profile", icon: "user" }, { label: "Settings", icon: "sliders" }] },
 ];
-const TITLES: [string, string][] = [["/invoices/new", "New invoice"], ["/invoices", "Invoices"], ["/bill-requests", "Bill requests"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
+const TITLES: [string, string][] = [["/invoices/new", "Create bill"], ["/routes", "Routes"], ["/invoices", "Invoices"], ["/bill-requests", "Bill requests"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
   ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
+
+/** The agency name and logo in the header. Only staff can open the Agency Profile; salesmen and customers just see the branding. */
+function AgencyChip({ link, children }: { link: boolean; children: ReactNode }) {
+  return link ? <Link to="/agency" className="x-agency" title="Agency profile" aria-label="Open agency profile" style={{ textDecoration: "none", color: "inherit" }}>{children}</Link>
+    : <div className="x-agency" aria-label="Agency">{children}</div>;
+}
 
 export function Layout() {
   const user = useAuth(s => s.user)!, clear = useAuth(s => s.clear);
@@ -69,7 +76,7 @@ export function Layout() {
               <div key={g.title}>
                 <div className="x-nav-title">{g.title}</div>
                 {items.map(i => i.to
-                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive ? " active" : ""}`}><Icon name={i.icon} />{i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
+                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive && !(i.to === "/invoices" && loc.pathname === "/invoices/new") ? " active" : ""}`}><Icon name={i.icon} />{i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
                   : <div key={i.label} className="x-nav-item soon" title="Under development" aria-disabled="true"><Icon name={i.icon} />{i.label}<span className="x-pill">Soon</span></div>)}
               </div>
             );
@@ -82,10 +89,10 @@ export function Layout() {
         <header className="x-header">
           {!desktop && <button ref={burgerRef} className="x-btn ghost sm x-burger" onClick={() => setOpen(o => !o)} aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="main-nav"><Icon name="menu" /></button>}
           <div className="title">{title}</div><div className="spacer" />
-          <Link to="/agency" className="x-agency" title="Agency profile" aria-label="Open agency profile" style={{ textDecoration: "none", color: "inherit" }}>
+          <AgencyChip link={user.role !== "SALESMAN" && user.role !== "CUSTOMER"}>
             <span className="x-agency-logo"><SignedImage fileId={a?.logoFileId} alt={`${a?.displayName ?? "Agency"} logo`} fallback={<>{initials(a?.displayName ?? "SRS")}</>} /></span>
             <span style={{ minWidth: 0 }}><div className="x-agency-name">{a?.displayName ?? "Your agency"}</div><div className="x-agency-sub">{a?.ownerName ? `Owner: ${a.ownerName}` : "Agency"}</div></span>
-          </Link>
+          </AgencyChip>
           <div className="x-user" ref={menuRef}>
             <button onClick={() => setMenu(m => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="Account menu"><span className="x-avatar"><SignedImage fileId={user.avatarFileId} alt="" fallback={<>{initials(user.fullName)}</>} /></span><span className="who-name" style={{ textAlign: "left" }}><div className="strong" style={{ fontSize: 13, lineHeight: 1.2 }}>{user.fullName}</div><div className="muted" style={{ fontSize: 11.5 }}>{ROLE_LABEL[user.role]}</div></span></button>
             {menu && <div className="x-menu" role="menu"><div className="who"><div className="strong">{user.fullName}</div><div className="muted small">{user.phone} · {ROLE_LABEL[user.role]}</div></div>

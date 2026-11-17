@@ -63,8 +63,12 @@ def test_agency_card_is_read_only_identity_for_everyone_but_the_administrator(cl
     for who in ("office", "salesman", "cust_user1"):
         card = client.get(f"{API}/agency/profile", headers=H(client, world, who)).json()
         assert set(card) <= {"displayName", "legalName", "ownerName", "gstin", "upiId", "upiPayeeName", "phone", "email", "addressBlock", "logoFileId"}, card   # the UPI id is public payment information
-        assert card["displayName"] == "Test Agency" and card["ownerName"] == "Test Owner" and card["gstin"] == "33AAAAA0000A1Z5"
-        assert card["addressBlock"] == "12 Market Road, Near Bus Stand, Salem, Tamil Nadu - 636001, India"
+        assert card["displayName"] == "Test Agency"
+        if who == "office":   # office staff keep the read-only identity card; salesmen and customers get only the header name/logo and the public UPI details
+            assert card["ownerName"] == "Test Owner" and card["gstin"] == "33AAAAA0000A1Z5"
+            assert card["addressBlock"] == "12 Market Road, Near Bus Stand, Salem, Tamil Nadu - 636001, India"
+        else:
+            assert all(card.get(k) is None for k in ("ownerName", "legalName", "gstin", "phone", "email", "addressBlock")), card
         assert client.put(f"{API}/agency/profile", headers=H(client, world, who), json=PROFILE).status_code == 403
         assert client.put(f"{API}/agency/logo", headers=H(client, world, who), json={"fileId": str(uuid.uuid4())}).status_code == 403
 

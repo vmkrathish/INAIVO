@@ -5,7 +5,7 @@ import { MyProfileIn, UserOut, optionalEmailError, phoneError, requiredError } f
 import { api, ApiError, apiUpload } from "../../lib/api.ts";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 import { useAuth } from "../../lib/auth-store.ts";
-import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, PageLoader, SignedImage, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, PageLoader, SignedImage, useToast, Viewable } from "../../components/ui.tsx";
 
 type Values = { fullName: string; phone: string; email: string; currentPassword: string };
 const ROLE_LABEL: Record<string, string> = { ADMIN: "Administrator", OFFICE_STAFF: "Office staff", SALESMAN: "Salesman", CUSTOMER: "Customer" };
@@ -58,12 +58,12 @@ export function MyProfilePage() {
   const generalError = mut.error instanceof ApiError && !["WRONG_PASSWORD", "PASSWORD_REQUIRED", "PHONE_IN_USE", "EMAIL_IN_USE", "VALIDATION_ERROR"].includes(mut.error.code ?? "") ? errorText(mut.error) : null;
   return (
     <div style={{ maxWidth: 720 }}>
-      <PageHeader title="My profile" subtitle="Your own sign-in details. The agency's business details are under Agency Profile." />
+      <PageHeader title="My profile" subtitle="Your own sign-in details." />
       <Card className="x-mb">
         <CardHead title="Profile photo" sub="Shown next to your name in the header. Only you and agency staff can see it." />
         <div className="x-form-section" style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
-            <span className="x-avatar x-avatar-lg" aria-label="Your current photo"><SignedImage fileId={photoId} alt="Your profile photo" fallback={<>{(me ?? stored)?.fullName.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase()}</>} /></span>
+            <Viewable fileId={photoId} label="Your profile photo"><span className="x-avatar x-avatar-lg" aria-label="Your current photo"><SignedImage fileId={photoId} alt="Your profile photo" fallback={<>{(me ?? stored)?.fullName.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase()}</>} /></span></Viewable>
             <div style={{ flex: 1, minWidth: 220 }}>
               <ImagePicker file={photo} onFile={setPhoto} currentFileId={null} name="profile photo" maxMb={1} label="Choose photo" hint="PNG, JPEG or WebP, up to 1 MB. On a phone you can take a selfie or pick from the gallery." />
             </div>

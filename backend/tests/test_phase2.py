@@ -167,11 +167,8 @@ def test_b_order_reserves_at_confirmation_and_availability_reflects_it(client, w
     assert bal(world.godown, world.product) == 20                                                       # reserving never moves stock
     row = stock_row(client, world)
     assert (row["totalPieces"], row["reservedPieces"], row["availablePieces"]) == (20, 18, 2)
-    second = order(client, world, who="cust_user2", cases=1)                                            # only 2 pieces are unreserved
-    assert second.status_code == 201
-    cf = confirm(client, world, second.json()["id"])
-    assert cf.status_code == 409 and cf.json()["code"] == "INSUFFICIENT_STOCK"
-    assert client.get(f"{API}/orders/{second.json()['id']}", headers=H(client, world, "office")).json()["status"] == "SUBMITTED"
+    second = order(client, world, who="cust_user2", cases=1)                                            # only 2 pieces are unreserved: refused when placed
+    assert second.status_code == 409 and second.json()["code"] == "INSUFFICIENT_STOCK"
     assert client.get(f"{API}/orders/{o['id']}", headers=H(client, world, "cust_user2")).status_code == 404   # other customers cannot see it
     seen = client.get(f"{API}/orders/{o['id']}", headers=H(client, world, "cust_user1")).json()
     assert "reservationEvents" in seen and seen["reservationEvents"] == [] and "reservedPieces" not in seen["items"][0]   # internals are staff-only
