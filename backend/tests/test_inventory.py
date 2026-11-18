@@ -54,11 +54,41 @@ def test_inward_is_pending_until_an_administrator_approves_once(client, world):
     assert row["lastMovementAt"] is not None
 
 
-def test_admin_cannot_approve_an_inward_they_submitted(client, world):
+def test_an_administrator_can_approve_the_inward_they_submitted_and_stock_is_added_once(client, world):
     r = inward(client, world, who="admin")
     assert r.status_code == 201
-    d = client.post(f"{API}/inwards/{r.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True})
-    assert d.status_code == 403 and bal(world.godown, world.product) == 0
+    iid = r.json()["id"]
+    assert bal(world.godown, world.product) == 0
+    ok = client.post(f"{API}/inwards/{iid}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert ok.status_code == 200 and ok.json()["status"] == "APPROVED", ok.text
+    assert bal(world.godown, world.product) == 21
+    again = client.post(f"{API}/inwards/{iid}/decision", headers=H(client, world, "admin"), json={"approve": True})
+    assert again.status_code == 409 and bal(world.godown, world.product) == 21                         # no second approval, no second posting
+    rej = client.post(f"{API}/inwards/{iid}/decision", headers=H(client, world, "admin"), json={"approve": False, "note": "late"})
+    assert rej.status_code == 409 and bal(world.godown, world.product) == 21
+    assert osql("select count(*) from stock_movements where reference_id = :i and movement_type = 'INWARD_APPROVED'", i=iid)[0][0] == 1
+    assert osql("select count(*) from stock_approvals where stock_inward_id = :i", i=iid)[0][0] == 1
+    d = client.get(f"{API}/inwards/{iid}", headers=H(client, world, "admin")).json()
+    assert d["submittedBy"] == d["approvedBy"] == str(world.admin) and d["approvedAt"]                    # both identities recorded, even though it is one person
+    audits = osql("select action, after_data from audit_logs where entity_id = :i and action in ('inventory.inward_submitted', 'inventory.stock_inward_approved') order by created_at", i=iid)
+    assert [x[0] for x in audits] == ["inventory.inward_submitted", "inventory.stock_inward_approved"]
+    assert "true" in str(audits[1][1]).lower() and str(world.admin) in str(audits[1][1])               # the approval is marked as a self-decision and names the submitter
+
+
+def test_an_administrator_can_reject_their_own_inward_with_a_reason_and_nothing_is_posted(client, world):
+    iid = inward(client, world, who="admin").json()["id"]
+    r = client.post(f"{API}/inwards/{iid}/decision", headers=H(client, world, "admin"), json={"approve": False, "note": "Wrong goods"})
+    assert r.status_code == 200 and r.json()["status"] == "REJECTED" and bal(world.godown, world.product) == 0
+
+
+def test_other_roles_still_cannot_decide_an_inward_even_one_they_submitted(client, world):
+    iid = inward(client, world, who="office").json()["id"]                                                # office staff may submit...
+    for who in ("office", "salesman", "cust_user1"):
+        for approve in (True, False):
+            r = client.post(f"{API}/inwards/{iid}/decision", headers=H(client, world, who), json={"approve": approve, "note": "x"})
+            assert r.status_code == 403, (who, approve)                                                   # ...but never decide
+    assert bal(world.godown, world.product) == 0
+    assert client.get(f"{API}/inwards/{iid}", headers=H(client, world, "admin")).json()["status"] == "PENDING"
 
 
 def test_rejection_needs_a_reason_and_posts_nothing(client, world):

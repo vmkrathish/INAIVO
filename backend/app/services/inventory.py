@@ -273,10 +273,10 @@ def create_inward(db: Session, principal: Principal, req) -> dict:
     return get_inward(db, inward_id)
 
 
-def _decide(db: Session, principal: Principal, fn: str, entity: str, entity_id: UUID, approve: bool, note: str | None, reader):
+def _decide(db: Session, principal: Principal, fn: str, entity: str, entity_id: UUID, approve: bool, note: str | None, reader, extra: dict | None = None):
     try:
         db.execute(text(f"select {fn}(:i, :a, :n)"), {"i": entity_id, "a": approve, "n": (note or "").strip() or None})
-        audit(db, actor_id=principal.user_id, action=f"inventory.{entity}_{'approved' if approve else 'rejected'}", entity_type=entity, entity_id=entity_id, detail={"note": note})
+        audit(db, actor_id=principal.user_id, action=f"inventory.{entity}_{'approved' if approve else 'rejected'}", entity_type=entity, entity_id=entity_id, detail={"note": note, **(extra or {})})
         db.commit()
     except DBAPIError as e:
         db.rollback()
@@ -288,9 +288,13 @@ def decide_inward(db: Session, principal: Principal, inward_id: UUID, approve: b
     head = db.execute(text("select submitted_by from stock_inwards where id = :i"), {"i": inward_id}).first()
     if head is None:
         raise not_found("Stock inward")
-    if head[0] == principal.user_id and approve:
-        raise forbidden("You cannot approve an inward you submitted yourself")
-    return _decide(db, principal, "inventory_decide_inward", "stock_inward", inward_id, approve, note, get_inward)
+    own = head[0] == principal.user_id
+    # An administrator may approve an inward they submitted themselves (a small agency often has one administrator). Any other role is refused,
+    # whoever submitted it; inventory_decide_inward also insists on an administrator, and its status check means stock is posted once only.
+    if principal.role != "ADMIN":
+        raise forbidden("Only an administrator can decide a stock inward")
+    return _decide(db, principal, "inventory_decide_inward", "stock_inward", inward_id, approve, note, get_inward,
+                   extra={"submittedBy": str(head[0]), "selfDecided": own})
 
 
 # ---- vehicles and loading --------------------------------------------------------------------------------------------------------------------------------
