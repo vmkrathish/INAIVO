@@ -200,7 +200,7 @@ def set_low_stock(db: Session, principal: Principal, product_id: UUID, pieces: i
 
 def _inward_head(db: Session, inward_id: UUID) -> dict:
     r = db.execute(text("""select w.id, w.inward_number, w.status::text as status, w.inward_date, w.notes, w.supplier_invoice_number, w.document_file_id, w.supplier_id,
-                                  s.name as supplier, w.destination_location_id as godown_id, l.name as godown, w.submitted_by, su.full_name as submitted_by_name,
+                                  case when s.name like '[DEMO]%' then null else s.name end as supplier, w.destination_location_id as godown_id, l.name as godown, w.submitted_by, su.full_name as submitted_by_name,
                                   w.approved_by, au.full_name as approved_by_name, w.approved_at,
                                   (select a.reason from stock_approvals a where a.stock_inward_id = w.id) as decision_note
                            from stock_inwards w join stock_locations l on l.id = w.destination_location_id left join suppliers s on s.id = w.supplier_id
@@ -230,11 +230,11 @@ def list_inwards(db: Session, *, status: str | None, search: str | None, limit: 
         where.append("w.status = cast(:st as inward_status)")
         p["st"] = status
     if search and search.strip():
-        where.append("(w.inward_number ilike :q or w.supplier_invoice_number ilike :q or s.name ilike :q)")
+        where.append("(w.inward_number ilike :q or w.supplier_invoice_number ilike :q or (s.name not like '[DEMO]%' and s.name ilike :q))")
         p["q"] = f"%{search.strip()}%"
     sql = f"""from stock_inwards w left join suppliers s on s.id = w.supplier_id join users su on su.id = w.submitted_by where {' and '.join(where)}"""
     total = db.execute(text(f"select count(*) {sql}"), p).scalar_one()
-    rows = [dict(r) for r in db.execute(text(f"""select w.id, w.inward_number, w.status::text as status, w.inward_date, w.supplier_invoice_number, s.name as supplier,
+    rows = [dict(r) for r in db.execute(text(f"""select w.id, w.inward_number, w.status::text as status, w.inward_date, w.supplier_invoice_number, case when s.name like '[DEMO]%' then null else s.name end as supplier,
                                                          su.full_name as submitted_by_name, w.submitted_by, w.approved_at,
                                                          (select count(*) from stock_inward_items i where i.stock_inward_id = w.id) as item_count,
                                                          (select coalesce(sum(i.quantity_pieces), 0)::bigint from stock_inward_items i where i.stock_inward_id = w.id) as total_pieces
@@ -244,7 +244,7 @@ def list_inwards(db: Session, *, status: str | None, search: str | None, limit: 
 
 def create_inward(db: Session, principal: Principal, req) -> dict:
     godown = _single_godown(db, req.godown_id)
-    if req.supplier_id and db.execute(text("select 1 from suppliers where id = :i and active"), {"i": req.supplier_id}).first() is None:
+    if req.supplier_id and db.execute(text("select 1 from suppliers where id = :i and active and name not like '[DEMO]%'"), {"i": req.supplier_id}).first() is None:
         raise bad_request("SUPPLIER_NOT_FOUND", "That supplier does not exist or is inactive")
     if req.document_file_id and db.execute(text("select 1 from file_assets where id = :i"), {"i": req.document_file_id}).first() is None:
         raise bad_request("FILE_NOT_FOUND", "The attached document was not found")
@@ -392,6 +392,12 @@ def _balance(db: Session, product_id: UUID, location_id: UUID) -> int:
     return int(db.execute(text("select coalesce(sum(quantity_pieces), 0) from stock_balances where product_id = :p and stock_location_id = :l"), {"p": product_id, "l": location_id}).scalar_one())
 
 
+def _reserved(db: Session, product_id: UUID, location_id: UUID) -> int:
+    """Pieces promised to confirmed orders at this location (same rule as the database's inv_reserved). Available = physical - reserved."""
+    return int(db.execute(text("""select coalesce(sum(reserved_pieces - consumed_pieces - released_pieces), 0) from stock_reservations
+                                  where product_id = :p and stock_location_id = :l and status = 'ACTIVE'"""), {"p": product_id, "l": location_id}).scalar_one())
+
+
 def _load_head(db: Session, load_id: UUID) -> dict:
     r = db.execute(text("""select v.id, v.load_number, v.direction, v.status, v.load_date, v.notes, v.vehicle_id, ve.vehicle_name, ve.registration_number, v.salesman_id, sm.full_name as salesman_name,
                                   v.godown_location_id as godown_id, g.name as godown, v.created_by, cu.full_name as created_by_name, v.approved_by, au.full_name as approved_by_name,
@@ -450,9 +456,13 @@ def create_load(db: Session, principal: Principal, req) -> dict:
                                      where l.status = 'PENDING' and i.product_id = :p and ((l.direction = 'LOAD' and l.godown_location_id = :s) or (l.direction = 'UNLOAD' and l.vehicle_id = :ve))"""),
                              {"p": it.product_id, "s": source, "ve": req.vehicle_id}).scalar_one()
         have = _balance(db, it.product_id, source)
-        if have - int(pending) < total:
+        # stock promised to confirmed orders is reserved: it can be neither loaded nor written off, so it is not available here either
+        reserved = _reserved(db, it.product_id, source) if req.direction == "LOAD" else 0
+        free = have - reserved - int(pending)
+        if free < total:
             name = db.execute(text("select name from products where id = :p"), {"p": it.product_id}).scalar()
-            raise conflict("INSUFFICIENT_STOCK", f"Not enough stock of {name}: {max(have - int(pending), 0)} pieces available, {total} requested")
+            raise conflict("INSUFFICIENT_STOCK", f"Not enough stock of {name}: only {qty.describe(max(free, 0), _case_size(db, it.product_id))} available "
+                                                 f"({qty.describe(total, _case_size(db, it.product_id))} requested). Reserved and already-requested stock is not available.")
         lines.append((it.product_id, total))
     load_id = db.execute(text("""insert into vehicle_loads (load_number, vehicle_id, salesman_id, direction, status, created_by, godown_location_id, notes)
                                  values (:n, :v, :s, :d, 'PENDING', :u, :g, :notes) returning id"""),
@@ -506,8 +516,11 @@ def create_adjustment(db: Session, principal: Principal, req) -> dict:
     if loc is None or not loc[0]:
         raise bad_request("LOCATION_NOT_FOUND", "That stock location does not exist or is inactive")
     total, _ = pieces_for(db, req.product_id, req.cases, req.loose)
-    if req.kind != "CORRECTION_ADD" and _balance(db, req.product_id, req.location_id) < total:
-        raise conflict("INSUFFICIENT_STOCK", "There is less stock than you are trying to remove")
+    if req.kind != "CORRECTION_ADD":
+        free = _balance(db, req.product_id, req.location_id) - _reserved(db, req.product_id, req.location_id)
+        if free < total:
+            raise conflict("INSUFFICIENT_STOCK", f"There is less stock than you are trying to remove: only {qty.describe(max(free, 0), _case_size(db, req.product_id))} can be removed "
+                                                 f"(reserved stock cannot be written off)")
     adj_id = db.execute(text("""insert into stock_adjustments (adjustment_number, stock_location_id, product_id, kind, quantity_pieces, reason, requested_by)
                                 values (:n, :l, :p, :k, :q, :r, :u) returning id"""),
                         {"n": _next(db, "seq_adjustment", "ADJ"), "l": req.location_id, "p": req.product_id, "k": req.kind, "q": total, "r": req.reason, "u": principal.user_id}).scalar_one()
@@ -670,3 +683,30 @@ def availability(db: Session, product_ids: list[UUID] | None) -> list[dict]:
         return []
     got = {r[0]: int(r[1]) for r in db.execute(text("select product_id, sellable_pieces from inventory_sellable(cast(:ids as uuid[]))"), {"ids": product_ids}).all()}
     return [{"product_id": pid, "status": "AVAILABLE" if got.get(pid, 0) > 0 else "OUT_OF_STOCK"} for pid in product_ids]
+
+
+
+# ---- suppliers ----------------------------------------------------------------------------------------------------------------------------------------------
+def list_suppliers(db: Session) -> list[dict]:
+    """Active suppliers for the inward form. The fictional "[DEMO]" suppliers are never offered."""
+    return [dict(r) for r in db.execute(text("select id, name, phone, gstin from suppliers where active and name not like '[DEMO]%' order by name")).mappings()]
+
+
+def create_supplier(db: Session, principal: Principal, name: str, phone: str | None = None, gstin: str | None = None) -> dict:
+    """Adds a supplier from the stock-inward form (same permission as entering an inward). Names are unique ignoring case and extra spaces."""
+    clean = " ".join(name.split())
+    if len(clean) < 2:
+        raise bad_request("SUPPLIER_NAME_REQUIRED", "Enter the supplier name")
+    if clean.upper().startswith("[DEMO]"):
+        raise bad_request("SUPPLIER_NAME_RESERVED", "Choose a real supplier name")
+    gst = (gstin or "").strip().upper() or None
+    if gst and (len(gst) != 15 or not gst.isalnum()):
+        raise bad_request("SUPPLIER_GSTIN_INVALID", "A GSTIN has 15 letters and digits")
+    dup = db.execute(text("select id, name, phone, gstin from suppliers where lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) = lower(:n)"), {"n": clean}).mappings().first()
+    if dup is not None:
+        raise conflict("SUPPLIER_EXISTS", f"{dup['name']} is already a supplier")
+    row = db.execute(text("insert into suppliers (name, phone, gstin) values (:n, :p, :g) returning id, name, phone, gstin"),
+                     {"n": clean, "p": (phone or "").strip() or None, "g": gst}).mappings().one()
+    audit(db, actor_id=principal.user_id, action="inventory.supplier_created", entity_type="supplier", entity_id=row["id"], detail={"name": clean})
+    db.commit()
+    return dict(row)

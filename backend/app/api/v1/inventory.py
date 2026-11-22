@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require
 from app.core.db import get_db
 from app.schemas.common import CamelModel, to_camel_dict
-from app.schemas.inventory import AdjustmentCreate, Decision, InwardCreate, LoadCreate, VehicleAssign, VehicleCreate, VehicleUpdate
+from app.schemas.inventory import AdjustmentCreate, Decision, InwardCreate, LoadCreate, SupplierCreate, VehicleAssign, VehicleCreate, VehicleUpdate
 from app.security.principal import Principal
 from app.services import inventory as svc
 
@@ -62,8 +62,12 @@ def low_stock(product_id: UUID, body: LowStockIn, principal: Principal = Depends
 # ---- inward ------------------------------------------------------------------------------------------------------------------------------------------------
 @router.get("/suppliers")
 def suppliers(_: Principal = Depends(_READ), db: Session = Depends(get_db)):
-    from sqlalchemy import text
-    return out([dict(r) for r in db.execute(text("select id, name, phone, gstin from suppliers where active order by name")).mappings()])
+    return out(svc.list_suppliers(db))
+
+
+@router.post("/suppliers", status_code=201)
+def add_supplier(body: SupplierCreate, principal: Principal = Depends(_WRITE), db: Session = Depends(get_db)):
+    return out(svc.create_supplier(db, principal, body.name, body.phone, body.gstin))
 
 
 @router.get("/inwards")

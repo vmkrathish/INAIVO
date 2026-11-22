@@ -91,7 +91,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
   @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() => _f = Future.value(d)); }
   @override
   Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, initialData: _last, builder: (c, snap) {
-    if (snap.hasError) return PageScaffold(title: 'Load', child: ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _load())));
+    if (snap.hasError) return PageScaffold(title: 'Load', child: ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _load(); })));
     if (!snap.hasData) return const PageScaffold(title: 'Load', child: LoadingPanel());
     final d = snap.data!, unload = d['direction'] == 'UNLOAD';
     return PageScaffold(title: '${s(d['loadNumber'], 'Load')} · ${unload ? 'Unload' : 'Load'}', subtitle: '${s(d['vehicleName'])} · ${dateText(d['loadDate'])}', actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles'))],
@@ -99,7 +99,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
         SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           FactList([('Status', chip(d['status'] as String?)), ('Vehicle', txt('${s(d['vehicleName'])} · ${s(d['registrationNumber'])}')), ('Salesman', txt(d['salesmanName'])), ('Godown', txt(d['godown'])), ('Created by', txt(d['createdByName'])),
             if (d['approvedByName'] != null) ('Decided by', txt('${d['approvedByName']} · ${dateText(d['approvedAt'], time: true)}')), if (d['rejectionReason'] != null) ('Reason', txt(d['rejectionReason'])), if (d['notes'] != null) ('Notes', txt(d['notes']))]),
-          if (d['status'] == 'PENDING' && canDo(ref, 'inventory:approve')) Padding(padding: const EdgeInsets.only(top: 12), child: ActionRow([actionButton('Approve or reject', () async { if (await decide(context, ref, '/inventory/loads/${widget.id}/decision', noun: 'load')) setState(() => _f = _load()); }, icon: Icons.fact_check_outlined, primary: true)])),
+          if (d['status'] == 'PENDING' && canDo(ref, 'inventory:approve')) Padding(padding: const EdgeInsets.only(top: 12), child: decisionButtons(context, ref, '/inventory/loads/${widget.id}/decision', noun: 'load', effect: 'Approving moves this stock from the godown onto the vehicle now. It cannot be undone.', onDone: () => setState(() { _f = _load(); }))),
         ])),
         const SizedBox(height: 16),
         SectionCard(title: 'Products', child: SimpleTable(headers: const ['Product', 'Quantity', 'Pieces'], numeric: const {1, 2}, data: [for (final i in rows(d['items'])) [s(i['productName']), casesText(n(i['totalPieces']), i['piecesPerCase'] == null ? null : n(i['piecesPerCase'])), whole(i['totalPieces'])]])),
@@ -205,7 +205,9 @@ class _AdjustmentsState extends ConsumerState<AdjustmentsScreen> {
         PagedList(key: ValueKey('$_gen$_status'), path: '/inventory/adjustments', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No adjustments yet',
           itemBuilder: (c, r) => RecordCard(title: '${s(r['adjustmentNumber'])} · ${_kinds[r['kind']] ?? r['kind']}', subtitle: '${s(r['productName'])} · ${s(r['location'])}', trailing: chip(r['status'] as String?),
             lines: ['${whole(r['quantityPieces'])} pieces (${n(r['cases'])} cases + ${n(r['loosePieces'])} loose)', s(r['reason']), 'Requested ${dateText(r['requestedAt'])} by ${s(r['requestedByName'])}${r['reviewNote'] != null ? ' · Review: ${r['reviewNote']}' : ''}'],
-            chips: [if (r['status'] == 'PENDING' && approve) ActionChip(label: const Text('Approve or reject'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment')) setState(() => _gen++); })])),
+            chips: [if (r['status'] == 'PENDING' && approve) ...[
+              ActionChip(avatar: const Icon(Icons.check_circle_outline, size: 18, color: InaivoColors.forest), label: const Text('Approve'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment', approve: true, effect: 'Approving applies this adjustment to the stock ledger now. It cannot be undone.')) setState(() => _gen++); }),
+              ActionChip(avatar: const Icon(Icons.cancel_outlined, size: 18, color: InaivoColors.brick), label: const Text('Reject'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment', approve: false, effect: '')) setState(() => _gen++); })]])),
       ]));
   }
 }
@@ -232,7 +234,7 @@ class _AdjustmentDialogState extends ConsumerState<_AdjustmentDialog> {
     if (_kind == 'CORRECTION_ADD' || _product == null || _location == null) return null;
     if (_heldFailed) return 0;
     final d = _held; if (d == null) return null;
-    for (final r in [...rows(d['godown']), ...rows(d['vehicles'])]) { if ('${r['locationId']}' == _location) return n(r['totalPieces']); }
+    for (final r in [...rows(d['godown']), ...rows(d['vehicles'])]) { if ('${r['locationId']}' == _location) return n(r['availablePieces'] ?? r['totalPieces']); }
     return 0;
   }
   bool get _ok => _location != null && _product != null && _c + _l > 0 && _reason.text.trim().length >= 3;

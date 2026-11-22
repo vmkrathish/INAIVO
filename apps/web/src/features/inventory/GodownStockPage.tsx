@@ -6,11 +6,28 @@ import { ProductStock, StockList, StockStatus } from "@inaivo/contracts";
 import { api, apiVoid } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
+import { Icon } from "../../components/Icon.tsx";
 import { Button, Card, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, SearchBox, Segmented, SkeletonRows, StatCard, useToast } from "../../components/ui.tsx";
 import { describe as describeQty, piecesText, thresholdPieces } from "../../lib/qty.ts";
 import { INV, live, Qty, StockBadge, useDebounced, useInventoryRefresh } from "./shared.tsx";
 
 type Filter = "ALL" | StockStatus;
+
+/** A short, collapsible key for first-time users; the same colours and icons are used on every stock row. */
+function StockLegend() {
+  return (
+    <details className="x-stk-legend">
+      <summary>What do Physical, Reserved and Available mean?</summary>
+      <ul>
+        <li className="x-stk x-stk--phys"><Icon name="warehouse" /><span><b>Physical Stock</b>: the total present in the godown, including stock that is reserved.</span></li>
+        <li className="x-stk x-stk--res"><Icon name="shield" /><span><b>Reserved Stock</b>: held for confirmed customer orders. It is still in the godown until delivered, but cannot be billed, loaded or written off.</span></li>
+        <li className="x-stk x-stk--avail"><Icon name="check" /><span><b>Available Stock</b> = Physical − Reserved: what can be used for new bills, vehicle loading and write-offs.</span></li>
+        <li className="x-stk x-stk--dmg"><Icon name="alert" /><span><b>Damaged Stock</b>: damaged goods that were written off. They are already out of Physical Stock, are listed separately for information, and are never sellable.</span></li>
+      </ul>
+      <p className="muted small">Quantities show cases and loose pieces: “2 cases + 3 pieces” at 12 pieces per case is 27 pieces.</p>
+    </details>
+  );
+}
 
 export function GodownStockPage() {
   const can = useCan(), write = can("inventory:write");
@@ -24,7 +41,8 @@ export function GodownStockPage() {
   const s = list.data?.summary, rows = list.data?.items ?? [], filtered = !!q || status !== "ALL" || category !== "ALL", cats = list.data?.categories ?? [];
   return (
     <>
-      <PageHeader title="Godown Stock" subtitle="What the godown holds right now, counted in cases and loose pieces. Updated whenever an inward, loading or adjustment is approved." />
+      <PageHeader title="Godown Stock" subtitle="Godown Stock shows the quantity of products physically stored in your warehouse. Physical Stock is the total quantity present, Reserved Stock is held for confirmed customer orders, and Available Stock (Physical − Reserved) is what can be used for new bills, loading and write-offs. Damaged Stock is written off, shown separately and never sellable." />
+      <StockLegend />
       {s && (
         <div className="x-grid stats">
           <StatCard label="Products" value={s.products} icon="package" />
@@ -52,9 +70,10 @@ export function GodownStockPage() {
                 <td className="num" data-label="Cases">{r.cases}</td>
                 <td className="num" data-label="Loose">{r.loosePieces}</td>
                 <td className="num strong" data-label="Stock" style={{ minWidth: 230 }}>
-                  <div>Physical stock: {describeQty(r.totalPieces, r.piecesPerCase)}</div>
-                  <div className="muted small" style={{ fontWeight: 400 }}>Reserved: {piecesText(r.reservedPieces)} · Damaged: {piecesText(r.damagedPieces)}</div>
-                  <div style={{ fontWeight: 600 }}>Available: {describeQty(r.availablePieces, r.piecesPerCase)}</div>
+                  <div className="x-stk x-stk--phys" title="Physical Stock: everything physically in the godown, including stock that is reserved."><Icon name="warehouse" /><span className="x-stk-k">Physical</span><span className="x-stk-v">{describeQty(r.totalPieces, r.piecesPerCase)}</span></div>
+                  <div className="x-stk x-stk--res" title="Reserved Stock: held for confirmed customer orders; still in the godown until delivered."><Icon name="shield" /><span className="x-stk-k">Reserved</span><span className="x-stk-v">{piecesText(r.reservedPieces)}</span></div>
+                  <div className="x-stk x-stk--avail" title="Available Stock = Physical − Reserved. What can be used for new bills, loading and write-offs."><Icon name="check" /><span className="x-stk-k">Available</span><span className="x-stk-v">{describeQty(r.availablePieces, r.piecesPerCase)}</span></div>
+                  {r.damagedPieces > 0 && <div className="x-stk x-stk--dmg" title="Damaged Stock: written off and already out of Physical Stock. Never sellable."><Icon name="alert" /><span className="x-stk-k">Damaged</span><span className="x-stk-v">{piecesText(r.damagedPieces)}</span></div>}
                   <div className="muted small" style={{ fontWeight: 400 }}>Alert at or below: {describeQty(r.lowStockAt, r.piecesPerCase)}</div>
                   {(r.pendingInwardPieces > 0 || r.pendingOutPieces > 0) && <div className="muted small" style={{ fontWeight: 400 }}>{r.pendingInwardPieces > 0 && `+${piecesText(r.pendingInwardPieces)} awaiting approval`}{r.pendingOutPieces > 0 && ` · ${piecesText(r.pendingOutPieces)} reserved for loading`}</div>}
                 </td>

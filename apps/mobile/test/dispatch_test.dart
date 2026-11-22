@@ -38,9 +38,14 @@ Server server() => Server({
   'POST /dispatches': detail, 'GET /dispatches/d1': detail,
 });
 
-Future<void> _merge(WidgetTester t) async {
-  await t.tap(find.text('All Routes')); await t.pump();
+Future<void> _pickAll(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('route-menu-button'))); await t.pumpAndSettle();
+  await t.tap(find.byKey(const Key('route-all'))); await t.pump(); await t.tap(find.text('Done')); await t.pumpAndSettle();
   await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
+}
+
+Future<void> _merge(WidgetTester t) async {
+  await _pickAll(t);
   await t.tap(find.text('Select All')); await t.pump();
   await t.tap(find.text('Merge Bills (3)')); await t.pumpAndSettle();
 }
@@ -50,16 +55,19 @@ void main() {
     size(t, 420, 4000); final srv = server();
     await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle();
     expect(find.text('Choose a filter first'), findsOneWidget); expect(keyed('eligible-row'), findsNothing);
-    expect(find.textContaining('Salem North (R001)'), findsOneWidget); expect(find.textContaining('Closed'), findsNothing);
+    expect(find.byType(FilterChip), findsNothing); expect(find.text('All Routes'), findsNothing);       // no block of route buttons on the page
+    expect(find.text('None chosen'), findsOneWidget); expect(find.byKey(const Key('route-menu-button')), findsOneWidget);
+    await t.tap(find.byKey(const Key('route-menu-button'))); await t.pumpAndSettle();
+    expect(find.textContaining('Salem North (R001)'), findsOneWidget); expect(find.textContaining('Closed'), findsNothing);   // the menu offers active routes only
+    await t.tap(find.text('Done')); await t.pumpAndSettle();
     expect(srv.calls.where((c) => c.path.contains('eligible')), isEmpty);
     expect(t.widget<FilledButton>(find.ancestor(of: find.text('Show invoices'), matching: find.byType(FilledButton))).onPressed, isNull);
   });
 
   testWidgets('All Routes lists invoices with payment status; Select All / Clear Selection drive the Merge button', (t) async {
     size(t, 420, 4000); final srv = server();
-    await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle();
-    await t.tap(find.text('All Routes')); await t.pump(); await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
-    expect(srv.calls.firstWhere((c) => c.path.contains('eligible')).queryParameters['allRoutes'], 'true');
+    await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle(); await _pickAll(t);
+    expect(srv.calls.firstWhere((c) => c.path.contains('eligible')).queryParameters['allRoutes'], 'true'); expect(find.text('All routes'), findsOneWidget);
     expect(keyed('eligible-row'), findsNWidgets(3));
     expect(find.text('Partially paid'), findsOneWidget); expect(find.text('Paid'), findsOneWidget); expect(find.text('Unpaid'), findsOneWidget);
     expect(find.textContaining('Complimentary: Bisleri 200ml – 1 case'), findsOneWidget);
@@ -71,7 +79,10 @@ void main() {
   testWidgets('selected routes and dates are sent as filters', (t) async {
     size(t, 420, 4000); final srv = server();
     await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('route-menu-button'))); await t.pumpAndSettle();
     await t.tap(find.textContaining('Salem North (R001)')); await t.tap(find.textContaining('Attur (R002)')); await t.pump();
+    await t.tap(find.text('Done')); await t.pumpAndSettle();
+    expect(find.text('Salem North, Attur'), findsOneWidget);
     await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
     expect(srv.calls.firstWhere((c) => c.path.contains('eligible')).uri.queryParametersAll['routeIds'], ['r1', 'r2']);
   });
@@ -119,5 +130,18 @@ void main() {
     expect(find.text('Cancel dispatch'), findsNothing); expect(find.text('Mark delivered'), findsOneWidget);
     await t.pumpWidget(host(const DispatchDetailScreen(id: 'd1'), salesman, server())); await t.pumpAndSettle();
     expect(find.text('Mark delivered'), findsNothing); expect(keyed('notification'), findsNothing);
+  });
+
+  testWidgets('route menu: several routes, deselecting one, All routes and clearing', (t) async {
+    size(t, 420, 4000); final srv = server();
+    await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('route-menu-button'))); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('route-r1'))); await t.tap(find.byKey(const Key('route-r2'))); await t.pump();
+    await t.tap(find.byKey(const Key('route-r2'))); await t.pump();                // deselect one again
+    await t.tap(find.byKey(const Key('route-r2'))); await t.pump();
+    await t.tap(find.text('Done')); await t.pumpAndSettle();
+    expect(find.text('Salem North, Attur'), findsOneWidget);
+    await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
+    expect(srv.calls.firstWhere((c) => c.path.contains('eligible')).uri.queryParametersAll['routeIds'], ['r1', 'r2']);
   });
 }

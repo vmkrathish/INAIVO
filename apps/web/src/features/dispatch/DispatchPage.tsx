@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
@@ -13,6 +13,39 @@ import { Dispatch, Eligible, PAY_LABEL, PAY_TONE, qtyLabel, Report, VehicleOptio
 import { ReportView } from "./ReportView.tsx";
 
 interface Applied { routeIds: string[]; allRoutes: boolean; dateFrom: string; dateTo: string; search: string }
+
+/** A compact multi-select with checkboxes: one button that shows what is selected, and a small panel with "All routes" and each active route. Replaces the old block of route chips. */
+function RouteMultiSelect({ routes, loading, all, ids, onChange }: { routes: RouteRow[]; loading: boolean; all: boolean; ids: string[]; onChange: (all: boolean, ids: string[]) => void }) {
+  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const chosen = routes.filter(r => ids.includes(r.id));
+  const summary = all ? "All routes" : chosen.length === 0 ? "Select routes" : chosen.length <= 2 ? chosen.map(r => r.name).join(", ") : `${chosen.length} routes selected`;
+  const toggle = (id: string, on: boolean) => onChange(false, on ? [...ids, id] : ids.filter(i => i !== id));
+  return (
+    <div className="x-route-select" ref={box}>
+      <span className="muted small x-route-label" id="route-select-label">Routes</span>
+      <div className="x-route-row">
+        <button type="button" className="x-btn secondary x-route-trigger" aria-haspopup="true" aria-expanded={open} aria-labelledby="route-select-label route-select-value" onClick={() => setOpen(o => !o)}>
+          <span id="route-select-value" data-testid="route-summary">{loading ? "Loading routes…" : summary}</span><span aria-hidden="true">▾</span></button>
+        {(all || ids.length > 0) && <button type="button" className="x-btn ghost sm" onClick={() => onChange(false, [])}>Clear</button>}
+      </div>
+      {open && (
+        <div className="x-route-panel" role="group" aria-label="Routes">
+          <label className="x-route-opt strong"><input type="checkbox" checked={all} onChange={e => onChange(e.target.checked, [])} /> All routes</label>
+          {routes.map(r => (
+            <label key={r.id} className="x-route-opt"><input type="checkbox" checked={all || ids.includes(r.id)} disabled={all} onChange={e => toggle(r.id, e.target.checked)} /> {r.name}{r.code ? ` (${r.code})` : ""}</label>))}
+          {routes.length === 0 && !loading && <span className="muted small">No active routes</span>}
+        </div>)}
+      {!all && chosen.length > 0 && <div className="x-route-chips" data-testid="route-chips">{chosen.map(r => <span key={r.id} className="x-chip x-chip-sm">{r.name}<button type="button" aria-label={`Remove ${r.name}`} onClick={() => toggle(r.id, false)}>×</button></span>)}</div>}
+    </div>
+  );
+}
 
 /** Merge Bills & Prepare Route Dispatch: filter -> select invoices -> merge into one report -> confirm with vehicle and salesman. Nothing is listed before a filter is applied. */
 export function DispatchPage() {
@@ -57,15 +90,8 @@ export function DispatchPage() {
       <Card>
         <CardHead title="1. Filter invoices" sub="Invoices that are not delivered and not already on a dispatch" />
         <div className="x-card-pad" style={{ display: "grid", gap: 12 }}>
-          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-            <legend className="muted small" style={{ marginBottom: 6 }}>Routes</legend>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <label className="x-chip"><input type="checkbox" checked={allRoutes} onChange={e => { setAllRoutes(e.target.checked); if (e.target.checked) setRouteIds([]); }} /> All Routes</label>
-              {activeRoutes.map(r => (
-                <label key={r.id} className="x-chip"><input type="checkbox" disabled={allRoutes} checked={allRoutes || routeIds.includes(r.id)} onChange={e => setRouteIds(x => (e.target.checked ? [...x, r.id] : x.filter(i => i !== r.id)))} /> {r.name}{r.code ? ` (${r.code})` : ""}</label>))}
-              {routes.isLoading && <span className="muted small">Loading routes…</span>}
-            </div>
-          </fieldset>
+          <RouteMultiSelect routes={activeRoutes} loading={routes.isLoading} all={allRoutes} ids={routeIds}
+            onChange={(all, ids) => { setAllRoutes(all); setRouteIds(ids); }} />
           <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
             <Field label="From date" type="date" value={dateFrom} onChange={e => setFrom(e.target.value)} />
             <Field label="To date" type="date" value={dateTo} onChange={e => setTo(e.target.value)} />

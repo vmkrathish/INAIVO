@@ -50,7 +50,7 @@ function NewAdjustment({ onClose }: { onClose: () => void }) {
   // Taking stock out (damage, shortage, correction: remove) cannot exceed what is physically at that location; adding stock has no limit.
   const removes = kind !== "CORRECTION_ADD";
   const held = useQuery({ queryKey: [INV, "stock", "product", product], enabled: !!product && !!loc && removes, queryFn: () => api(`/inventory/stock/${product}`, {}, ProductStock), ...live });
-  const atLoc = !removes || !product || !loc ? undefined : held.data ? ([...held.data.godown, ...held.data.vehicles].find(r => r.locationId === loc)?.totalPieces ?? 0) : held.isError ? 0 : undefined;
+  const atLoc = !removes || !product || !loc ? undefined : held.data ? ([...held.data.godown, ...held.data.vehicles].find(r => r.locationId === loc)?.availablePieces ?? 0) : held.isError ? 0 : undefined;
   const save = useMutation({
     mutationFn: (body: unknown) => api("/inventory/adjustments", { method: "POST", body: JSON.stringify(body) }, Adjustment),
     onSuccess: r => { refresh(); toast.success(`${r.adjustmentNumber} sent for administrator approval`); onClose(); }, onError: e => setErr(errorText(e)),

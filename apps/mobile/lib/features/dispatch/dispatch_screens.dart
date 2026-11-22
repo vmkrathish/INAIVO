@@ -93,6 +93,18 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
 
   bool get _manage => canDo(ref, 'dispatch:manage');
   @override void initState() { super.initState(); _loadRoutes(); }
+  String get _routeLabel => _all ? 'All routes' : _routeIds.isEmpty ? 'None chosen' : _routes.where((r) => _routeIds.contains('${r['id']}')).map((r) => s(r['name'])).join(', ');
+
+  /// The compact route menu: one sheet with All routes and the active routes, instead of a block of buttons on the page.
+  Future<void> _chooseRoutes() async {
+    await showModalBottomSheet<void>(context: context, showDragHandle: true, isScrollControlled: true, builder: (c) => StatefulBuilder(builder: (c, set) => SafeArea(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .7), child: ListView(shrinkWrap: true, key: const Key('route-menu'), children: [
+      const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('Routes', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
+      CheckboxListTile(key: const Key('route-all'), value: _all, title: const Text('All routes'), onChanged: (v) { setState(() { _all = v == true; if (_all) _routeIds.clear(); }); set(() {}); }),
+      for (final r in _routes) CheckboxListTile(key: Key('route-${r['id']}'), value: _all || _routeIds.contains('${r['id']}'), enabled: !_all, title: Text('${s(r['name'])}${s(r['code'], '').isEmpty ? '' : ' (${s(r['code'])})'}'),
+        onChanged: (v) { setState(() => v == true ? _routeIds.add('${r['id']}') : _routeIds.remove('${r['id']}')); set(() {}); }),
+      Padding(padding: const EdgeInsets.all(16), child: FilledButton(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)), onPressed: () => Navigator.pop(c), child: const Text('Done'))),
+    ])))));
+  }
   @override void dispose() { _notes.dispose(); super.dispose(); }
 
   Future<void> _loadRoutes() async {
@@ -159,12 +171,12 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
       refreshable: false,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(title: '1. Filter invoices', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Routes', style: TextStyle(fontWeight: FontWeight.w600)), const SizedBox(height: 6),
-          if (_routesLoading) const Text('Loading routes…') else if (_routesError != null) ErrorPanel(_routesError!, onRetry: _loadRoutes)
-          else Wrap(spacing: 8, runSpacing: 8, children: [
-            FilterChip(label: const Text('All Routes'), selected: _all, onSelected: (v) => setState(() { _all = v; if (v) _routeIds.clear(); })),
-            for (final r in _routes) FilterChip(label: Text('${s(r['name'])} (${s(r['code'], '')})'), selected: _routeIds.contains('${r['id']}'), onSelected: _all ? null : (v) => setState(() => v ? _routeIds.add('${r['id']}') : _routeIds.remove('${r['id']}'))),
+          Row(key: const Key('route-line'), children: [
+            const Text('Route  ', style: TextStyle(fontWeight: FontWeight.w600)),
+            Expanded(child: Text(_routesLoading ? 'Loading routes…' : _routeLabel, key: const Key('route-label'), style: const TextStyle(fontWeight: FontWeight.w700))),
+            TextButton.icon(key: const Key('route-menu-button'), onPressed: _routesLoading || _routesError != null ? null : _chooseRoutes, icon: const Icon(Icons.alt_route, size: 18), label: const Text('Routes')),
           ]),
+          if (_routesError != null) ErrorPanel(_routesError!, onRetry: _loadRoutes),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
             OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(140, 44)), onPressed: () => _pickDate(true), icon: const Icon(Icons.event, size: 18), label: Text(_from == null ? 'From date' : 'From ${_iso(_from!)}')),
@@ -176,7 +188,7 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
           ActionRow([actionButton('Show invoices', _hasFilter && !_loading ? _apply : null, icon: Icons.search, primary: true, busy: _loading), actionButton('Reset', _reset, icon: Icons.restart_alt)]),
         ])),
         const SizedBox(height: 12),
-        if (_applied == null) const EmptyState(title: 'Choose a filter first', body: 'Pick All Routes or one or more routes, set dates, or search. Invoices are listed only after you press Show invoices.', icon: Icons.filter_alt_outlined)
+        if (_applied == null) const EmptyState(title: 'Choose a filter first', body: 'Pick a route from the menu, set dates, or search. Invoices are listed only after you press Show invoices.', icon: Icons.filter_alt_outlined)
         else if (_loading) const LoadingPanel()
         else if (_error != null) ErrorPanel(_error!, onRetry: _apply)
         else SectionCard(title: '2. Select invoices', subtitle: '${items.length} of ${n(_eligible?['total'])} not-yet-delivered invoices', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

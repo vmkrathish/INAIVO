@@ -6,6 +6,12 @@ import { ToastProvider } from "../components/ui.tsx";
 import { InvoiceEditorPage } from "../features/invoices/InvoiceEditorPage.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 
+const putQty = (name: string, v: string) => { const [c = "", l = ""] = v.split("."); fireEvent.change(screen.getByLabelText(`Cases for ${name}`), { target: { value: c } }); fireEvent.change(screen.getByLabelText(`Loose pieces for ${name}`), { target: { value: l } }); };
+const getQty = (name: string) => { const c = (screen.getByLabelText(`Cases for ${name}`) as HTMLInputElement).value, l = (screen.getByLabelText(`Loose pieces for ${name}`) as HTMLInputElement).value; return l === "" ? c : `${c}.${l.padStart(2, "0")}`; };
+
+const pcs = (v: string, per: number) => { const [c = "", l = ""] = v.split("."); return Number(c || 0) * per + Number(l || 0); };
+const putCases = (name: string, v: string) => fireEvent.change(screen.getByLabelText(`Cases for ${name}`), { target: { value: v } });
+const putLoose = (name: string, v: string) => fireEvent.change(screen.getByLabelText(`Loose pieces for ${name}`), { target: { value: v } });
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const U = "00000000-0000-4000-8000-0000000000";
 const id = (n: number) => `${U}${String(n).padStart(2, "0")}`;
@@ -109,7 +115,7 @@ describe("Create Bill: product cards", () => {
     const hits = await screen.findAllByTestId("product-hit"); expect(hits).toHaveLength(2);
     expect(within(hits[0]!).getByText(PRODUCT.name)).toBeTruthy();
     expect(within(hits[0]!).getByText(/COKE125 · Coca-Cola · 12 pieces per case/)).toBeTruthy();
-    expect(within(hits[0]!).getByText(/Approved Rs\.480\.00 per case · 50 cases \(600 pieces\) in the godown/)).toBeTruthy();
+    expect(within(hits[0]!).getByText(/Approved Rs\.480\.00 per case · Available: 50 cases \(600 pieces\)/)).toBeTruthy();
     await waitFor(() => expect(calls.some(c => (c.url + (c.body ?? "")).includes(FILE))).toBe(true));   // the real stored file is requested
     expect(within(hits[1]!).queryByRole("img")).toBeNull();                                                // no dummy picture
     const add = within(hits[0]!).getByRole("button", { name: "Add" }), comp = within(hits[0]!).getByRole("button", { name: /Add as complementary/ });
@@ -123,33 +129,87 @@ describe("Create Bill: product cards", () => {
   });
 });
 
-describe("Create Bill: the combined Qty field and the godown stock", () => {
+describe("Create Bill: separate Cases and Loose Pieces boxes and the godown stock", () => {
   const addCoke = async () => {
     mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
     fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
-    const q = await screen.findByLabelText("Qty for " + PRODUCT.name) as HTMLInputElement;
-    expect(q.value).toBe("1");                                  // a new line starts at one case
-    return q;
+    await screen.findByLabelText("Cases for " + PRODUCT.name);
+    expect(getQty(PRODUCT.name)).toBe("1");                     // a new line starts at one case
+    return { type: (v: string) => putQty(PRODUCT.name, v), value: () => getQty(PRODUCT.name), invalid: () => (screen.getByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement).getAttribute("aria-invalid") };
   };
   const hint = () => screen.getByTestId("qty-hint").textContent;
   it.each([["3", "3 cases = 36 pieces"], ["0.03", "0 cases + 3 pieces = 3 pieces"], ["5.02", "5 cases + 2 pieces = 62 pieces"], ["10.11", "10 cases + 11 pieces = 131 pieces"]])("12 per case: %s reads as %s", async (typed, expected) => {
-    const q = await addCoke(); fireEvent.change(q, { target: { value: typed } });
-    expect(hint()).toBe(expected); expect(q.value).toBe(typed);   // what was typed is kept exactly
+    const q = await addCoke(); q.type(typed);
+    expect(hint()).toBe(expected); expect(q.value()).toBe(typed);   // what was typed is kept exactly
   });
-  it.each([["0.12", /fewer than the pack size \(12\)/], ["1.14", /Enter 2\.02 instead/], ["-3", /cannot be negative/], ["0", /greater than zero/], ["1.2.3", /cases\.pieces/], ["abc", /cases\.pieces/], ["", /Enter a quantity/]])("rejects %j with a clear message", async (typed, message) => {
-    const q = await addCoke(); fireEvent.change(q, { target: { value: typed } });
-    expect(hint()).toMatch(message); expect(q.getAttribute("aria-invalid")).toBe("true");
+  it.each([["0", /greater than zero/], ["", /Enter a quantity/]])("rejects %j with a clear message", async (typed, message) => {
+    const q = await addCoke(); q.type(typed);
+    expect(hint()).toMatch(message); expect(q.invalid()).toBe("true");
   });
-  it("warns when the quantity is more than the 50 cases (600 pieces) in the godown, and clears when reduced", async () => {
-    const q = await addCoke(); fireEvent.change(q, { target: { value: "53" } });
-    expect((await screen.findByTestId("qty-hint")).textContent).toBe("Only 50 cases (600 pieces) in the godown");
-    expect(screen.getByTestId("invoice-line").className).toContain("bad");
-    fireEvent.change(q, { target: { value: "40" } });
-    await waitFor(() => expect(hint()).toBe("40 cases = 480 pieces"));
-    fireEvent.change(q, { target: { value: "49.11" } });          // 49 cases + 11 pieces = 599 pieces: still within stock
-    expect(hint()).toBe("49 cases + 11 pieces = 599 pieces");
-    fireEvent.change(q, { target: { value: "50.01" } });          // one piece too many
-    expect(hint()).toBe("Only 50 cases (600 pieces) in the godown");
+  it("typing more than the 50 cases (600 pieces) in the godown is cut back to exactly that, with a note, and smaller values are untouched", async () => {
+    const q = await addCoke(); q.type("53");
+    await waitFor(() => expect(pcs(q.value(), 12)).toBe(600));                                // never left above the stock
+    expect(screen.getByTestId("qty-note").textContent).toBe("Adjusted to the maximum available: 50 cases (600 pieces).");
+    expect(hint()).toBe("50 cases = 600 pieces"); expect(screen.getByTestId("invoice-line").className).not.toContain("bad");
+    q.type("40"); await waitFor(() => expect(hint()).toBe("40 cases = 480 pieces")); expect(screen.queryByTestId("qty-note")).toBeNull();
+    q.type("49.11"); expect(hint()).toBe("49 cases + 11 pieces = 599 pieces"); expect(q.value()).toBe("49.11");
+    q.type("50.01"); expect(pcs(q.value(), 12)).toBe(600); expect(hint()).toBe("50 cases = 600 pieces");      // one loose piece too many is dropped
+  });
+  it("500000 cases becomes the available maximum and the amount follows the corrected quantity", async () => {
+    const q = await addCoke(); q.type("500000");
+    expect(pcs(q.value(), 12)).toBe(600); expect(hint()).toBe("50 cases = 600 pieces");
+    expect(screen.getByTestId("line-total").textContent).toBe("Rs.24,000.00");                 // 50 cases x Rs.480
+    expect(screen.queryByTestId("use-max")).toBeNull();                                         // nothing is over any more
+  });
+});
+
+/** One product, one pack size, one stock figure: the typed quantity must end at the expected text, never above the stock, whichever box was used. */
+describe("Create Bill: hard cap by pack size and partial stock", () => {
+  const withProduct = async (per: number, stock: number) => {
+    const p = { ...PRODUCT, productId: id(60 + per), productCode: `P${per}`, name: `Item ${per} pack`, piecesPerCase: per, sellablePieces: stock };
+    as(OFFICE); serve(u => u.includes("/invoices/lookup/products") ? [p] : u.includes("/invoices/lookup/customers") ? [SHOP] : u.includes("/routes") ? ROUTES : u.includes("/inventory/vehicles") ? VEHICLES : null);
+    mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new");
+    fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "item" } });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
+    await screen.findByLabelText(`Cases for ${p.name}`);
+    return { type: (v: string) => putQty(p.name, v), value: () => getQty(p.name), name: p.name };
+  };
+  // [pack size, stock in pieces, cases typed, then loose pieces typed (one box at a time, as a user does), expected cases, expected loose]
+  it.each([
+    [12, 3600, "500000", "", 300, 0], [12, 3600, "301", "", 300, 0], [12, 3600, "300", "1", 300, 0], [12, 3600, "300", "", 300, 0], [12, 3600, "0", "13", 1, 1], [12, 3600, "0", "999", 83, 3],
+    [12, 3605, "300", "5", 300, 5], [12, 3605, "300", "6", 300, 5], [12, 3605, "301", "", 300, 5], [12, 3605, "500000", "", 300, 5],
+    [12, 1808, "151", "", 150, 8], [12, 1808, "150", "9", 150, 8], [12, 1808, "150", "8", 150, 8], [12, 1808, "150", "7", 150, 7], [12, 1808, "500000", "", 150, 8], [12, 1808, "0", "5000", 150, 8],
+    [1, 150, "500000", "", 150, 0], [1, 150, "0", "5", 5, 0], [1, 150, "151", "", 150, 0], [1, 150, "150", "", 150, 0], [1, 150, "0", "500000", 150, 0],
+    [9, 90, "10", "1", 10, 0], [9, 90, "0", "27", 3, 0], [9, 90, "0", "999", 10, 0], [9, 90, "9", "8", 9, 8], [9, 90, "11", "", 10, 0], [9, 90, "0", "10", 1, 1],
+    [24, 100, "4", "5", 4, 4], [24, 100, "0", "100", 4, 4], [24, 100, "0", "25", 1, 1], [24, 100, "5", "", 4, 4],
+  ])("pack %i, stock %i pieces: cases %j then loose %j ends as %i cases + %i loose", async (per, stock, c, l, ec, el) => {
+    const q = await withProduct(per, stock);
+    putCases(q.name, c); if (l !== "") putLoose(q.name, l);
+    await waitFor(() => expect(pcs(q.value(), per)).toBe(ec * per + el));
+    expect(pcs(q.value(), per)).toBeLessThanOrEqual(stock);                                     // never above the stock
+    const [sc = "", sl = ""] = q.value().split("."); expect([Number(sc || 0), Number(sl || 0)]).toEqual([ec, el]);   // normalised: loose is always below the pack size
+    expect(Number(sl || 0)).toBeLessThan(per > 1 ? per : 1);
+  });
+  it("only digits are accepted, so negative, fractional or malformed text cannot be kept", async () => {
+    const q = await withProduct(12, 3600);
+    fireEvent.change(screen.getByLabelText(`Cases for ${q.name}`), { target: { value: "-5" } }); expect((screen.getByLabelText(`Cases for ${q.name}`) as HTMLInputElement).value).toBe("5");
+    fireEvent.change(screen.getByLabelText(`Cases for ${q.name}`), { target: { value: "abc" } }); expect((screen.getByLabelText(`Cases for ${q.name}`) as HTMLInputElement).value).toBe("");
+    expect(screen.getByTestId("qty-hint").textContent).toMatch(/Enter a quantity/);
+    q.type("0"); expect(screen.getByTestId("qty-hint").textContent).toMatch(/greater than zero/);
+  });
+  it("two lines of the same product share the stock: the second is cut back to what the first leaves", async () => {
+    as(OFFICE); serve(handler);
+    mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new");
+    fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!); await screen.findByLabelText("Cases for " + PRODUCT.name);
+    fireEvent.change(screen.getByLabelText("Add a product"), { target: { value: "coke" } });
+    fireEvent.click((await screen.findAllByRole("button", { name: /Add as complementary/ }))[0]!);
+    await waitFor(() => expect(screen.getAllByLabelText("Cases for " + PRODUCT.name)).toHaveLength(2));
+    const cases = screen.getAllByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement[];
+    fireEvent.change(cases[0]!, { target: { value: "40" } });
+    fireEvent.change(cases[1]!, { target: { value: "30" } });
+    await waitFor(() => expect((screen.getAllByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement[])[1]!.value).toBe("10"));   // 50 in the godown, 40 used
+    expect((screen.getAllByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement[])[0]!.value).toBe("40");
   });
 });
 
@@ -168,5 +228,49 @@ describe("shared reconcile()", () => {
   it("keeps a partial case exact and never rounds up", () => {
     expect(out("3", "", 12, 28)).toEqual([2, 4, expect.stringContaining("2 cases + 4 pieces (28 pieces)")]);
     expect(out("50", "", 12, 600)[2]).toBeNull(); expect(out("51", "", 12, 600)).toEqual([50, 0, "Only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock."]);
+  });
+});
+
+describe("Create Bill: the two quantity boxes", () => {
+  it("labels, placeholders and the pack-size line make cases and loose pieces unmistakable", async () => {
+    mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
+    const cases = await screen.findByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement, loose = screen.getByLabelText("Loose pieces for " + PRODUCT.name) as HTMLInputElement;
+    expect(cases.placeholder).toBe("Enter number of cases"); expect(loose.placeholder).toBe("Enter number of pieces");
+    expect(screen.getByText("Cases")).toBeTruthy(); expect(screen.getByText("Loose Pieces")).toBeTruthy();
+    expect(screen.getByTestId("pack-size").textContent).toContain("1 case = 12 pieces"); expect(screen.getByTestId("pack-size").textContent).toContain("turn into cases automatically");
+    expect(cases.closest("label")!.className).not.toBe(loose.closest("label")!.className);          // different treatment
+  });
+  const mountCoke = async () => {
+    mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
+    await screen.findByLabelText("Cases for " + PRODUCT.name);
+    return { cases: screen.getByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement, loose: screen.getByLabelText("Loose pieces for " + PRODUCT.name) as HTMLInputElement };
+  };
+  const clear = (el: HTMLInputElement) => fireEvent.change(el, { target: { value: "" } });
+  it("12 per case: 13 loose pieces become 1 case + 1 piece; 25 become 2 cases + 1 piece", async () => {
+    const { cases, loose } = await mountCoke(); clear(cases);
+    fireEvent.change(loose, { target: { value: "13" } }); expect([cases.value, loose.value]).toEqual(["1", "1"]); expect(screen.getByTestId("qty-hint").textContent).toBe("1 case + 1 piece = 13 pieces");
+    clear(cases); fireEvent.change(loose, { target: { value: "25" } }); expect([cases.value, loose.value]).toEqual(["2", "1"]);
+  });
+  it("editing Cases after the conversion keeps the loose pieces; editing Loose Pieces keeps the cases", async () => {
+    const { cases, loose } = await mountCoke(); clear(cases); fireEvent.change(loose, { target: { value: "25" } });     // 2 cases + 1
+    fireEvent.change(cases, { target: { value: "5" } }); expect([cases.value, loose.value]).toEqual(["5", "1"]); expect(screen.getByTestId("qty-hint").textContent).toBe("5 cases + 1 piece = 61 pieces");
+    fireEvent.change(loose, { target: { value: "11" } }); expect([cases.value, loose.value]).toEqual(["5", "11"]);
+    fireEvent.change(loose, { target: { value: "12" } }); expect([cases.value, loose.value]).toEqual(["6", "0"]);       // the total (72) is preserved
+  });
+  it("only digits are accepted; zero and an empty quantity are refused", async () => {
+    const { cases, loose } = await mountCoke();
+    fireEvent.change(cases, { target: { value: "-2a" } }); expect(cases.value).toBe("2");
+    fireEvent.change(loose, { target: { value: "x-" } }); expect(loose.value).toBe("");
+    fireEvent.change(cases, { target: { value: "0" } }); expect(screen.getByTestId("qty-hint").textContent).toMatch(/greater than zero/);
+  });
+});
+
+describe("Create Bill: conversion works for every pack size", () => {
+  const cases: [number, string, string, string][] = [[1, "5", "5", "0"], [9, "10", "1", "1"], [9, "27", "3", "0"], [24, "456", "19", "0"], [40, "86", "2", "6"]];
+  it.each(cases)("%i per case: %s loose pieces -> %s cases + %s pieces", (per, typed, c, l) => {
+    const r = reconcile("", typed, per); expect([r.cases, r.loose]).toEqual([c, l]);
+    expect(Number(r.cases) * per + Number(r.loose)).toBe(Number(typed));
   });
 });

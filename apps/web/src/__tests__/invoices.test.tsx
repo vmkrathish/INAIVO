@@ -11,6 +11,9 @@ import { InvoiceEditorPage } from "../features/invoices/InvoiceEditorPage.tsx";
 import { qtyText, rs } from "../features/invoices/shared.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 
+const putQty = (name: string, v: string) => { const [c = "", l = ""] = v.split("."); fireEvent.change(screen.getByLabelText(`Cases for ${name}`), { target: { value: c } }); fireEvent.change(screen.getByLabelText(`Loose pieces for ${name}`), { target: { value: l } }); };
+const getQty = (name: string) => { const c = (screen.getByLabelText(`Cases for ${name}`) as HTMLInputElement).value, l = (screen.getByLabelText(`Loose pieces for ${name}`) as HTMLInputElement).value; return l === "" ? c : `${c}.${l.padStart(2, "0")}`; };
+
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const U = "00000000-0000-4000-8000-0000000000";
 const id = (n: number) => `${U}${String(n).padStart(2, "0")}`;
@@ -193,12 +196,11 @@ describe("invoice editor", () => {
     expect(save().disabled).toBe(true);
     await fillBill();
     fireEvent.click(screen.getByLabelText(/Issue the invoice now/));   // keep it as a draft
-    const qty = screen.getByLabelText("Qty for Coca-Cola 600ml") as HTMLInputElement;
+    const NAME = "Coca-Cola 600ml";
     expect(screen.getByTestId("line-description").textContent).toBe("Coca-Cola 600ml 24qty");
-    fireEvent.change(qty, { target: { value: "1.30" } });                                            // 30 loose pieces do not fit a 24 pack: a clear message, nothing is rewritten
-    expect(screen.getByTestId("qty-hint").textContent).toMatch(/Loose pieces \(30\) must be fewer than the pack size \(24\)/); expect(qty.value).toBe("1.30");
-    expect(save().disabled).toBe(true);
-    fireEvent.change(qty, { target: { value: "2.06" } });
+    putQty(NAME, "1.30");                                                                            // 30 loose pieces at 24 per case become 2 cases + 6 pieces at once
+    expect(getQty(NAME)).toBe("2.06"); expect(screen.getByTestId("qty-hint").textContent).toBe("2 cases + 6 pieces = 54 pieces");
+    putQty(NAME, "2.06");
     expect(screen.getByTestId("qty-hint").textContent).toBe("2 cases + 6 pieces = 54 pieces");
     expect(screen.getByTestId("piece-rate").textContent).toBe("Rs.37.92");
     expect(screen.getByTestId("line-total").textContent).toBe("Rs.2,047.52");                           // 2 x 910 + 6 x 37.92, never 2.06 x 910
@@ -216,7 +218,7 @@ describe("invoice editor", () => {
       : m === "POST" && u.endsWith(`/invoices/${id(52)}/issue`) ? detail({ id: id(52) }) : m === "POST" && u.endsWith(`/invoices/${id(52)}/payments`) ? detail({ id: id(52) }) : null);
     mountNew();
     await fillBill();
-    fireEvent.change(screen.getByLabelText("Qty for Coca-Cola 600ml"), { target: { value: "2" } });
+    putQty("Coca-Cola 600ml", "2");
     fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "500" } });
     const btn = await screen.findByRole("button", { name: /Save, issue and record payment/ });
     fireEvent.click(btn);
@@ -232,7 +234,7 @@ describe("invoice editor", () => {
       lines: [L(1, id(81), "Bisleri 1L", 62, 12, "150.00"), L(2, id(82), "Coca-Cola Original 2.25L", 3, 9, "810.00"), L(3, id(83), "Tilo Citrus Lemon 200ml", 131, 12, "150.00"), L(4, id(84), "Bisleri Club Soda 300ml", 48, 24, "480.00")] });
     serve((u, m) => u.endsWith(`/invoices/${id(54)}`) && m === "GET" ? draftInv : m === "PUT" && u.endsWith(`/invoices/${id(54)}`) ? draftInv : u.includes("/invoices/lookup/products") ? [] : null);
     mount(<Routes><Route path="/invoices/:id/edit" element={<InvoiceEditorPage />} /><Route path="/invoices/:id" element={<div>detail page</div>} /></Routes>, `/invoices/${id(54)}/edit`);
-    const qty = async (name: string) => (await screen.findByLabelText(`Qty for ${name}`)) as HTMLInputElement;
+    const qty = async (name: string) => { await screen.findByLabelText(`Cases for ${name}`); return { value: getQty(name) }; };
     expect((await qty("Bisleri 1L")).value).toBe("5.02"); expect((await qty("Coca-Cola Original 2.25L")).value).toBe("0.03");
     expect((await qty("Tilo Citrus Lemon 200ml")).value).toBe("10.11"); expect((await qty("Bisleri Club Soda 300ml")).value).toBe("2");
     expect(screen.getAllByTestId("line-description").map(e => e.textContent)).toEqual(["Bisleri 1L 12qty", "Coca-Cola Original 2.25L 9qty", "Tilo Citrus Lemon 200ml 12qty", "Bisleri Club Soda 300ml 24qty"]);

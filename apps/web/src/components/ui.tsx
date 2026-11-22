@@ -82,12 +82,12 @@ export const PasswordField = forwardRef<HTMLInputElement, Omit<FieldProps, "type
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> { label: string; help?: string; error?: string; prefix?: string }
 export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ label, help, error, id, prefix, required, ...rest }, ref) {
   const auto = useId(); const inputId = id ?? rest.name ?? auto;
-  const input = <input className="x-input" id={inputId} ref={ref} aria-invalid={error ? true : undefined} required={required} {...rest} />;
+  const input = <input className="x-input" id={inputId} ref={ref} aria-invalid={error ? true : undefined} aria-describedby={error ? `${inputId}-err` : undefined} required={required} {...rest} />;
   return (
     <div className={`x-field${error ? " x-field--error" : ""}`}>
       <label htmlFor={inputId}>{label}{required && <span className="req">*</span>}</label>
       {prefix ? <div className="x-input-group"><span className="affix">{prefix}</span>{input}</div> : input}
-      {error ? <small className="x-err">{error}</small> : help ? <small className="x-help">{help}</small> : null}
+      {error ? <small className="x-err" id={`${inputId}-err`} role="alert">{error}</small> : help ? <small className="x-help">{help}</small> : null}
     </div>
   );
 });

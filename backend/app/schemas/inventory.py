@@ -9,8 +9,8 @@ from app.schemas.common import CamelModel
 class QtyIn(CamelModel):
     """A quantity the way people count it: whole cases plus loose pieces. The server converts to pieces with the product's own case size."""
     product_id: UUID
-    cases: int = Field(default=0, ge=0, le=1_000_000)
-    loose: int = Field(default=0, ge=0, le=1_000_000)
+    cases: int = Field(default=0, ge=0, le=1_000_000, strict=True)
+    loose: int = Field(default=0, ge=0, le=1_000_000, strict=True)
 
     @model_validator(mode="after")
     def _non_empty(self):
@@ -28,6 +28,12 @@ def _unique(items):
     if len(ids) != len(set(ids)):
         raise ValueError("Each product can appear only once")
     return items
+
+
+class SupplierCreate(CamelModel):
+    name: str = Field(min_length=1, max_length=200)
+    phone: str | None = Field(default=None, max_length=20)
+    gstin: str | None = Field(default=None, max_length=15)
 
 
 class InwardCreate(CamelModel):
@@ -91,8 +97,8 @@ class AdjustmentCreate(CamelModel):
     location_id: UUID
     product_id: UUID
     kind: str = Field(pattern="^(DAMAGE|SHORTAGE|CORRECTION_ADD|CORRECTION_REMOVE)$")
-    cases: int = Field(default=0, ge=0, le=1_000_000)
-    loose: int = Field(default=0, ge=0, le=1_000_000)
+    cases: int = Field(default=0, ge=0, le=1_000_000, strict=True)
+    loose: int = Field(default=0, ge=0, le=1_000_000, strict=True)
     reason: str = Field(min_length=3, max_length=500)
 
     @field_validator("reason")

@@ -47,8 +47,11 @@ describe("Godown stock", () => {
     mount(<GodownStockPage />);
     const r = (await screen.findByText("Sample Soap")).closest("tr")!;
     expect(within(r).getByText("In stock")).toBeTruthy();
-    expect(within(r).getByText("Physical stock: 2 cases + 3 pieces (21 pieces)")).toBeTruthy();   // units are always spelled out
-    expect(within(r).getByText(/Reserved: 0 pieces · Damaged: 0 pieces/)).toBeTruthy();
+    expect(r.textContent).toContain("Physical2 cases + 3 pieces (21 pieces)");   // units are always spelled out
+    expect(screen.getByText(/Physical Stock is the total quantity present, Reserved Stock is held for confirmed customer orders/)).toBeTruthy();   // the plain-language note under the heading
+    expect(screen.getByText("What do Physical, Reserved and Available mean?")).toBeTruthy(); expect(screen.getAllByText(/Available Stock/).length).toBeGreaterThan(0);
+    expect(r.querySelector(".x-stk--phys")).toBeTruthy(); expect(r.querySelector(".x-stk--res")).toBeTruthy(); expect(r.querySelector(".x-stk--avail")).toBeTruthy();   // three distinct treatments
+    expect(r.textContent).toContain("Reserved0 pieces"); expect(r.textContent).not.toContain("Damaged");     // damaged shows only when there is some
     expect(within(r).getAllByText("2").length).toBeGreaterThan(0);
     expect(screen.getByText("Out of stock", { selector: "span.x-badge" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Low/ }));
@@ -99,17 +102,30 @@ describe("Stock inward approval", () => {
     fireEvent.click(await screen.findByRole("button", { name: "GRN-2611-00001" }));
     const approve = await screen.findByRole("button", { name: /Approve and add to stock/ });
     fireEvent.click(approve);
+    expect(posts).toEqual([]);                                                       // nothing is sent until the consequences are confirmed
+    expect(await screen.findByText(/cannot be undone/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, approve" }));
     await waitFor(() => expect(posts).toEqual([JSON.stringify({ approve: true })]));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Approve and add to stock/ })).toBeNull());
     expect(posts.length).toBe(1);
   });
 
-  it("an administrator cannot approve their own inward, and office staff never see an approve button", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async input => (String(input).includes("/inventory/inwards/") ? json(inward({ submittedBy: ADMIN.id, submittedByName: "Admin" })) : json(list([rowOf({ submittedBy: ADMIN.id })]))));
+  it("an administrator can approve the inward they entered, after a confirmation that names both roles; office staff never see the buttons", async () => {
+    const posts: string[] = []; let status = "PENDING";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const u = String(input);
+      if (init?.method === "POST" && u.includes("/decision")) { posts.push(String(init.body)); status = "APPROVED"; return json(inward({ submittedBy: ADMIN.id, submittedByName: "Admin", status })); }
+      return String(input).includes("/inventory/inwards/") ? json(inward({ submittedBy: ADMIN.id, submittedByName: "Admin", status })) : json(list([rowOf({ submittedBy: ADMIN.id, status })]));
+    });
     mount(<StockInwardPage />);
     fireEvent.click(await screen.findByRole("button", { name: "GRN-2611-00001" }));
-    expect(await screen.findByText(/someone else must approve/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Approve and add to stock/ })).toBeNull();
+    expect(screen.queryByText(/someone else must approve/)).toBeNull();
+    expect(await screen.findByRole("button", { name: "Reject" })).toBeTruthy();                                  // both actions are separate buttons
+    fireEvent.click(await screen.findByRole("button", { name: /Approve and add to stock/ }));
+    expect(await screen.findByText(/recorded as both the person who entered it and the person who approved it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, approve" }));
+    await waitFor(() => expect(posts).toEqual([JSON.stringify({ approve: true })]));
+    expect(posts.length).toBe(1);
     cleanup(); as(OFFICE);
     vi.spyOn(globalThis, "fetch").mockImplementation(async input => (String(input).includes("/inventory/inwards/") ? json(inward()) : json(list([rowOf()]))));
     mount(<StockInwardPage />);
@@ -162,6 +178,55 @@ describe("Stock inward approval", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     await waitFor(() => expect(posts.length).toBe(1));
     expect(posts[0]).toMatchObject({ items: [{ productId: id(100), cases: 2, loose: 3 }] });
+  });
+});
+
+describe("Stock inward: suppliers", () => {
+  const SUP = { id: id(200), name: "Real Beverages Ltd", phone: null, gstin: null };
+  const run = (supplierPost: (body: { name: string }) => Response, who = OFFICE, suppliers: unknown[] = [SUP]) => {
+    as(who); const posts: { name: string }[] = [];
+    let current = [...suppliers];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const u = String(input);
+      if (init?.method === "POST" && u.endsWith("/inventory/suppliers")) { const b = JSON.parse(String(init.body)); posts.push(b); const r = supplierPost(b); if (r.status === 201) current = [...current, { id: id(201), name: b.name, phone: null, gstin: null }]; return r; }
+      if (u.includes("/products")) return json([prod(100, "Sample Soap")]);
+      if (u.includes("/inventory/suppliers")) return json(current);
+      return json({ items: [], total: 0 });
+    });
+    mount(<StockInwardPage />);
+    return posts;
+  };
+  it("lists real suppliers only (the server never sends demo ones) and offers + Add supplier to staff who may enter inwards", async () => {
+    run(() => json({}, 201));
+    fireEvent.click((await screen.findAllByRole("button", { name: /New stock inward/ }))[0]!);
+    const sel = await screen.findByLabelText("Supplier"); await waitFor(() => expect(within(sel).getAllByRole("option").map(o => o.textContent)).toContain("Real Beverages Ltd"));
+    expect(screen.queryByText(/\[DEMO\]/)).toBeNull(); expect(screen.getByRole("button", { name: "+ Add supplier" })).toBeTruthy();
+  });
+  it("adds a supplier in place and selects it at once, without leaving the form", async () => {
+    const posts = run(() => json({ id: id(201), name: "Fresh Cola Traders", phone: null, gstin: null }, 201));
+    fireEvent.click((await screen.findAllByRole("button", { name: /New stock inward/ }))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "+ Add supplier" }));
+    expect((screen.getByRole("button", { name: "Save supplier" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("New supplier name"), { target: { value: "  Fresh Cola Traders " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save supplier" }));
+    await waitFor(() => expect(posts).toEqual([{ name: "Fresh Cola Traders" }]));
+    await waitFor(() => expect((screen.getByLabelText("Supplier") as HTMLSelectElement).value).toBe(id(201)));
+    expect(screen.queryByLabelText("New supplier name")).toBeNull(); expect(screen.getAllByText("New stock inward").length).toBeGreaterThan(0);   // still on the inward form
+  });
+  it("a duplicate is refused with the server's message and the form stays open", async () => {
+    run(() => json({ code: "SUPPLIER_EXISTS", message: "Real Beverages Ltd is already a supplier" }, 409));
+    fireEvent.click((await screen.findAllByRole("button", { name: /New stock inward/ }))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "+ Add supplier" }));
+    fireEvent.change(screen.getByLabelText("New supplier name"), { target: { value: "real beverages ltd" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save supplier" }));
+    expect(await screen.findByText(/already a supplier/)).toBeTruthy();
+  });
+  it("staff without inventory:write do not see + Add supplier", async () => {
+    as({ ...OFFICE, permissions: ["inventory:read"] });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ items: [], total: 0 }));
+    mount(<StockInwardPage />);
+    await screen.findByText("Stock Inward");
+    expect(screen.queryByRole("button", { name: "+ Add supplier" })).toBeNull();
   });
 });
 
@@ -218,7 +283,7 @@ describe("Godown stock and order reservations", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ items: [row({ reservedPieces: 6, availablePieces: 15 })], total: 1, summary }));
     mount(<GodownStockPage />);
     const r = (await screen.findByText("Sample Soap")).closest("tr")!;
-    expect(within(r).getByText(/Reserved: 6 pieces/)).toBeTruthy();
-    expect(within(r).getByText("Available: 1 case + 6 pieces (15 pieces)")).toBeTruthy();
+    expect(r.textContent).toContain("Reserved6 pieces");
+    expect(r.textContent).toContain("Available1 case + 6 pieces (15 pieces)");
   });
 });

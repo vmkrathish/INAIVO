@@ -9,7 +9,7 @@ class OrderLineIn(CamelModel):
     """A line the way it is ordered: a product, one of its ordering units (case, box, piece ...) and how many of that unit. Prices are never accepted from the client."""
     product_id: UUID
     packaging_option_id: UUID
-    quantity: int = Field(ge=1, le=1_000_000)
+    quantity: int = Field(ge=1, le=1_000_000, strict=True)
 
 
 def _no_duplicates(items):
@@ -50,7 +50,7 @@ class ConfirmIn(CamelModel):
 
 class FulfilLine(CamelModel):
     order_item_id: UUID
-    pieces: int = Field(ge=1, le=100_000_000)
+    pieces: int = Field(ge=1, le=100_000_000, strict=True)
 
 
 class FulfilIn(CamelModel):
@@ -71,7 +71,7 @@ class FulfilIn(CamelModel):
 
 class ReturnItemIn(CamelModel):
     product_id: UUID
-    quantity_pieces: int = Field(ge=1, le=100_000_000)
+    quantity_pieces: int = Field(ge=1, le=100_000_000, strict=True)
 
 
 class ReturnCreate(CamelModel):
@@ -91,7 +91,7 @@ class ReturnCreate(CamelModel):
 class ReturnDecision(CamelModel):
     item_id: UUID
     outcome: str = Field(pattern="^(RESTOCK|DAMAGED|REJECTED|PENDING_INSPECTION)$")
-    approved_pieces: int | None = Field(default=None, ge=1, le=100_000_000)
+    approved_pieces: int | None = Field(default=None, ge=1, le=100_000_000, strict=True)
 
 
 class ReturnResolve(CamelModel):
@@ -102,7 +102,7 @@ class ReturnResolve(CamelModel):
 
 class ClosingLine(CamelModel):
     product_id: UUID
-    actual_pieces: int = Field(ge=0, le=100_000_000)
+    actual_pieces: int = Field(ge=0, le=100_000_000, strict=True)
 
 
 class ClosingCreate(CamelModel):

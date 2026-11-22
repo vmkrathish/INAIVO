@@ -13,6 +13,13 @@ Server server() => Server({
   '/inventory/vehicles': [{'id': 'v1', 'registrationNumber': 'TN 30 AB 1234', 'vehicleName': 'Tata Ace', 'active': true}, {'id': 'v2', 'registrationNumber': 'TN 30 ZZ 9999', 'vehicleName': 'Retired', 'active': false}],
 });
 
+/// Types a quantity in the cases.pieces notation into the two separate boxes.
+Future<void> enterQty(WidgetTester t, String v) async {
+  final parts = v.split('.');
+  await t.enterText(find.byKey(const Key('cases-field')), parts[0]); await t.pump();
+  await t.enterText(find.byKey(const Key('loose-field')), parts.length > 1 ? parts[1] : ''); await t.pumpAndSettle();
+}
+
 void main() {
   testWidgets('no shops before a search; hint shown; nothing fetched', (t) async {
     size(t, 420, 2400); final s = server();
@@ -63,19 +70,20 @@ void main() {
     await t.enterText(find.byType(TextField).at(1), 'coke'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
     expect(find.text('Coca-Cola Original Taste 1.25 Litre Pet Bottle'), findsOneWidget);
     expect(find.textContaining('COKE125 · Coca-Cola · 12 pieces per case'), findsOneWidget);
-    expect(find.textContaining('Approved'), findsWidgets); expect(find.textContaining('50 cases (600 pieces) in the godown'), findsOneWidget);
+    expect(find.textContaining('Approved'), findsWidgets); expect(find.textContaining('Available: 50 cases (600 pieces)'), findsOneWidget);
     final add = t.widget<FilledButton>(find.byKey(const Key('add-product'))), comp = t.widget<FilledButton>(find.byKey(const Key('add-complementary')));
     expect(add.style!.backgroundColor!.resolve({}), isNot(comp.style!.backgroundColor!.resolve({})));
     await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
-    final qty = find.byKey(const Key('qty-field')); await t.ensureVisible(qty);
-    expect(t.widget<TextField>(qty).controller!.text, '1');                       // a new line starts at one case
-    await t.enterText(qty, '53'); await t.pumpAndSettle();
-    expect(find.text('Only 50 cases (600 pieces) in the godown'), findsOneWidget);   // nothing is rewritten: a clear message instead
-    expect(t.widget<TextField>(qty).controller!.text, '53');
-    await t.enterText(qty, '49.11'); await t.pumpAndSettle();
-    expect(find.text('49 cases + 11 pieces = 599 pieces'), findsOneWidget);
-    await t.enterText(qty, '50.01'); await t.pumpAndSettle();
-    expect(find.text('Only 50 cases (600 pieces) in the godown'), findsOneWidget);
+    final qty = find.byKey(const Key('cases-field')); await t.ensureVisible(qty);
+    expect(t.widget<TextField>(qty).controller!.text, '1'); expect(t.widget<TextField>(find.byKey(const Key('loose-field'))).controller!.text, '');                       // a new line starts at one case
+    await enterQty(t, '53');
+    expect(t.widget<TextField>(qty).controller!.text, '50');                                                                   // never left above the stock: cut back to exactly the maximum
+    expect(find.text('Adjusted to the maximum available: 50 cases (600 pieces).'), findsOneWidget);
+    expect(find.text('50 cases = 600 pieces'), findsOneWidget);
+    await enterQty(t, '49.11');
+    expect(find.text('49 cases + 11 pieces = 599 pieces'), findsOneWidget); expect(find.byKey(const Key('qty-note')), findsNothing);
+    await enterQty(t, '50.01');
+    expect(t.widget<TextField>(qty).controller!.text, '50'); expect(find.text('50 cases = 600 pieces'), findsOneWidget);       // one loose piece too many is dropped
     expect(t.takeException(), isNull);
   });
 }

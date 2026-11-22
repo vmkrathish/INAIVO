@@ -17,9 +17,24 @@ const Color _compColor = Color(0xFF0E7490);
 
 class _Line {
   final String productId, name, code, key; final String? brand, imageFileId, pieceMrp; final int perCase; final bool complementary; final String? orderItemId, defaultRate;
-  final TextEditingController qty, rate;
+  /// `qty` holds the cases.pieces notation every rule reads (5.02 = 5 cases + 2 pieces); `cases` and `loose` are the two boxes that edit its halves.
+  final TextEditingController qty, rate, cases, loose;
+  /// Shown under the boxes when the quantity was cut back to what the godown can still sell.
+  String? note;
   _Line({required this.productId, required this.name, required this.code, required this.perCase, required this.complementary, this.brand, this.imageFileId, this.orderItemId, this.defaultRate, this.pieceMrp, String q = '1', String r = ''})
-      : key = '$productId-${complementary ? 'F' : 'O'}', qty = TextEditingController(text: q), rate = TextEditingController(text: r);
+      : key = '$productId-${complementary ? 'F' : 'O'}', qty = TextEditingController(text: q), rate = TextEditingController(text: r),
+        cases = TextEditingController(text: q.contains('.') ? q.substring(0, q.indexOf('.')) : q), loose = TextEditingController(text: q.contains('.') ? '${int.tryParse(q.substring(q.indexOf('.') + 1)) ?? ''}' : '');
+  /// Rebuilds the notation from the two boxes (digits only; a case count is at most 6 digits, loose pieces at most 3).
+  /// Converts at once with this product's pack size (13 loose at 12 per case becomes 1 case + 1 piece; at 1 per case loose pieces become cases), keeping the total.
+  /// With [cap] (what the godown can still sell for this line) the boxes are never left above it: they are rewritten to exactly the maximum, e.g. 500000 cases with room for 300 becomes 300 and 0.
+  void normalize({int? cap}) {
+    final r = reconcileQty(cases.text, loose.text, perCase, available: cap);
+    note = cap != null && r.capped && r.total == cap ? (cap == 0 ? 'Nothing is available in the godown.' : 'Adjusted to the maximum available: ${cap < perCase ? '$cap ${cap == 1 ? 'piece' : 'pieces'}' : describeQty(cap, perCase)}.') : null;
+    if (r.cases != cases.text) cases.value = TextEditingValue(text: r.cases, selection: TextSelection.collapsed(offset: r.cases.length));
+    if (r.loose != loose.text) loose.value = TextEditingValue(text: r.loose, selection: TextSelection.collapsed(offset: r.loose.length));
+    syncQty();
+  }
+  void syncQty() => qty.text = loose.text.isEmpty ? cases.text : '${cases.text}.${loose.text}';
   /// The Qty text split into whole cases and loose pieces (never multiplied as a number).
   QtyParse get parsed => parseQty(qty.text, perCase);
   int? get caseRatePaise => _paise((rate.text.trim().isNotEmpty ? rate.text.trim() : defaultRate) ?? '');
@@ -31,7 +46,7 @@ class _Line {
     if (c == null || !q.ok) return null;
     return paiseText(lineAmountPaise(c, q.cases, q.loose, perCase));
   }
-  void dispose() { qty.dispose(); rate.dispose(); }
+  void dispose() { qty.dispose(); rate.dispose(); cases.dispose(); loose.dispose(); }
 }
 /// Mirrors the server and the web rules (packages/contracts discountError). The server remains the authority.
 String? discountProblem(String type, String raw, int billPaise) {
@@ -83,11 +98,22 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       try {
         final hits = await ref.read(apiProvider).list('/invoices/lookup/products', query: {'search': code});
         if (!mounted) return;
-        setState(() { for (final h in hits) { if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']); } });
+        setState(() { for (final h in hits) { if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']); } _refit(); });
       } catch (_) {/* the server re-checks on save */}
     }
   }
-  int? _avail(_Line l) => _checkStock ? _stock[l.productId] : null;
+  int? _avail(_Line l) {
+    if (!_checkStock) return null;
+    final av = _stock[l.productId];
+    if (av == null) return null;
+    var others = 0;
+    for (final x in _lines) { if (!identical(x, l) && x.productId == l.productId) { final p = x.parsed; if (p.ok) others += p.total; } }
+    return av - others < 0 ? 0 : av - others;   // the server adds a product's lines together too
+  }
+  /// Brings lines already on the bill within the stock figures that have just arrived (idempotent: a fitted line is left alone).
+  void _refit() {
+    for (final l in _lines) { final p = l.parsed, cap = _avail(l); if (p.ok && cap != null && p.total > cap) l.normalize(cap: cap); }
+  }
 
   Future<void> _load() async {
     setState(() { _loading = true; _error = null; });
@@ -190,6 +216,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
             _touched = true;
             if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']);
             _lines.add(_Line(productId: '${h['productId']}', name: s(h['name']), code: s(h['productCode'], ''), brand: h['brand'] as String?, imageFileId: h['imageFileId'] as String?, perCase: n(h['piecesPerCase']) < 1 ? 1 : n(h['piecesPerCase']), complementary: free, defaultRate: h['ratePerCase'] as String?, pieceMrp: h['pieceMrp'] as String?));
+            _refit();   // a new line never starts above what the godown can sell (one case, when less than a case is left)
           })),
           const SizedBox(height: 12),
           if (_lines.isEmpty) const EmptyState(title: 'No products yet', body: 'Search above to add the first product.', icon: Icons.inventory_2_outlined)
@@ -228,10 +255,33 @@ class _LineEditor extends StatefulWidget {
 class _LineEditorState extends State<_LineEditor> {
   Widget _stat(String label, String value, {Key? key, bool bold = false}) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
     Text(label, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5)), const SizedBox(height: 2), Text(value, key: key, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w500, fontSize: 14))]));
+  /// Cases and loose pieces are two separate, differently coloured boxes with their own labels and placeholders; the pack size is spelled out under them.
+  Widget _qtyBoxes(_Line line, bool bad, String hint) {
+    Widget box(Key k, TextEditingController c, String label, String placeholder, Color accent, void Function() onEdit) => Container(
+      decoration: BoxDecoration(color: accent.withValues(alpha: .06), borderRadius: BorderRadius.circular(8), border: Border.all(color: InaivoColors.line)),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(width: 4, color: accent),
+        Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 4), child: TextField(key: k, controller: c, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+          onChanged: (_) { line.normalize(cap: widget.available); setState(() {}); widget.onChanged(); }, decoration: deco(label, hint: placeholder)))),
+      ])));
+    final cases = box(const Key('cases-field'), line.cases, 'Cases', 'Enter number of cases', InaivoColors.forest, () {});
+    final loose = box(const Key('loose-field'), line.loose, 'Loose Pieces', 'Enter number of pieces', const Color(0xFFC9871C), () {});
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      LayoutBuilder(builder: (context, c) => c.maxWidth >= 520
+        ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cases), const SizedBox(width: 10), Expanded(child: loose)])
+        : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [cases, const SizedBox(height: 8), loose])),
+      const SizedBox(height: 6),
+      Text(line.perCase > 1 ? '1 case = ${line.perCase} pieces. Extra loose pieces turn into cases automatically.' : '1 case = 1 piece. Loose pieces become cases automatically.', key: const Key('pack-size'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+      const SizedBox(height: 4),
+      if (line.note != null && !bad) ...[Text(line.note!, key: const Key('qty-note'), style: const TextStyle(color: Color(0xFF8A5300), fontSize: 12.5)), const SizedBox(height: 2)],
+      Text(hint, key: const Key('qty-hint'), style: TextStyle(color: bad ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 13, fontWeight: bad ? FontWeight.w600 : FontWeight.w400)),
+    ]);
+  }
   @override
   Widget build(BuildContext context) {
     final line = widget.line, q = line.parsed, est = line.estimate, av = widget.available, over = q.ok && av != null && q.total > av, bad = !q.ok || over;
-    final hint = !q.ok ? q.message! : over ? 'Only ${describeQty(av, line.perCase)} in the godown' : '${q.cases} ${q.cases == 1 ? 'case' : 'cases'}${q.loose > 0 ? ' + ${q.loose} ${q.loose == 1 ? 'piece' : 'pieces'}' : ''} = ${piecesText(q.total)}';
+    final hint = !q.ok ? q.message! : over ? 'Only ${describeQty(av, line.perCase)} available in the godown. You asked for ${describeQty(q.total, line.perCase)}; reduce it to the maximum or less.' : '${q.cases} ${q.cases == 1 ? 'case' : 'cases'}${q.loose > 0 ? ' + ${q.loose} ${q.loose == 1 ? 'piece' : 'pieces'}' : ''} = ${piecesText(q.total)}';
     return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: bad ? InaivoColors.brickTint : null, border: Border.all(color: bad ? InaivoColors.brick : InaivoColors.line), borderRadius: BorderRadius.circular(10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -243,11 +293,9 @@ class _LineEditorState extends State<_LineEditor> {
           IconButton(tooltip: 'Remove ${line.name}', onPressed: widget.onRemove, icon: const Icon(Icons.delete_outline, color: InaivoColors.brick)),
         ]),
         const SizedBox(height: 10),
+        _qtyBoxes(line, bad, hint),
+        const SizedBox(height: 10),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: TextField(key: const Key('qty-field'), controller: line.qty, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.end,
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]'))], onChanged: (_) { setState(() {}); widget.onChanged(); },
-            decoration: deco('Qty', hint: '3, 0.03 or 5.02').copyWith(errorText: bad ? hint : null, helperText: bad ? null : hint, helperMaxLines: 3, errorMaxLines: 3))),
-          const SizedBox(width: 10),
           Expanded(child: line.complementary ? const Padding(padding: EdgeInsets.only(top: 16), child: Text('Case rate: Free', textAlign: TextAlign.end, style: TextStyle(color: InaivoColors.inkMuted)))
             : TextField(key: const Key('case-rate-field'), controller: line.rate, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.end, inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) { setState(() {}); widget.onChanged(); },
                 decoration: deco('Case rate', hint: line.defaultRate == null ? 'Approved price' : 'Approved ${rs(line.defaultRate)}', prefix: '₹ '))),
@@ -398,7 +446,7 @@ class _ProductCard extends StatelessWidget {
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(s(hit['name']), softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700)),
             Text('${s(hit['productCode'])}${hit['brand'] != null ? ' · ${hit['brand']}' : ''} · $per ${per == 1 ? 'piece' : 'pieces'} per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
-            Text('${hit['ratePerCase'] != null ? 'Approved ${rs(hit['ratePerCase'])} per case' : 'No approved price'}${sellable != null ? ' · ${none ? 'Out of stock in the godown' : '${describeQty(sellable, per)} in the godown'}' : ''}', key: const Key('hit-price'), style: TextStyle(color: none ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5)),
+            Text('${hit['ratePerCase'] != null ? 'Approved ${rs(hit['ratePerCase'])} per case' : 'No approved price'}${sellable != null ? ' · ${none ? 'Nothing available in the godown' : 'Available: ${describeQty(sellable, per)}'}' : ''}', key: const Key('hit-price'), style: TextStyle(color: none ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5)),
           ])),
         ]),
         const SizedBox(height: 10),

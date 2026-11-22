@@ -117,9 +117,9 @@ describe("godown stock figures and low-stock threshold", () => {
     serve((u, m) => (m === "PUT" ? {} : { items: [row], total: 1, summary: { products: 1, outOfStock: 0, low: 0, totalPieces: 1200 }, categories: [] }));
     mount(<GodownStockPage />);
     const r = (await screen.findByText("Coca-Cola Original 1.25L")).closest("tr")!;
-    expect(within(r).getByText("Physical stock: 100 cases (1,200 pieces)")).toBeTruthy();
-    expect(within(r).getByText(/Reserved: 0 pieces · Damaged: 0 pieces/)).toBeTruthy();
-    expect(within(r).getByText("Available: 100 cases (1,200 pieces)")).toBeTruthy();
+    expect(r.textContent).toContain("Physical100 cases (1,200 pieces)");
+    expect(r.textContent).toContain("Reserved0 pieces"); expect(r.textContent).not.toContain("Damaged");     // damaged shows only when there is some
+    expect(r.textContent).toContain("Available100 cases (1,200 pieces)");
     fireEvent.click(within(r).getByRole("button", { name: "Alert level" }));
     fireEvent.change(await screen.findByLabelText(/Low-stock threshold \(Cases\)/), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText(/Low-stock threshold \(Loose pieces\)/), { target: { value: "4" } });

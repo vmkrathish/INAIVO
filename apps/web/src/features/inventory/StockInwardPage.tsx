@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { DownloadUrlResponse, Inward, InwardList, Supplier } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
@@ -60,17 +60,17 @@ function DocumentLink({ fileId }: { fileId: string }) {
 function InwardDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useAuth(s => s.user)!, can = useCan(), toast = useToast(), refresh = useInventoryRefresh();
   const q = useQuery({ queryKey: [INV, "inward", id], queryFn: () => api(`/inventory/inwards/${id}`, {}, Inward), ...live });
-  const [reject, setReject] = useState(false);
+  const [reject, setReject] = useState(false), [approve, setApprove] = useState(false);
   const d = q.data;
   const decide = useMutation({
     mutationFn: (v: { approve: boolean; note?: string }) => api(`/inventory/inwards/${id}/decision`, { method: "POST", body: JSON.stringify(v) }, Inward),
-    onSuccess: (r, v) => { refresh(); setReject(false); toast.success(v.approve ? `${r.inwardNumber} approved. Stock added to the godown.` : `${r.inwardNumber} rejected.`); },
+    onSuccess: (r, v) => { refresh(); setReject(false); setApprove(false); toast.success(v.approve ? `${r.inwardNumber} approved. Stock added to the godown.` : `${r.inwardNumber} rejected.`); },
     onError: e => { refresh(); toast.error(errorText(e)); },   // refresh: someone else may have decided it first
   });
-  const own = d?.submittedBy === me.id;
+  const own = d?.submittedBy === me.id, totalPieces = d?.items.reduce((t, i) => t + i.totalPieces, 0) ?? 0;
   return (
     <Modal title={d ? `Stock inward ${d.inwardNumber}` : "Stock inward"} onClose={onClose} wide footer={d?.status === "PENDING" && can("inventory:approve") ? (
-      own ? <span className="muted small">You entered this inward, so someone else must approve it.</span> : <><Button variant="danger-outline" onClick={() => setReject(true)}>Reject</Button><Button loading={decide.isPending} onClick={() => decide.mutate({ approve: true })}>Approve and add to stock</Button></>
+      <><Button variant="danger-outline" onClick={() => setReject(true)}>Reject</Button><Button loading={decide.isPending} onClick={() => setApprove(true)}>Approve and add to stock</Button></>
     ) : <Button onClick={onClose}>Close</Button>}>
       {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : d && (
         <div style={{ display: "grid", gap: 14 }}>
@@ -91,7 +91,10 @@ function InwardDetail({ id, onClose }: { id: string; onClose: () => void }) {
               <td className="num" data-label="Quantity"><Qty cases={i.cases} loose={i.loosePieces} perCase={i.piecesPerCase} /></td><td className="num strong" data-label="Total pieces">{pieces(i.totalPieces)}</td><td className="num" data-label="Cost / piece">₹{i.unitCost}</td></tr>)}
           </tbody></table></div>
         </div>)}
-      {reject && <ConfirmDialog title="Reject this stock inward?" confirmLabel="Reject" danger busy={decide.isPending} reason={{ label: "Reason (shown to the person who entered it)", min: 3 }} onClose={() => setReject(false)} onConfirm={n => decide.mutate({ approve: false, note: n })}><span>No stock will be added.</span></ConfirmDialog>}
+      {approve && d && <ConfirmDialog title="Approve this stock inward?" confirmLabel="Yes, approve" busy={decide.isPending} onClose={() => setApprove(false)} onConfirm={() => decide.mutate({ approve: true })}>
+        <span>This adds <b>{pieces(totalPieces)} pieces</b> ({d.items.length} {d.items.length === 1 ? "product" : "products"}) to {d.godown ?? "the godown"} now. It is recorded once and cannot be undone.{own ? " You entered this inward yourself, so your name will be recorded as both the person who entered it and the person who approved it." : ""}</span>
+      </ConfirmDialog>}
+      {reject && <ConfirmDialog title="Reject this stock inward?" confirmLabel="Reject" danger busy={decide.isPending} reason={{ label: "Reason (shown to the person who entered it)", min: 3 }} onClose={() => setReject(false)} onConfirm={n => decide.mutate({ approve: false, note: n })}><span>No stock will be added and this inward is closed. The reason is recorded with your name and the time. It cannot be undone.</span></ConfirmDialog>}
     </Modal>
   );
 }
@@ -100,6 +103,14 @@ function NewInward({ onClose, onCreated }: { onClose: () => void; onCreated: (id
   const toast = useToast(), refresh = useInventoryRefresh(), products = useApprovedProducts();
   const suppliers = useQuery({ queryKey: [INV, "suppliers"], queryFn: () => api("/inventory/suppliers", {}, z.array(Supplier)), staleTime: 60_000 });
   const [lines, setLines] = useState<Line[]>([emptyLine()]), [supplier, setSupplier] = useState(""), [invoice, setInvoice] = useState(""), [notes, setNotes] = useState("");
+  const canWrite = useCan()("inventory:write"), qc = useQueryClient();
+  const [adding, setAdding] = useState(false), [newName, setNewName] = useState(""), [addError, setAddError] = useState("");
+  /** A supplier is added right here, selected at once, and never needs another page. The server refuses duplicates (case and spacing ignored) and checks the permission. */
+  const addSupplier = useMutation({
+    mutationFn: () => api("/inventory/suppliers", { method: "POST", body: JSON.stringify({ name: newName.trim() }) }, Supplier),
+    onSuccess: async sup => { await qc.invalidateQueries({ queryKey: [INV, "suppliers"] }); setSupplier(sup.id); setAdding(false); setNewName(""); toast.success(`${sup.name} added and selected`); },
+    onError: e => setAddError(errorText(e)),
+  });
   const [error, setError] = useState("");   // no document upload here: the server never stores invoice PDFs, so the old "Attach document" button could only fail
   const create = useMutation({
     mutationFn: (body: unknown) => api("/inventory/inwards", { method: "POST", body: JSON.stringify(body) }, Inward),
@@ -117,7 +128,19 @@ function NewInward({ onClose, onCreated }: { onClose: () => void; onCreated: (id
       <div style={{ display: "grid", gap: 14 }}>
         <Banner tone="info">The reference number is created for you. Stock is added only after an administrator approves this inward.</Banner>
         <div className="x-form-grid">
-          <SelectField label="Supplier" value={supplier} onChange={e => setSupplier(e.target.value)} placeholder={suppliers.isLoading ? "Loading…" : "Choose a supplier (optional)"} options={(suppliers.data ?? []).map(s => ({ value: s.id, label: s.name }))} />
+          <div style={{ display: "grid", gap: 6, alignContent: "start" }}>
+            <SelectField label="Supplier" value={supplier} onChange={e => setSupplier(e.target.value)} placeholder={suppliers.isLoading ? "Loading…" : "Choose a supplier (optional)"} options={(suppliers.data ?? []).map(s => ({ value: s.id, label: s.name }))} />
+            {canWrite && !adding && <button type="button" className="x-linkbtn" style={{ justifySelf: "start" }} onClick={() => setAdding(true)}>+ Add supplier</button>}
+            {canWrite && adding && (
+              <div className="x-addsupplier" role="group" aria-label="Add supplier">
+                <Field label="New supplier name" value={newName} maxLength={200} autoFocus onChange={e => { setNewName(e.target.value); setAddError(""); }}
+                  onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (newName.trim().length >= 2) addSupplier.mutate(); } }} error={addError || undefined} />
+                <div style={{ display: "flex", gap: 8 }}>
+                  <Button sm loading={addSupplier.isPending} disabled={newName.trim().length < 2} onClick={() => addSupplier.mutate()}>Save supplier</Button>
+                  <Button sm variant="secondary" onClick={() => { setAdding(false); setNewName(""); setAddError(""); }}>Cancel</Button>
+                </div>
+              </div>)}
+          </div>
           <Field label="Supplier invoice number" value={invoice} maxLength={80} onChange={e => setInvoice(e.target.value)} />
         </div>
         <LinesEditor lines={lines} onChange={setLines} withCost />

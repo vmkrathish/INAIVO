@@ -98,7 +98,7 @@ void main() {
       await t.pumpWidget(host(const GodownStockScreen(), adminUser, server));
       await t.pumpAndSettle();
       expect(find.textContaining('Physical stock: 100 cases (1,200 pieces)'), findsOneWidget);
-      expect(find.textContaining('Reserved: 0 pieces · Damaged: 0 pieces'), findsOneWidget);
+      expect(find.textContaining('Reserved: 0 pieces'), findsOneWidget); expect(find.textContaining('Damaged ('), findsNothing);       // damaged shows only when there is some
       expect(find.text('Available: 100 cases (1,200 pieces)'), findsOneWidget);
       expect(find.text('Alert at or below: 1 case (12 pieces)'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();

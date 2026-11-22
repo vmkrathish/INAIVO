@@ -12,6 +12,13 @@ import 'role_parity_test.dart' show Server, adminUser, host, size;
 Map<String, dynamic> vectors() => jsonDecode(File('../../packages/contracts/qty-vectors.json').readAsStringSync()) as Map<String, dynamic>;
 int paise(String v) { final p = v.split('.'); return int.parse(p[0]) * 100 + int.parse((p.length > 1 ? p[1] : '').padRight(2, '0')); }
 
+/// Types a quantity in the cases.pieces notation into the two separate boxes.
+Future<void> enterQty(WidgetTester t, String v) async {
+  final parts = v.split('.');
+  await t.enterText(find.byKey(const Key('cases-field')), parts[0]); await t.pump();
+  await t.enterText(find.byKey(const Key('loose-field')), parts.length > 1 ? parts[1] : ''); await t.pumpAndSettle();
+}
+
 void main() {
   final v = vectors();
   group('Qty notation: the digits after the point are loose pieces, not a fraction of a case', () {
@@ -98,16 +105,38 @@ void main() {
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
     await t.enterText(find.byType(TextField).at(1), 'bis'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
-    final qty = find.byKey(const Key('qty-field')); await t.ensureVisible(qty);
+    final qty = find.byKey(const Key('cases-field')); await t.ensureVisible(qty);
     expect(find.text('Bisleri 1L 12qty'), findsWidgets);
     String total() => t.widget<Text>(find.byKey(const Key('line-total'))).data!;
-    await t.enterText(qty, '3'); await t.pumpAndSettle(); expect(total(), 'Rs. 450.00');
-    await t.enterText(qty, '0.03'); await t.pumpAndSettle(); expect(total(), 'Rs. 37.50');
-    await t.enterText(qty, '5.02'); await t.pumpAndSettle(); expect(total(), 'Rs. 775.00'); expect(find.text('5 cases + 2 pieces = 62 pieces'), findsOneWidget);
+    await enterQty(t, '3'); expect(total(), 'Rs. 450.00');
+    await enterQty(t, '0.03'); expect(total(), 'Rs. 37.50');
+    await enterQty(t, '5.02'); expect(total(), 'Rs. 775.00'); expect(find.text('5 cases + 2 pieces = 62 pieces'), findsOneWidget);
     expect(t.widget<Text>(find.byKey(const Key('piece-rate'))).data, 'Rs. 12.50');
-    await t.enterText(qty, '10.11'); await t.pumpAndSettle(); expect(total(), 'Rs. 1,637.50');
-    await t.enterText(qty, '1.12'); await t.pumpAndSettle(); expect(find.textContaining('fewer than the pack size (12)'), findsWidgets); expect(total(), '—');
-    await t.enterText(qty, '0'); await t.pumpAndSettle(); expect(find.textContaining('greater than zero'), findsWidgets);
+    await enterQty(t, '10.11'); expect(total(), 'Rs. 1,637.50');
+    await enterQty(t, '1.12'); expect(total(), 'Rs. 300.00'); expect(find.text('2 cases = 24 pieces'), findsOneWidget);       // 12 loose pieces became a case
+    await enterQty(t, '0'); expect(find.textContaining('greater than zero'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('cases and loose pieces are two labelled boxes with their own placeholders, and the pack size is explained', (t) async {
+    size(t, 420, 3000);
+    final s = Server({'/invoices/lookup/products': [product], '/invoices/lookup/customers': [], '/routes': [], '/inventory/vehicles': []});
+    await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).at(1), 'bis'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const Key('cases-field')));
+    expect(find.text('Cases'), findsOneWidget); expect(find.text('Loose Pieces'), findsOneWidget);
+    expect(find.text('Enter number of cases'), findsOneWidget); expect(find.text('Enter number of pieces'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('pack-size'))).data, '1 case = 12 pieces. Extra loose pieces turn into cases automatically.');
+    await t.enterText(find.byKey(const Key('cases-field')), '2a-'); await t.pump();
+    expect(t.widget<TextField>(find.byKey(const Key('cases-field'))).controller!.text, '2');          // digits only
+    String cs() => t.widget<TextField>(find.byKey(const Key('cases-field'))).controller!.text;
+    String ls() => t.widget<TextField>(find.byKey(const Key('loose-field'))).controller!.text;
+    Future<void> loose(String v) async { await t.enterText(find.byKey(const Key('cases-field')), ''); await t.pump(); await t.enterText(find.byKey(const Key('loose-field')), v); await t.pumpAndSettle(); }
+    await loose('13'); expect([cs(), ls()], ['1', '1']); expect(find.text('1 case + 1 piece = 13 pieces'), findsOneWidget);
+    await loose('25'); expect([cs(), ls()], ['2', '1']);
+    await t.enterText(find.byKey(const Key('cases-field')), '5'); await t.pumpAndSettle(); expect([cs(), ls()], ['5', '1']);          // editing Cases keeps the loose pieces
+    await t.enterText(find.byKey(const Key('loose-field')), '12'); await t.pumpAndSettle(); expect([cs(), ls()], ['6', '0']);          // the total is preserved
     expect(t.takeException(), isNull);
   });
 }

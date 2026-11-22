@@ -11,8 +11,8 @@ from app.schemas.common import CamelModel
 class InvoiceLineIn(CamelModel):
     """One invoice line as the office types it: product, cases + loose pieces, rate per case. Amounts are always computed by the server."""
     product_id: UUID
-    cases: int = Field(default=0, ge=0, le=1_000_000)
-    pieces: int = Field(default=0, ge=0, le=1_000_000)
+    cases: int = Field(default=0, ge=0, le=1_000_000, strict=True)
+    pieces: int = Field(default=0, ge=0, le=1_000_000, strict=True)
     rate_per_case: Decimal | None = Field(default=None, ge=0, le=Decimal("99999999.99"), description="Omit to use the product's approved price; complementary lines are always 0")
     line_type: Literal["ORDERED", "COMPLEMENTARY"] = "ORDERED"
     order_item_id: UUID | None = None

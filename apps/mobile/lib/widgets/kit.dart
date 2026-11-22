@@ -191,7 +191,7 @@ class AsyncView<T> extends ConsumerWidget {
 }
 
 InputDecoration deco(String label, {String? hint, String? help, String? prefix, bool optional = false}) =>
-    InputDecoration(labelText: label, hintText: hint, helperText: help, prefixText: prefix, helperMaxLines: 3);
+    InputDecoration(labelText: label, hintText: hint, helperText: help, prefixText: prefix, helperMaxLines: 3, errorMaxLines: 4);   // errors wrap under the field instead of being cut to one line
 
 /// A confirm dialog; returns true when the person confirms.
 Future<bool> confirmDialog(BuildContext context, {required String title, required String body, String confirm = 'Confirm', bool danger = false}) async =>

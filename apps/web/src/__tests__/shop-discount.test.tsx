@@ -83,7 +83,7 @@ describe("invoice editor: discount belongs to order-to-invoice conversion, not C
 
   it("an order draft shows the Discount card; the Create Bill screen and manual drafts do not", async () => {
     open(draft()); expect(await screen.findByRole("heading", { name: "Discount" })).toBeTruthy(); cleanup();
-    open(draft({ sourceType: "MANUAL", orderId: null })); await screen.findByLabelText("Qty for Bisleri 1L");
+    open(draft({ sourceType: "MANUAL", orderId: null })); await screen.findByLabelText("Cases for Bisleri 1L");
     expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull(); cleanup();
     as(OFFICE); serve(() => null); mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new");
     expect(await screen.findByRole("heading", { name: "Create Bill" })).toBeTruthy(); expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull();
@@ -106,7 +106,7 @@ describe("invoice editor: discount belongs to order-to-invoice conversion, not C
   it("saving without touching the discount sends no discount field, so nothing can be applied twice", async () => {
     open(draft({ discountTotal: "22.50", discountType: "PERCENT", discountValue: "5.00", discountSource: "INVOICE" }));
     await screen.findByLabelText("Discount type");
-    fireEvent.change(screen.getByLabelText("Qty for Bisleri 1L"), { target: { value: "30" } });
+    fireEvent.change(await screen.findByLabelText("Cases for Bisleri 1L"), { target: { value: "30" } });
     fireEvent.click(screen.getByRole("button", { name: /Save draft and preview/ }));
     await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
     expect(JSON.parse(calls.find(c => c.method === "PUT")!.body!).discount).toBeUndefined();
@@ -120,7 +120,7 @@ describe("invoice editor: discount belongs to order-to-invoice conversion, not C
   it("tells the office when the shop's standing discount was copied onto the bill", async () => {
     open(draft({ discountTotal: "22.50", discountType: "PERCENT", discountValue: "5.00", discountSource: "CUSTOMER_POLICY" }));
     expect(await screen.findByText(/standing discount, copied onto this bill/)).toBeTruthy();
-    expect((screen.getByLabelText("Discount type") as HTMLSelectElement).value).toBe("PERCENT");
+    await waitFor(() => expect((screen.getByLabelText("Discount type") as HTMLSelectElement).value).toBe("PERCENT"));   // the form fills a moment after the banner
   });
 });
 
@@ -129,7 +129,8 @@ describe("customer: Edit shop details", () => {
   const open = () => { as(CUSTOMER); serve((u, m, b) => (u.endsWith("/customers/me") ? (m === "PATCH" ? { ...SHOP, ...(JSON.parse(b!).shopName ? { shopName: JSON.parse(b!).shopName } : {}) } : SHOP) : null)); mount(<MyShopCard />); };
   it("shows the current details and sends only the fields that changed", async () => {
     open(); const name = (await screen.findByLabelText(/Shop name/)) as HTMLInputElement;
-    expect(name.value).toBe("Test Shop"); expect((screen.getByLabelText(/Shop address/) as HTMLInputElement).value).toBe("12 Street");
+    await waitFor(() => expect(name.value).toBe("Test Shop"));          // the form fills a moment after it appears
+    expect((screen.getByLabelText(/Shop address/) as HTMLInputElement).value).toBe("12 Street");
     expect((screen.getByRole("button", { name: "Save shop details" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(name, { target: { value: "Corrected Shop" } });
     fireEvent.click(screen.getByRole("button", { name: "Save shop details" }));

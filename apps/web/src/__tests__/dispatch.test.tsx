@@ -48,29 +48,58 @@ const DETAIL = { id: id(90), dispatchNumber: "DSP-20261117-001", dispatchDate: "
 const VEHICLES = [{ id: id(41), registrationNumber: "TN30AB1234", vehicleName: "Tata Ace", salesmanId: id(5), salesmanName: "Ravi" }, { id: id(42), registrationNumber: "TN30CD5678", vehicleName: "Eicher", salesmanId: null, salesmanName: null }];
 const handler = (u: string, m: string) => u.includes("/dispatches/eligible-invoices") ? ELIGIBLE : u.includes("/dispatches/preview") ? REPORT : u.includes("/dispatches/vehicles") ? VEHICLES : u.endsWith("/routes") ? ROUTES
   : m === "POST" && u.endsWith("/dispatches") ? DETAIL : u.includes(`/dispatches/${id(90)}`) ? DETAIL : null;
+const pickRoutes = async (names: string[]) => { fireEvent.click(await screen.findByRole("button", { name: /Routes/ })); const panel = await screen.findByRole("group", { name: "Routes" }); for (const n of names) fireEvent.click(within(panel).getByLabelText(new RegExp(n))); fireEvent.mouseDown(document.body); };
 const mountNew = (who = OFFICE) => { as(who); serve(handler); return mount(<Routes><Route path="/dispatches/new" element={<DispatchPage />} /><Route path="/dispatches/:id" element={<div>dispatch detail page</div>} /></Routes>, "/dispatches/new"); };
 const eligibleCalls = () => calls.filter(c => c.url.includes("/dispatches/eligible-invoices"));
 
 describe("Merge Bills & Prepare Route Dispatch", () => {
-  it("lists nothing, and cannot search, until a filter is chosen", async () => {
-    mountNew(); await screen.findByText("Salem North (R001)");
+  const params = () => new URL(eligibleCalls().at(-1)!.url, "http://x").searchParams;
+  const show = () => fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
+  it("lists nothing, and cannot search, until a filter is chosen; routes are one compact multi-select, not a block of chips", async () => {
+    mountNew(); await screen.findByRole("button", { name: /Routes/ });
     expect(screen.queryByRole("table", { name: "Eligible invoices" })).toBeNull(); expect(eligibleCalls()).toHaveLength(0);
     expect((screen.getByRole("button", { name: /Show invoices/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByText("Closed (R003)")).toBeNull();                                        // inactive routes are not offered
+    await waitFor(() => expect(screen.getByTestId("route-summary").textContent).toBe("Select routes"));
+    expect(screen.queryByLabelText(/Salem North/)).toBeNull();                                      // nothing is listed until the menu is opened
+    fireEvent.click(screen.getByRole("button", { name: /Routes/ }));
+    const panel = screen.getByRole("group", { name: "Routes" });
+    expect(within(panel).getByLabelText(/Salem North/)).toBeTruthy(); expect(within(panel).queryByLabelText(/Closed/)).toBeNull();   // inactive routes are not offered
   });
-  it("All Routes sends allRoutes; individual routes and dates are sent as filters", async () => {
-    mountNew(); fireEvent.click(await screen.findByLabelText("All Routes")); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
+  it("the route menu is not in the sidebar: the page has no route links", async () => {
+    mountNew(); await screen.findByRole("button", { name: /Routes/ });
+    expect(screen.queryByRole("link", { name: /Salem North/ })).toBeNull();
+  });
+  it("one route is sent as routeIds, and shown in the button and as a removable tag", async () => {
+    mountNew(); await pickRoutes(["Salem North"]);
+    expect(screen.getByTestId("route-summary").textContent).toBe("Salem North"); show();
     await screen.findByRole("table", { name: "Eligible invoices" });
-    expect(new URL(eligibleCalls().at(-1)!.url, "http://x").searchParams.get("allRoutes")).toBe("true");
-    fireEvent.click(screen.getByLabelText("All Routes"));
-    fireEvent.click(screen.getByLabelText(/Salem North/)); fireEvent.click(screen.getByLabelText(/Attur/));
+    expect([params().getAll("routeIds"), params().get("allRoutes")]).toEqual([[id(31)], null]);
+  });
+  it("several routes are all sent together, and the invoices of any selected route are asked for", async () => {
+    mountNew(); await pickRoutes(["Salem North", "Attur"]);
+    expect(screen.getByTestId("route-summary").textContent).toBe("Salem North, Attur"); show();
+    await screen.findByRole("table", { name: "Eligible invoices" });
+    expect(params().getAll("routeIds")).toEqual([id(31), id(32)]);
+  });
+  it("All routes sends allRoutes and no individual ids; picking a route again switches All off", async () => {
+    mountNew(); await pickRoutes(["All routes"]); expect(screen.getByTestId("route-summary").textContent).toBe("All routes"); show();
+    await screen.findByRole("table", { name: "Eligible invoices" });
+    expect([params().get("allRoutes"), params().getAll("routeIds")]).toEqual(["true", []]);
+  });
+  it("a single route can be deselected, and Clear empties the selection so nothing can be shown", async () => {
+    mountNew(); await pickRoutes(["Salem North", "Attur"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Attur" })); expect(screen.getByTestId("route-summary").textContent).toBe("Salem North");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" })); expect(screen.getByTestId("route-summary").textContent).toBe("Select routes");
+    expect((screen.getByRole("button", { name: /Show invoices/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("routes, dates and search are sent together", async () => {
+    mountNew(); await pickRoutes(["Salem North", "Attur"]);
     fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-11-01" } }); fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-11-17" } });
-    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "alpha" } });
-    fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
-    await waitFor(() => { const p = new URL(eligibleCalls().at(-1)!.url, "http://x").searchParams; expect([p.getAll("routeIds"), p.get("dateFrom"), p.get("dateTo"), p.get("search"), p.get("allRoutes")]).toEqual([[id(31), id(32)], "2026-11-01", "2026-11-17", "alpha", null]); });
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "alpha" } }); show();
+    await waitFor(() => { const p = params(); expect([p.getAll("routeIds"), p.get("dateFrom"), p.get("dateTo"), p.get("search"), p.get("allRoutes")]).toEqual([[id(31), id(32)], "2026-11-01", "2026-11-17", "alpha", null]); });
   });
   it("shows each invoice's shop, number, date, products, total and payment status, with Select All and Clear Selection", async () => {
-    mountNew(); fireEvent.click(await screen.findByLabelText("All Routes")); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
+    mountNew(); await pickRoutes(["All routes"]); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
     const rows = await screen.findAllByTestId("eligible-row"); expect(rows).toHaveLength(3);
     expect(within(rows[0]!).getByText("Alpha Stores")).toBeTruthy(); expect(within(rows[0]!).getByText("SRS-01")).toBeTruthy(); expect(within(rows[0]!).getByText(/Complimentary: Bisleri 200ml – 1 case/)).toBeTruthy();
     expect(within(rows[0]!).getByText("Partially paid")).toBeTruthy(); expect(within(rows[1]!).getByText("Paid")).toBeTruthy(); expect(within(rows[2]!).getByText("Unpaid")).toBeTruthy();
@@ -81,7 +110,7 @@ describe("Merge Bills & Prepare Route Dispatch", () => {
     fireEvent.click(within(rows[0]!).getByRole("checkbox")); expect(merge().textContent).toContain("(1)");
   });
   it("merges the selection into the product summary and the shop breakdown, keeping complimentary apart", async () => {
-    mountNew(); fireEvent.click(await screen.findByLabelText("All Routes")); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
+    mountNew(); await pickRoutes(["All routes"]); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
     await screen.findByRole("table", { name: "Eligible invoices" }); fireEvent.click(screen.getByRole("button", { name: "Select All" })); fireEvent.click(screen.getByRole("button", { name: /Merge Bills/ }));
     const prod = await screen.findByTestId("product-row");
     expect(prod.textContent).toContain("Bisleri 200ml"); expect(within(prod).getAllByText("30").length).toBeGreaterThan(0); expect(within(prod).getByText("726")).toBeTruthy(); expect(prod.textContent).toContain("1 case (24 pcs)"); expect(prod.textContent).toContain("31 cases + 6 pieces");
@@ -91,7 +120,7 @@ describe("Merge Bills & Prepare Route Dispatch", () => {
     expect(blocks[2]!.textContent).toContain("Balance due Rs.1,000.00".replace("1,000", "1,000")); expect(screen.getByTestId("report-totals").textContent).toContain("1 / 1 / 1");
   });
   it("confirms with a vehicle: shows the assigned salesman, a summary, and sends one idempotent request", async () => {
-    mountNew(); fireEvent.click(await screen.findByLabelText("All Routes")); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
+    mountNew(); await pickRoutes(["All routes"]); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
     await screen.findByRole("table", { name: "Eligible invoices" }); fireEvent.click(screen.getByRole("button", { name: "Select All" })); fireEvent.click(screen.getByRole("button", { name: /Merge Bills/ }));
     const confirmBtn = await screen.findByRole("button", { name: /Confirm & Prepare Dispatch/ }) as HTMLButtonElement; expect(confirmBtn.disabled).toBe(true);
     await waitFor(() => expect(screen.getByLabelText("Vehicle").querySelectorAll("option").length).toBe(3));
@@ -104,7 +133,7 @@ describe("Merge Bills & Prepare Route Dispatch", () => {
     expect(post).toHaveLength(1); expect(JSON.parse(post[0]!.body!)).toMatchObject({ invoiceIds: [id(61), id(62), id(63)], vehicleId: id(41), salesmanId: id(5) });
   });
   it("a salesman can review the merged report but is not offered the dispatch confirmation", async () => {
-    mountNew(SALES); fireEvent.click(await screen.findByLabelText("All Routes")); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
+    mountNew(SALES); await pickRoutes(["All routes"]); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
     await screen.findByRole("table", { name: "Eligible invoices" }); fireEvent.click(screen.getByRole("button", { name: "Select All" })); fireEvent.click(screen.getByRole("button", { name: /Merge Bills/ }));
     expect(await screen.findByText(/cannot prepare a dispatch/)).toBeTruthy(); expect(screen.queryByRole("button", { name: /Confirm & Prepare Dispatch/ })).toBeNull();
     expect(calls.some(c => c.url.includes("/dispatches/vehicles"))).toBe(false);

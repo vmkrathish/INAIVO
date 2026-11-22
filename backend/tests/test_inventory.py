@@ -328,3 +328,44 @@ def test_godown_stock_is_available_category_wise_with_search_filter_and_matching
     assert found
     for who in ("office", "salesman"):    # read access follows the existing inventory permission
         assert client.get(f"{API}/stock", headers=H(client, world, who)).status_code in (200, 403)
+
+
+# ---- suppliers: demo names hidden, supplier added from the inward form ---------------------------------------------------------------------------------------
+# (stock inwards are never deleted, so these tests use unique names and leave their rows in the throw-away test database)
+def test_demo_suppliers_are_never_offered_or_shown_but_real_ones_are(client, world):
+    from uuid import uuid4
+    tag = uuid4().hex[:8]
+    demo = osql("insert into suppliers (name) values (:n) returning id", n=f"[DEMO] Supplier A {tag}")[0][0]
+    real = osql("insert into suppliers (name) values (:n) returning id", n=f"Real Beverages {tag}")[0][0]
+    names = [x["name"] for x in client.get(f"{API}/suppliers", headers=H(client, world, "office")).json()]
+    assert f"Real Beverages {tag}" in names and not any(n.startswith("[DEMO]") for n in names)
+    # an inward already recorded against a demo supplier shows no supplier name, and a demo supplier cannot be chosen for a new inward
+    assert inward(client, world, who="office", supplierId=str(demo)).status_code == 400
+    old = osql("insert into stock_inwards (inward_number, supplier_id, destination_location_id, submitted_by) values (:n, :s, :g, :u) returning id", n=f"GRN-DEMO-{tag}", s=demo, g=world.godown, u=world.admin)[0][0]
+    assert client.get(f"{API}/inwards/{old}", headers=H(client, world, "admin")).json()["supplier"] is None
+    assert all(not (x["supplier"] or "").startswith("[DEMO]") for x in client.get(f"{API}/inwards", headers=H(client, world, "admin")).json()["items"])
+    assert inward(client, world, who="office", supplierId=str(real)).status_code == 201
+
+
+def test_a_supplier_can_be_added_from_the_inward_form_and_used_at_once(client, world):
+    from uuid import uuid4
+    tag = uuid4().hex[:8]
+    r = client.post(f"{API}/suppliers", headers=H(client, world, "office"), json={"name": f"  Fresh   Cola {tag} "})
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]; assert r.json()["name"] == f"Fresh Cola {tag}"
+    assert sid in [x["id"] for x in client.get(f"{API}/suppliers", headers=H(client, world, "admin")).json()]
+    assert inward(client, world, who="office", supplierId=sid).status_code == 201
+    assert osql("select count(*) from audit_logs where action = 'inventory.supplier_created' and entity_id = :i", i=sid)[0][0] == 1
+    dup = client.post(f"{API}/suppliers", headers=H(client, world, "admin"), json={"name": f"fresh COLA   {tag}"})       # same name, other case and spacing
+    assert dup.status_code == 409
+    assert osql("select count(*) from suppliers where lower(name) = lower(:n)", n=f"Fresh Cola {tag}")[0][0] == 1
+
+
+def test_supplier_validation_and_who_may_add_one(client, world):
+    for who in ("salesman", "cust_user1"):
+        assert client.post(f"{API}/suppliers", headers=H(client, world, who), json={"name": "Nope Traders"}).status_code == 403
+    h = H(client, world, "office")
+    assert client.post(f"{API}/suppliers", headers=h, json={"name": "A"}).status_code in (400, 422)
+    assert client.post(f"{API}/suppliers", headers=h, json={"name": "[DEMO] Supplier C"}).status_code == 400
+    assert client.post(f"{API}/suppliers", headers=h, json={"name": "Valid Name Co", "gstin": "123"}).status_code == 400
+    assert osql("select count(*) from suppliers where name in ('Nope Traders', 'Valid Name Co')")[0][0] == 0

@@ -7,7 +7,7 @@ import { api, ApiError } from "../../lib/api.ts";
 import { Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, PageHeader, SelectField, SkeletonRows, TextareaField, Thumb, useToast } from "../../components/ui.tsx";
 import { INV, rs, useInvoicesRefresh } from "./shared.tsx";
 import { newKey } from "../orders/shared.tsx";
-import { describe as describeQty, describeProduct, formatQty, lineAmountPaise, parseQty, pieceRatePaise, piecesText } from "../../lib/qty.ts";
+import { reconcile, describe as describeQty, describeProduct, formatQty, lineAmountPaise, parseQty, pieceRatePaise, piecesText } from "../../lib/qty.ts";
 import { fromPaise, toPaise } from "../../lib/format.ts";
 
 const ProductHit = z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), hsnCode: z.string().nullable(), piecesPerCase: z.number().int(), ratePerCase: z.string().nullable(), pieceMrp: z.string().nullable().optional(),
@@ -16,7 +16,17 @@ const CustomerHit = z.object({ id: z.string().uuid(), shopName: z.string(), owne
   routeId: z.string().uuid().nullable().optional(), routeName: z.string().nullable().optional(), routeCode: z.string().nullable().optional() });
 type Hit = z.infer<typeof ProductHit>;
 
-interface Line { key: string; productId: string; name: string; code: string; brand?: string | null; imageFileId?: string | null; perCase: number; qty: string; pieceMrp: string | null; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string }
+interface Line { key: string; productId: string; name: string; code: string; brand?: string | null; imageFileId?: string | null; perCase: number; qty: string; pieceMrp: string | null; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string; note?: string }
+/** The bill keeps one quantity string in the cases.pieces notation (5.02 = 5 cases and 2 pieces); the two boxes edit its two halves, so every rule that reads it is unchanged. */
+const splitQty = (qty: string) => { const i = qty.indexOf("."); return i < 0 ? { cases: qty, loose: "" } : { cases: qty.slice(0, i), loose: qty.slice(i + 1).replace(/^0+(?=\d)/, "") }; };
+const joinQty = (cases: string, loose: string) => { const c = cases.replace(/\D/g, "").slice(0, 6), l = loose.replace(/\D/g, "").slice(0, 3); return l === "" ? c : `${c}.${l}`; };
+/** Typing in either box converts at once with the product's own pack size (13 loose at 12 per case becomes 1 case + 1 piece; at 1 per case loose pieces become cases). The total is kept; only digits are accepted. */
+const normQty = (cases: string, loose: string, perCase: number, cap?: number) => { const r = reconcile(cases, loose, perCase, cap); return joinQty(r.cases, r.loose === "" && r.cases !== "" ? "" : r.loose); };
+/** The quantity the boxes must show, and the note to give when it was reduced to what the godown can still sell (never an excessive value left in the boxes). */
+function fitQty(cases: string, loose: string, perCase: number, cap: number | undefined): { qty: string; note?: string } {
+  const r = reconcile(cases, loose, perCase, cap);
+  return { qty: joinQty(r.cases, r.loose === "" && r.cases !== "" ? "" : r.loose), note: cap !== undefined && r.capped && r.total === cap ? (cap === 0 ? "Nothing is available in the godown." : `Adjusted to the maximum available: ${cap < perCase ? `${cap} ${cap === 1 ? "piece" : "pieces"}` : describeQty(cap, perCase)}.`) : undefined };
+}
 /** Estimated line amount for the screen only (the server computes the real one): whole cases x case rate + loose pieces x piece rate, in whole paise. */
 function estimateLine(l: Line): string | null {
   if (l.lineType === "COMPLEMENTARY") return "0.00";
@@ -74,6 +84,30 @@ export function InvoiceEditorPage() {
     return undefined;
   };
 
+  /** What this line may still take: the godown's sellable stock minus what the other lines of the same product already use (the server adds them together too). */
+  const capFor = (ls: Line[], l: Line): number | undefined => {
+    const av = sellable(l.productId);
+    if (av === undefined) return undefined;
+    const others = ls.reduce((t, x) => { if (x.key === l.key || x.productId !== l.productId) return t; const p = parseQty(x.qty, x.perCase); return t + (p.ok ? p.total : 0); }, 0);
+    return Math.max(0, av - others);
+  };
+  // when the stock figures arrive or change, lines already on the bill are brought within them too (idempotent: a fitted line is left alone)
+  const stockKey = stockQs.map(q => (q.data ?? []).map(h => `${h.productId}:${h.sellablePieces}`).join(",")).join("|");
+  useEffect(() => {
+    if (!checkStock) return;
+    setLines(ls => {
+      let changed = false;
+      const next = ls.map(l => {
+        const p = parseQty(l.qty, l.perCase), cap = capFor(ls, l);
+        if (!p.ok || cap === undefined || p.total <= cap) return l;
+        const f = fitQty(String(p.cases), String(p.loose), l.perCase, cap);
+        changed = true; return { ...l, qty: f.qty, note: f.note };
+      });
+      return changed ? next : ls;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stockKey, checkStock]);
+
   const body = () => ({
     vehicleNumber: vehicle.trim() || undefined, notes: notes.trim() || undefined,
     ...(converting && discDirty ? { discount: { type: discType, value: discType === "NONE" ? "0" : discValue.trim(), reason: discReason.trim() || undefined } } : {}),
@@ -92,7 +126,7 @@ export function InvoiceEditorPage() {
     lines.forEach((l, i) => {
       const q = parseQty(l.qty, l.perCase);
       if (!q.ok) out.push(`Line ${i + 1}: ${q.message}.`);
-      else { const av = sellable(l.productId); if (av !== undefined && q.total > av) out.push(`Line ${i + 1}: only ${describeQty(av, l.perCase)} available in the godown.`); }
+      else { const av = capFor(lines, l); if (av !== undefined && q.total > av) out.push(`Line ${i + 1}: only ${describeQty(av, l.perCase)} available in the godown.`); }
       if (!rateOk(l.rate)) out.push(`Line ${i + 1}: the rate can have at most 2 decimals.`);
       if (l.lineType === "ORDERED" && !l.rate.trim() && l.defaultRate === null && !existing.data) out.push(`Line ${i + 1}: ${l.name} has no approved price, so enter a rate.`);
     });
@@ -140,7 +174,7 @@ export function InvoiceEditorPage() {
       <div style={{ display: "grid", gap: 16 }}>
         {!d && <Card><CardHead title="Shop" /><div className="x-card-pad"><CustomerPicker value={customer} onChange={c => { setCustomer(c); setTouched(true); }} /></div></Card>}
         <Card>
-          <CardHead title="Products" sub="Type the quantity as cases.pieces: 3 = 3 cases, 0.03 = 3 loose pieces, 5.02 = 5 cases and 2 pieces. Leave the case rate empty to use the approved price; it is never guessed." />
+          <CardHead title="Products" sub="Enter whole cases and loose pieces in separate boxes: 3 cases; 3 loose pieces; or 5 cases and 2 pieces. Leave the case rate empty to use the approved price; it is never guessed." />
           <div className="x-card-pad"><ProductPicker onPick={h => add(h)} onPickFree={h => add(h, "COMPLEMENTARY")} /></div>
           {lines.length === 0 ? <EmptyState icon="package" title="No products yet">Search above to add the first product.</EmptyState> : (
             <div className="x-card-pad">
@@ -148,7 +182,7 @@ export function InvoiceEditorPage() {
                 <table className="x-inv-table">
                   <thead><tr><th className="c">Sno.</th><th className="l">Product Description</th><th className="r">Qty</th><th className="r">Piece MRP</th><th className="r">Piece Rate</th><th className="r">Case Rate</th><th className="r">Amount</th></tr></thead>
                   <tbody>
-                    {lines.map((l, i) => { const q = parseQty(l.qty, l.perCase), est = estimateLine(l), caseP = toPaise((l.rate.trim() || l.defaultRate) ?? ""), av = sellable(l.productId);
+                    {lines.map((l, i) => { const q = parseQty(l.qty, l.perCase), est = estimateLine(l), caseP = toPaise((l.rate.trim() || l.defaultRate) ?? ""), av = capFor(lines, l);
                       const over = q.ok && av !== undefined && q.total > av, bad = !q.ok || over, free = l.lineType === "COMPLEMENTARY"; return (
                       <tr key={l.key} data-testid="invoice-line" className={bad ? "bad" : undefined}>
                         <td className="c">{i + 1}</td>
@@ -158,9 +192,19 @@ export function InvoiceEditorPage() {
                               <div className="muted small">{l.code}{l.brand ? ` · ${l.brand}` : ""}</div>
                               <Button variant="ghost" sm aria-label={`Remove line ${i + 1}`} onClick={() => { setTouched(true); setLines(ls => ls.filter(x => x.key !== l.key)); }}>Remove</Button></div></div>
                         </td>
-                        <td className="r"><input className="x-input x-qty-input" inputMode="decimal" autoComplete="off" placeholder="0" aria-label={`Qty for ${l.name}`} aria-invalid={bad || undefined} value={l.qty}
-                            onChange={e => set(l.key, { qty: e.target.value.replace(/\s/g, "") })} />
-                          <div className={`small ${bad ? "x-err" : "muted"}`} data-testid="qty-hint" role={bad ? "alert" : undefined}>{!q.ok ? q.message : over ? `Only ${describeQty(av!, l.perCase)} in the godown` : `${casesAndPieces(q.cases, q.loose)} = ${piecesText(q.total)}`}</div></td>
+                        <td className="r x-qty-cell">
+                          <div className="x-qty-pair" data-testid="qty-pair">
+                            <label className="x-qty-box x-qty-box--cases"><span className="x-qty-tag">Cases</span>
+                              <input className="x-input x-qty-input" inputMode="numeric" maxLength={7} autoComplete="off" placeholder="Enter number of cases" aria-label={`Cases for ${l.name}`} aria-invalid={bad || undefined} value={splitQty(l.qty).cases}
+                                onChange={e => { const f = fitQty(e.target.value, splitQty(l.qty).loose, l.perCase, av); set(l.key, { qty: f.qty, note: f.note }); }} /></label>
+                            <label className="x-qty-box x-qty-box--loose"><span className="x-qty-tag">Loose Pieces</span>
+                              <input className="x-input x-qty-input" inputMode="numeric" maxLength={7} autoComplete="off" placeholder="Enter number of pieces" aria-label={`Loose pieces for ${l.name}`} aria-invalid={bad || undefined} value={splitQty(l.qty).loose}
+                                onChange={e => { const f = fitQty(splitQty(l.qty).cases, e.target.value, l.perCase, av); set(l.key, { qty: f.qty, note: f.note }); }} /></label>
+                          </div>
+                          <div className="muted small x-qty-pack" data-testid="pack-size">{`1 case = ${l.perCase} ${l.perCase === 1 ? "piece" : "pieces"}. Extra loose pieces turn into cases automatically.`}</div>
+                          <div className={`small ${bad ? "x-err" : "muted"}`} data-testid="qty-hint" role={bad ? "alert" : undefined}>{!q.ok ? q.message : over ? `Only ${describeQty(av!, l.perCase)} available in the godown. You asked for ${describeQty(q.total, l.perCase)}; reduce it to the maximum or less.` : `${casesAndPieces(q.cases, q.loose)} = ${piecesText(q.total)}`}</div>
+                          {l.note && !bad && <div className="small x-qty-note" role="status" data-testid="qty-note">{l.note}</div>}
+                          {over && av! > 0 && <Button variant="ghost" sm data-testid="use-max" onClick={() => set(l.key, { qty: normQty(String(Math.floor(av! / l.perCase)), String(av! % l.perCase), l.perCase), note: undefined })}>Use the maximum ({describeQty(av!, l.perCase)})</Button>}</td>
                         <td className="r">{l.pieceMrp ? rs(l.pieceMrp) : "—"}</td>
                         <td className="r" data-testid="piece-rate">{free ? rs("0.00") : caseP === null ? "—" : rs(fromPaise(pieceRatePaise(caseP, l.perCase)))}</td>
                         <td className="r">{free ? <span className="muted">Free</span> :
@@ -279,7 +323,7 @@ function ProductPicker({ onPick, onPickFree }: { onPick: (h: Hit) => void; onPic
             <Thumb fileId={h.imageFileId} name={h.name} />
             <div className="info"><b>{h.name}</b>
               <span className="muted small">{h.productCode}{h.brand ? ` · ${h.brand}` : ""} · {h.piecesPerCase} {h.piecesPerCase === 1 ? "piece" : "pieces"} per case</span>
-              <span className="muted small">{h.ratePerCase ? `Approved ${rs(h.ratePerCase)} per case` : "No approved price"}{h.sellablePieces !== undefined ? ` · ${none ? "Out of stock in the godown" : `${describeQty(h.sellablePieces, h.piecesPerCase)} in the godown`}` : ""}</span></div>
+              <span className="muted small">{h.ratePerCase ? `Approved ${rs(h.ratePerCase)} per case` : "No approved price"}{h.sellablePieces !== undefined ? ` · ${none ? "Nothing available in the godown" : `Available: ${describeQty(h.sellablePieces, h.piecesPerCase)}`}` : ""}</span></div>
             <div className="acts"><Button sm className="x-btn-add" icon="plus" disabled={none} onClick={() => { onPick(h); setText(""); }}>Add</Button>
               <Button sm className="x-btn-comp" icon="gift" disabled={none} onClick={() => { onPickFree(h); setText(""); }}>Add as complementary</Button></div></li>); })}
           {r.data && r.data.length === 0 && <li className="muted small">No product matches.</li>}</ul>))}
