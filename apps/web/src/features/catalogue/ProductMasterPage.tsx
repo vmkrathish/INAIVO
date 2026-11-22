@@ -6,7 +6,7 @@ import { api } from "../../lib/api.ts";
 import { money } from "../../lib/format.ts";
 import { Badge, Card, EmptyState, ErrorState, PageHeader, SearchBox, SkeletonRows } from "../../components/ui.tsx";
 
-/** Salesman: the product master, read only. Name, category, brand, manufacturer and the APPROVED retailer selling price per case. No MRP, no purchase cost, no tax, no edit controls: the server does not send them. */
+/** Salesman: the product master, read only. Name, category, brand, manufacturer and the APPROVED retailer selling price per case. No MRP, no tax, no edit controls: the server does not send them. */
 export function ProductMasterPage() {
   const [search, setSearch] = useState(""), [q, setQ] = useState("");
   useEffect(() => { const t = setTimeout(() => setQ(search.trim()), 250); return () => clearTimeout(t); }, [search]);

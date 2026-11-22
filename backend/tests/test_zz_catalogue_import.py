@@ -16,8 +16,8 @@ def test_supplied_data_is_consistent():
     assert len(CATALOGUE) == 43
     assert Counter(i.brand for i in CATALOGUE) == EXPECTED_BRANDS
     by = {i.code: i for i in CATALOGUE}
-    assert (by["BIS-5L"].ppc, by["BIS-5L"].piece_mrp, by["BIS-5L"].case_mrp, by["BIS-5L"].distributor) == (1, 80, 80, 65)
-    assert (by["MAZ-MANGO-600ML"].case_mrp, by["MAZ-MANGO-600ML"].distributor) == (1008, 840)
+    assert (by["BIS-5L"].ppc, by["BIS-5L"].piece_mrp, by["BIS-5L"].case_mrp) == (1, 80, 80)
+    assert by["MAZ-MANGO-600ML"].case_mrp == 1008
     assert all(i.code.upper() == i.code and " " not in i.code for i in CATALOGUE)
 
 
@@ -59,18 +59,18 @@ def test_import_is_idempotent_and_retires_demo_only(world):
 
     codes = [i.code for i in CATALOGUE]
     rows = osql("select p.product_code, p.status::text, b.name, c.name, p.manufacturer_id, p.hsn_code, p.barcode, p.tax_rate, o.piece_quantity, pr.piece_mrp, pr.pieces_per_case, "
-                "pr.distributor_case_price, pr.full_case_price, pr.piece_price, pr.approval_status::text "
+                "pr.full_case_price, pr.piece_price, pr.approval_status::text "
                 "from products p join brands b on b.id = p.brand_id join categories c on c.id = p.category_id "
                 "join product_packaging_options o on o.product_id = p.id and o.unit_code = 'CASE' join product_prices pr on pr.product_id = p.id where p.product_code = any(:c)", c=codes)
     assert len(rows) == 43
     by = {i.code: i for i in CATALOGUE}
-    for code, status, brand, cat, manu, hsn, barcode, tax, case_q, pmrp, ppc, dist, retailer, piece_price, approval in rows:
+    for code, status, brand, cat, manu, hsn, barcode, tax, case_q, pmrp, ppc, retailer, piece_price, approval in rows:
         i = by[code]
         assert status == "PENDING" and approval == "PENDING" and (hsn, barcode) == (None, None) and tax == 0
         assert (manu is not None) == (i.brand == "Bisleri")  # only the verifiable manufacturer is linked
-        assert (brand, cat, case_q, ppc, pmrp, dist) == (i.brand, i.category, i.ppc, i.ppc, i.piece_mrp, i.distributor)
+        assert (brand, cat, case_q, ppc, pmrp) == (i.brand, i.category, i.ppc, i.ppc, i.piece_mrp)
         assert pmrp * ppc == i.case_mrp
-        assert retailer is None and piece_price is None  # never derived from the distributor price
+        assert retailer is None and piece_price is None  # never derived from anything
     assert Counter(r[2] for r in rows) == EXPECTED_BRANDS
     assert osql("select count(*) from products where product_code = any(:c)", c=codes)[0][0] == 43
     assert osql("select count(*) from product_packaging_options o join products p on p.id = o.product_id where p.product_code = any(:c)", c=codes)[0][0] == 86
@@ -87,6 +87,6 @@ def test_existing_product_with_different_figures_is_not_overwritten(world):
     from dataclasses import replace
     with app_conn(**world.admin_ctx(), commit=True) as c:
         import_catalogue(c, world.admin)
-    changed = [replace(CATALOGUE[0], distributor=Decimal("121"))] + CATALOGUE[1:]
+    changed = [replace(CATALOGUE[0], piece_mrp=Decimal("121"), case_mrp=Decimal("121") * CATALOGUE[0].ppc)] + CATALOGUE[1:]
     with app_conn(**world.admin_ctx()) as c, pytest.raises(RuntimeError, match="differ"):
         import_catalogue(c, world.admin, changed)

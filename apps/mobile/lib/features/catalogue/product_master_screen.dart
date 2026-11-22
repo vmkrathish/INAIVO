@@ -8,7 +8,7 @@ import 'product_filters.dart';
 
 final _masterProvider = FutureProvider.autoDispose.family<List<Json>, String>((ref, q) => ref.watch(apiProvider).list('/products', query: {'search': q}));
 
-/// Salesman: the product master, read only. Name, category, brand, manufacturer and the APPROVED retailer selling price per case. No MRP, no purchase cost, no tax and no edit controls: the server does not send them.
+/// Salesman: the product master, read only. Name, category, brand, manufacturer and the APPROVED retailer selling price per case. No MRP, no tax and no edit controls: the server does not send them.
 class ProductMasterScreen extends ConsumerStatefulWidget {
   const ProductMasterScreen({super.key});
   @override ConsumerState<ProductMasterScreen> createState() => _ProductMasterState();

@@ -14,7 +14,7 @@ const admin = AuthUser(id: '1', fullName: 'Scratch Admin', role: 'ADMIN', phone:
 
 Map<String, dynamic> product(int n, {String status = 'APPROVED', Object? retailer = '210.00'}) => {
   'id': 'p$n', 'productCode': 'SRS-$n', 'name': 'Bisleri Water ${n}L with a rather long product name to test wrapping', 'status': status, 'category': 'Water', 'brand': 'Bisleri', 'imageFileId': null,
-  'piecesPerCase': 12, 'pieceMrp': '20.00', 'caseMrp': '240.00', 'retailerCasePrice': retailer, 'distributorCasePrice': '200.00', 'pendingPrice': null,
+  'piecesPerCase': 12, 'pieceMrp': '20.00', 'caseMrp': '240.00', 'retailerCasePrice': retailer, 'pendingPrice': null,
 };
 
 Widget host(Widget child, {List<Override> overrides = const []}) => ProviderScope(

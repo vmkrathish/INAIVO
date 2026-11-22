@@ -31,8 +31,7 @@ def test_catalogue_matches_the_contract_and_money_is_a_string(client, world):
     tok = login(client, world.users["cust_user1"])["accessToken"]
     items = client.get("/api/v1/products", headers=hdr(tok)).json()
     mine = next(i for i in items if i["id"] == str(world.product))
-    staff_only = {"distributorCasePrice"}  # optional in the contract: present for administrators and office staff, absent for everyone else
-    assert zod_keys("catalogue.ts", "Product") - staff_only <= set(mine) and set(mine) <= zod_keys("catalogue.ts", "Product") - staff_only  # same fields, both ways
+    assert zod_keys("catalogue.ts", "Product") == set(mine)  # same fields, both ways
     admin_tok = login(client, world.users["admin"])["accessToken"]
     admin_item = next(i for i in client.get("/api/v1/products", headers=hdr(admin_tok), params={"status": "ALL"}).json() if i["id"] == str(world.product))
     assert set(admin_item) == zod_keys("catalogue.ts", "Product")

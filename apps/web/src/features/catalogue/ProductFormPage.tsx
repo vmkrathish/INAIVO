@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,11 +20,19 @@ export function ProductFormPage() {
   const { id } = useParams(), editing = !!id, can = useCan(), admin = can("product:approve"), nav = useNavigate(), qc = useQueryClient(), toast = useToast();
   const existing = useQuery({ queryKey: ["product", id], queryFn: () => api(`/products/${id}`, {}, Product), enabled: editing });
   const cats = useMaster("categories"), brands = useMaster("brands"), makers = useMaster("manufacturers");
-  const { register, handleSubmit, watch, reset, formState: { errors } } = useForm<Values>({ resolver: zodResolver(ProductForm), defaultValues: { piecesPerCase: 10 as never } });
+  const { register, handleSubmit, watch, reset, getValues, setValue, formState: { errors } } = useForm<Values>({ resolver: zodResolver(ProductForm), defaultValues: { piecesPerCase: 10 as never } });
   const [file, setFile] = useState<File | null>(null), [approveNow, setApproveNow] = useState(false);
   const p = existing.data;
-  useEffect(() => { if (p) reset({ productCode: p.productCode, name: p.name, description: p.description ?? "", barcode: p.barcode ?? "", categoryId: p.categoryId ?? "", brandId: p.brandId ?? "", manufacturerId: p.manufacturerId ?? "",
-    piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pendingPrice?.pieceMrp ?? p.pieceMrp ?? "0", retailerCasePrice: p.pendingPrice ? (p.pendingPrice.retailerCasePrice ?? "") : (p.retailerCasePrice ?? ""), distributorCasePrice: p.pendingPrice ? (p.pendingPrice.distributorCasePrice ?? "") : (p.distributorCasePrice ?? "") }); }, [p, reset]);
+  const prevBrand = useRef("");
+  /** One rule, same on the server and in the Flutter app: choosing a brand fills in the manufacturer that brand defines, unless the manufacturer in the form was picked by hand (it differs from the previous brand's). */
+  const makerOf = (brandId?: string) => brands.data?.find(b => b.id === brandId)?.manufacturerId ?? "";
+  const onBrandChange = (e: { target: { value: string } }) => {
+    const next = e.target.value, current = getValues("manufacturerId") ?? "";
+    if (next && makerOf(next) && (!current || current === makerOf(prevBrand.current))) setValue("manufacturerId", makerOf(next), { shouldDirty: true });
+    prevBrand.current = next;
+  };
+  useEffect(() => { if (!p) return; reset({ productCode: p.productCode, name: p.name, description: p.description ?? "", barcode: p.barcode ?? "", categoryId: p.categoryId ?? "", brandId: p.brandId ?? "", manufacturerId: p.manufacturerId ?? "",
+    piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pendingPrice?.pieceMrp ?? p.pieceMrp ?? "0", retailerCasePrice: p.pendingPrice ? (p.pendingPrice.retailerCasePrice ?? "") : (p.retailerCasePrice ?? ""), hsnCode: p.hsnCode ?? "" }); prevBrand.current = p.brandId ?? ""; }, [p, reset]);
 
   const v = watch();
   const ppc = Number(v.piecesPerCase), half = num(v.halfCasePieces), quarter = num(v.quarterCasePieces);
@@ -40,24 +48,22 @@ export function ProductFormPage() {
   const approvedByOffice = editing && !admin && p && p.status !== "PENDING" && p.status !== "REJECTED";
 
   const [confirm, setConfirm] = useState<z.output<typeof ProductForm> | null>(null);
-  const retailerPaise = toPaise(v.retailerCasePrice), costPaise = toPaise(v.distributorCasePrice);
+  const retailerPaise = toPaise(v.retailerCasePrice);
   const pieceSelling = retailerPaise !== null && ppc > 0 ? (Number(retailerPaise) / ppc / 100).toFixed(2) : null;
-  const sameAmount = retailerPaise !== null && retailerPaise === costPaise;
-  const belowCost = retailerPaise !== null && costPaise !== null && retailerPaise < costPaise;
-  /** Which of the two price types differ from what is stored (a new product: whichever is entered). The Admin confirms those, each named for what it is, before anything is saved. */
+  /** True when the retailer price differs from what is stored (a new product: when one is entered). The Admin confirms it before anything is saved. */
   const touched = (f: z.output<typeof ProductForm>) => {
     const base = p?.pendingPrice;
-    const curR = (base ? base.retailerCasePrice : p?.retailerCasePrice) ?? undefined, curD = (base ? base.distributorCasePrice : p?.distributorCasePrice) ?? undefined;
-    return { retailer: toPaise(f.retailerCasePrice) !== toPaise(curR), cost: toPaise(f.distributorCasePrice) !== toPaise(curD) };
+    const curR = (base ? base.retailerCasePrice : p?.retailerCasePrice) ?? undefined;
+    return toPaise(f.retailerCasePrice) !== toPaise(curR);
   };
-  const submit = (f: z.output<typeof ProductForm>) => { const t = touched(f); if (admin && (t.retailer || t.cost)) setConfirm(f); else save.mutate(f); };
+  const submit = (f: z.output<typeof ProductForm>) => { if (admin && touched(f)) setConfirm(f); else save.mutate(f); };
 
   const save = useMutation({
     mutationFn: async (f: z.output<typeof ProductForm>) => {
       let pid = id;
       if (!editing) {
         const created = await api("/products", { method: "POST", body: JSON.stringify({ productCode: f.productCode.trim(), name: f.name.trim(), description: f.description?.trim() || null, barcode: f.barcode?.trim() || null, categoryId: f.categoryId,
-          brandId: f.brandId || null, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice || null, distributorCasePrice: f.distributorCasePrice || null, approveNow: admin && approveNow && !!f.retailerCasePrice }) }, Product);
+          brandId: f.brandId || null, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice || null, hsnCode: f.hsnCode?.trim() || null, approveNow: admin && approveNow && !!f.retailerCasePrice }) }, Product);
         pid = created.id;
       } else if (p) {
         const body: Record<string, unknown> = {};
@@ -67,15 +73,15 @@ export function ProductFormPage() {
         if (f.categoryId !== (p.categoryId ?? "")) body.categoryId = f.categoryId;
         if ((f.brandId ?? "") !== (p.brandId ?? "")) { if (f.brandId) body.brandId = f.brandId; else body.clearBrand = true; }
         if ((f.manufacturerId ?? "") !== (p.manufacturerId ?? "")) { if (f.manufacturerId) body.manufacturerId = f.manufacturerId; else body.clearManufacturer = true; }
+        if ((f.hsnCode ?? "").trim() !== (p.hsnCode ?? "")) { if (f.hsnCode?.trim()) body.hsnCode = f.hsnCode.trim(); else body.clearHsn = true; }
         if (Object.keys(body).length) await api(`/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }, Product);
         const base = p.pendingPrice;
         const pricingChanged = admin && (f.piecesPerCase !== (p.packaging.piecesPerCase ?? 0)
           || toPaise(f.pieceMrp) !== toPaise(base?.pieceMrp ?? p.pieceMrp ?? "0")
-          || toPaise(f.retailerCasePrice) !== toPaise((base ? base.retailerCasePrice : p.retailerCasePrice) ?? undefined)
-          || toPaise(f.distributorCasePrice) !== toPaise((base ? base.distributorCasePrice : p.distributorCasePrice) ?? undefined));
+          || toPaise(f.retailerCasePrice) !== toPaise((base ? base.retailerCasePrice : p.retailerCasePrice) ?? undefined));
         if (pricingChanged)
           await api(`/products/${p.id}/pricing`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp,
-            retailerCasePrice: f.retailerCasePrice || null, distributorCasePrice: f.distributorCasePrice || null, approveNow: approveNow && !!f.retailerCasePrice }) }, Product);
+            retailerCasePrice: f.retailerCasePrice || null, approveNow: approveNow && !!f.retailerCasePrice }) }, Product);
         else if (admin && (num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces))
           await api(`/products/${p.id}/packaging`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces) }) }, Product);
       }
@@ -109,8 +115,12 @@ export function ProductFormPage() {
           <section className="x-form-section"><h3>Classification</h3><div className="sub">Category, brand and manufacturer. Add new ones from the Catalogue menu.</div>
             <div className="x-form-grid">
               <SelectField label="Category" required placeholder="Choose a category" options={opts(cats.data)} {...register("categoryId")} error={errors.categoryId?.message} />
-              <SelectField label="Brand" placeholder="No brand" options={opts(brands.data)} {...register("brandId")} />
-              <SelectField label="Manufacturer" placeholder="No manufacturer" options={opts(makers.data)} {...register("manufacturerId")} />
+              <SelectField label="Brand" placeholder="No brand" options={opts(brands.data)} {...register("brandId", { onChange: onBrandChange })} />
+              <SelectField label="Manufacturer" placeholder="No manufacturer" options={opts(makers.data)} help="Filled in from the brand. You can still choose another one." {...register("manufacturerId")} />
+            </div></section>
+          <section className="x-form-section" data-testid="hsn-section"><h3>HSN code</h3><div className="sub">The Harmonized System code of this product. Optional; it is printed on invoices and kept on every bill.</div>
+            <div className="x-form-grid">
+              <Field label="HSN code" inputMode="numeric" maxLength={8} placeholder="e.g. 22021090" help="4, 6 or 8 digits, numbers only. Leave empty if you do not have it yet." {...register("hsnCode")} error={errors.hsnCode?.message} />
             </div></section>
           <section className="x-form-section"><h3>Packaging</h3><div className="sub">{canEditPackaging ? "Pieces per case, plus optional half and quarter cases for authorised order processing. They never appear as prices in the catalogue." : "Only an administrator can change the packaging."}</div>
             <div className="x-form-grid">
@@ -129,7 +139,7 @@ export function ProductFormPage() {
                 </div>
               </div>
               <div className="x-price-block retail" data-testid="price-retail">
-                <h4>A. Retail Selling Price <span className="x-price-tag">Charged to the retailer</span></h4>
+                <h4>Retail Selling Price <span className="x-price-tag">Charged to the retailer</span></h4>
                 <p>What the <b>retailer pays the agency</b> for one case. Shown to office staff, salesmen and customers once approved.</p>
                 <div className="x-form-grid">
                   <Field label="Retailer selling price per case" prefix="₹" inputMode="decimal" help="Leave empty if not decided yet: it must be entered before the price can be approved." {...register("retailerCasePrice")} error={errors.retailerCasePrice?.message ?? priceError} />
@@ -137,16 +147,6 @@ export function ProductFormPage() {
                 </div>
                 {editing && <div className="x-price-state">{p?.pendingPrice ? <Badge tone="warn">Pending approval</Badge> : p?.retailerCasePrice ? <Badge tone="success">Approved</Badge> : <Badge tone="">Price not yet approved</Badge>}{p?.pendingPrice && p.retailerCasePrice && <span className="muted small"> &nbsp;Approved price in force: {money(p.retailerCasePrice)} per case</span>}</div>}
               </div>
-              <div className="x-price-block cost" data-testid="price-cost">
-                <h4>B. Agency Purchase Cost <span className="x-price-tag lock">🔒 Administrator only</span></h4>
-                <p>What the <b>agency pays its supplier</b> for one case. Internal: never shown to office staff, salesmen or customers, and never a selling price.</p>
-                <div className="x-form-grid">
-                  <Field label="Distributor purchase cost per case" prefix="₹" inputMode="decimal" help="Your cost. Leave empty if not known." {...register("distributorCasePrice")} error={errors.distributorCasePrice?.message} />
-                </div>
-                {editing && p?.distributorCasePrice && <div className="x-price-state muted small">Recorded cost: {money(p.distributorCasePrice)} per case</div>}
-              </div>
-              {sameAmount && <Banner tone="warn">The retailer selling price and the agency purchase cost are the same amount (₹{v.retailerCasePrice}). Check that each figure is in the right section: A is what the retailer pays you, B is what you pay your supplier.</Banner>}
-              {belowCost && <Banner tone="warn">The retailer selling price is lower than your purchase cost, so each case would be sold at a loss.</Banner>}
             </section>
           ) : <section className="x-form-section"><h3>Pricing</h3><div className="sub">Prices change through the approval workflow so every version is kept. Use <b>Propose price</b> on the product page.</div>
             <dl className="x-dl"><dt>Piece MRP</dt><dd>{p?.pieceMrp ? money(p.pieceMrp) : "—"}</dd><dt>Case MRP</dt><dd>{p?.caseMrp ? money(p.caseMrp) : "—"}</dd><dt>Retailer price per case</dt><dd>{p?.retailerCasePrice ? money(p.retailerCasePrice) : <span className="muted">Price not yet approved</span>}</dd></dl></section>}
@@ -159,13 +159,11 @@ export function ProductFormPage() {
           </div>
         </form>
       </Card>
-      {confirm && (() => { const t = touched(confirm); return (
-        <Modal title="Confirm the prices" onClose={() => setConfirm(null)} footer={<><Button variant="secondary" onClick={() => setConfirm(null)}>Go back</Button><Button loading={dis} onClick={() => { const f = confirm; setConfirm(null); save.mutate(f); }}>{approveNow && confirm.retailerCasePrice ? "Confirm and approve" : "Confirm and save"}</Button></>}>
-          <p style={{ marginTop: 0 }}>Please check that each amount is the right <b>kind</b> of price.</p>
-          <div className="x-price-block retail" style={{ margin: "8px 0" }}><h4>A. Retail Selling Price {t.retailer && <span className="x-price-tag">Changed</span>}</h4>
+      {confirm && (() => { return (
+        <Modal title="Confirm the price" onClose={() => setConfirm(null)} footer={<><Button variant="secondary" onClick={() => setConfirm(null)}>Go back</Button><Button loading={dis} onClick={() => { const f = confirm; setConfirm(null); save.mutate(f); }}>{approveNow && confirm.retailerCasePrice ? "Confirm and approve" : "Confirm and save"}</Button></>}>
+          <p style={{ marginTop: 0 }}>Please check the price before it is saved.</p>
+          <div className="x-price-block retail" style={{ margin: "8px 0" }}><h4>Retail Selling Price <span className="x-price-tag">Changed</span></h4>
             <p style={{ margin: 0 }}>The retailer pays the agency <b>{confirm.retailerCasePrice ? `₹${confirm.retailerCasePrice}` : "(not set)"}</b> per case{confirm.retailerCasePrice && ppc > 0 ? <> (₹{pieceSelling} per piece)</> : null}.</p></div>
-          <div className="x-price-block cost" style={{ margin: "8px 0" }}><h4>B. Agency Purchase Cost <span className="x-price-tag lock">🔒 Admin only</span> {t.cost && <span className="x-price-tag">Changed</span>}</h4>
-            <p style={{ margin: 0 }}>The agency pays its supplier <b>{confirm.distributorCasePrice ? `₹${confirm.distributorCasePrice}` : "(not set)"}</b> per case.</p></div>
           {approveNow && confirm.retailerCasePrice ? <p className="muted small">The retailer price will be approved immediately.</p> : <p className="muted small">The retailer price stays pending until an administrator approves it.</p>}
         </Modal>); })()}
     </>

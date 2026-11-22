@@ -13,7 +13,7 @@ from app.models import FileAssets, Products
 from app.security.principal import Principal
 
 UNITS = (("CASE", "Case"), ("HALF_CASE", "Half case"), ("QUARTER_CASE", "Quarter case"), ("PIECE", "Piece"))
-FIELDS = ("name", "description", "barcode", "category_id", "brand_id", "manufacturer_id", "image_file_id")
+FIELDS = ("name", "description", "barcode", "category_id", "brand_id", "manufacturer_id", "image_file_id", "hsn_code")
 
 
 def _check_packaging(ppc: int, half: int | None, quarter: int | None) -> None:
@@ -36,6 +36,13 @@ def _check_refs(db: Session, category_id, brand_id, manufacturer_id) -> None:
             raise bad_request("REFERENCE_NOT_FOUND", f"That {label} does not exist")
 
 
+def _brand_manufacturer(db: Session, brand_id) -> UUID | None:
+    """The manufacturer a brand defines (None when the brand has none, or there is no brand)."""
+    if brand_id is None:
+        return None
+    return db.execute(text("select manufacturer_id from brands where id = :b"), {"b": brand_id}).scalar()
+
+
 def _unique_error(e: IntegrityError) -> Exception:
     text_ = str(e.orig)
     if "barcode" in text_:
@@ -55,18 +62,12 @@ def _write_packaging(db: Session, product_id: UUID, ppc: int, half: int | None, 
                             "on conflict (product_id, unit_code) do update set piece_quantity = excluded.piece_quantity, active = true"), {"p": product_id, "u": unit, "n": label, "q": sizes[unit]})
 
 
-def _insert_price(db: Session, principal: Principal, product_id: UUID, ppc: int, piece_mrp: Decimal, retailer_case: Decimal | None, distributor_case: Decimal | None = None) -> UUID:
+def _insert_price(db: Session, principal: Principal, product_id: UUID, ppc: int, piece_mrp: Decimal, retailer_case: Decimal | None) -> UUID:
     # an internal reference rate; billed amounts are computed once per line from the case price. No retailer price yet -> no reference rate either.
     reference = None if retailer_case is None else (retailer_case / ppc).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
-    return db.execute(text("insert into product_prices (product_id, full_case_price, piece_price, distributor_case_price, piece_mrp, pieces_per_case, effective_from, created_by) "
-                           "values (:p, :c, :r, :d, :m, :n, now(), :u) returning id"),
-                      {"p": product_id, "c": retailer_case, "r": reference, "d": distributor_case, "m": piece_mrp, "n": ppc, "u": principal.user_id}).scalar_one()
-
-
-def _need_cost_rights(principal: Principal, distributor_case: Decimal | None) -> None:
-    """The distributor purchase cost is administrator-only: office staff can neither read nor submit it."""
-    if distributor_case is not None and not principal.has("product:approve"):
-        raise forbidden("Only an administrator can enter the distributor purchase cost")
+    return db.execute(text("insert into product_prices (product_id, full_case_price, piece_price, piece_mrp, pieces_per_case, effective_from, created_by) "
+                           "values (:p, :c, :r, :m, :n, now(), :u) returning id"),
+                      {"p": product_id, "c": retailer_case, "r": reference, "m": piece_mrp, "n": ppc, "u": principal.user_id}).scalar_one()
 
 
 def _need_retailer_price(retailer_case: Decimal | None) -> None:
@@ -80,15 +81,16 @@ def _need_approver(principal: Principal) -> None:
 
 
 def create_product(db: Session, principal: Principal, req) -> UUID:
-    _need_cost_rights(principal, req.distributor_case_price)
     _check_packaging(req.pieces_per_case, req.half_case_pieces, req.quarter_case_pieces)
     _check_prices(req.piece_mrp, req.retailer_case_price, req.pieces_per_case)
     _check_refs(db, req.category_id, req.brand_id, req.manufacturer_id)
+    # one rule everywhere: a manufacturer chosen by hand is kept; otherwise the brand's manufacturer is used
+    manufacturer_id = req.manufacturer_id or _brand_manufacturer(db, req.brand_id)
     if req.approve_now:
         _need_approver(principal)
         _need_retailer_price(req.retailer_case_price)
     p = Products(product_code=req.product_code.strip(), name=req.name.strip(), description=req.description, barcode=req.barcode, category_id=req.category_id,
-                 brand_id=req.brand_id, manufacturer_id=req.manufacturer_id, created_by=principal.user_id)
+                 brand_id=req.brand_id, manufacturer_id=manufacturer_id, hsn_code=req.hsn_code, created_by=principal.user_id)
     db.add(p)
     try:
         db.flush()
@@ -96,7 +98,7 @@ def create_product(db: Session, principal: Principal, req) -> UUID:
         db.rollback()
         raise _unique_error(e) from None
     _write_packaging(db, p.id, req.pieces_per_case, req.half_case_pieces, req.quarter_case_pieces)
-    price_id = _insert_price(db, principal, p.id, req.pieces_per_case, req.piece_mrp, req.retailer_case_price, req.distributor_case_price)
+    price_id = _insert_price(db, principal, p.id, req.pieces_per_case, req.piece_mrp, req.retailer_case_price)
     if req.approve_now:
         db.execute(text("select approve_product(:p, :u, true)"), {"p": p.id, "u": principal.user_id})
         db.execute(text("select approve_price(:i, :u, true)"), {"i": price_id, "u": principal.user_id})
@@ -124,6 +126,10 @@ def _collect_changes(req) -> dict:
             changes[k] = None
         elif d.get(k) is not None:
             changes[k] = d[k]
+    if getattr(req, "clear_hsn", False):
+        changes["hsn_code"] = None
+    elif d.get("hsn_code") is not None:
+        changes["hsn_code"] = d["hsn_code"]
     if "description" in d and d["description"] is None:
         changes["description"] = None
     if isinstance(changes.get("barcode"), str) and not changes["barcode"].strip():
@@ -137,6 +143,13 @@ def update_product(db: Session, principal: Principal, product_id: UUID, req) -> 
     if p is None:
         raise not_found("Product")
     changes = _collect_changes(req)
+    new_brand = changes.get("brand_id")
+    if new_brand is not None and new_brand != p.brand_id and "manufacturer_id" not in changes:
+        # choosing another brand moves the manufacturer with it, unless the current manufacturer was picked by hand (it differs from the old brand's)
+        if p.manufacturer_id is None or p.manufacturer_id == _brand_manufacturer(db, p.brand_id):
+            inherited = _brand_manufacturer(db, new_brand)
+            if inherited is not None:
+                changes["manufacturer_id"] = inherited
     _check_refs(db, changes.get("category_id"), changes.get("brand_id"), changes.get("manufacturer_id"))
     new_status = req.status
     admin = principal.has("product:approve")
@@ -190,7 +203,6 @@ def set_packaging(db: Session, principal: Principal, product_id: UUID, req) -> N
 
 
 def propose_price(db: Session, principal: Principal, product_id: UUID, req) -> UUID:
-    _need_cost_rights(principal, req.distributor_case_price)
     p = db.get(Products, product_id)
     if p is None:
         raise not_found("Product")
@@ -203,7 +215,7 @@ def propose_price(db: Session, principal: Principal, product_id: UUID, req) -> U
     if req.approve_now:
         _need_approver(principal)
         _need_retailer_price(req.retailer_case_price)
-    price_id = _insert_price(db, principal, product_id, ppc, req.piece_mrp, req.retailer_case_price, req.distributor_case_price)
+    price_id = _insert_price(db, principal, product_id, ppc, req.piece_mrp, req.retailer_case_price)
     if req.approve_now:
         db.execute(text("select approve_price(:i, :u, true)"), {"i": price_id, "u": principal.user_id})
     audit(db, actor_id=principal.user_id, action="price.proposed", entity_type="product", entity_id=product_id, detail={"approved": req.approve_now})
@@ -214,7 +226,7 @@ def propose_price(db: Session, principal: Principal, product_id: UUID, req) -> U
 def save_pricing(db: Session, principal: Principal, product_id: UUID, req) -> dict:
     """Administrator: edit every price field of a product in one atomic step.
 
-    Pieces per case, piece MRP, distributor purchase cost and retailer selling price are validated together (case MRP is always piece MRP x pieces per case and is
+    Pieces per case, piece MRP and retailer selling price are validated together (case MRP is always piece MRP x pieces per case and is
     never entered). History is kept: an approved price is never edited. A price still waiting for approval is updated in place; otherwise a new price row is
     written (and, when approve_now is set, approved, which closes the previous approved row at the same instant)."""
     _need_approver(principal)
@@ -228,16 +240,16 @@ def save_pricing(db: Session, principal: Principal, product_id: UUID, req) -> di
         _need_retailer_price(req.retailer_case_price)
     old_pack = {r[0]: r[1] for r in db.execute(text("select unit_code, piece_quantity from product_packaging_options where product_id = :p and active"), {"p": product_id})}
     pack_changed = (old_pack.get("CASE"), old_pack.get("HALF_CASE"), old_pack.get("QUARTER_CASE")) != (ppc, req.half_case_pieces, req.quarter_case_pieces)
-    cur = db.execute(text("select id, piece_mrp, pieces_per_case, full_case_price, distributor_case_price from product_prices where product_id = :p and approval_status = 'APPROVED' "
+    cur = db.execute(text("select id, piece_mrp, pieces_per_case, full_case_price from product_prices where product_id = :p and approval_status = 'APPROVED' "
                           "and effective_from <= now() and (effective_to is null or effective_to > now()) order by effective_from desc limit 1"), {"p": product_id}).first()
-    pend = db.execute(text("select id, piece_mrp, pieces_per_case, full_case_price, distributor_case_price from product_prices where product_id = :p and approval_status = 'PENDING' "
+    pend = db.execute(text("select id, piece_mrp, pieces_per_case, full_case_price from product_prices where product_id = :p and approval_status = 'PENDING' "
                            "order by created_at desc limit 1 for update"), {"p": product_id}).first()
     # An approved case price means "this much for a case of N pieces": changing N while the old approved price stays in force would mis-price every bill.
     if cur is not None and cur.pieces_per_case is not None and cur.pieces_per_case != ppc and not req.approve_now:
         raise bad_request("APPROVE_WITH_CASE_SIZE", "Changing the pieces per case changes what the approved case price means. Save it together with the new prices and approve them immediately.")
-    new = (req.piece_mrp, ppc, req.retailer_case_price, req.distributor_case_price)
+    new = (req.piece_mrp, ppc, req.retailer_case_price)
     base = pend or cur
-    same_price = base is not None and (base.piece_mrp, base.pieces_per_case, base.full_case_price, base.distributor_case_price) == new
+    same_price = base is not None and (base.piece_mrp, base.pieces_per_case, base.full_case_price) == new
     if same_price and not pack_changed and not (req.approve_now and pend is not None):
         raise bad_request("NOTHING_TO_CHANGE", "No pricing changes were made")
     if pack_changed:
@@ -251,11 +263,11 @@ def save_pricing(db: Session, principal: Principal, product_id: UUID, req) -> di
     if not same_price:
         reference = None if req.retailer_case_price is None else (req.retailer_case_price / ppc).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         if pend is not None:   # not yet approved: nothing historical is overwritten
-            db.execute(text("update product_prices set piece_mrp = :m, pieces_per_case = :n, full_case_price = :c, piece_price = :r, distributor_case_price = :d where id = :i"),
-                       {"m": req.piece_mrp, "n": ppc, "c": req.retailer_case_price, "r": reference, "d": req.distributor_case_price, "i": pend.id})
+            db.execute(text("update product_prices set piece_mrp = :m, pieces_per_case = :n, full_case_price = :c, piece_price = :r where id = :i"),
+                       {"m": req.piece_mrp, "n": ppc, "c": req.retailer_case_price, "r": reference, "i": pend.id})
             price_id, how = pend.id, "pending_updated"
         else:
-            price_id, how = _insert_price(db, principal, product_id, ppc, req.piece_mrp, req.retailer_case_price, req.distributor_case_price), "pending_created"
+            price_id, how = _insert_price(db, principal, product_id, ppc, req.piece_mrp, req.retailer_case_price), "pending_created"
     else:
         price_id = pend.id if pend is not None else None
     approved = False
@@ -265,9 +277,8 @@ def save_pricing(db: Session, principal: Principal, product_id: UUID, req) -> di
     db.flush()
     audit(db, actor_id=principal.user_id, action="price.saved", entity_type="product", entity_id=product_id,
           detail={"how": how, "approved": approved, "packaging_changed": pack_changed, "from": None if base is None else {"pieceMrp": str(base.piece_mrp), "piecesPerCase": base.pieces_per_case,
-                  "retailer": None if base.full_case_price is None else str(base.full_case_price), "distributor": None if base.distributor_case_price is None else str(base.distributor_case_price)},
-                  "to": {"pieceMrp": str(req.piece_mrp), "piecesPerCase": ppc, "retailer": None if req.retailer_case_price is None else str(req.retailer_case_price),
-                         "distributor": None if req.distributor_case_price is None else str(req.distributor_case_price)}})
+                  "retailer": None if base.full_case_price is None else str(base.full_case_price)},
+                  "to": {"pieceMrp": str(req.piece_mrp), "piecesPerCase": ppc, "retailer": None if req.retailer_case_price is None else str(req.retailer_case_price)}})
     db.commit()
     return {"price_id": price_id, "approved": approved, "how": how}
 

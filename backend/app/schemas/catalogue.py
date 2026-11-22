@@ -1,3 +1,4 @@
+import re
 from typing import Annotated
 
 from pydantic import StringConstraints
@@ -24,7 +25,6 @@ class PendingPriceOut(CamelModel):
     piece_mrp: Decimal | None
     case_mrp: Decimal | None
     retailer_case_price: Decimal | None  # None = "Pending retailer price": an administrator has not entered it yet
-    distributor_case_price: Decimal | None = None  # staff only
     created_at: datetime
 
 
@@ -48,7 +48,6 @@ class ProductOut(CamelModel):
     piece_mrp: Decimal | None = None   # price fields are left out entirely for a salesman (the key is absent), see services.catalogue.build_views
     case_mrp: Decimal | None = None
     retailer_case_price: Decimal | None = None
-    distributor_case_price: Decimal | None = None  # staff only: the key is absent from retailer / customer / salesman responses
     price_effective_from: datetime | None = None
     hsn_code: str | None = None
     tax_rate: Decimal | None = None
@@ -71,7 +70,6 @@ class PriceHistoryOut(CamelModel):
     piece_mrp: Decimal | None
     case_mrp: Decimal | None
     retailer_case_price: Decimal | None
-    distributor_case_price: Decimal | None = None
     pieces_per_case: int | None
     approval_status: str
     effective_from: datetime
@@ -87,6 +85,21 @@ def _money(v: Decimal) -> Decimal:
     if v.as_tuple().exponent < -2:
         raise ValueError("Amounts have at most two decimal places")
     return v
+
+
+_HSN_RE = re.compile(r"^[0-9]{4}([0-9]{2}([0-9]{2})?)?$")
+
+
+def _hsn(v):
+    """HSN code typed by hand: optional, digits only, 4, 6 or 8 long. Blank means none."""
+    if v is None:
+        return None
+    t = str(v).strip().replace(" ", "")
+    if not t:
+        return None
+    if not _HSN_RE.match(t):
+        raise ValueError("HSN code must be 4, 6 or 8 digits (numbers only)")
+    return t
 
 
 def _money_opt(v):
@@ -106,10 +119,11 @@ class ProductCreate(CamelModel):
     quarter_case_pieces: int | None = Field(default=None, ge=1)
     piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     retailer_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)  # optional: an administrator can enter it later
-    distributor_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    hsn_code: str | None = None
     approve_now: bool = False
 
-    _m1 = field_validator("piece_mrp", "retailer_case_price", "distributor_case_price")(_money_opt)
+    _m1 = field_validator("piece_mrp", "retailer_case_price")(_money_opt)
+    _h = field_validator("hsn_code", mode="before")(_hsn)
 
     @field_validator("barcode", "description", mode="before")
     @classmethod
@@ -127,7 +141,11 @@ class ProductUpdate(CamelModel):
     clear_brand: bool = False
     clear_manufacturer: bool = False
     clear_barcode: bool = False
+    hsn_code: str | None = None
+    clear_hsn: bool = False
     status: str | None = Field(default=None, pattern="^(APPROVED|INACTIVE)$")
+
+    _h = field_validator("hsn_code", mode="before")(_hsn)
 
 
 class PackagingUpdate(CamelModel):
@@ -139,10 +157,9 @@ class PackagingUpdate(CamelModel):
 class PriceProposal(CamelModel):
     piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     retailer_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
-    distributor_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     approve_now: bool = False
 
-    _m1 = field_validator("piece_mrp", "retailer_case_price", "distributor_case_price")(_money_opt)
+    _m1 = field_validator("piece_mrp", "retailer_case_price")(_money_opt)
 
 
 class PricingSave(CamelModel):
@@ -152,10 +169,9 @@ class PricingSave(CamelModel):
     quarter_case_pieces: int | None = Field(default=None, ge=1)
     piece_mrp: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     retailer_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
-    distributor_case_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     approve_now: bool = False
 
-    _m1 = field_validator("piece_mrp", "retailer_case_price", "distributor_case_price")(_money_opt)
+    _m1 = field_validator("piece_mrp", "retailer_case_price")(_money_opt)
 
 
 class RetailerPriceIn(CamelModel):
@@ -219,7 +235,6 @@ class ApprovalPrice(CamelModel):
     piece_mrp: Decimal | None
     case_mrp: Decimal | None
     retailer_case_price: Decimal | None
-    distributor_case_price: Decimal | None = None
     current_retailer_case_price: Decimal | None
     created_by_name: str | None
     created_at: datetime

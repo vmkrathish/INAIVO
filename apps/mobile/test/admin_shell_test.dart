@@ -97,22 +97,21 @@ void main() {
     expect(find.text('2 products'), findsOneWidget);
   });
 
-  testWidgets('imported product: Price not yet approved, distributor cost shown separately to administrators only', (t) async {
+  testWidgets('imported product: Price not yet approved, with only its MRP shown', (t) async {
     t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
-    final imported = {...product('Bisleri 5L', status: 'PENDING', retailer: null), 'piecesPerCase': 1, 'pieceMrp': '80.00', 'caseMrp': '80.00', 'distributorCasePrice': '65.00',
-      'pendingPrice': {'id': 'p1', 'pieceMrp': '80.00', 'caseMrp': '80.00', 'retailerCasePrice': null, 'distributorCasePrice': '65.00'}};
+    final imported = {...product('Bisleri 5L', status: 'PENDING', retailer: null), 'piecesPerCase': 1, 'pieceMrp': '80.00', 'caseMrp': '80.00',
+      'pendingPrice': {'id': 'p1', 'pieceMrp': '80.00', 'caseMrp': '80.00', 'retailerCasePrice': null}};
     await t.pumpWidget(app(() => const ProductsScreen(), user: admin, extra: [
       productsProvider.overrideWith((ref, q) async => [imported]),
       mastersProvider.overrideWith((ref, kind) async => <Map<String, dynamic>>[]),
     ]));
     await t.pumpAndSettle();
     expect(find.text('Price not yet approved'), findsOneWidget);
-    expect(find.text('Distributor cost / case'), findsOneWidget);
-    expect(find.text('₹65.00'), findsOneWidget);
+    expect(find.textContaining('Distributor'), findsNothing);
     expect(find.text('₹80.00'), findsWidgets);               // piece MRP and case MRP of a single-piece case
   });
 
-  testWidgets('a response without the distributor key (retailer / customer / salesman) shows no distributor price', (t) async {
+  testWidgets('no role is shown a distributor price: the field no longer exists', (t) async {
     t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     await t.pumpWidget(app(() => const ProductsScreen(), user: salesman, extra: [
       productsProvider.overrideWith((ref, q) async => [product('Glucose')]),

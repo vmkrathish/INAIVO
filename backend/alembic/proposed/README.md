@@ -24,3 +24,10 @@ Adds `product_prices.distributor_case_price`, makes the retailer price nullable 
 It lives in `alembic/sql/` and `alembic/versions/0010_distributor_price.py`. Any of 0007/0008/0009, when approved, chains after it (`down_revision = "0010"`).
 Rollback refuses while a price row has no retailer price: first `scripts/rollback_catalogue_import.sql`. Dropping the column discards stored distributor prices.
 Catalogue import: `python -m app.cli import-catalogue --admin-phone P [--dry-run]`; checks: `scripts/verify_catalogue_import.sql`, `scripts/catalogue_import_fingerprint.sql`.
+
+
+## 0030_manual_hsn_code, 0031_backfill_product_manufacturer, 0032_drop_distributor_price (applied 2026-11-22)
+
+0030 drops `products_hsn_code_fkey` (the HSN is typed by hand; `hsn_tax_codes` stays as the optional tax-rule lookup) and adds `ck_products_hsn_format` (4, 6 or 8 digits, or empty).
+0031 is data only: a product with a brand but no manufacturer takes its brand's manufacturer; nothing already set is overwritten.
+0032 removes the Distributor Purchase Price completely: `product_prices.distributor_case_price` and `ck_product_prices_distributor_nonneg`. Its rollback re-adds an EMPTY column.

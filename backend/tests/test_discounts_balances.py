@@ -84,8 +84,8 @@ def test_only_admin_and_office_can_discount_or_give_free_goods(client, world, ag
 
 def test_discount_is_shared_across_lines_so_gst_is_charged_on_the_discounted_amount(client, world, agency, drinks):
     osql("update agency_profile set tax_enabled = true where id = 1")
-    osql("insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate) values ('TEST2202', 'test', 12, 6, 6, 12) on conflict do nothing")
-    osql("update products set hsn_code = 'TEST2202' where id in (:a, :b)", a=drinks["coca"], b=drinks["fanta"])
+    osql("insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate) values ('22029999', 'test', 12, 6, 6, 12) on conflict do nothing")
+    osql("update products set hsn_code = '22029999' where id in (:a, :b)", a=drinks["coca"], b=drinks["fanta"])
     osql("update customers set state = 'Tamil Nadu' where id = :c", c=world.cust1)
     d = draft(client, world, [L(drinks["coca"], cases=1), L(drinks["fanta"], cases=1)], discount=dsc("FIXED", "182.00"))   # 1820 - 182 = 1638 taxable, 6% + 6%
     j = get(client, world, d["id"]).json()

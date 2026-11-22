@@ -11,7 +11,7 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const product = (n: number, over: Record<string, unknown> = {}) => ({
   id: uid(n), productCode: `SRS-${n}`, name: `Bisleri Water ${n}L`, description: null, barcode: null, status: "APPROVED", categoryId: uid(900), category: "Water", brandId: uid(901), brand: "Bisleri",
-  manufacturerId: null, manufacturer: null, imageFileId: null, piecesPerCase: 12, pieceMrp: "20.00", caseMrp: "240.00", retailerCasePrice: "210.00", distributorCasePrice: "200.00",
+  manufacturerId: null, manufacturer: null, imageFileId: null, piecesPerCase: 12, pieceMrp: "20.00", caseMrp: "240.00", retailerCasePrice: "210.00",
   priceEffectiveFrom: null, hsnCode: null, taxRate: "0.00", packaging: { piecesPerCase: 12, halfCasePieces: null, quarterCasePieces: null }, pendingPrice: null, pendingChangeRequests: 0, rejectionReason: null, ...over,
 });
 const asAdmin = (perms: string[]) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: { id: uid(1), fullName: "M Kumar", email: null, phone: "9865882977", role: "ADMIN", permissions: perms, mustChangePassword: false } });

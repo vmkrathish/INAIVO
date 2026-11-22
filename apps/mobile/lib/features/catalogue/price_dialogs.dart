@@ -19,10 +19,9 @@ class _PriceDialogState extends ConsumerState<_PriceDialog> {
   final _form = GlobalKey<FormState>();
   late final _mrp = TextEditingController(text: '${widget.p['pieceMrp'] ?? ''}');
   late final _retail = TextEditingController(text: '${widget.p['retailerCasePrice'] ?? ''}');
-  late final _dist = TextEditingController(text: '${widget.p['distributorCasePrice'] ?? ''}');
   bool _now = false, _busy = false; String? _error;
 
-  @override void dispose() { _mrp.dispose(); _retail.dispose(); _dist.dispose(); super.dispose(); }
+  @override void dispose() { _mrp.dispose(); _retail.dispose(); super.dispose(); }
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
@@ -30,7 +29,7 @@ class _PriceDialogState extends ConsumerState<_PriceDialog> {
     try {
       await ref.read(apiProvider).post('/products/${widget.p['id']}/prices', {
         'pieceMrp': _mrp.text.trim(), 'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(),
-        'distributorCasePrice': !widget.p.containsKey('distributorCasePrice') || _dist.text.trim().isEmpty ? null : _dist.text.trim(), 'approveNow': _now && _retail.text.trim().isNotEmpty});
+        'approveNow': _now && _retail.text.trim().isNotEmpty});
       refreshCatalogue(widget.parent, productId: widget.p['id'] as String);
       if (!mounted) return;
       Navigator.pop(context);
@@ -49,7 +48,6 @@ class _PriceDialogState extends ConsumerState<_PriceDialog> {
         const SizedBox(height: 14),
         TextFormField(controller: _retail, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: deco('Retailer selling price per case (optional)', prefix: '₹ ', help: 'Leave empty to enter it later: a price cannot be approved without it.'), validator: validateMoneyOptional, onChanged: (_) => setState(() {})),
         const SizedBox(height: 14),
-        if (widget.p.containsKey('distributorCasePrice')) TextFormField(controller: _dist, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: deco('Distributor purchase cost per case (optional)', prefix: '₹ ', help: 'What the agency pays its supplier. Only administrators see it; never a selling price.'), validator: validateMoneyOptional),
         if (admin && _retail.text.trim().isNotEmpty) CheckboxListTile(contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, value: _now, onChanged: (v) => setState(() => _now = v ?? false),
           title: const Text('Approve immediately'), subtitle: const Text('You are an administrator; this price takes effect now.')),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
@@ -74,8 +72,7 @@ Future<void> showPriceHistory(BuildContext context, Map<String, dynamic> p) => s
               Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 StatusChip.status('${r['approvalStatus']}'), Text('From ${dateText(r['effectiveFrom'])}${r['effectiveTo'] != null ? ' to ${dateText(r['effectiveTo'])}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))]),
               const SizedBox(height: 6),
-              Text('Piece MRP ${r['pieceMrp'] == null ? '—' : money(r['pieceMrp'])}  ·  Case MRP ${r['caseMrp'] == null ? '—' : money(r['caseMrp'])}  ·  Retailer price / case ${r['retailerCasePrice'] == null ? pendingRetailerPrice : money(r['retailerCasePrice'])}'
-                '${r['distributorCasePrice'] == null ? '' : '  ·  Distributor cost / case ${money(r['distributorCasePrice'])}'}'),
+              Text('Piece MRP ${r['pieceMrp'] == null ? '—' : money(r['pieceMrp'])}  ·  Case MRP ${r['caseMrp'] == null ? '—' : money(r['caseMrp'])}  ·  Retailer price / case ${r['retailerCasePrice'] == null ? pendingRetailerPrice : money(r['retailerCasePrice'])}'),
               Text([if (r['createdByName'] != null) 'Proposed by ${r['createdByName']}', if (r['approvedByName'] != null) 'approved by ${r['approvedByName']}', if (r['rejectionReason'] != null) 'rejected: ${r['rejectionReason']}'].join(' · '),
                 style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
             ]));
@@ -93,7 +90,7 @@ Future<void> showRetailerPriceDialog(BuildContext context, WidgetRef ref, {requi
     content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       TextField(controller: c, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => set(() {}),
         decoration: deco('Retailer selling price per case', prefix: '₹ ', help: caseMrp == null ? null : 'Cannot be higher than the case MRP (${money(caseMrp)}).')),
-      const SizedBox(height: 8), const Text('This is the price retailers pay. It is kept separate from the purchase cost, which is never used as a selling price.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+      const SizedBox(height: 8), const Text('This is the price retailers pay.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
       if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: const TextStyle(color: InaivoColors.brick))),
     ])),
     actions: [TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),

@@ -22,7 +22,7 @@ class AgencyScreen extends ConsumerStatefulWidget {
 
 class _AgencyScreenState extends ConsumerState<AgencyScreen> {
   final _form = GlobalKey<FormState>();
-  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'upiId', 'upiPayeeName'];
+  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'upiId', 'upiPayeeName', 'fssaiNumber'];
   final _c = {for (final k in _keys) k: TextEditingController()};
   String _country = 'IN';
   bool _tax = true, _filled = false, _busy = false, _logoBusy = false, _dirty = false, _refreshing = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
@@ -46,7 +46,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
       final sent = <String, dynamic>{
         'legalName': _c['legalName']!.text.trim(), 'displayName': _c['displayName']!.text.trim(), 'ownerName': n('ownerName'), 'gstin': n('gstin')?.toUpperCase(),
         'addressLine1': n('addressLine1'), 'addressLine2': n('addressLine2'), 'district': n('district'), 'state': _c['state']!.text.trim(), 'postalCode': _c['postalCode']!.text.trim(),
-        'countryCode': _country, 'phone': _c['phone']!.text.trim(), 'email': _c['email']!.text.trim(), 'invoicePrefix': _c['invoicePrefix']!.text.trim(), 'invoiceFooter': n('invoiceFooter'), 'upiId': n('upiId'), 'upiPayeeName': n('upiPayeeName'),
+        'countryCode': _country, 'phone': _c['phone']!.text.trim(), 'email': _c['email']!.text.trim(), 'invoicePrefix': _c['invoicePrefix']!.text.trim(), 'invoiceFooter': n('invoiceFooter'), 'upiId': n('upiId'), 'upiPayeeName': n('upiPayeeName'), 'fssaiNumber': n('fssaiNumber'),
         'timezone': _profile?['timezone'] ?? 'Asia/Kolkata', 'currencyCode': _profile?['currencyCode'] ?? 'INR', 'taxEnabled': _tax,
       };
       final saved = await ref.read(apiProvider).put('/agency/profile', sent);
@@ -155,6 +155,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               (f('displayName', 'Agency name', required: true, onChanged: (_) => setState(() {})), false), (f('ownerName', 'Proprietor name', required: true), false),
               (f('legalName', 'Legal name', help: 'As registered. Optional; leave empty until confirmed.'), false),
               (f('gstin', 'GSTIN / GST number', hint: 'Enter GSTIN', help: '15 characters.', required: true, formatters: [UpperCaseFormatter(), LengthLimitingTextInputFormatter(15)], v: Rules.gstin), false),
+              (f('fssaiNumber', 'FSSAI License / Registration Number', hint: '14 digits', type: TextInputType.number, help: 'Optional. 14 digits, numbers only. Printed on invoices and documents when set.', formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(14)], v: Rules.optionalFssai), false),
             ])),
             _Section('Contact', _Grid([
               (f('phone', 'Phone number', type: TextInputType.phone, help: 'Exactly 10 digits.', required: true, formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)], v: Rules.phone), false),

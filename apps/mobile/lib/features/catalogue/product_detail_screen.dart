@@ -97,7 +97,7 @@ class _Body extends ConsumerWidget {
       if (staff && changes > 0) _Banner(InaivoColors.slateTint, InaivoColors.slate, Text('$changes change${changes > 1 ? 's are' : ' is'} waiting for an administrator\'s approval.')),
       if (staff && pending != null) _Banner(InaivoColors.amberTint, InaivoColors.amber, Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text('A price change is waiting for approval: piece MRP ${pending['pieceMrp'] == null ? '—' : money(pending['pieceMrp'])}, case MRP ${pending['caseMrp'] == null ? '—' : money(pending['caseMrp'])}, retailer price per case ${pending['retailerCasePrice'] == null ? 'not entered yet ($pendingRetailerPrice)' : money(pending['retailerCasePrice'])}'
-          '${pending['distributorCasePrice'] != null ? ', distributor purchase cost per case ${money(pending['distributorCasePrice'])}' : ''}.'),
+          '.'),
         if (admin) ...[
           OutlinedButton(style: OutlinedButton.styleFrom(foregroundColor: InaivoColors.brick), onPressed: busy ? null : () async {
             final r = await askReason(context, title: 'Reject this price?');
@@ -118,7 +118,6 @@ class _Body extends ConsumerWidget {
             price('Individual piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp'])),
             price('Total case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp']), hint: 'piece MRP × pieces per case'),
             price('Retailer selling price / case', p['retailerCasePrice'] == null ? pendingRetailerPrice : money(p['retailerCasePrice']), accent: true, hint: p['priceEffectiveFrom'] == null ? null : 'in effect since ${dateText(p['priceEffectiveFrom'])}'),
-            if (p.containsKey('distributorCasePrice')) price('Distributor purchase cost / case', p['distributorCasePrice'] == null ? '—' : money(p['distributorCasePrice']), hint: 'internal; not a selling price'),
           ]),
           if (p['retailerCasePrice'] == null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('No approved price yet${pending != null ? ' (one is waiting for approval)' : ''}.', style: const TextStyle(color: InaivoColors.inkMuted))),
         ])),
@@ -143,8 +142,7 @@ class _History extends ConsumerWidget {
     ? const EmptyState(title: 'No prices yet', icon: Icons.currency_rupee)
     : Column(children: [for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Piece MRP ${r['pieceMrp'] == null ? '—' : money(r['pieceMrp'])}  ·  Case MRP ${r['caseMrp'] == null ? '—' : money(r['caseMrp'])}  ·  Retailer / case ${r['retailerCasePrice'] == null ? pendingRetailerPrice : money(r['retailerCasePrice'])}'
-            '${r['distributorCasePrice'] == null ? '' : '  ·  Distributor cost / case ${money(r['distributorCasePrice'])}'}'),
+          Text('Piece MRP ${r['pieceMrp'] == null ? '—' : money(r['pieceMrp'])}  ·  Case MRP ${r['caseMrp'] == null ? '—' : money(r['caseMrp'])}  ·  Retailer / case ${r['retailerCasePrice'] == null ? pendingRetailerPrice : money(r['retailerCasePrice'])}'),
           Text('From ${dateText(r['effectiveFrom'])}${r['effectiveTo'] != null ? ' to ${dateText(r['effectiveTo'])}' : ''}${r['createdByName'] != null ? ' · by ${r['createdByName']}' : ''}${r['rejectionReason'] != null ? ' · rejected: ${r['rejectionReason']}' : ''}',
             style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
         const SizedBox(width: 8), StatusChip.status('${r['approvalStatus']}'),

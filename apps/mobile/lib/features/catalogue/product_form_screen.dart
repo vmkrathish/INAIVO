@@ -7,6 +7,10 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import 'catalogue_api.dart';
 
+final _hsnRe = RegExp(r'^(\d{4}|\d{6}|\d{8})$');
+/// HSN code typed by hand: optional, digits only, 4, 6 or 8 long.
+String? validateHsn(String? v) => (v == null || v.trim().isEmpty || _hsnRe.hasMatch(v.trim())) ? null : 'HSN code must be 4, 6 or 8 digits (numbers only)';
+
 /// Add or edit a product. The requests are the ones the web form sends: POST /products, then PATCH (changed fields only), PUT packaging and PUT image.
 class ProductFormScreen extends ConsumerStatefulWidget {
   final String? id;
@@ -17,12 +21,12 @@ class ProductFormScreen extends ConsumerStatefulWidget {
 class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   final _form = GlobalKey<FormState>();
   final _code = TextEditingController(), _name = TextEditingController(), _desc = TextEditingController(), _barcode = TextEditingController(),
-    _ppc = TextEditingController(), _half = TextEditingController(), _quarter = TextEditingController(), _mrp = TextEditingController(), _retail = TextEditingController(), _dist = TextEditingController();
-  String? _category, _brand, _maker;
+    _ppc = TextEditingController(), _half = TextEditingController(), _quarter = TextEditingController(), _mrp = TextEditingController(), _retail = TextEditingController(), _hsn = TextEditingController();
+  String? _category, _brand, _maker, _prevBrand;
   bool _approveNow = false, _busy = false, _loaded = false; String? _error; PickedFile? _image;
   Map<String, dynamic>? _orig;
 
-  @override void dispose() { for (final c in [_code, _name, _desc, _barcode, _ppc, _half, _quarter, _mrp, _retail, _dist]) { c.dispose(); } super.dispose(); }
+  @override void dispose() { for (final c in [_code, _name, _desc, _barcode, _ppc, _half, _quarter, _mrp, _retail, _hsn]) { c.dispose(); } super.dispose(); }
 
   void _fill(Map<String, dynamic> p) {
     if (_loaded) return;
@@ -33,9 +37,24 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     final pend = (p['pendingPrice'] as Map?)?.cast<String, dynamic>();   // an administrator edits the pending version when there is one
     _mrp.text = '${pend?['pieceMrp'] ?? p['pieceMrp'] ?? ''}';
     _retail.text = '${(pend != null ? pend['retailerCasePrice'] : p['retailerCasePrice']) ?? ''}';
-    _dist.text = '${(pend != null ? pend['distributorCasePrice'] : p['distributorCasePrice']) ?? ''}';
-    _category = p['categoryId'] as String?; _brand = p['brandId'] as String?; _maker = p['manufacturerId'] as String?;
+    _hsn.text = '${p['hsnCode'] ?? ''}';
+    _category = p['categoryId'] as String?; _brand = p['brandId'] as String?; _maker = p['manufacturerId'] as String?; _prevBrand = _brand;
   }
+
+  /// One rule, same on the server and in the web app: choosing a brand fills in the manufacturer that brand defines, unless the manufacturer was picked by hand (it differs from the previous brand's).
+  String? _makerOf(String? brandId) {
+    if (brandId == null) return null;
+    for (final b in ref.read(mastersProvider('brands')).valueOrNull ?? const <Map<String, dynamic>>[]) { if (b['id'] == brandId) return b['manufacturerId'] as String?; }
+    return null;
+  }
+  void _brandChanged(String? next) {
+    final fromBrand = _makerOf(next);
+    setState(() {
+      if (fromBrand != null && (_maker == null || _maker == _makerOf(_prevBrand))) _maker = fromBrand;
+      _brand = next; _prevBrand = next;
+    });
+  }
+
 
   int? _int(String s) => s.trim().isEmpty ? null : int.tryParse(s.trim());
 
@@ -73,27 +92,21 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         ...children,
       ]));
 
-  Widget _priceWarning(String t) => Container(margin: const EdgeInsets.only(top: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)), child: Text(t, style: const TextStyle(color: InaivoColors.amber)));
-
-  /// Which price types differ from what is stored (a new product: whichever is entered).
-  ({bool retailer, bool cost}) _touched() {
+  /// True when the retailer price differs from what is stored (a new product: when one is entered).
+  bool _priceTouched() {
     final p = _orig, pend = (p?['pendingPrice'] as Map?)?.cast<String, dynamic>();
-    final curR = (pend != null ? pend['retailerCasePrice'] : p?['retailerCasePrice'])?.toString(), curD = (pend != null ? pend['distributorCasePrice'] : p?['distributorCasePrice'])?.toString();
-    return (retailer: paise(_retail.text) != paise(curR), cost: paise(_dist.text) != paise(curD));
+    final curR = (pend != null ? pend['retailerCasePrice'] : p?['retailerCasePrice'])?.toString();
+    return paise(_retail.text) != paise(curR);
   }
 
-  /// Before an administrator saves a price, each amount is shown under its own name so the two kinds cannot be confused.
+  /// Before an administrator saves a price it is shown under its own name.
   Future<bool> _confirmPrices() async {
-    final t = _touched();
-    if (!t.retailer && !t.cost) return true;
-    final r = _retail.text.trim(), c = _dist.text.trim();
-    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(key: const ValueKey('confirm-prices'), title: const Text('Confirm the prices'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Please check that each amount is the right kind of price.'), const SizedBox(height: 12),
+    if (!_priceTouched()) return true;
+    final r = _retail.text.trim();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(key: const ValueKey('confirm-prices'), title: const Text('Confirm the price'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Please check the price before it is saved.'), const SizedBox(height: 12),
       Container(width: double.infinity, padding: const EdgeInsets.all(10), decoration: const BoxDecoration(color: Color(0xFFE8F3EC), border: Border(left: BorderSide(color: InaivoColors.forest, width: 5))),
-        child: Text('A. Retail Selling Price${t.retailer ? ' (changed)' : ''}\nThe retailer pays the agency ${r.isEmpty ? '(not set)' : '₹$r'} per case${r.isEmpty || pieceSelling() == null ? '' : ' (₹${pieceSelling()} per piece)'}.')),
-      const SizedBox(height: 10),
-      Container(width: double.infinity, padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFFFFF6E0), border: Border.all(color: const Color(0xFFB7791F), width: 2)),
-        child: Text('B. Agency Purchase Cost — administrator only${t.cost ? ' (changed)' : ''}\nThe agency pays its supplier ${c.isEmpty ? '(not set)' : '₹$c'} per case.')),
+        child: Text('Retail Selling Price (changed)\nThe retailer pays the agency ${r.isEmpty ? '(not set)' : '₹$r'} per case${r.isEmpty || pieceSelling() == null ? '' : ' (₹${pieceSelling()} per piece)'}.')),
       const SizedBox(height: 10),
       Text(_approveNow && r.isNotEmpty ? 'The retailer price will be approved immediately.' : 'The retailer price stays pending until an administrator approves it.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
     ])), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Go back')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(_approveNow && r.isNotEmpty ? 'Confirm and approve' : 'Confirm and save'))]));
@@ -111,7 +124,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         final created = await api.post('/products', {
           'productCode': _code.text.trim(), 'name': _name.text.trim(), 'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(), 'barcode': _barcode.text.trim().isEmpty ? null : _barcode.text.trim(),
           'categoryId': _category, 'brandId': _brand, 'manufacturerId': _maker, 'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text),
-          'pieceMrp': _mrp.text.trim(), 'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'distributorCasePrice': _dist.text.trim().isEmpty ? null : _dist.text.trim(),
+          'pieceMrp': _mrp.text.trim(), 'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'hsnCode': _hsn.text.trim().isEmpty ? null : _hsn.text.trim(),
           'approveNow': admin && _approveNow && _retail.text.trim().isNotEmpty,
         }) as Map<String, dynamic>;
         pid = created['id'] as String;
@@ -123,16 +136,16 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if (_category != p['categoryId']) body['categoryId'] = _category;
         if ((_brand ?? '') != (p['brandId'] ?? '')) { if (_brand == null) { body['clearBrand'] = true; } else { body['brandId'] = _brand; } }
         if ((_maker ?? '') != (p['manufacturerId'] ?? '')) { if (_maker == null) { body['clearManufacturer'] = true; } else { body['manufacturerId'] = _maker; } }
+        if (_hsn.text.trim() != (p['hsnCode'] ?? '')) { if (_hsn.text.trim().isEmpty) { body['clearHsn'] = true; } else { body['hsnCode'] = _hsn.text.trim(); } }
         if (body.isNotEmpty) await api.patch('/products/$pid', body);
         final pk = (p['packaging'] as Map?)?.cast<String, dynamic>() ?? const {};
         final pend = (p['pendingPrice'] as Map?)?.cast<String, dynamic>();
         final pricingChanged = admin && (int.parse(_ppc.text.trim()) != (pk['piecesPerCase'] ?? 0)
           || paise(_mrp.text) != paise('${pend?['pieceMrp'] ?? p['pieceMrp'] ?? '0'}')
-          || paise(_retail.text) != paise((pend != null ? pend['retailerCasePrice'] : p['retailerCasePrice'])?.toString())
-          || paise(_dist.text) != paise((pend != null ? pend['distributorCasePrice'] : p['distributorCasePrice'])?.toString()));
+          || paise(_retail.text) != paise((pend != null ? pend['retailerCasePrice'] : p['retailerCasePrice'])?.toString()));
         if (pricingChanged) {
           await api.put('/products/$pid/pricing', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text), 'pieceMrp': _mrp.text.trim(),
-            'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'distributorCasePrice': _dist.text.trim().isEmpty ? null : _dist.text.trim(), 'approveNow': _approveNow && _retail.text.trim().isNotEmpty});
+            'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'approveNow': _approveNow && _retail.text.trim().isNotEmpty});
         } else if (admin && (_int(_half.text) != pk['halfCasePieces'] || _int(_quarter.text) != pk['quarterCasePieces'])) {
           await api.put('/products/$pid/packaging', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text)});
         }
@@ -176,11 +189,14 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         field(DropdownButtonFormField<String>(initialValue: items(cats, _category).any((e) => e.value == _category) ? _category : null, isExpanded: true, decoration: deco('Category'), items: items(cats, _category),
           onChanged: (v) => setState(() => _category = v), validator: (v) => v == null ? 'Choose a category' : null)),
         field(DropdownButtonFormField<String?>(initialValue: items(brands, _brand).any((e) => e.value == _brand) ? _brand : null, isExpanded: true, decoration: deco('Brand (optional)'),
-          items: [const DropdownMenuItem<String?>(value: null, child: Text('No brand')), ...items(brands, _brand)], onChanged: (v) => setState(() => _brand = v))),
-        field(DropdownButtonFormField<String?>(initialValue: items(makers, _maker).any((e) => e.value == _maker) ? _maker : null, isExpanded: true, decoration: deco('Manufacturer (optional)'),
+          items: [const DropdownMenuItem<String?>(value: null, child: Text('No brand')), ...items(brands, _brand)], onChanged: _brandChanged)),
+        field(DropdownButtonFormField<String?>(initialValue: items(makers, _maker).any((e) => e.value == _maker) ? _maker : null, isExpanded: true, decoration: deco('Manufacturer (optional)', help: 'Filled in from the brand. You can still choose another one.'),
           items: [const DropdownMenuItem<String?>(value: null, child: Text('No manufacturer')), ...items(makers, _maker)], onChanged: (v) => setState(() => _maker = v))),
         field(TextFormField(controller: _barcode, decoration: deco('Barcode (optional)'))),
       ])),
+      const SizedBox(height: 12),
+      SectionCard(title: 'HSN code', subtitle: 'The Harmonized System code of this product. Optional; it is printed on invoices and kept on every bill.', child: TextFormField(key: const ValueKey('hsn-field'), controller: _hsn, keyboardType: TextInputType.number, maxLength: 8,
+        decoration: deco('HSN code', help: '4, 6 or 8 digits, numbers only. Leave empty if you do not have it yet.'), validator: validateHsn)),
       const SizedBox(height: 12),
       TextFormField(controller: _desc, maxLines: 3, maxLength: 2000, decoration: deco('Description (optional)')),
       const SizedBox(height: 12),
@@ -194,7 +210,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
           child: Text(caseMrp(_mrp.text, _ppc.text) ?? '—', key: const ValueKey('case-mrp'), style: const TextStyle(fontWeight: FontWeight.w600)))),
       ])),
       const SizedBox(height: 12),
-      if (!editing || admin) _priceBlock(key: const ValueKey('price-retail'), color: const Color(0xFFE8F3EC), border: InaivoColors.forest, tag: 'Charged to the retailer', tagColor: InaivoColors.forest, title: 'A. Retail Selling Price',
+      if (!editing || admin) _priceBlock(key: const ValueKey('price-retail'), color: const Color(0xFFE8F3EC), border: InaivoColors.forest, tag: 'Charged to the retailer', tagColor: InaivoColors.forest, title: 'Retail Selling Price',
         text: 'What the retailer pays the agency for one case. Shown to office staff, salesmen and customers once approved.', children: [
         TextFormField(controller: _retail, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
           decoration: deco('Retailer selling price per case', prefix: '₹ ', help: 'Leave empty if not decided: it is needed before a price can be approved. It cannot be higher than the case MRP.'),
@@ -208,13 +224,6 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
           child: Text(pieceSelling() ?? '—', key: const ValueKey('piece-selling'), style: const TextStyle(fontWeight: FontWeight.w600))),
         if (editing) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_orig?['pendingPrice'] != null ? 'Pending approval' : _orig?['retailerCasePrice'] != null ? 'Approved' : 'Price not yet approved', style: const TextStyle(fontWeight: FontWeight.w600))),
       ]),
-      if (admin) _priceBlock(key: const ValueKey('price-cost'), color: const Color(0xFFFFF6E0), border: const Color(0xFFB7791F), dashed: true, tag: '🔒 Administrator only', tagColor: const Color(0xFFB7791F), title: 'B. Agency Purchase Cost',
-        text: 'What the agency pays its supplier for one case. Internal: never shown to office staff, salesmen or customers, and never a selling price.', children: [
-        TextFormField(controller: _dist, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
-          decoration: deco('Distributor purchase cost per case (optional)', prefix: '₹ ', help: 'Your cost. Leave empty if not known.'), validator: validateMoneyOptional),
-      ]),
-      if (admin && paise(_retail.text) != null && paise(_retail.text) == paise(_dist.text)) _priceWarning('The retailer selling price and the agency purchase cost are the same amount (₹${_retail.text.trim()}). Check that each figure is in the right section: A is what the retailer pays you, B is what you pay your supplier.'),
-      if (admin && paise(_retail.text) != null && paise(_dist.text) != null && paise(_retail.text)! < paise(_dist.text)!) _priceWarning('The retailer selling price is lower than your purchase cost, so each case would be sold at a loss.'),
       const SizedBox(height: 12),
       SectionCard(title: 'Image', child: Row(children: [
         if (_image != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(_image!.bytes, width: 64, height: 64, fit: BoxFit.cover))

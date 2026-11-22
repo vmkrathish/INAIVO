@@ -14,6 +14,7 @@ class Rules {
   static const phoneMessage = 'Enter a 10-digit mobile number (digits only)';
   static const pinMessage = 'Enter a 6-digit PIN code';
   static const gstinMessage = 'Enter a valid 15-character GSTIN';
+  static const fssaiMessage = 'The FSSAI License / Registration Number must be exactly 14 digits';
   static const emailMessage = 'Enter a valid email address, for example name@example.com';
   static const upiMessage = 'Enter a valid UPI ID such as name@bank';
   static const payeeMessage = "Enter the payee name using letters, digits and . , ' & ( ) / - only";
@@ -28,6 +29,7 @@ class Rules {
   static String? optionalPin(String? v) => _blank(v) ? null : (_pin.hasMatch(v!.trim()) ? null : pinMessage);
   static String? gstin(String? v) => _blank(v) ? 'Enter the GSTIN' : (_gstin.hasMatch(v!.trim().toUpperCase()) ? null : gstinMessage);
   static String? email(String? v) => _blank(v) ? 'Enter the email address' : (_email.hasMatch(v!.trim()) ? null : emailMessage);
+  static String? optionalFssai(String? v) => _blank(v) ? null : (RegExp(r'^[0-9]{14}$').hasMatch(v!.trim()) ? null : fssaiMessage);
   static String? optionalGstin(String? v) => _blank(v) ? null : (_gstin.hasMatch(v!.trim().toUpperCase()) ? null : gstinMessage);
   static String? optionalEmail(String? v) => _blank(v) ? null : (_email.hasMatch(v!.trim()) ? null : emailMessage);
   static String? optionalUpi(String? v) => _blank(v) ? null : (_upi.hasMatch(v!.trim()) ? null : upiMessage);

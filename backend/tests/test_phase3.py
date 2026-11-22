@@ -11,7 +11,7 @@ PROFILE = {"legalName": "Test Agency Pvt Ltd", "displayName": "Test Agency", "gs
 
 # What a salesman may be told about money: the approved retailer selling price (per case, and per ordering unit on the sale screens). Nothing else.
 SALESMAN_MAY_SEE = {"retailerCasePrice", "unitPrice"}
-PRICE_KEYS = {"pieceMrp", "caseMrp", "retailerCasePrice", "distributorCasePrice", "pendingPrice", "unitPrice", "lineTotal", "grandTotal", "subtotal", "hsnCode", "taxRate", "amount", "creditLimit"}
+PRICE_KEYS = {"pieceMrp", "caseMrp", "retailerCasePrice", "pendingPrice", "unitPrice", "lineTotal", "grandTotal", "subtotal", "hsnCode", "taxRate", "amount", "creditLimit"}
 
 
 def keys_in(value, found=None):

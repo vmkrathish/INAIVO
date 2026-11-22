@@ -1,11 +1,11 @@
 """A salesman sees the APPROVED retailer selling price (retailerCasePrice, and the per-unit unitPrice derived from it on the sale screens) and nothing else about money:
-no piece or case MRP, no purchase cost, no pending price, no totals or credit figures. The catalogue and order services already leave those out; this is the second,
+no piece or case MRP, no pending price, no totals or credit figures. The catalogue and order services already leave those out; this is the second,
 independent layer: whatever a response contains, these keys are removed from every JSON body sent to a SALESMAN (lists, nested objects, any endpoint)."""
 import json
 
 # camelCase keys, as they appear on the wire. "total" is deliberately absent: it is the row count of every paged list.
 SALESMAN_HIDDEN_KEYS = frozenset({
-    "pieceMrp", "caseMrp", "distributorCasePrice", "pendingPrice", "priceEffectiveFrom", "currentRetailerCasePrice", "fullCasePrice", "piecePrice",
+    "pieceMrp", "caseMrp", "pendingPrice", "priceEffectiveFrom", "currentRetailerCasePrice", "fullCasePrice", "piecePrice",
     "lineTotal", "grandTotal", "subtotal", "taxAmount", "taxRate", "hsnCode", "amount", "creditLimit", "totalAmount", "balanceDue", "invoiceAmount",
     "salesTotal", "saleValue", "price", "mrp",
 })

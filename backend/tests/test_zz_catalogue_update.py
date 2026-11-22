@@ -18,7 +18,7 @@ def test_catalogue_update_flow(world):
             c.execute(text("update products set product_code = :o, name = :on where product_code = :n"), {"o": old_code, "on": old_name, "n": new_code})
         c.execute(text("select approve_product((select id from products where product_code = 'TU-CHARGED-250ML'), :a, true)"), {"a": world.admin})
         ids = {code: i for code, i in c.execute(text("select product_code, id from products where product_code = any(:c)"), {"c": [r[0] for r in RENAMES]}).all()}
-        prices_before = c.execute(text("select product_id, piece_mrp, pieces_per_case, distributor_case_price, full_case_price, approval_status::text from product_prices order by product_id, created_at")).all()
+        prices_before = c.execute(text("select product_id, piece_mrp, pieces_per_case, full_case_price, approval_status::text from product_prices order by product_id, created_at")).all()
         names_before = {k: v for k, v in c.execute(text("select product_code, name from products where product_code <> all(:skip)"),
                                                     {"skip": [r[0] for r in RENAMES] + ["TU-CHARGED-250ML"]}).all()}
         total_before = c.execute(text("select count(*) from products")).scalar_one()
@@ -36,7 +36,7 @@ def test_catalogue_update_flow(world):
         assert names_before == {k: v for k, v in c.execute(text("select product_code, name from products where product_code = any(:c)"), {"c": list(names_before)}).all()}
 
         # prices untouched (also no price rows for the new SKUs)
-        prices_after = c.execute(text("select product_id, piece_mrp, pieces_per_case, distributor_case_price, full_case_price, approval_status::text from product_prices order by product_id, created_at")).all()
+        prices_after = c.execute(text("select product_id, piece_mrp, pieces_per_case, full_case_price, approval_status::text from product_prices order by product_id, created_at")).all()
         assert prices_after == prices_before
         assert c.execute(text("select count(*) from product_prices where product_id in (select id from products where product_code = any(:c))"), {"c": [s.code for s in NEW_SKUS]}).scalar_one() == 0
 

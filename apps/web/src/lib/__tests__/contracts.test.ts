@@ -52,17 +52,22 @@ describe("form contracts", () => {
     expect(ProductForm.safeParse({ ...f, piecesPerCase: 0 }).success).toBe(false);
     expect(ProductForm.safeParse({ ...f, productCode: "bad code!" }).success).toBe(false);
   });
-  it("retailer and distributor prices are optional, separate and checked as amounts", () => {
+  it("the retailer price is optional and checked as an amount; there is no purchase-cost field", () => {
     const { retailerCasePrice: _omit, ...noRetail } = f;
     expect(ProductForm.safeParse(noRetail).success).toBe(true);
-    expect(ProductForm.safeParse({ ...noRetail, retailerCasePrice: "", distributorCasePrice: "300" }).success).toBe(true);
-    expect(ProductForm.safeParse({ ...f, distributorCasePrice: "300.123" }).success).toBe(false);
+    expect(ProductForm.safeParse({ ...noRetail, retailerCasePrice: "" }).success).toBe(true);
+    expect(ProductForm.safeParse({ ...f, retailerCasePrice: "300.123" }).success).toBe(false);
+    expect("distributorCasePrice" in ProductForm.shape).toBe(false);
   });
-  it("a product with no retailer price yet is valid, and the distributor price key is optional (absent for non-staff)", () => {
-    const pending = { ...product, status: "PENDING", retailerCasePrice: null, pendingPrice: { id: "00000000-0000-4000-8000-000000000009", pieceMrp: "40.00", caseMrp: "400.00", retailerCasePrice: null, distributorCasePrice: "300.00", createdAt: "2026-01-01T00:00:00Z" } };
+  it("the HSN code is optional, typed by hand, and must be 4, 6 or 8 digits", () => {
+    for (const ok of [undefined, "", "2202", "220299", "22029990", " 2202 "]) expect(ProductForm.safeParse({ ...f, hsnCode: ok }).success, String(ok)).toBe(true);
+    for (const bad of ["22", "220", "22029", "2202999", "220299901", "22A2", "22.02", "HSN2202"]) expect(ProductForm.safeParse({ ...f, hsnCode: bad }).success, bad).toBe(false);
+  });
+  it("a product with no retailer price yet is valid, and no distributor price key exists", () => {
+    const pending = { ...product, status: "PENDING", retailerCasePrice: null, pendingPrice: { id: "00000000-0000-4000-8000-000000000009", pieceMrp: "40.00", caseMrp: "400.00", retailerCasePrice: null, createdAt: "2026-01-01T00:00:00Z" } };
     expect(Product.safeParse(pending).success).toBe(true);
     expect("distributorCasePrice" in Product.parse(product)).toBe(false);
-    expect(Product.parse({ ...pending, distributorCasePrice: "300.00" }).distributorCasePrice).toBe("300.00");
+    expect("distributorCasePrice" in Product.shape).toBe(false);
   });
   it("user form: phone is the sign-in, so it is checked", () => {
     const u = { role: "OFFICE_STAFF", fullName: "A B", phone: "9865882977", password: "long-enough-1" };

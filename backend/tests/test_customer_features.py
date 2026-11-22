@@ -64,7 +64,7 @@ def test_a_customer_can_request_an_available_product_whose_price_is_not_set_and_
     cat = client.get(f"{API}/orders/catalogue", params={"inStockOnly": "false", "search": ""}, headers=H(client, world, "cust_user1")).json()
     row = next(c for c in cat if c["productId"] == str(p))
     assert row["priced"] is False and row["availability"] == "AVAILABLE" and row["casePieces"] == 9
-    assert all(u["unitPrice"] is None for u in row["units"]) and "distributor" not in str(row).lower() and "cost" not in str(row).lower()
+    assert all(u["unitPrice"] is None for u in row["units"]) and "cost" not in str(row).lower()
     r = place(client, world, p, [("CASE", 1), ("PIECE", 4)])
     assert r.status_code == 201, r.text
     o = r.json()

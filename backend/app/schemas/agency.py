@@ -34,7 +34,7 @@ class AgencyProfileIn(CamelModel):
     tax_enabled: bool = True
     upi_id: str | None = Field(default=None, max_length=100, description="Optional UPI id printed as a QR code on invoices (needs migration 0015)")
     upi_payee_name: str | None = Field(default=None, max_length=100, description="Optional payee name shown by UPI apps when the invoice QR code is scanned (needs migration 0017)")
-    fssai_number: str | None = Field(default=None, max_length=14, description="Optional 14-digit FSSAI licence number (needs migration 0015)")
+    fssai_number: str | None = Field(default=None, max_length=14, description="Optional 14-digit FSSAI License / Registration Number")
     invoice_declaration: str | None = Field(default=None, max_length=2000, description="Optional declaration printed on invoices, exactly as the agency words it (needs migration 0015)")
 
     @field_validator("upi_id", "upi_payee_name", "fssai_number", "invoice_declaration", mode="before")
@@ -62,7 +62,7 @@ class AgencyProfileIn(CamelModel):
     @classmethod
     def _fssai(cls, v):
         if v is not None and not re.fullmatch(r"[0-9]{14}", v):
-            raise ValueError("The FSSAI licence number is 14 digits")
+            raise ValueError("The FSSAI License / Registration Number must be exactly 14 digits")
         return v
 
     @field_validator("legal_name", "city", "country_code", "currency_code", "timezone", mode="before")

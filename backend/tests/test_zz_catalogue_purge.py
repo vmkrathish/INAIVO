@@ -136,7 +136,7 @@ def test_price_maaza_135_one_pending_row_mrp_only(world):
         assert set_maaza_135_price(c, world.admin)["price_rows_created"] == 1
         assert set_maaza_135_price(c, world.admin)["already_set"] == 1
         assert c.execute(text("select count(*) from product_prices")).scalar_one() == before + 1
-        row = c.execute(text("select x.piece_mrp, x.pieces_per_case, x.full_case_price, x.piece_price, x.distributor_case_price, x.approval_status::text, p.status::text "
+        row = c.execute(text("select x.piece_mrp, x.pieces_per_case, x.full_case_price, x.piece_price, x.approval_status::text, p.status::text "
                              "from product_prices x join products p on p.id = x.product_id where p.product_code = 'MAZ-MANGO-135ML-TETRAPAK'")).one()
-        assert row == (Decimal("7.00"), 40, None, None, None, "PENDING", "PENDING")
+        assert row == (Decimal("7.00"), 40, None, None, "PENDING", "PENDING")
         assert row[0] * row[1] == Decimal("280.00")

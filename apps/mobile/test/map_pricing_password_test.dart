@@ -13,10 +13,10 @@ import 'package:inaivo/widgets/shop_map.dart';
 const _admin = AuthUser(id: '1', fullName: 'Admin', role: 'ADMIN', phone: '9100000001', permissions: ['product:write', 'product:approve']);
 const _office = AuthUser(id: '2', fullName: 'Office', role: 'OFFICE_STAFF', phone: '9100000002', permissions: ['product:write']);
 
-Widget _form(AuthUser user) {
+Widget _form(AuthUser user, {Map<String, List<Map<String, dynamic>>> masters = const {}}) {
   final router = GoRouter(routes: [GoRoute(path: '/', builder: (_, __) => const Scaffold(body: ProductFormScreen()))]);
   return ProviderScope(
-    overrides: [authUserProvider.overrideWithValue(user), mastersProvider.overrideWith((ref, kind) async => <Map<String, dynamic>>[])],
+    overrides: [authUserProvider.overrideWithValue(user), mastersProvider.overrideWith((ref, kind) async => masters[kind] ?? <Map<String, dynamic>>[])],
     child: MaterialApp.router(routerConfig: router, theme: ThemeData(useMaterial3: true)),
   );
 }
@@ -95,7 +95,7 @@ void main() {
   });
 
   group('pricing form', () {
-    testWidgets('administrator: case MRP is calculated, cannot be typed into, and the purchase cost field is offered', (t) async {
+    testWidgets('administrator: case MRP is calculated and cannot be typed into', (t) async {
       t.view.physicalSize = const Size(900, 2400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
       await t.pumpWidget(_form(_admin)); await t.pumpAndSettle();
       final mrp = find.widgetWithText(TextFormField, 'Individual piece MRP');
@@ -107,7 +107,7 @@ void main() {
       await t.enterText(find.widgetWithText(TextFormField, 'Individual piece MRP'), '13'); await t.pump();
       expect(t.widget<Text>(find.byKey(const ValueKey('case-mrp'))).data, '130.00');   // recalculated at once
       expect(find.widgetWithText(TextFormField, 'Total case MRP'), findsNothing);       // not an input
-      expect(find.textContaining('Distributor purchase cost'), findsOneWidget);
+      expect(find.textContaining('Distributor'), findsNothing);
     });
 
     testWidgets('a retailer price above the case MRP is rejected on the form', (t) async {
@@ -122,35 +122,78 @@ void main() {
       expect(find.text('The retailer price cannot be higher than the case MRP.'), findsNothing);
     });
 
-    testWidgets('the retail selling price and the agency purchase cost are separate, labelled blocks; the piece selling price is calculated', (t) async {
+    testWidgets('the retail selling price is a labelled block with a calculated piece price, and there is no purchase cost block', (t) async {
       t.view.physicalSize = const Size(900, 3000); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
       await t.pumpWidget(_form(_admin)); await t.pumpAndSettle();
-      final retail = find.byKey(const ValueKey('price-retail')), cost = find.byKey(const ValueKey('price-cost'));
-      expect(find.descendant(of: retail, matching: find.text('A. Retail Selling Price')), findsOneWidget);
+      final retail = find.byKey(const ValueKey('price-retail'));
+      expect(find.descendant(of: retail, matching: find.text('Retail Selling Price')), findsOneWidget);
       expect(find.descendant(of: retail, matching: find.text('CHARGED TO THE RETAILER')), findsOneWidget);
-      expect(find.descendant(of: cost, matching: find.text('B. Agency Purchase Cost')), findsOneWidget);
-      expect(find.descendant(of: cost, matching: find.textContaining('ADMINISTRATOR ONLY')), findsOneWidget);
       expect(find.descendant(of: retail, matching: find.widgetWithText(TextFormField, 'Retailer selling price per case')), findsOneWidget);
-      expect(find.descendant(of: retail, matching: find.textContaining('Distributor')), findsNothing);   // never in the same block
+      expect(find.byKey(const ValueKey('price-cost')), findsNothing);
+      expect(find.textContaining('Distributor'), findsNothing);
+      expect(find.textContaining('Agency Purchase Cost'), findsNothing);
       await t.enterText(find.widgetWithText(TextFormField, 'Individual piece MRP'), '30');
       await t.enterText(find.widgetWithText(TextFormField, 'Pieces per case'), '9');
       await t.enterText(find.widgetWithText(TextFormField, 'Retailer selling price per case'), '220'); await t.pump();
       expect(t.widget<Text>(find.byKey(const ValueKey('piece-selling'))).data, '24.44');
-      await t.enterText(find.widgetWithText(TextFormField, 'Distributor purchase cost per case (optional)'), '220'); await t.pump();
-      expect(find.textContaining('are the same amount'), findsOneWidget);
     });
 
-    testWidgets('office staff get neither the cost block nor its text', (t) async {
+    testWidgets('office staff get no purchase cost anything', (t) async {
       t.view.physicalSize = const Size(900, 2400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
       await t.pumpWidget(_form(_office)); await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('price-cost')), findsNothing);
+      expect(find.textContaining('Distributor'), findsNothing);
       expect(find.textContaining('Agency Purchase Cost'), findsNothing);
     });
+  });
 
-    testWidgets('office staff never see the distributor purchase cost field', (t) async {
-      t.view.physicalSize = const Size(900, 2400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
-      await t.pumpWidget(_form(_office)); await t.pumpAndSettle();
-      expect(find.textContaining('Distributor'), findsNothing);
+  group('HSN code', () {
+    test('validator: optional, digits only, 4, 6 or 8 long', () {
+      for (final ok in ['', '  ', '2202', '220299', '22029990', ' 2202 ']) { expect(validateHsn(ok), isNull, reason: ok); }
+      for (final bad in ['22', '220', '22029', '2202999', '220299901', '22A2', '22.02', 'HSN2202']) { expect(validateHsn(bad), isNotNull, reason: bad); }
+      expect(validateHsn('22A'), 'HSN code must be 4, 6 or 8 digits (numbers only)');
+    });
+
+    testWidgets('the form has a labelled optional HSN field that shows a clear error for a bad value', (t) async {
+      t.view.physicalSize = const Size(900, 3000); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+      await t.pumpWidget(_form(_admin)); await t.pumpAndSettle();
+      expect(find.text('HSN code'), findsWidgets);
+      final field = find.byKey(const ValueKey('hsn-field'));
+      expect(field, findsOneWidget);
+      await t.enterText(field, '22'); await t.pump();
+      expect(find.text('HSN code must be 4, 6 or 8 digits (numbers only)'), findsOneWidget);
+      await t.enterText(field, '22021090'); await t.pump();
+      expect(find.text('HSN code must be 4, 6 or 8 digits (numbers only)'), findsNothing);
+      await t.enterText(field, ''); await t.pump();
+      expect(find.text('HSN code must be 4, 6 or 8 digits (numbers only)'), findsNothing);   // optional
+    });
+  });
+
+  group('brand and manufacturer', () {
+    final masters = {
+      'brands': [{'id': 'b1', 'name': 'Bovonto', 'active': true, 'manufacturerId': 'm1'}, {'id': 'b2', 'name': 'Tilo', 'active': true, 'manufacturerId': 'm2'}, {'id': 'b3', 'name': 'Plain', 'active': true, 'manufacturerId': null}],
+      'manufacturers': [{'id': 'm1', 'name': 'Kali Aerated Water Works Private Limited', 'active': true}, {'id': 'm2', 'name': 'Tilo Co', 'active': true}, {'id': 'm3', 'name': 'Hand Picked Ltd', 'active': true}],
+    };
+    Future<void> choose(WidgetTester t, String field, String option) async {
+      await t.tap(find.widgetWithText(DropdownButtonFormField<String?>, field).first, warnIfMissed: false);
+      await t.pumpAndSettle();
+      await t.tap(find.text(option).last); await t.pumpAndSettle();
+    }
+
+    testWidgets('choosing a brand fills in the manufacturer that brand defines', (t) async {
+      t.view.physicalSize = const Size(900, 3000); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+      await t.pumpWidget(_form(_admin, masters: masters)); await t.pumpAndSettle();
+      await choose(t, 'Brand (optional)', 'Bovonto');
+      expect(find.text('Kali Aerated Water Works Private Limited'), findsWidgets);
+    });
+
+    testWidgets('a manufacturer picked by hand is not overwritten by a later brand change', (t) async {
+      t.view.physicalSize = const Size(900, 3000); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+      await t.pumpWidget(_form(_admin, masters: masters)); await t.pumpAndSettle();
+      await choose(t, 'Manufacturer (optional)', 'Hand Picked Ltd');
+      await choose(t, 'Brand (optional)', 'Tilo');
+      expect(find.text('Hand Picked Ltd'), findsWidgets);
+      expect(find.text('Tilo Co'), findsNothing);
     });
   });
 }

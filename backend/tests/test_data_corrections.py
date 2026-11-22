@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.data_corrections import fix_bisleri_2l_price, plan_demo_purge, purge_demo_customers
+from app.data_corrections import plan_demo_purge, purge_demo_customers
 from tests.conftest import PW_HASH, app_conn, osql, run
 
 
@@ -136,37 +136,3 @@ def test_purge_all_demo_customers_leaves_genuine_ones_exactly_as_they_were(world
         assert out["genuine_customers_before"] == out["genuine_customers_after"]
     after = osql("select id, shop_name, status::text from customers where shop_name not like '[DEMO]%' order by id")
     assert [tuple(r) for r in before] == [tuple(r) for r in after]
-
-
-def _bisleri(world, *, retailer=None, distributor="220.00"):
-    pid = world.new_product(approved=False, per_case=9)
-    osql("update products set product_code = 'BIS-2L', name = 'Bisleri 2L' where id = :p", p=pid)
-    osql("update product_prices set piece_mrp = 30, pieces_per_case = 9, full_case_price = cast(:r as numeric), piece_price = case when cast(:r as numeric) is null then null else round(cast(:r as numeric) / 9, 4) end, "
-         "distributor_case_price = cast(:d as numeric) where product_id = :p", p=pid, r=retailer, d=distributor)
-    return pid
-
-
-def test_bisleri_2l_220_moves_from_distributor_cost_to_retailer_price_and_stays_pending(world):
-    osql("update products set product_code = 'OLD-' || substr(id::text, 1, 8) where product_code = 'BIS-2L'")
-    pid = _bisleri(world)
-    with app_conn(**world.admin_ctx(), commit=True) as c:
-        dry = fix_bisleri_2l_price(c, world.admin, apply=False)
-        assert dry["before"]["distributor_case_price"] == "220.00" and dry["before"]["retailer_case_price"] is None and dry["after"]["retailer_case_price"] == "220.00"
-        assert osql("select distributor_case_price from product_prices where product_id = :p", p=pid)[0][0] == Decimal("220.00")     # a dry run changes nothing
-        out = fix_bisleri_2l_price(c, world.admin)
-        assert out["already_corrected"] == 0 and out["before"]["case_mrp"] == out["after"]["case_mrp"] == "270.00"
-    row = osql("select full_case_price, piece_price, distributor_case_price, piece_mrp, pieces_per_case, approval_status::text from product_prices where product_id = :p", p=pid)[0]
-    assert tuple(row) == (Decimal("220.00"), Decimal("24.4444"), None, Decimal("30.00"), 9, "PENDING")      # still PENDING: an administrator approves it
-    assert osql("select count(*) from audit_logs where action = 'price.reclassified' and entity_id = :p", p=pid)[0][0] == 1
-    with app_conn(**world.admin_ctx(), commit=True) as c:
-        assert fix_bisleri_2l_price(c, world.admin)["already_corrected"] == 1                              # idempotent
-    osql("update products set product_code = 'DONE-' || substr(id::text, 1, 8) where id = :p", p=pid)
-
-
-def test_bisleri_fix_refuses_an_unexpected_price_row(world):
-    osql("update products set product_code = 'OLD-' || substr(id::text, 1, 8) where product_code = 'BIS-2L'")
-    pid = _bisleri(world, distributor="190.00")
-    with app_conn(**world.admin_ctx(), commit=False) as c:
-        with pytest.raises(RuntimeError, match="not in the expected state"):
-            fix_bisleri_2l_price(c, world.admin)
-    osql("update products set product_code = 'DONE-' || substr(id::text, 1, 8) where id = :p", p=pid)

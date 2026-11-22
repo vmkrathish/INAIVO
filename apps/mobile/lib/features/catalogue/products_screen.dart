@@ -28,7 +28,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     final q = ref.watch(productsProvider((staff ? status : '', _search, '')));
     final filtered = _search.isNotEmpty || _filters.active || (staff && _status != 'ALL');
     return PageScaffold(
-      title: 'Products', subtitle: "The catalogue with piece MRP, case MRP and the retailer's price per case. Administrators also see the distributor purchase cost.",
+      title: 'Products', subtitle: "The catalogue with piece MRP, case MRP and the retailer's price per case.",
       actions: [if (staff) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products/new'), icon: const Icon(Icons.add), label: const Text('Add product'))],
       child: SectionCard(padding: EdgeInsets.zero, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(padding: const EdgeInsets.all(14), child: Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -112,8 +112,6 @@ class ProductRow extends StatelessWidget {
           const SizedBox(height: 12), const Divider(height: 1), const SizedBox(height: 12),
           Wrap(spacing: 22, runSpacing: 10, children: [
             kv('Pieces / case', '${p['piecesPerCase'] ?? '—'}'), kv('Piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp'])), kv('Case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp'])),
-            // The server only sends the distributor price to administrators and office staff; the key is absent for everyone else.
-            if (p.containsKey('distributorCasePrice')) kv('Distributor cost / case', p['distributorCasePrice'] == null ? '—' : money(p['distributorCasePrice'])),
           ]),
           const SizedBox(height: 10),
           Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(8)),

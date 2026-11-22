@@ -73,6 +73,28 @@ void main() {
     expect((t.widget<Text>(find.byKey(const ValueKey('invoice-preview-value')))).data, 'SRS-000123');
   });
 
+  testWidgets('the FSSAI License / Registration Number is optional, validated, saved and still there after reopening', (t) async {
+    final s = AgencyServer();
+    await open(t, s);
+    expect(find.text('FSSAI License / Registration Number'), findsOneWidget);
+    expect(text(t, 'FSSAI License / Registration Number'), '');
+    await t.ensureVisible(field('FSSAI License / Registration Number'));
+    await t.enterText(field('FSSAI License / Registration Number'), '1234567');
+    await t.pumpAndSettle();
+    expect(find.text('The FSSAI License / Registration Number must be exactly 14 digits'), findsOneWidget);
+    await t.enterText(field('FSSAI License / Registration Number'), '12345678901234');
+    await t.pumpAndSettle();
+    expect(find.text('The FSSAI License / Registration Number must be exactly 14 digits'), findsNothing);
+    await t.ensureVisible(field('District *')); await t.enterText(field('District *'), 'Salem');
+    for (var i = 0; i < 4; i++) { final page = t.state<ScrollableState>(find.byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.vertical).first); page.position.jumpTo(page.position.maxScrollExtent); await t.pump(); }
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save profile')); await t.pumpAndSettle();
+    expect(s.lastPut!['fssaiNumber'], '12345678901234');
+    expect(s.stored['fssaiNumber'], '12345678901234');
+    await open(t, s);                                            // reopen
+    expect(text(t, 'FSSAI License / Registration Number'), '12345678901234');
+  });
+
   testWidgets('the invoice example is its own full-width block, below and not inside the currency field', (t) async {
     await open(t, AgencyServer());
     final preview = find.byKey(const ValueKey('invoice-preview'));

@@ -5,8 +5,8 @@ What it does (idempotent: matches on the stable product code, so running it agai
     verifiable from the brand owner's own site (Bisleri: Bisleri International Pvt. Ltd.). Tilo and the Coca-Cola portfolio stay unassigned: Coca-Cola
     products are bottled by regional franchise bottlers and Tilo's company could not be confirmed.
   * each product: PENDING (an administrator approves it), packaging CASE = supplied quantity and PIECE = 1, plus ONE pending price row that holds
-    the supplied piece MRP, pieces per case and distributor case price. The retailer price (full_case_price) stays NULL: it is never derived from
-    the distributor price or anything else; an administrator enters it before the price can be approved.
+    the supplied piece MRP and pieces per case. The retailer price (full_case_price) stays NULL: it is never derived from anything;
+    an administrator enters it before the price can be approved.
   * the five [DEMO] products are set to INACTIVE (they cannot be deleted: the stock ledger references them). Their demo brands, categories and
     manufacturers are deactivated (still referenced by those products); unreferenced demo price categories are deleted. Stock ledger, balances,
     inwards, demo prices and packaging remain untouched.
@@ -35,66 +35,65 @@ class Item:
     ppc: int
     case_mrp: Decimal
     piece_mrp: Decimal
-    distributor: Decimal
     manufacturer: str | None = None
 
 
 WATER, SODA, SOFT, JUICE, ENERGY = "Packaged Drinking Water", "Soda and Club Soda", "Soft Drinks", "Juices and Fruit Drinks", "Energy Drinks"
 
 _ROWS: list[tuple] = [
-    # code, name, brand, category, qty/case, MRP/case, MRP/piece, distributor/case
-    ("BIS-250ML", "Bisleri 250ml", "Bisleri", WATER, 24, 144, 6, 120),
-    ("BIS-500ML", "Bisleri 500ml", "Bisleri", WATER, 24, 240, 10, 192),
-    ("BIS-1L", "Bisleri 1L", "Bisleri", WATER, 12, 240, 20, 192),
-    ("BIS-2L", "Bisleri 2L", "Bisleri", WATER, 9, 270, 30, 225),
-    ("BIS-5L", "Bisleri 5L", "Bisleri", WATER, 1, 80, 80, 65),
-    ("BIS-10L", "Bisleri 10L", "Bisleri", WATER, 1, 130, 130, 105),
-    ("BIS-CLUBSODA-300ML", "Bisleri Club Soda 300ml", "Bisleri", SODA, 24, 240, 10, 200),
-    ("BIS-CLUBSODA-600ML", "Bisleri Club Soda 600ml", "Bisleri", SODA, 24, 432, 18, 360),
-    ("BIS-LIMONATA-160ML", "Bisleri Limonata 160ml", "Bisleri", SOFT, 24, 240, 10, 200),
-    ("TILO-BLACK-200ML", "Tilo Black (Cola) 200ml", "Tilo", SOFT, 30, 360, 12, 270),
-    ("TILO-ORANGE-200ML", "Tilo Orange 200ml", "Tilo", SOFT, 30, 360, 12, 270),
-    ("TILO-LEMON-200ML", "Tilo Lemon 200ml", "Tilo", SOFT, 30, 360, 12, 270),
-    ("TILO-MANGO-200ML", "Tilo Mango 200ml", "Tilo", SOFT, 30, 360, 12, 270),
-    ("TILO-LIME-200ML", "Tilo Lime (Citrus Lemon) 200ml", "Tilo", SOFT, 30, 360, 12, 270),
-    ("CC-ORIGINAL-250ML", "Coca-Cola Original 250ml", "Coca-Cola", SOFT, 24, 480, 20, 400),
-    ("CC-ORIGINAL-740ML", "Coca-Cola Original 740ml", "Coca-Cola", SOFT, 24, 1080, 45, 900),
-    ("CC-ORIGINAL-1.25L", "Coca-Cola Original 1.25L", "Coca-Cola", SOFT, 12, 840, 70, 700),
-    ("CC-ORIGINAL-2.25L", "Coca-Cola Original 2.25L", "Coca-Cola", SOFT, 9, 900, 100, 810),
-    ("TU-250ML", "Thums Up 250ml", "Thums Up", SOFT, 24, 480, 20, 400),
-    ("TU-740ML", "Thums Up 740ml", "Thums Up", SOFT, 24, 1080, 45, 900),
-    ("TU-1.25L", "Thums Up 1.25L", "Thums Up", SOFT, 12, 840, 70, 700),
-    ("TU-2.25L", "Thums Up 2.25L", "Thums Up", SOFT, 9, 900, 100, 810),
-    ("SPR-250ML", "Sprite 250ml", "Sprite", SOFT, 24, 480, 20, 400),
-    ("SPR-740ML", "Sprite 740ml", "Sprite", SOFT, 24, 1080, 45, 900),
-    ("SPR-1.25L", "Sprite 1.25L", "Sprite", SOFT, 12, 840, 70, 700),
-    ("SPR-2.25L", "Sprite 2.25L", "Sprite", SOFT, 9, 900, 100, 810),
-    ("FAN-ORANGE-250ML", "Fanta Orange 250ml", "Fanta", SOFT, 24, 480, 20, 400),
-    ("FAN-ORANGE-740ML", "Fanta Orange 740ml", "Fanta", SOFT, 24, 1080, 45, 900),
-    ("FAN-ORANGE-1.25L", "Fanta Orange 1.25L", "Fanta", SOFT, 12, 840, 70, 700),
-    ("FAN-ORANGE-2.25L", "Fanta Orange 2.25L", "Fanta", SOFT, 9, 900, 100, 810),
-    ("LIM-250ML", "Limca 250ml", "Limca", SOFT, 24, 480, 20, 400),
-    ("LIM-740ML", "Limca 740ml", "Limca", SOFT, 24, 1080, 45, 900),
-    ("LIM-1.25L", "Limca 1.25L", "Limca", SOFT, 12, 840, 70, 700),
-    ("MAZ-MANGO-250ML", "Maaza Mango 250ml", "Maaza", JUICE, 24, 600, 25, 504),
-    ("MAZ-MANGO-600ML", "Maaza Mango 600ml", "Maaza", JUICE, 24, 1008, 42, 840),
-    ("MAZ-MANGO-1.2L", "Maaza Mango 1.2L", "Maaza", JUICE, 12, 900, 75, 750),
-    ("MAZ-MANGO-1.5L", "Maaza Mango 1.5L", "Maaza", JUICE, 12, 1080, 90, 900),
-    ("MM-PULPY-ORANGE-250ML", "Minute Maid Pulpy Orange 250ml", "Minute Maid", JUICE, 24, 600, 25, 504),
-    ("MM-PULPY-ORANGE-1L", "Minute Maid Pulpy Orange 1L", "Minute Maid", JUICE, 12, 1080, 90, 900),
-    ("CC-ZERO-300ML", "Coca-Cola Zero Sugar 300ml", "Coca-Cola", SOFT, 24, 960, 40, 816),
-    ("DC-300ML", "Diet Coke 300ml", "Diet Coke", SOFT, 24, 1200, 50, 1020),
-    ("KIN-CLUBSODA-750ML", "Kinley Club Soda 750ml", "Kinley", SODA, 24, 480, 20, 408),
-    ("TU-CHARGED-250ML", "Charged by Thums Up 250ml", "Thums Up", ENERGY, 24, 480, 20, 408),
+    # code, name, brand, category, qty/case, MRP/case, MRP/piece
+    ("BIS-250ML", "Bisleri 250ml", "Bisleri", WATER, 24, 144, 6),
+    ("BIS-500ML", "Bisleri 500ml", "Bisleri", WATER, 24, 240, 10),
+    ("BIS-1L", "Bisleri 1L", "Bisleri", WATER, 12, 240, 20),
+    ("BIS-2L", "Bisleri 2L", "Bisleri", WATER, 9, 270, 30),
+    ("BIS-5L", "Bisleri 5L", "Bisleri", WATER, 1, 80, 80),
+    ("BIS-10L", "Bisleri 10L", "Bisleri", WATER, 1, 130, 130),
+    ("BIS-CLUBSODA-300ML", "Bisleri Club Soda 300ml", "Bisleri", SODA, 24, 240, 10),
+    ("BIS-CLUBSODA-600ML", "Bisleri Club Soda 600ml", "Bisleri", SODA, 24, 432, 18),
+    ("BIS-LIMONATA-160ML", "Bisleri Limonata 160ml", "Bisleri", SOFT, 24, 240, 10),
+    ("TILO-BLACK-200ML", "Tilo Black (Cola) 200ml", "Tilo", SOFT, 30, 360, 12),
+    ("TILO-ORANGE-200ML", "Tilo Orange 200ml", "Tilo", SOFT, 30, 360, 12),
+    ("TILO-LEMON-200ML", "Tilo Lemon 200ml", "Tilo", SOFT, 30, 360, 12),
+    ("TILO-MANGO-200ML", "Tilo Mango 200ml", "Tilo", SOFT, 30, 360, 12),
+    ("TILO-LIME-200ML", "Tilo Lime (Citrus Lemon) 200ml", "Tilo", SOFT, 30, 360, 12),
+    ("CC-ORIGINAL-250ML", "Coca-Cola Original 250ml", "Coca-Cola", SOFT, 24, 480, 20),
+    ("CC-ORIGINAL-740ML", "Coca-Cola Original 740ml", "Coca-Cola", SOFT, 24, 1080, 45),
+    ("CC-ORIGINAL-1.25L", "Coca-Cola Original 1.25L", "Coca-Cola", SOFT, 12, 840, 70),
+    ("CC-ORIGINAL-2.25L", "Coca-Cola Original 2.25L", "Coca-Cola", SOFT, 9, 900, 100),
+    ("TU-250ML", "Thums Up 250ml", "Thums Up", SOFT, 24, 480, 20),
+    ("TU-740ML", "Thums Up 740ml", "Thums Up", SOFT, 24, 1080, 45),
+    ("TU-1.25L", "Thums Up 1.25L", "Thums Up", SOFT, 12, 840, 70),
+    ("TU-2.25L", "Thums Up 2.25L", "Thums Up", SOFT, 9, 900, 100),
+    ("SPR-250ML", "Sprite 250ml", "Sprite", SOFT, 24, 480, 20),
+    ("SPR-740ML", "Sprite 740ml", "Sprite", SOFT, 24, 1080, 45),
+    ("SPR-1.25L", "Sprite 1.25L", "Sprite", SOFT, 12, 840, 70),
+    ("SPR-2.25L", "Sprite 2.25L", "Sprite", SOFT, 9, 900, 100),
+    ("FAN-ORANGE-250ML", "Fanta Orange 250ml", "Fanta", SOFT, 24, 480, 20),
+    ("FAN-ORANGE-740ML", "Fanta Orange 740ml", "Fanta", SOFT, 24, 1080, 45),
+    ("FAN-ORANGE-1.25L", "Fanta Orange 1.25L", "Fanta", SOFT, 12, 840, 70),
+    ("FAN-ORANGE-2.25L", "Fanta Orange 2.25L", "Fanta", SOFT, 9, 900, 100),
+    ("LIM-250ML", "Limca 250ml", "Limca", SOFT, 24, 480, 20),
+    ("LIM-740ML", "Limca 740ml", "Limca", SOFT, 24, 1080, 45),
+    ("LIM-1.25L", "Limca 1.25L", "Limca", SOFT, 12, 840, 70),
+    ("MAZ-MANGO-250ML", "Maaza Mango 250ml", "Maaza", JUICE, 24, 600, 25),
+    ("MAZ-MANGO-600ML", "Maaza Mango 600ml", "Maaza", JUICE, 24, 1008, 42),
+    ("MAZ-MANGO-1.2L", "Maaza Mango 1.2L", "Maaza", JUICE, 12, 900, 75),
+    ("MAZ-MANGO-1.5L", "Maaza Mango 1.5L", "Maaza", JUICE, 12, 1080, 90),
+    ("MM-PULPY-ORANGE-250ML", "Minute Maid Pulpy Orange 250ml", "Minute Maid", JUICE, 24, 600, 25),
+    ("MM-PULPY-ORANGE-1L", "Minute Maid Pulpy Orange 1L", "Minute Maid", JUICE, 12, 1080, 90),
+    ("CC-ZERO-300ML", "Coca-Cola Zero Sugar 300ml", "Coca-Cola", SOFT, 24, 960, 40),
+    ("DC-300ML", "Diet Coke 300ml", "Diet Coke", SOFT, 24, 1200, 50),
+    ("KIN-CLUBSODA-750ML", "Kinley Club Soda 750ml", "Kinley", SODA, 24, 480, 20),
+    ("TU-CHARGED-250ML", "Charged by Thums Up 250ml", "Thums Up", ENERGY, 24, 480, 20),
 ]
 BISLERI_MANUFACTURER = "Bisleri International Pvt. Ltd."  # verified on bisleri.com (owner and maker of Bisleri water, Club Soda, Limonata)
 MANUFACTURER_OF_BRAND = {"Bisleri": BISLERI_MANUFACTURER}
-CATALOGUE = [Item(c, n, b, cat, q, D(m), D(pm), D(d), MANUFACTURER_OF_BRAND.get(b)) for c, n, b, cat, q, m, pm, d in _ROWS]
+CATALOGUE = [Item(c, n, b, cat, q, D(m), D(pm), MANUFACTURER_OF_BRAND.get(b)) for c, n, b, cat, q, m, pm in _ROWS]
 DEMO_CODE_PATTERN = "DEMO-%"
 
 
 def validate_catalogue(items: list[Item] = CATALOGUE) -> None:
-    """Pure checks on the supplied data (no database): count, unique codes and names, case MRP = piece MRP x pieces per case, distributor <= case MRP."""
+    """Pure checks on the supplied data (no database): count, unique codes and names, case MRP = piece MRP x pieces per case."""
     if len(items) != 43:
         raise ValueError(f"expected 43 products, have {len(items)}")
     if len({i.code for i in items}) != len(items) or len({i.name for i in items}) != len(items):
@@ -104,8 +103,6 @@ def validate_catalogue(items: list[Item] = CATALOGUE) -> None:
             raise ValueError(f"{i.code}: pieces per case must be at least 1")
         if i.piece_mrp * i.ppc != i.case_mrp:
             raise ValueError(f"{i.code}: case MRP {i.case_mrp} != piece MRP {i.piece_mrp} x {i.ppc}")
-        if not (0 <= i.distributor <= i.case_mrp):
-            raise ValueError(f"{i.code}: distributor price {i.distributor} is outside 0..case MRP {i.case_mrp}")
 
 
 def _one(db: Session, sql: str, **p):
@@ -169,13 +166,13 @@ def import_catalogue(db: Session, admin_id: UUID, items: list[Item] = CATALOGUE)
         case = _one(db, "select piece_quantity from product_packaging_options where product_id = :p and unit_code = 'CASE'", p=pid)
         if case != i.ppc:
             raise RuntimeError(f"{i.code}: stored case quantity {case} differs from supplied {i.ppc}; not overwritten")
-        prices = db.execute(text("select id, piece_mrp, pieces_per_case, distributor_case_price, full_case_price from product_prices where product_id = :p order by created_at"), {"p": pid}).all()
+        prices = db.execute(text("select id, piece_mrp, pieces_per_case, full_case_price from product_prices where product_id = :p order by created_at"), {"p": pid}).all()
         if not prices:
-            db.execute(text("insert into product_prices (product_id, full_case_price, piece_price, distributor_case_price, piece_mrp, pieces_per_case, effective_from, created_by) "
-                            "values (:p, null, null, :d, :m, :n, now(), :a)"), {"p": pid, "d": i.distributor, "m": i.piece_mrp, "n": i.ppc, "a": admin_id})
+            db.execute(text("insert into product_prices (product_id, full_case_price, piece_price, piece_mrp, pieces_per_case, effective_from, created_by) "
+                            "values (:p, null, null, :m, :n, now(), :a)"), {"p": pid, "m": i.piece_mrp, "n": i.ppc, "a": admin_id})
             r["prices_created"] += 1
         else:
-            if (prices[0][1], prices[0][2], prices[0][3]) != (i.piece_mrp, i.ppc, i.distributor):
+            if (prices[0][1], prices[0][2]) != (i.piece_mrp, i.ppc):
                 raise RuntimeError(f"{i.code}: stored price figures differ from the supplied ones; not overwritten")
             r["prices_existing"] += 1
     demo = db.execute(text("select id, status::text from products where product_code like :d and name like '[DEMO]%'"), {"d": DEMO_CODE_PATTERN}).all()

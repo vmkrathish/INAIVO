@@ -71,7 +71,7 @@ def propose_price(product_id: UUID, body: PriceProposal, principal: Principal = 
 
 @router.put("/products/{product_id}/pricing", response_model=ProductOut, response_model_exclude_unset=True)
 def save_pricing(product_id: UUID, body: PricingSave, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
-    """Administrator only: edit pieces per case, piece MRP, purchase cost and retailer price together. History is preserved; a pending price is edited in place."""
+    """Administrator only: edit pieces per case, piece MRP and retailer price together. History is preserved; a pending price is edited in place."""
     write.save_pricing(db, principal, product_id, body)
     return read.get_product(db, principal, product_id)
 

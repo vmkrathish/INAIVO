@@ -21,7 +21,7 @@
   python -m app.cli fix-maaza-135 --admin-phone P [--dry-run]
                                                   corrects Maaza 135ml to Tetra Pak, 40 per case, in place (no price touched)
   python -m app.cli price-maaza-135 --admin-phone P [--dry-run]
-                                                  one PENDING price row for Maaza 135ml Tetra Pak: piece MRP 7.00 x 40 (case MRP 280); retailer/distributor unset
+                                                  one PENDING price row for Maaza 135ml Tetra Pak: piece MRP 7.00 x 40 (case MRP 280); retailer price unset
   python -m app.cli purge-product --admin-phone P --code C --name N [--dry-run]
                                                   permanently removes an INACTIVE product nothing references (needs migration 0020)
   python -m app.cli purge-catalogue-products --admin-phone P [--dry-run]
@@ -32,8 +32,6 @@
                                                   permanently removes the leftover demo login 0000000101 and its audit rows (needs migration 0025)
   python -m app.cli purge-demo-customers --admin-phone P [--dry-run]
                                                   permanently removes the [DEMO] customers (needs migration 0023); prints the plan first; --dry-run rolls back
-  python -m app.cli fix-bisleri-2l-price --admin-phone P [--dry-run]
-                                                  Bisleri 2L: the Rs 220 keyed as distributor cost becomes the retailer price (stays PENDING for approval)
   python -m app.cli apply-proposed NAME [--dry-run]
                                                   runs alembic/proposed/NAME.up.sql through the backend's owner connection (MIGRATION_DATABASE_URL) in ONE
                                                   transaction and records it in supabase_migrations.schema_migrations; --dry-run rolls everything back
@@ -59,7 +57,7 @@ from app.core.config import get_settings
 from app.core.db import session_factory, set_context
 from app.catalogue_import import import_catalogue
 from app.catalogue_update import add_skus, correct_maaza_135, purge_product, set_maaza_135_price, update_catalogue
-from app.data_corrections import fix_bisleri_2l_price, plan_demo_purge, plan_product_purge, purge_catalogue_products, purge_demo_account, purge_demo_invoice_audit, purge_demo_customers
+from app.data_corrections import plan_demo_purge, plan_product_purge, purge_catalogue_products, purge_demo_account, purge_demo_invoice_audit, purge_demo_customers
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
 from app.security.passwords import MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE, hash_password
@@ -287,7 +285,7 @@ def _cmd_price_maaza_135(argv: list[str]) -> int:
     db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
     try:
         report = set_maaza_135_price(db, admin)
-        for row in db.execute(text("select p.product_code, p.status::text, x.piece_mrp, x.pieces_per_case, x.full_case_price, x.piece_price, x.distributor_case_price, x.approval_status::text "
+        for row in db.execute(text("select p.product_code, p.status::text, x.piece_mrp, x.pieces_per_case, x.full_case_price, x.piece_price, x.approval_status::text "
                                    "from product_prices x join products p on p.id = x.product_id where p.product_code = 'MAZ-MANGO-135ML-TETRAPAK'")).all():
             print("price row (in this transaction):", tuple(str(v) for v in row))
         if "--dry-run" in argv:
@@ -406,21 +404,6 @@ def _cmd_purge_demo_invoice_audit(argv: list[str]) -> int:
     db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
     try:
         report = purge_demo_invoice_audit(db, admin)
-        if "--dry-run" in argv:
-            db.rollback()
-        else:
-            db.commit()
-    finally:
-        db.close()
-    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
-    _print_report(report)
-    return 0
-
-
-def _cmd_fix_bisleri_2l_price(argv: list[str]) -> int:
-    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
-    try:
-        report = fix_bisleri_2l_price(db, admin)
         if "--dry-run" in argv:
             db.rollback()
         else:
@@ -674,8 +657,6 @@ def main(argv: list[str]) -> int:
         return _cmd_purge_demo_account(argv)
     if cmd == "purge-demo-customers":
         return _cmd_purge_demo_customers(argv)
-    if cmd == "fix-bisleri-2l-price":
-        return _cmd_fix_bisleri_2l_price(argv)
     if cmd == "price-maaza-135":
         return _cmd_price_maaza_135(argv)
     if cmd == "fix-maaza-135":

@@ -4,21 +4,20 @@ import { MoneySchema } from "./common.ts";
 export const ProductStatus = z.enum(["PENDING", "APPROVED", "REJECTED", "INACTIVE"]);
 /** Quantities only. Half-case and quarter-case PRICES are internal and never part of the catalogue. */
 export const Packaging = z.object({ piecesPerCase: z.number().int().nullable(), halfCasePieces: z.number().int().nullable(), quarterCasePieces: z.number().int().nullable() });
-export const PendingPrice = z.object({ id: z.string().uuid(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(), retailerCasePrice: MoneySchema.nullable(), distributorCasePrice: MoneySchema.nullable().optional(), createdAt: z.string() });
+export const PendingPrice = z.object({ id: z.string().uuid(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(), retailerCasePrice: MoneySchema.nullable(), createdAt: z.string() });
 /** The catalogue presentation. There is deliberately no retailer price per piece in this shape. */
 export const Product = z.object({
   id: z.string().uuid(), productCode: z.string(), name: z.string(), description: z.string().nullable(), barcode: z.string().nullable(), status: ProductStatus,
   categoryId: z.string().uuid().nullable(), category: z.string().nullable(), brandId: z.string().uuid().nullable(), brand: z.string().nullable(),
   manufacturerId: z.string().uuid().nullable(), manufacturer: z.string().nullable(), imageFileId: z.string().uuid().nullable(),
   piecesPerCase: z.number().int().nullable(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(), retailerCasePrice: MoneySchema.nullable(),
-  /** Staff only: the key is absent from retailer, customer and salesman responses. */
-  distributorCasePrice: MoneySchema.nullable().optional(),
+ 
   priceEffectiveFrom: z.string().nullable(), hsnCode: z.string().nullable(), taxRate: MoneySchema, packaging: Packaging, pendingPrice: PendingPrice.nullable(),
   pendingChangeRequests: z.number().int(), rejectionReason: z.string().nullable(),
 });
 export const OrderUnit = z.object({ id: z.string().uuid(), unitCode: z.enum(["CASE", "HALF_CASE", "QUARTER_CASE", "PIECE"]), displayName: z.string(), pieceQuantity: z.number().int().positive(), amount: MoneySchema.nullable() });
 export const PriceHistory = z.object({
-  id: z.string().uuid(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(), retailerCasePrice: MoneySchema.nullable(), distributorCasePrice: MoneySchema.nullable().optional(), piecesPerCase: z.number().int().nullable(),
+  id: z.string().uuid(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(), retailerCasePrice: MoneySchema.nullable(), piecesPerCase: z.number().int().nullable(),
   approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED"]), effectiveFrom: z.string(), effectiveTo: z.string().nullable(), createdByName: z.string().nullable(),
   approvedByName: z.string().nullable(), createdAt: z.string(), approvedAt: z.string().nullable(), rejectionReason: z.string().nullable(),
 });
@@ -35,7 +34,8 @@ export const ProductForm = z.object({
   pieceMrp: money,
   /** Optional: leave empty and an administrator enters it later ("Pending retailer price"). */
   retailerCasePrice: money.or(z.literal("")).optional(),
-  distributorCasePrice: money.or(z.literal("")).optional(),
+  /** Optional, typed by hand: 4, 6 or 8 digits. */
+  hsnCode: z.string().trim().regex(/^(\d{4}|\d{6}|\d{8})?$/, "HSN code must be 4, 6 or 8 digits (numbers only)").optional(),
 });
 export const RetailerPriceForm = z.object({ retailerCasePrice: money });
 
@@ -45,7 +45,7 @@ export const Lookup = z.object({ id: z.string().uuid(), name: z.string(), detail
 export const ApprovalProduct = z.object({ id: z.string().uuid(), productCode: z.string(), name: z.string(), createdByName: z.string().nullable(), createdAt: z.string(), kind: z.string() });
 export const ApprovalPrice = z.object({
   id: z.string().uuid(), productId: z.string().uuid(), productCode: z.string(), productName: z.string(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(),
-  retailerCasePrice: MoneySchema.nullable(), distributorCasePrice: MoneySchema.nullable().optional(), currentRetailerCasePrice: MoneySchema.nullable(), createdByName: z.string().nullable(), createdAt: z.string(),
+  retailerCasePrice: MoneySchema.nullable(), currentRetailerCasePrice: MoneySchema.nullable(), createdByName: z.string().nullable(), createdAt: z.string(),
 });
 export const ApprovalChange = z.object({
   id: z.string().uuid(), productId: z.string().uuid().nullable(), productCode: z.string().nullable(), productName: z.string().nullable(), requestType: z.string(),

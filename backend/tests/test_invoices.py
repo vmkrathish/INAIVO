@@ -270,16 +270,16 @@ def test_issue_is_blocked_until_tax_setup_is_complete_and_nothing_is_invented(cl
     again = get(client, world, d["id"]).json()
     assert len(again["blockers"]) == 1 and "no HSN code" in again["blockers"][0]
     # an HSN code that has no active rule is also refused
-    osql("insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate, active) values ('TEST1', 'test', 5, 2.5, 2.5, 5, false) on conflict do nothing")
-    osql("update products set hsn_code = 'TEST1' where id = :p", p=drinks["coca"])
+    osql("insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate, active) values ('22021010', 'test', 5, 2.5, 2.5, 5, false) on conflict do nothing")
+    osql("update products set hsn_code = '22021010' where id = :p", p=drinks["coca"])
     assert "no active GST rule" in client.post(f"{API}/invoices/{d['id']}/issue", headers=H(client, world, "office")).json()["message"]
     # no real rates are shipped: these are test-only rates in a scratch database
-    osql("update hsn_tax_codes set active = true where hsn_code = 'TEST1'")
+    osql("update hsn_tax_codes set active = true where hsn_code = '22021010'")
     done = issue(client, world, d["id"])
     assert done.status_code == 200, done.text
     j = done.json()
     assert j["cgstTotal"] == "45.50" and j["sgstTotal"] == "45.50" and j["igstTotal"] == "0.00" and j["grandTotal"] == "1911.00" and j["roundOff"] == "0.00"
-    assert j["lines"][0]["taxRate"] == "5.00" and j["lines"][0]["cgstAmount"] == "45.50" and j["lines"][0]["hsnCode"] == "TEST1"
+    assert j["lines"][0]["taxRate"] == "5.00" and j["lines"][0]["cgstAmount"] == "45.50" and j["lines"][0]["hsnCode"] == "22021010"
     # inter-state supply uses IGST only
     osql("update customers set state = 'Kerala' where id = :c", c=world.cust1)
     inter = draft(client, world, [L(drinks["coca"], cases=1, pieces=5)])
@@ -288,7 +288,7 @@ def test_issue_is_blocked_until_tax_setup_is_complete_and_nothing_is_invented(cl
     assert k["cgstTotal"] == "0.00" and k["sgstTotal"] == "0.00" and k["igstTotal"] == D(k["lines"][0]["igstAmount"]).__str__() and D(k["igstTotal"]) > 0
     assert D(k["subtotal"]) + D(k["igstTotal"]) + D(k["roundOff"]) == D(k["grandTotal"])
     osql("update products set hsn_code = null where id = :p", p=drinks["coca"])
-    osql("delete from hsn_tax_codes where hsn_code = 'TEST1'")
+    osql("delete from hsn_tax_codes where hsn_code = '22021010'")
     osql("update customers set state = null where id = :c", c=world.cust1)
 
 

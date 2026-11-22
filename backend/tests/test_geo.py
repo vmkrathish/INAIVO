@@ -1,4 +1,4 @@
-"""Server-side OpenStreetMap lookups (reverse geocoding + address search), and a four-role check that the distributor cost never leaves the API for non-admins."""
+"""Server-side OpenStreetMap lookups (reverse geocoding + address search), and a check that no product response of any role carries a purchase-cost field."""
 import pytest
 
 from app.core.errors import AppError
@@ -79,22 +79,20 @@ def test_the_upstream_user_agent_identifies_the_application(monkeypatch):
     assert geo.user_agent().endswith("(https://example.org/contact)")
 
 
-def _leaks(node):
+def _has_cost_key(node):
     if isinstance(node, dict):
-        return any((k == "distributorCasePrice" and v is not None) or _leaks(v) for k, v in node.items())
+        return any("distributor" in k.lower() or _has_cost_key(v) for k, v in node.items())
     if isinstance(node, list):
-        return any(_leaks(x) for x in node)
+        return any(_has_cost_key(x) for x in node)
     return False
 
 
-def test_distributor_cost_is_never_in_a_non_admin_response_anywhere(client, world):
-    """Every product endpoint that carries prices, for the roles that must not see the purchase cost: no non-null distributorCasePrice at any depth."""
+def test_no_purchase_cost_field_in_any_product_response(client, world):
+    """The distributor purchase price has been removed: no price-carrying endpoint returns such a field for any role."""
     p = _product(client, world, approveNow=True)
-    for who in ("office", "salesman", "cust_user1"):
+    for who in ("admin", "office", "salesman", "cust_user1"):
         h = H(client, world, who)
-        for url in (f"/api/v1/products/{p['id']}", "/api/v1/products", f"/api/v1/products/{p['id']}/prices", "/api/v1/products/pending-prices", "/api/v1/admin/pending-prices"):
+        for url in (f"/api/v1/products/{p['id']}", "/api/v1/products", f"/api/v1/products/{p['id']}/prices", "/api/v1/products/pending-prices", "/api/v1/admin/approvals"):
             r = client.get(url, headers=h)
             if r.status_code == 200:
-                assert not _leaks(r.json()), (who, url)
-    assert client.get(f"/api/v1/products/{p['id']}", headers=H(client, world, "admin")).json()["distributorCasePrice"] == "300.00"
-    assert any(_leaks(client.get("/api/v1/products", headers=H(client, world, "admin")).json()) for _ in (0,))   # the check itself can detect a leak
+                assert not _has_cost_key(r.json()), (who, url)
