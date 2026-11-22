@@ -111,9 +111,9 @@ class ProductCreate(CamelModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]   # spaces alone are not a name
     description: str | None = Field(default=None, max_length=2000)
     barcode: str | None = Field(default=None, max_length=100)
-    category_id: UUID
-    brand_id: UUID | None = None
-    manufacturer_id: UUID | None = None
+    category_id: UUID | None = None  # ignored: the Brand decides the Category and Manufacturer
+    brand_id: UUID | None = None   # required (checked in the service so the message can say why)
+    manufacturer_id: UUID | None = None  # ignored, see above
     pieces_per_case: int = Field(ge=1, le=100000)
     half_case_pieces: int | None = Field(default=None, ge=1)
     quarter_case_pieces: int | None = Field(default=None, ge=1)
@@ -192,6 +192,7 @@ class MasterIn(CamelModel):
     name: str = Field(min_length=1, max_length=150)
     description: str | None = Field(default=None, max_length=1000)
     manufacturer_id: UUID | None = None  # brands only
+    category_id: UUID | None = None  # brands only
     active: bool = True
 
     @model_validator(mode="after")
@@ -209,6 +210,8 @@ class MasterOut(CamelModel):
     description: str | None = None
     manufacturer_id: UUID | None = None
     manufacturer: str | None = None
+    category_id: UUID | None = None
+    category: str | None = None
     product_count: int = 0
 
 

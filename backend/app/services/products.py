@@ -30,17 +30,17 @@ def _check_prices(piece_mrp: Decimal, retailer_case: Decimal | None, ppc: int) -
         raise bad_request("PRICE_ABOVE_MRP", f"The retailer price per case cannot be higher than the case MRP ({piece_mrp * ppc})")
 
 
-def _check_refs(db: Session, category_id, brand_id, manufacturer_id) -> None:
-    for table, value, label in (("categories", category_id, "category"), ("brands", brand_id, "brand"), ("manufacturers", manufacturer_id, "manufacturer")):
-        if value is not None and db.execute(text(f"select 1 from {table} where id = :i"), {"i": value}).first() is None:
-            raise bad_request("REFERENCE_NOT_FOUND", f"That {label} does not exist")
-
-
-def _brand_manufacturer(db: Session, brand_id) -> UUID | None:
-    """The manufacturer a brand defines (None when the brand has none, or there is no brand)."""
+def _brand_classification(db: Session, brand_id) -> tuple[UUID, UUID]:
+    """(category_id, manufacturer_id) a brand defines. Brand is the single source of truth: a product never chooses these itself."""
     if brand_id is None:
-        return None
-    return db.execute(text("select manufacturer_id from brands where id = :b"), {"b": brand_id}).scalar()
+        raise bad_request("BRAND_REQUIRED", "Select a Brand. The Category and Manufacturer are set automatically from the Brand.")
+    row = db.execute(text("select b.name, b.category_id, b.manufacturer_id from brands b where b.id = :b"), {"b": brand_id}).first()
+    if row is None:
+        raise bad_request("REFERENCE_NOT_FOUND", "That brand does not exist")
+    missing = [label for label, v in (("Category", row[1]), ("Manufacturer", row[2])) if v is None]
+    if missing:
+        raise bad_request("BRAND_MAPPING_INCOMPLETE", f"The brand '{row[0]}' has no {' or '.join(missing)} configured. Ask an Admin to set it under Masters > Brands, then try again.")
+    return row[1], row[2]
 
 
 def _unique_error(e: IntegrityError) -> Exception:
@@ -83,13 +83,11 @@ def _need_approver(principal: Principal) -> None:
 def create_product(db: Session, principal: Principal, req) -> UUID:
     _check_packaging(req.pieces_per_case, req.half_case_pieces, req.quarter_case_pieces)
     _check_prices(req.piece_mrp, req.retailer_case_price, req.pieces_per_case)
-    _check_refs(db, req.category_id, req.brand_id, req.manufacturer_id)
-    # one rule everywhere: a manufacturer chosen by hand is kept; otherwise the brand's manufacturer is used
-    manufacturer_id = req.manufacturer_id or _brand_manufacturer(db, req.brand_id)
+    category_id, manufacturer_id = _brand_classification(db, req.brand_id)  # Brand decides Category and Manufacturer; any values sent for them are ignored
     if req.approve_now:
         _need_approver(principal)
         _need_retailer_price(req.retailer_case_price)
-    p = Products(product_code=req.product_code.strip(), name=req.name.strip(), description=req.description, barcode=req.barcode, category_id=req.category_id,
+    p = Products(product_code=req.product_code.strip(), name=req.name.strip(), description=req.description, barcode=req.barcode, category_id=category_id,
                  brand_id=req.brand_id, manufacturer_id=manufacturer_id, hsn_code=req.hsn_code, created_by=principal.user_id)
     db.add(p)
     try:
@@ -120,8 +118,8 @@ def _apply(db: Session, product: Products, changes: dict, user_id: UUID) -> None
 
 def _collect_changes(req) -> dict:
     d = req.model_dump(exclude_unset=True)
-    changes = {k: d[k] for k in ("name", "description", "category_id", "image_file_id") if d.get(k) is not None}
-    for k in ("brand_id", "manufacturer_id", "barcode"):
+    changes = {k: d[k] for k in ("name", "description", "image_file_id") if d.get(k) is not None}   # category / manufacturer are never sent: the brand decides them
+    for k in ("brand_id", "barcode"):
         if getattr(req, "clear_" + (k.split("_")[0] if k != "barcode" else "barcode")):
             changes[k] = None
         elif d.get(k) is not None:
@@ -143,14 +141,11 @@ def update_product(db: Session, principal: Principal, product_id: UUID, req) -> 
     if p is None:
         raise not_found("Product")
     changes = _collect_changes(req)
-    new_brand = changes.get("brand_id")
-    if new_brand is not None and new_brand != p.brand_id and "manufacturer_id" not in changes:
-        # choosing another brand moves the manufacturer with it, unless the current manufacturer was picked by hand (it differs from the old brand's)
-        if p.manufacturer_id is None or p.manufacturer_id == _brand_manufacturer(db, p.brand_id):
-            inherited = _brand_manufacturer(db, new_brand)
-            if inherited is not None:
-                changes["manufacturer_id"] = inherited
-    _check_refs(db, changes.get("category_id"), changes.get("brand_id"), changes.get("manufacturer_id"))
+    if "brand_id" in changes:
+        if changes["brand_id"] is None:
+            raise bad_request("BRAND_REQUIRED", "A product must have a Brand: it decides the Category and Manufacturer")
+        if changes["brand_id"] != p.brand_id:
+            changes["category_id"], changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"])   # a new brand brings its own category and manufacturer
     new_status = req.status
     admin = principal.has("product:approve")
     if new_status and not admin:

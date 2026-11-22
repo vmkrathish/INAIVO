@@ -212,10 +212,11 @@ export function SignedImage({ fileId, alt, fallback }: { fileId: string | null |
 /** Wraps a picture so that tapping it opens the full-screen viewer. With no picture (or no link yet) it renders the children untouched, so there is never an empty viewer. */
 export function Viewable({ fileId, label, children }: { fileId?: string | null; label: string; children: ReactNode }) {
   const q = useSignedUrl(fileId), [open, setOpen] = useState(false);
-  if (!fileId || !q.data?.url) return <>{children}</>;
+  if (!fileId) return <>{children}</>;
+  const renew = async () => { forgetPictureLinks([fileId]); return (await q.refetch()).data?.url; };   // an expired link is replaced once, then the picture is reported as unavailable
   return <>
     <button type="button" className="x-thumb-btn" aria-label={`View picture of ${label}`} onClick={e => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}>{children}</button>
-    {open && <ImageViewer url={q.data.url} alt={label} onClose={() => setOpen(false)} />}
+    {open && <ImageViewer url={q.data?.url ?? null} loading={q.isFetching && !q.isError} alt={label} onClose={() => setOpen(false)} onRetry={renew} />}
   </>;
 }
 export function Thumb({ fileId, name, size = "", viewable = true }: { fileId?: string | null; name: string; size?: "" | "lg"; viewable?: boolean }) {

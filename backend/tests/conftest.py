@@ -70,6 +70,7 @@ def migrated():
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
         if _column_exists("invoice_items", "piece_rate"):
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0034_brand_controls_classification.down.sql"), encoding="utf-8").read()) if _column_exists("brands", "category_id") else None   # 0034 sits on top: its rollback runs first
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0032_drop_distributor_price.down.sql"), encoding="utf-8").read()) if not _column_exists("product_prices", "distributor_case_price") else None   # 0032 / 0030 sit on top: their rollbacks run first
             _run_sql("alter table products drop constraint if exists ck_products_hsn_format")
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0029_discounts_payments_policy.down.sql"), encoding="utf-8").read())   # 0029 sits on top of 0027: its rollback runs first
@@ -127,6 +128,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0029_discounts_payments_policy.up.sql"), encoding="utf-8").read())  # discounts, complementary authorisation, payment overflow
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0030_manual_hsn_code.up.sql"), encoding="utf-8").read())  # manual HSN code (no foreign key to the rule table)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0032_drop_distributor_price.up.sql"), encoding="utf-8").read())  # distributor purchase price removed
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0034_brand_controls_classification.up.sql"), encoding="utf-8").read())  # brand controls category and manufacturer
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

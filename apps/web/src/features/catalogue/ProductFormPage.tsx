@@ -20,21 +20,20 @@ export function ProductFormPage() {
   const { id } = useParams(), editing = !!id, can = useCan(), admin = can("product:approve"), nav = useNavigate(), qc = useQueryClient(), toast = useToast();
   const existing = useQuery({ queryKey: ["product", id], queryFn: () => api(`/products/${id}`, {}, Product), enabled: editing });
   const cats = useMaster("categories"), brands = useMaster("brands"), makers = useMaster("manufacturers");
-  const { register, handleSubmit, watch, reset, getValues, setValue, formState: { errors } } = useForm<Values>({ resolver: zodResolver(ProductForm), defaultValues: { piecesPerCase: 10 as never } });
+  const { register, handleSubmit, watch, reset, setValue, formState: { errors } } = useForm<Values>({ resolver: zodResolver(ProductForm), defaultValues: { piecesPerCase: 10 as never } });
   const [file, setFile] = useState<File | null>(null), [approveNow, setApproveNow] = useState(false);
   const p = existing.data;
   const prevBrand = useRef("");
-  /** One rule, same on the server and in the Flutter app: choosing a brand fills in the manufacturer that brand defines, unless the manufacturer in the form was picked by hand (it differs from the previous brand's). */
-  const makerOf = (brandId?: string) => brands.data?.find(b => b.id === brandId)?.manufacturerId ?? "";
-  const onBrandChange = (e: { target: { value: string } }) => {
-    const next = e.target.value, current = getValues("manufacturerId") ?? "";
-    if (next && makerOf(next) && (!current || current === makerOf(prevBrand.current))) setValue("manufacturerId", makerOf(next), { shouldDirty: true });
-    prevBrand.current = next;
-  };
+  /** One rule, same on the server and in the Flutter app: the Brand decides the Category and Manufacturer. They are shown read-only and always follow the chosen brand. */
+  const brandRow = (brandId?: string) => brands.data?.find(b => b.id === brandId);
+  const applyBrand = (brandId?: string) => { const b = brandRow(brandId); setValue("categoryId", b?.categoryId ?? "", { shouldDirty: true }); setValue("manufacturerId", b?.manufacturerId ?? "", { shouldDirty: true }); };
+  const onBrandChange = (e: { target: { value: string } }) => { applyBrand(e.target.value); prevBrand.current = e.target.value; };
   useEffect(() => { if (!p) return; reset({ productCode: p.productCode, name: p.name, description: p.description ?? "", barcode: p.barcode ?? "", categoryId: p.categoryId ?? "", brandId: p.brandId ?? "", manufacturerId: p.manufacturerId ?? "",
     piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pendingPrice?.pieceMrp ?? p.pieceMrp ?? "0", retailerCasePrice: p.pendingPrice ? (p.pendingPrice.retailerCasePrice ?? "") : (p.retailerCasePrice ?? ""), hsnCode: p.hsnCode ?? "" }); prevBrand.current = p.brandId ?? ""; }, [p, reset]);
 
   const v = watch();
+  const chosen = brandRow(v.brandId), missingMapping = chosen ? [!chosen.categoryId && "Category", !chosen.manufacturerId && "Manufacturer"].filter(Boolean).join(" and ") : "";
+  useEffect(() => { if (brands.data && v.brandId) applyBrand(v.brandId); /* the brand list arrives after the form: keep both derived values in step */ }, [brands.data, v.brandId]);   // eslint-disable-line react-hooks/exhaustive-deps
   const ppc = Number(v.piecesPerCase), half = num(v.halfCasePieces), quarter = num(v.quarterCasePieces);
   const caseMrp = caseMrpText(v.pieceMrp, ppc);
   const priceError = (!editing || admin) && caseMrp && toPaise(v.retailerCasePrice) !== null && toPaise(v.retailerCasePrice)! > toPaise(caseMrp)! ? "The retailer price per case cannot be higher than the case MRP." : undefined;
@@ -63,16 +62,14 @@ export function ProductFormPage() {
       let pid = id;
       if (!editing) {
         const created = await api("/products", { method: "POST", body: JSON.stringify({ productCode: f.productCode.trim(), name: f.name.trim(), description: f.description?.trim() || null, barcode: f.barcode?.trim() || null, categoryId: f.categoryId,
-          brandId: f.brandId || null, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice || null, hsnCode: f.hsnCode?.trim() || null, approveNow: admin && approveNow && !!f.retailerCasePrice }) }, Product);
+          brandId: f.brandId, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice || null, hsnCode: f.hsnCode?.trim() || null, approveNow: admin && approveNow && !!f.retailerCasePrice }) }, Product);
         pid = created.id;
       } else if (p) {
         const body: Record<string, unknown> = {};
         if (f.name.trim() !== p.name) body.name = f.name.trim();
         if ((f.description ?? "").trim() !== (p.description ?? "")) body.description = f.description?.trim() || null;
         if ((f.barcode ?? "").trim() !== (p.barcode ?? "")) { if (f.barcode?.trim()) body.barcode = f.barcode.trim(); else body.clearBarcode = true; }
-        if (f.categoryId !== (p.categoryId ?? "")) body.categoryId = f.categoryId;
-        if ((f.brandId ?? "") !== (p.brandId ?? "")) { if (f.brandId) body.brandId = f.brandId; else body.clearBrand = true; }
-        if ((f.manufacturerId ?? "") !== (p.manufacturerId ?? "")) { if (f.manufacturerId) body.manufacturerId = f.manufacturerId; else body.clearManufacturer = true; }
+        if ((f.brandId ?? "") !== (p.brandId ?? "")) body.brandId = f.brandId;   // category and manufacturer are never sent: the server takes them from the brand
         if ((f.hsnCode ?? "").trim() !== (p.hsnCode ?? "")) { if (f.hsnCode?.trim()) body.hsnCode = f.hsnCode.trim(); else body.clearHsn = true; }
         if (Object.keys(body).length) await api(`/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }, Product);
         const base = p.pendingPrice;
@@ -112,12 +109,15 @@ export function ProductFormPage() {
               <div />
               <div className="full"><TextareaField label="Description" {...register("description")} error={errors.description?.message} /></div>
             </div></section>
-          <section className="x-form-section"><h3>Classification</h3><div className="sub">Category, brand and manufacturer. Add new ones from the Catalogue menu.</div>
+          <section className="x-form-section" data-testid="classification-section"><h3>Classification</h3><div className="sub">The Brand decides the Category and Manufacturer. To change a brand&apos;s Category or Manufacturer, edit it under Catalogue &gt; Brands.</div>
             <div className="x-form-grid">
-              <SelectField label="Category" required placeholder="Choose a category" options={opts(cats.data)} {...register("categoryId")} error={errors.categoryId?.message} />
-              <SelectField label="Brand" placeholder="No brand" options={opts(brands.data)} {...register("brandId", { onChange: onBrandChange })} />
-              <SelectField label="Manufacturer" placeholder="No manufacturer" options={opts(makers.data)} help="Filled in from the brand. You can still choose another one." {...register("manufacturerId")} />
-            </div></section>
+              <SelectField label="Brand" required placeholder="Choose a brand" options={opts(brands.data)} {...register("brandId", { onChange: onBrandChange })} error={errors.brandId?.message} />
+              <div />
+              <Field label="Category" readOnly disabled tabIndex={-1} value={chosen?.category ?? ""} placeholder="Set automatically from the brand" onChange={() => undefined} help="Determined by the Brand." data-testid="category-readonly" />
+              <Field label="Manufacturer" readOnly disabled tabIndex={-1} value={chosen?.manufacturer ?? ""} placeholder="Set automatically from the brand" onChange={() => undefined} help="Determined by the Brand." data-testid="manufacturer-readonly" />
+              <input type="hidden" {...register("categoryId")} /><input type="hidden" {...register("manufacturerId")} />
+            </div>
+            {missingMapping && <div style={{ marginTop: 10 }}><Banner tone="danger">The brand &lsquo;{chosen?.name}&rsquo; has no {missingMapping} configured. Ask an Admin to set it under Catalogue &gt; Brands, then choose the brand again.</Banner></div>}</section>
           <section className="x-form-section" data-testid="hsn-section"><h3>HSN code</h3><div className="sub">The Harmonized System code of this product. Optional; it is printed on invoices and kept on every bill.</div>
             <div className="x-form-grid">
               <Field label="HSN code" inputMode="numeric" maxLength={8} placeholder="e.g. 22021090" help="4, 6 or 8 digits, numbers only. Leave empty if you do not have it yet." {...register("hsnCode")} error={errors.hsnCode?.message} />
@@ -155,7 +155,7 @@ export function ProductFormPage() {
           <div className="x-form-foot">
             {admin && <label className="x-check" style={{ marginRight: "auto" }}><input type="checkbox" checked={approveNow} onChange={e => setApproveNow(e.target.checked)} /><span>{editing ? "Approve the price change immediately" : "Approve immediately"}</span></label>}
             <Button type="button" variant="secondary" onClick={() => nav(editing && p ? `/products/${p.id}` : "/products")}>Cancel</Button>
-            <Button type="submit" loading={dis} disabled={!!packError || !!priceError || (approveNow && !v.retailerCasePrice)}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
+            <Button type="submit" loading={dis} disabled={!!packError || !!priceError || !!missingMapping || (approveNow && !v.retailerCasePrice)}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
           </div>
         </form>
       </Card>

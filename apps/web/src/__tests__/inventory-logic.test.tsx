@@ -183,8 +183,8 @@ describe("profile photo viewer", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog.querySelector(".x-viewer-card")).not.toBeNull();
     expect(within(dialog).getByRole("button", { name: "Close picture" })).toBeTruthy();
-    fireEvent.error(dialog.querySelector("img")!);
-    expect(within(dialog).getByRole("alert").textContent).toMatch(/could not be shown/);
+    await waitFor(() => expect(dialog.querySelector("img")).not.toBeNull()); fireEvent.error(dialog.querySelector("img")!);
+    expect((await within(dialog).findByRole("alert")).textContent).toMatch(/could not be shown/);
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

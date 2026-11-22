@@ -44,7 +44,8 @@ describe("product contract", () => {
 });
 
 describe("form contracts", () => {
-  const f = { productCode: "BEV-001", name: "Demo Beverage", categoryId: "00000000-0000-4000-8000-000000000001", piecesPerCase: 10, pieceMrp: "40", retailerCasePrice: "350" };
+  const f = { productCode: "BEV-001", name: "Demo Beverage", categoryId: "00000000-0000-4000-8000-000000000001", brandId: "00000000-0000-4000-8000-000000000002", piecesPerCase: 10, pieceMrp: "40", retailerCasePrice: "350" };
+  it("needs a brand: it decides the category and manufacturer", () => { expect(ProductForm.safeParse({ ...f, brandId: undefined }).success).toBe(false); });
   it("accepts the agreed example and refuses bad amounts", () => {
     expect(ProductForm.safeParse(f).success).toBe(true);
     expect(ProductForm.safeParse({ ...f, pieceMrp: "40.123" }).success).toBe(false);

@@ -19,9 +19,20 @@ def category(world):
     return str(osql("select category_id from products where id = :p", p=world.product)[0][0])
 
 
+_BRANDS: dict = {}
+
+
+def mapped_brand(world) -> str:
+    """A brand with a Category and a Manufacturer configured (a product takes both from its brand)."""
+    if world.s not in _BRANDS:
+        m = osql("insert into manufacturers (name) values (:n) returning id", n=f"Maker {world.s}")[0][0]
+        _BRANDS[world.s] = str(osql("insert into brands (name, manufacturer_id, category_id) values (:n, :m, :c) returning id", n=f"Brand {world.s}", m=m, c=category(world))[0][0])
+    return _BRANDS[world.s]
+
+
 def body(world, **kw):
     code = "T" + uuid.uuid4().hex[:7].upper()
-    return {"productCode": code, "name": "Demo Beverage " + code, "categoryId": category(world), "piecesPerCase": 10, "pieceMrp": "40", "retailerCasePrice": "350", **kw}
+    return {"productCode": code, "name": "Demo Beverage " + code, "brandId": mapped_brand(world), "piecesPerCase": 10, "pieceMrp": "40", "retailerCasePrice": "350", **kw}
 
 
 # ---- the pricing presentation you specified ---------------------------------------------------------------------------------------------------
@@ -43,7 +54,7 @@ def test_a_retailer_price_above_the_case_mrp_and_bad_money_are_refused(client, w
     assert client.post("/api/v1/products", headers=a, json=body(world, pieceMrp="-1")).status_code == 422
     assert client.post("/api/v1/products", headers=a, json=body(world, piecesPerCase=10, halfCasePieces=10)).json()["code"] == "INVALID_PACKAGING"
     assert client.post("/api/v1/products", headers=a, json=body(world, piecesPerCase=10, halfCasePieces=5, quarterCasePieces=5)).json()["code"] == "INVALID_PACKAGING"
-    assert client.post("/api/v1/products", headers=a, json=body(world, categoryId=str(uuid.uuid4()))).json()["code"] == "REFERENCE_NOT_FOUND"
+    assert client.post("/api/v1/products", headers=a, json=body(world, brandId=str(uuid.uuid4()))).json()["code"] == "REFERENCE_NOT_FOUND"
 
 
 def test_duplicate_code_and_barcode_are_conflicts(client, world):

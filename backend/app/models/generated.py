@@ -511,6 +511,7 @@ class Brands(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('true'))
     manufacturer_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    category_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)  # 0034: the category every product of this brand takes
 
     manufacturer: Mapped[Optional['Manufacturers']] = relationship('Manufacturers', back_populates='brands')
     products: Mapped[list['Products']] = relationship('Products', back_populates='brand')

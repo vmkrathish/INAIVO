@@ -28,7 +28,7 @@ export const ProductForm = z.object({
   productCode: z.string().trim().min(2, "Enter a product code").max(60).regex(/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/, "Letters, digits and . _ / - only"),
   name: z.string().trim().min(1, "Enter the product name").max(200),
   description: z.string().max(2000).optional(), barcode: z.string().max(100).optional(),
-  categoryId: z.string().uuid("Choose a category"), brandId: z.string().optional(), manufacturerId: z.string().optional(),
+  categoryId: z.string().uuid("Choose a brand that has a category configured"), brandId: z.string().uuid("Choose a brand: it sets the category and manufacturer"), manufacturerId: z.string().optional(),   // category and manufacturer come from the brand
   piecesPerCase: z.coerce.number().int("Whole pieces only").min(1, "At least 1").max(100000),
   halfCasePieces: z.string().optional(), quarterCasePieces: z.string().optional(),
   pieceMrp: money,
@@ -39,7 +39,7 @@ export const ProductForm = z.object({
 });
 export const RetailerPriceForm = z.object({ retailerCasePrice: money });
 
-export const MasterOut = z.object({ id: z.string().uuid(), name: z.string(), active: z.boolean(), description: z.string().nullable(), manufacturerId: z.string().uuid().nullable(), manufacturer: z.string().nullable(), productCount: z.number().int() });
+export const MasterOut = z.object({ id: z.string().uuid(), name: z.string(), active: z.boolean(), description: z.string().nullable(), manufacturerId: z.string().uuid().nullable(), manufacturer: z.string().nullable(), categoryId: z.string().uuid().nullable().optional(), category: z.string().nullable().optional(), productCount: z.number().int() });
 export const Lookup = z.object({ id: z.string().uuid(), name: z.string(), detail: z.string().nullable() });
 
 export const ApprovalProduct = z.object({ id: z.string().uuid(), productCode: z.string(), name: z.string(), createdByName: z.string().nullable(), createdAt: z.string(), kind: z.string() });

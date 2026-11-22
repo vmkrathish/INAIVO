@@ -11,9 +11,9 @@ from app.security.principal import Principal
 KINDS = {"categories": "category", "brands": "brand", "manufacturers": "manufacturer"}
 
 _LIST = {
-    "categories": "select c.id, c.name, c.active, c.description, null::uuid as manufacturer_id, null::text as manufacturer, (select count(*) from products p where p.category_id = c.id) as product_count from categories c order by c.name",
-    "brands": "select b.id, b.name, b.active, null::text as description, b.manufacturer_id, m.name as manufacturer, (select count(*) from products p where p.brand_id = b.id) as product_count from brands b left join manufacturers m on m.id = b.manufacturer_id order by b.name",
-    "manufacturers": "select m.id, m.name, m.active, null::text as description, null::uuid as manufacturer_id, null::text as manufacturer, (select count(*) from products p where p.manufacturer_id = m.id) as product_count from manufacturers m order by m.name",
+    "categories": "select c.id, c.name, c.active, c.description, null::uuid as manufacturer_id, null::text as manufacturer, null::uuid as category_id, null::text as category, (select count(*) from products p where p.category_id = c.id) as product_count from categories c order by c.name",
+    "brands": "select b.id, b.name, b.active, null::text as description, b.manufacturer_id, m.name as manufacturer, b.category_id, c.name as category, (select count(*) from products p where p.brand_id = b.id) as product_count from brands b left join manufacturers m on m.id = b.manufacturer_id left join categories c on c.id = b.category_id order by b.name",
+    "manufacturers": "select m.id, m.name, m.active, null::text as description, null::uuid as manufacturer_id, null::text as manufacturer, null::uuid as category_id, null::text as category, (select count(*) from products p where p.manufacturer_id = m.id) as product_count from manufacturers m order by m.name",
 }
 
 
@@ -35,6 +35,8 @@ def _dup(kind: str) -> Exception:
 def create_master(db: Session, principal: Principal, kind: str, req) -> dict:
     if req.manufacturer_id and kind == "brands" and db.execute(text("select 1 from manufacturers where id = :i"), {"i": req.manufacturer_id}).first() is None:
         raise bad_request("REFERENCE_NOT_FOUND", "That manufacturer does not exist")
+    if req.category_id and kind == "brands" and db.execute(text("select 1 from categories where id = :i"), {"i": req.category_id}).first() is None:
+        raise bad_request("REFERENCE_NOT_FOUND", "That category does not exist")
     try:
         if kind == "categories":
             if db.execute(text("select 1 from categories where lower(name) = lower(:n) and parent_id is null"), {"n": req.name}).first():
@@ -43,7 +45,7 @@ def create_master(db: Session, principal: Principal, kind: str, req) -> dict:
         elif kind == "brands":
             if db.execute(text("select 1 from brands where lower(name) = lower(:n) and manufacturer_id is not distinct from :m"), {"n": req.name, "m": req.manufacturer_id}).first():
                 raise _dup(kind)
-            new = db.execute(text("insert into brands (name, manufacturer_id, active) values (:n, :m, :a) returning id"), {"n": req.name, "m": req.manufacturer_id, "a": req.active}).scalar_one()
+            new = db.execute(text("insert into brands (name, manufacturer_id, category_id, active) values (:n, :m, :c, :a) returning id"), {"n": req.name, "m": req.manufacturer_id, "c": req.category_id, "a": req.active}).scalar_one()
         else:
             new = db.execute(text("insert into manufacturers (name, active) values (:n, :a) returning id"), {"n": req.name, "a": req.active}).scalar_one()
         db.flush()
@@ -56,19 +58,26 @@ def create_master(db: Session, principal: Principal, kind: str, req) -> dict:
 
 
 def update_master(db: Session, principal: Principal, kind: str, id_: UUID, req) -> dict:
-    _one(db, kind, id_)
+    before = _one(db, kind, id_)
+    if kind == "brands":
+        for table, value, label in (("manufacturers", req.manufacturer_id, "manufacturer"), ("categories", req.category_id, "category")):
+            if value and db.execute(text(f"select 1 from {table} where id = :i"), {"i": value}).first() is None:
+                raise bad_request("REFERENCE_NOT_FOUND", f"That {label} does not exist")
     try:
         if kind == "categories":
             db.execute(text("update categories set name = :n, description = :d, active = :a where id = :i"), {"n": req.name, "d": req.description, "a": req.active, "i": id_})
         elif kind == "brands":
-            db.execute(text("update brands set name = :n, manufacturer_id = :m, active = :a where id = :i"), {"n": req.name, "m": req.manufacturer_id, "a": req.active, "i": id_})
+            db.execute(text("update brands set name = :n, manufacturer_id = coalesce(:m, manufacturer_id), category_id = coalesce(:c, category_id), active = :a where id = :i"), {"n": req.name, "m": req.manufacturer_id, "c": req.category_id, "a": req.active, "i": id_})
         else:
             db.execute(text("update manufacturers set name = :n, active = :a where id = :i"), {"n": req.name, "a": req.active, "i": id_})
         db.flush()
     except IntegrityError:
         db.rollback()
         raise _dup(kind) from None
-    audit(db, actor_id=principal.user_id, action=f"{KINDS[kind]}.updated", entity_type=KINDS[kind], entity_id=id_)
+    detail = None
+    if kind == "brands" and ((req.manufacturer_id and before["manufacturer_id"] != req.manufacturer_id) or (req.category_id and before["category_id"] != req.category_id)):
+        detail = {"mappingChanged": True, "productsUpdated": before["product_count"]}   # the database carries the new mapping to every product of the brand
+    audit(db, actor_id=principal.user_id, action=f"{KINDS[kind]}.updated", entity_type=KINDS[kind], entity_id=id_, detail=detail)
     db.commit()
     return _one(db, kind, id_)
 

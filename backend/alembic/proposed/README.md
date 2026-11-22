@@ -31,3 +31,9 @@ Catalogue import: `python -m app.cli import-catalogue --admin-phone P [--dry-run
 0030 drops `products_hsn_code_fkey` (the HSN is typed by hand; `hsn_tax_codes` stays as the optional tax-rule lookup) and adds `ck_products_hsn_format` (4, 6 or 8 digits, or empty).
 0031 is data only: a product with a brand but no manufacturer takes its brand's manufacturer; nothing already set is overwritten.
 0032 removes the Distributor Purchase Price completely: `product_prices.distributor_case_price` and `ck_product_prices_distributor_nonneg`. Its rollback re-adds an EMPTY column.
+
+## 0033_drop_distributor_price_from_backup, 0034_brand_controls_classification (applied 2026-11-22)
+
+0033 drops `distributor_case_price` from the demo backup copy `demo_catalogue_backup_20261114.product_prices` (the backup schema exists only in production, so the test database does not run it). Every other column and all rows are kept; its rollback re-adds an EMPTY column.
+
+0034 makes the Brand the single source of truth for Category and Manufacturer: adds `brands.category_id` (+ index), seeds it from each brand's products (most used category; ties to the name that sorts first), repairs existing products to match their brand (only `category_id` / `manufacturer_id`), and adds two triggers: `trg_brand_classification` (a product always takes both values from its brand) and `trg_brand_propagate` (editing a brand's mapping updates its products in the same transaction). Applied to production BEFORE the backend that reads the column was deployed (the old backend keeps working with it). In production it changed exactly 3 products (Bisleri / Kinley Club Soda, Tilo Paneer Soda): their previous category is saved outside the repository.

@@ -459,7 +459,7 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-viewer-loading { position: absolute; inset: 0; display: grid; place-items: center; }
 .x-viewer-error { display: grid; gap: 6px; text-align: center; padding: 24px; max-width: 360px; color: #5b2a2a; }
 @keyframes x-pop { from { opacity: 0; transform: scale(.96) } to { opacity: 1; transform: none } }
-.x-viewer-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px 8px 64px; background: #f4f6f4; }
+.x-viewer-stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; padding: 8px 8px 64px; background: #f4f6f4; }
 .x-viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; transition: transform .08s linear; will-change: transform; border-radius: 4px; }
 .x-viewer-close { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(0,0,0,.07); color: #17211b; display: grid; place-items: center; cursor: pointer; flex: none; }
 .x-viewer-bar { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; background: rgba(20,61,42,.92); border-radius: 999px; padding: 4px; }

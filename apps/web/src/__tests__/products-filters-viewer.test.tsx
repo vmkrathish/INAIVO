@@ -64,7 +64,7 @@ describe("full-screen picture viewer", () => {
     const open = await screen.findByRole("button", { name: "View picture of Almond Biscuit" });
     expect(screen.queryByRole("button", { name: "View picture of Eco Soap" })).toBeNull();
     fireEvent.click(open);
-    const dlg = await screen.findByRole("dialog"), img = within(dlg).getByRole("img") as HTMLImageElement;
+    const dlg = await screen.findByRole("dialog"), img = await within(dlg).findByRole("img") as HTMLImageElement;
     expect(img.src).toMatch(/f\.example/);
     fireEvent.click(within(dlg).getByRole("button", { name: "Zoom in" })); expect(img.dataset.zoom).toBe("1.5");
     fireEvent.click(within(dlg).getByRole("button", { name: "Reset zoom" })); expect(img.dataset.zoom).toBe("1");
@@ -82,7 +82,7 @@ describe.each([["ADMIN"], ["OFFICE_STAFF"], ["SALESMAN"], ["CUSTOMER"]])("agency
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><AgencyCardPage /></MemoryRouter></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "View picture of SRS Agency logo" }));
     const dlg = await screen.findByRole("dialog");
-    expect((within(dlg).getByRole("img") as HTMLImageElement).src).toContain(LOGO);
+    expect(((await within(dlg).findByRole("img")) as HTMLImageElement).src).toContain(LOGO);
     fireEvent.click(within(dlg).getByRole("button", { name: "Close picture" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

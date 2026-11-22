@@ -169,31 +169,42 @@ void main() {
     });
   });
 
-  group('brand and manufacturer', () {
+  group('brand controls category and manufacturer', () {
     final masters = {
-      'brands': [{'id': 'b1', 'name': 'Bovonto', 'active': true, 'manufacturerId': 'm1'}, {'id': 'b2', 'name': 'Tilo', 'active': true, 'manufacturerId': 'm2'}, {'id': 'b3', 'name': 'Plain', 'active': true, 'manufacturerId': null}],
-      'manufacturers': [{'id': 'm1', 'name': 'Kali Aerated Water Works Private Limited', 'active': true}, {'id': 'm2', 'name': 'Tilo Co', 'active': true}, {'id': 'm3', 'name': 'Hand Picked Ltd', 'active': true}],
+      'brands': [
+        {'id': 'b1', 'name': 'Bovonto', 'active': true, 'manufacturerId': 'm1', 'manufacturer': 'Kali Aerated Water Works Private Limited', 'categoryId': 'c1', 'category': 'Soft Drinks'},
+        {'id': 'b2', 'name': 'Tilo', 'active': true, 'manufacturerId': 'm2', 'manufacturer': 'Tilo Co', 'categoryId': 'c2', 'category': 'Soda and Club Soda'},
+        {'id': 'b3', 'name': 'NoCat', 'active': true, 'manufacturerId': 'm3', 'manufacturer': 'Hand Picked Ltd', 'categoryId': null, 'category': null},
+      ],
     };
-    Future<void> choose(WidgetTester t, String field, String option) async {
-      await t.tap(find.widgetWithText(DropdownButtonFormField<String?>, field).first, warnIfMissed: false);
+    Future<void> choose(WidgetTester t, String option) async {
+      await t.tap(find.byKey(const ValueKey('brand-field')), warnIfMissed: false);
       await t.pumpAndSettle();
       await t.tap(find.text(option).last); await t.pumpAndSettle();
     }
+    Text shown(WidgetTester t, String key) => t.widget<Text>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)).first);
 
-    testWidgets('choosing a brand fills in the manufacturer that brand defines', (t) async {
+    testWidgets('Category and Manufacturer are read-only and follow the chosen brand', (t) async {
       t.view.physicalSize = const Size(900, 3000); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
       await t.pumpWidget(_form(_admin, masters: masters)); await t.pumpAndSettle();
-      await choose(t, 'Brand (optional)', 'Bovonto');
-      expect(find.text('Kali Aerated Water Works Private Limited'), findsWidgets);
+      expect(find.byKey(const ValueKey('category-readonly')), findsOneWidget);
+      expect(find.text('Determined by the Brand.'), findsNWidgets(2));
+      expect(find.widgetWithText(DropdownButtonFormField<String?>, 'Manufacturer (optional)'), findsNothing);   // no free dropdown any more
+      await choose(t, 'Bovonto');
+      expect(shown(t, 'category-readonly').data, 'Soft Drinks');
+      expect(shown(t, 'manufacturer-readonly').data, 'Kali Aerated Water Works Private Limited');
+      await choose(t, 'Tilo');
+      expect(shown(t, 'category-readonly').data, 'Soda and Club Soda');
+      expect(shown(t, 'manufacturer-readonly').data, 'Tilo Co');
     });
 
-    testWidgets('a manufacturer picked by hand is not overwritten by a later brand change', (t) async {
+    testWidgets('a brand with no category configured explains where to fix it', (t) async {
       t.view.physicalSize = const Size(900, 3000); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
       await t.pumpWidget(_form(_admin, masters: masters)); await t.pumpAndSettle();
-      await choose(t, 'Manufacturer (optional)', 'Hand Picked Ltd');
-      await choose(t, 'Brand (optional)', 'Tilo');
-      expect(find.text('Hand Picked Ltd'), findsWidgets);
-      expect(find.text('Tilo Co'), findsNothing);
+      await choose(t, 'NoCat');
+      expect(find.byKey(const ValueKey('brand-mapping-warning')), findsOneWidget);
+      expect(find.textContaining('no Category configured'), findsOneWidget);
+      expect(find.textContaining('Catalogue > Brands'), findsOneWidget);
     });
   });
 }

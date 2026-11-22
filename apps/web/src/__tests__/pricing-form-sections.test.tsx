@@ -9,8 +9,8 @@ import { useAuth } from "../lib/auth-store.ts";
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const product = (over: Record<string, unknown> = {}) => ({
-  id: uid(1), productCode: "BIS-2L", name: "Bisleri 2L", description: null, barcode: null, status: "APPROVED", categoryId: uid(900), category: "Water", brandId: null, brand: null,
-  manufacturerId: null, manufacturer: null, imageFileId: null, piecesPerCase: 9, pieceMrp: "30.00", caseMrp: "270.00", retailerCasePrice: null,
+  id: uid(1), productCode: "BIS-2L", name: "Bisleri 2L", description: null, barcode: null, status: "APPROVED", categoryId: uid(30), category: "Soft Drinks", brandId: uid(10), brand: "Bovonto",
+  manufacturerId: uid(20), manufacturer: "Kali",  imageFileId: null, piecesPerCase: 9, pieceMrp: "30.00", caseMrp: "270.00", retailerCasePrice: null,
   priceEffectiveFrom: null, hsnCode: null, taxRate: "0.00", packaging: { piecesPerCase: 9, halfCasePieces: null, quarterCasePieces: null }, pendingPrice: null, pendingChangeRequests: 0, rejectionReason: null, ...over,
 });
 const asRole = (role: string, perms: string[]) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: { id: uid(2), fullName: "U", email: null, phone: "9865882977", role, permissions: perms, mustChangePassword: false } as never });
@@ -20,6 +20,7 @@ function mount(p: Record<string, unknown>) {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input), method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body as string | undefined });
+    if (url.includes("/masters/brands")) return json([brand(10, 20, "Bovonto")]);
     if (url.includes("/masters/")) return json([]);
     if (url.includes("/pricing")) return json(product());
     return json(p);
@@ -30,7 +31,7 @@ function mount(p: Record<string, unknown>) {
 beforeEach(() => { cleanup(); asRole("ADMIN", ["product:write", "product:approve", "product:read"]); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const brand = (id: number, maker: number | null, name: string) => ({ id: uid(id), name, active: true, description: null, manufacturerId: maker ? uid(maker) : null, manufacturer: null, productCount: 0 });
+const brand = (id: number, maker: number | null, name: string, cat: number | null = 30) => ({ id: uid(id), name, active: true, description: null, manufacturerId: maker ? uid(maker) : null, manufacturer: maker ? `Maker ${maker}` : null, categoryId: cat ? uid(cat) : null, category: cat ? `Category ${cat}` : null, productCount: 0 });
 const maker = (id: number, name: string) => ({ id: uid(id), name, active: true, description: null, manufacturerId: null, manufacturer: null, productCount: 0 });
 
 describe("admin pricing form", () => {
@@ -103,39 +104,49 @@ describe("HSN code on the product form", () => {
   });
 });
 
-describe("brand and manufacturer", () => {
+describe("brand controls category and manufacturer", () => {
   function mountWithMasters(p: Record<string, unknown>) {
     const calls: Array<{ url: string; method: string; body?: string }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input), method = init?.method ?? "GET";
       calls.push({ url, method, body: init?.body as string | undefined });
-      if (url.includes("/masters/brands")) return json([brand(10, 20, "Bovonto"), brand(11, 21, "Tilo"), brand(12, null, "Plain")]);
-      if (url.includes("/masters/manufacturers")) return json([maker(20, "Kali Aerated Water Works Private Limited"), maker(21, "Tilo Co"), maker(22, "Hand Picked Ltd")]);
+      if (url.includes("/masters/brands")) return json([brand(10, 20, "Bovonto", 30), brand(11, 21, "Tilo", 31), brand(12, null, "Plain", 32), brand(13, 22, "NoCat", null)]);
       if (url.includes("/masters/")) return json([]);
       return json(p);
     });
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={["/products/1/edit"]}><Routes><Route path="/products/:id/edit" element={<ProductFormPage />} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
     return calls;
   }
-  const pick = async (label: string, value: string) => { const el = (await screen.findByLabelText(label)) as HTMLSelectElement; await waitFor(() => expect(el.querySelector(`option[value="${value}"]`)).toBeTruthy()); fireEvent.change(el, { target: { value } }); };
+  const pick = async (value: string) => { const el = (await screen.findByLabelText(/^Brand/)) as HTMLSelectElement; await waitFor(() => expect(el.querySelector(`option[value="${value}"]`)).toBeTruthy()); fireEvent.change(el, { target: { value } }); };
+  const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 
-  it("choosing a brand fills in the manufacturer that brand defines", async () => {
+  it("shows Category and Manufacturer read-only, taken from the brand, with a note that the Brand decides them", async () => {
     mountWithMasters(product());
-    await pick("Brand", uid(10));
-    await waitFor(() => expect((screen.getByLabelText("Manufacturer") as HTMLSelectElement).value).toBe(uid(20)));
+    await waitFor(() => expect(field("Category").value).toBe("Category 30"));
+    expect(field("Manufacturer").value).toBe("Maker 20");
+    expect(field("Category").disabled && field("Category").readOnly && field("Manufacturer").disabled).toBe(true);
+    expect(screen.getAllByText("Determined by the Brand.").length).toBe(2);
+    expect(screen.getByTestId("classification-section").textContent).toMatch(/Brand decides the Category and Manufacturer/);
   });
 
-  it("changing the brand moves the manufacturer with it while it still matches the old brand", async () => {
-    mountWithMasters(product({ brandId: uid(10), manufacturerId: uid(20) }));
-    await pick("Brand", uid(11));
-    await waitFor(() => expect((screen.getByLabelText("Manufacturer") as HTMLSelectElement).value).toBe(uid(21)));
+  it("changing the brand changes both and sends only the brand to the server", async () => {
+    const calls = mountWithMasters(product());
+    await pick(uid(11));
+    await waitFor(() => expect(field("Category").value).toBe("Category 31"));
+    expect(field("Manufacturer").value).toBe("Maker 21");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));
+    expect(JSON.parse(calls.find(c => c.method === "PATCH")!.body!)).toEqual({ brandId: uid(11) });
   });
 
-  it("a manufacturer picked by hand is never overwritten, and a brand without one changes nothing", async () => {
-    mountWithMasters(product({ brandId: uid(10), manufacturerId: uid(22) }));
-    await pick("Brand", uid(11));
-    expect((screen.getByLabelText("Manufacturer") as HTMLSelectElement).value).toBe(uid(22));
-    await pick("Brand", uid(12));
-    expect((screen.getByLabelText("Manufacturer") as HTMLSelectElement).value).toBe(uid(22));
+  it("a brand with no category or manufacturer configured blocks saving and points to the Brands menu", async () => {
+    const calls = mountWithMasters(product());
+    await pick(uid(13));
+    expect(await screen.findByText(/has no Category configured/)).toBeTruthy();
+    expect(screen.getAllByText(/Catalogue > Brands/).length).toBeGreaterThan(0);
+    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+    await pick(uid(12));
+    expect(await screen.findByText(/has no Manufacturer configured/)).toBeTruthy();
+    expect(calls.some(c => c.method === "PATCH")).toBe(false);
   });
 });

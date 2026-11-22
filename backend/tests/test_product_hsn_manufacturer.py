@@ -5,11 +5,18 @@ from tests.conftest import osql
 from tests.test_admin_features import H, body, category  # noqa: F401
 
 
-def _maker_and_brand(world, with_maker=True):
+def _cat():
     s = uuid.uuid4().hex[:6]
-    m = osql("insert into manufacturers (name) values (:n) returning id", n=f"Maker {s}")[0][0] if with_maker else None
-    b = osql("insert into brands (name, manufacturer_id) values (:n, :m) returning id", n=f"Brand {s}", m=m)[0][0]
-    return str(m) if m else None, str(b)
+    return str(osql("insert into categories (name) values (:n) returning id", n=f"Cat {s}")[0][0])
+
+
+def _brand(world, *, maker=True, cat=True):
+    """-> (manufacturer_id, category_id, brand_id); a missing mapping is None."""
+    s = uuid.uuid4().hex[:6]
+    m = osql("insert into manufacturers (name) values (:n) returning id", n=f"Maker {s}")[0][0] if maker else None
+    c = _cat() if cat else None
+    b = osql("insert into brands (name, manufacturer_id, category_id) values (:n, :m, :c) returning id", n=f"Brand {s}", m=m, c=c)[0][0]
+    return (str(m) if m else None), c, str(b)
 
 
 def _make(client, world, **kw):
@@ -67,43 +74,84 @@ def test_a_salesman_does_not_receive_the_hsn(client, world):
     assert "hsnCode" not in s
 
 
-# ---- brand -> manufacturer -----------------------------------------------------------------------------------------------------------------------
-def test_create_takes_the_brands_manufacturer_unless_one_is_chosen(client, world):
-    m1, b1 = _maker_and_brand(world)
-    m2, _ = _maker_and_brand(world)
-    assert _make(client, world, brandId=b1)["manufacturerId"] == m1
-    assert _make(client, world, brandId=b1, manufacturerId=m2)["manufacturerId"] == m2   # an intentional manual choice is kept
-    assert _make(client, world)["manufacturerId"] is None
-    _, nb = _maker_and_brand(world, with_maker=False)
-    assert _make(client, world, brandId=nb)["manufacturerId"] is None                  # a brand without a manufacturer leaves it empty
+# ---- brand -> category + manufacturer ------------------------------------------------------------------------------------------------------------
+def test_create_takes_category_and_manufacturer_from_the_brand_and_ignores_what_is_sent(client, world):
+    m1, c1, b1 = _brand(world)
+    m2, c2, _ = _brand(world)
+    p = _make(client, world, brandId=b1, categoryId=c2, manufacturerId=m2)
+    assert (p["categoryId"], p["manufacturerId"]) == (c1, m1)
 
 
-def test_edit_moves_the_manufacturer_with_the_brand_unless_it_was_set_by_hand(client, world):
+def test_a_brand_without_a_category_or_manufacturer_is_refused_with_guidance(client, world):
     a = H(client, world, "admin")
-    m1, b1 = _maker_and_brand(world)
-    m2, b2 = _maker_and_brand(world)
-    manual, _ = _maker_and_brand(world)
+    for kw, word in (({"cat": False}, "Category"), ({"maker": False}, "Manufacturer")):
+        _, _, b = _brand(world, **kw)
+        r = client.post("/api/v1/products", headers=a, json=body(world, brandId=b))
+        assert r.status_code == 400 and r.json()["code"] == "BRAND_MAPPING_INCOMPLETE", r.text
+        assert word in r.text and "Masters > Brands" in r.text
+    r = client.post("/api/v1/products", headers=a, json={k: v for k, v in body(world).items() if k != "brandId"})
+    assert r.status_code == 400 and r.json()["code"] == "BRAND_REQUIRED"
+
+
+def test_edit_moves_category_and_manufacturer_with_the_brand_and_ignores_direct_values(client, world):
+    a = H(client, world, "admin")
+    m1, c1, b1 = _brand(world)
+    m2, c2, b2 = _brand(world)
     p = _make(client, world, brandId=b1)
     r = client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"brandId": b2})
-    assert r.status_code == 200 and r.json()["manufacturerId"] == m2                    # it followed the brand
-    q = _make(client, world, brandId=b1, manufacturerId=manual)
-    r = client.patch(f"/api/v1/products/{q['id']}", headers=a, json={"brandId": b2})
-    assert r.json()["manufacturerId"] == manual                                           # a hand-picked manufacturer is never overwritten
-    n = _make(client, world)
-    r = client.patch(f"/api/v1/products/{n['id']}", headers=a, json={"brandId": b1})
-    assert r.json()["manufacturerId"] == m1                                              # an empty manufacturer is filled from the brand
-    r = client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"brandId": b1, "manufacturerId": manual})
-    assert r.json()["manufacturerId"] == manual                                           # an explicit choice in the same request wins
+    assert r.status_code == 200 and (r.json()["categoryId"], r.json()["manufacturerId"]) == (c2, m2)
+    r = client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"name": "Renamed", "categoryId": c1, "manufacturerId": m1})
+    assert r.status_code == 200 and (r.json()["categoryId"], r.json()["manufacturerId"]) == (c2, m2)   # direct values do not stick
+    _, _, bad = _brand(world, cat=False)
+    r = client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"brandId": bad})
+    assert r.status_code == 400 and r.json()["code"] == "BRAND_MAPPING_INCOMPLETE"
+    assert client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"clearBrand": True}).status_code == 400
 
 
-def test_production_backfill_fills_only_empty_manufacturers(world):
-    m1, b1 = _maker_and_brand(world)
-    m2, _ = _maker_and_brand(world)
-    keep = osql("select id from products where id = :p", p=world.product)[0][0]
-    osql("update products set brand_id = :b, manufacturer_id = :m where id = :p", b=b1, m=m2, p=keep)
-    sql = open("alembic/proposed/0031_backfill_product_manufacturer.up.sql", encoding="utf-8").read()
-    osql(sql)
-    assert str(osql("select manufacturer_id from products where id = :p", p=keep)[0][0]) == m2   # already set: untouched
-    osql("update products set manufacturer_id = null where id = :p", p=keep)
-    osql(sql)
-    assert str(osql("select manufacturer_id from products where id = :p", p=keep)[0][0]) == m1   # empty: taken from the brand
+def test_changing_a_brands_mapping_updates_its_products_and_nothing_else(client, world):
+    a = H(client, world, "admin")
+    m1, c1, b1 = _brand(world)
+    p = _make(client, world, brandId=b1, approveNow=True)
+    before = osql("select name, barcode, image_file_id, status from products where id = :p", p=p["id"])[0]
+    price = osql("select count(*), max(full_case_price) from product_prices where product_id = :p", p=p["id"])[0]
+    m2 = osql("insert into manufacturers (name) values (:n) returning id", n="M" + uuid.uuid4().hex[:6])[0][0]
+    c2 = _cat()
+    brand = next(x for x in client.get("/api/v1/masters/brands", headers=a).json() if x["id"] == b1)
+    assert brand["categoryId"] == c1 and brand["manufacturerId"] == m1
+    r = client.put(f"/api/v1/masters/brands/{b1}", headers=a, json={"name": brand["name"], "manufacturerId": str(m2), "categoryId": c2, "active": True})
+    assert r.status_code == 200 and r.json()["categoryId"] == c2
+    assert [str(x) for x in osql("select category_id, manufacturer_id from products where id = :p", p=p["id"])[0]] == [c2, str(m2)]
+    assert osql("select name, barcode, image_file_id, status from products where id = :p", p=p["id"])[0] == before
+    assert osql("select count(*), max(full_case_price) from product_prices where product_id = :p", p=p["id"])[0] == price
+
+
+def test_a_new_brand_can_be_given_its_category_and_manufacturer(client, world):
+    a = H(client, world, "admin")
+    m, c, _ = _brand(world)
+    r = client.post("/api/v1/masters/brands", headers=a, json={"name": "NB " + uuid.uuid4().hex[:6], "manufacturerId": m, "categoryId": c})
+    assert r.status_code == 201 and (r.json()["categoryId"], r.json()["manufacturerId"]) == (c, m)
+    r = client.post("/api/v1/masters/brands", headers=a, json={"name": "NB2 " + uuid.uuid4().hex[:6], "categoryId": str(uuid.uuid4())})
+    assert r.status_code == 400
+
+
+def test_the_database_keeps_products_in_line_with_their_brand_even_if_the_application_is_bypassed(world):
+    m1, c1, b1 = _brand(world)
+    m2, c2, _ = _brand(world)
+    osql("update products set brand_id = :b, category_id = :c, manufacturer_id = :m where id = :p", b=b1, c=c2, m=m2, p=world.product)
+    assert [str(x) for x in osql("select category_id, manufacturer_id from products where id = :p", p=world.product)[0]] == [c1, m1]
+    osql("update products set category_id = :c where id = :p", c=c2, p=world.product)
+    assert str(osql("select category_id from products where id = :p", p=world.product)[0][0]) == c1
+
+
+def test_migration_repairs_inconsistent_products_and_seeds_brand_categories(world):
+    m1, c1, b1 = _brand(world, cat=False)
+    c2 = _cat()
+    osql("alter table products disable trigger trg_brand_classification")
+    try:
+        ids = [str(osql("select id from products where id = :p", p=world.product)[0][0])]
+        osql("update products set brand_id = :b, category_id = :c where id = :p", b=b1, c=c2, p=ids[0])
+    finally:
+        osql("alter table products enable trigger trg_brand_classification")
+    osql(open("alembic/proposed/0034_brand_controls_classification.up.sql", encoding="utf-8").read())   # idempotent: runs again over existing data
+    assert str(osql("select category_id from brands where id = :b", b=b1)[0][0]) == c2             # seeded from its products
+    assert str(osql("select manufacturer_id from products where id = :p", p=ids[0])[0][0]) == m1   # manufacturer repaired from the brand
