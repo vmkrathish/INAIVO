@@ -37,3 +37,9 @@ Catalogue import: `python -m app.cli import-catalogue --admin-phone P [--dry-run
 0033 drops `distributor_case_price` from the demo backup copy `demo_catalogue_backup_20261114.product_prices` (the backup schema exists only in production, so the test database does not run it). Every other column and all rows are kept; its rollback re-adds an EMPTY column.
 
 0034 makes the Brand the single source of truth for Category and Manufacturer: adds `brands.category_id` (+ index), seeds it from each brand's products (most used category; ties to the name that sorts first), repairs existing products to match their brand (only `category_id` / `manufacturer_id`), and adds two triggers: `trg_brand_classification` (a product always takes both values from its brand) and `trg_brand_propagate` (editing a brand's mapping updates its products in the same transaction). Applied to production BEFORE the backend that reads the column was deployed (the old backend keeps working with it). In production it changed exactly 3 products (Bisleri / Kinley Club Soda, Tilo Paneer Soda): their previous category is saved outside the repository.
+
+
+## 0035_password_reset_requests (admin-managed password resets)
+
+Adds `password_reset_requests` and `password_reset_codes` (both with row-level security; no password or token is ever stored, codes are kept only as a keyed hash). Additive: nothing existing is altered. Rollback drops only these two tables.
+`0009_user_identities` (Google sign-in links) is no longer used by the application; the table is empty and is left in place until a separate approval to drop it.

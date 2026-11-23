@@ -73,8 +73,8 @@ flutter {
     source = "../.."
 }
 
-// Firebase (Google sign-in). google-services.json comes from the Firebase console for package com.inaivo.app and is git-ignored.
-// Without it the app still builds; Continue with Google then says it is not set up.
+// Firebase (reserved for push notifications, which are not implemented yet). google-services.json comes from the Firebase console and is git-ignored.
+// Without it the app still builds.
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }

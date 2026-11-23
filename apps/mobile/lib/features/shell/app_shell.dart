@@ -8,10 +8,11 @@ import '../../data/auth_repository.dart';
 import '../../design/brand.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
 import '../catalogue/catalogue_api.dart' show StoredImage;
 import 'back_handler.dart';
 
-enum NavBadge { approvals, billRequests, customerRequests }
+enum NavBadge { approvals, billRequests, customerRequests, passwordResets }
 
 class NavItem {
   final String label; final IconData icon; final String? path, perm; final List<String> anyOf, hideFor; final NavBadge? badge;
@@ -40,7 +41,7 @@ const navGroups = <NavGroup>[
     NavItem('Routes', Icons.route_outlined, path: '/routes', anyOf: ['route:read', 'route:manage']),
     NavItem('Deliveries', Icons.local_shipping_outlined), NavItem('Payments', Icons.account_balance_wallet_outlined), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
     NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read')]),
-  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency', hideFor: ['SALESMAN', 'CUSTOMER']), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
+  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Password Reset Requests', Icons.lock_reset, path: '/password-reset-requests', perm: 'user:reset-password', badge: NavBadge.passwordResets), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency', hideFor: ['SALESMAN', 'CUSTOMER']), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
     NavItem('Settings', Icons.tune)]),
 ];
 
@@ -50,7 +51,7 @@ final approvalsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref)
 final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/requests/counts'));
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
-  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
+  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/password-reset-requests': 'Password reset requests', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
   '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
   '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/shop': 'Shop', '/bill-requests': 'Bill requests', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'Create bill', '/returns': 'Returns', '/closing': 'Daily closing'};
 
@@ -144,10 +145,11 @@ class _Sidebar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider);
     final pending = user?.can('product:write') == true ? (ref.watch(approvalsProvider).valueOrNull?['total'] as int? ?? 0) : 0;
+    final resets = user?.can('user:reset-password') == true ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0;
     final reviewer = user?.can('request:review') == true, requester = user?.can('request:bill:create') == true;
     final counts = (reviewer || requester) ? (ref.watch(requestCountsProvider).valueOrNull ?? const <String, dynamic>{}) : const <String, dynamic>{};
     int c(String k) => (counts[k] as num?)?.toInt() ?? 0;
-    int badge(NavBadge? b) => switch (b) { NavBadge.approvals => pending, NavBadge.billRequests => reviewer ? c('billRequestsAwaiting') + c('billRequestsToPost') : c('billRequestsDraft'), NavBadge.customerRequests => c('customerRequestsPending'), null => 0 };
+    int badge(NavBadge? b) => switch (b) { NavBadge.approvals => pending, NavBadge.billRequests => reviewer ? c('billRequestsAwaiting') + c('billRequestsToPost') : c('billRequestsDraft'), NavBadge.customerRequests => c('customerRequestsPending'), NavBadge.passwordResets => resets, null => 0 };
     return Container(color: Brand.forest950, child: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(18, 18, 18, 14), child: Row(children: [
         ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset(Brand.logoAsset, width: 44, height: 44)),

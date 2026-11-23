@@ -5,9 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require
 from app.core.db import get_db
+from app.schemas.auth import PasswordResetApproved, PasswordResetCount, PasswordResetDecision, PasswordResetRequestOut
 from app.schemas.catalogue import ApprovalsOut, LookupOut, MasterIn, MasterOut
 from app.security.principal import Principal
 from app.services import approvals, dashboard, masters
+from app.services import password_reset as reset
 
 router = APIRouter(tags=["admin"])
 
@@ -53,3 +55,27 @@ def routes(principal: Principal = Depends(require("user:read")), db: Session = D
 @router.get("/lookups/vehicles", response_model=list[LookupOut])
 def vehicles(principal: Principal = Depends(require("user:read")), db: Session = Depends(get_db)):
     return masters.vehicles(db)
+
+
+@router.get("/password-reset-requests", response_model=list[PasswordResetRequestOut])
+def list_password_resets(status: str | None = None, principal: Principal = Depends(require("user:reset-password")), db: Session = Depends(get_db)):
+    return reset.list_requests(db, principal, status)
+
+
+@router.get("/password-reset-requests/count", response_model=PasswordResetCount)
+def password_reset_count(principal: Principal = Depends(require("user:reset-password")), db: Session = Depends(get_db)):
+    return {"pending": reset.pending_count(db, principal)}
+
+
+@router.post("/password-reset-requests/{request_id}/approve", response_model=PasswordResetApproved)
+def approve_password_reset(request_id: UUID, body: PasswordResetDecision, principal: Principal = Depends(require("user:reset-password")), db: Session = Depends(get_db)):
+    """Approves the request and returns a one-time reset code, this once. It does not change anyone's password."""
+    return reset.approve(db, principal, request_id, body.admin_notes)
+
+
+@router.post("/password-reset-requests/{request_id}/reject", status_code=204)
+def reject_password_reset(request_id: UUID, body: PasswordResetDecision, principal: Principal = Depends(require("user:reset-password")), db: Session = Depends(get_db)):
+    from fastapi import Response
+
+    reset.reject(db, principal, request_id, body.admin_notes)
+    return Response(status_code=204)

@@ -3,12 +3,13 @@ import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SignInPage, signInMessage } from "../SignInPage.tsx";
-import { ForgotPasswordPage } from "../ForgotPasswordPage.tsx";
+import { PasswordResetRequestPage, validateResetRequest } from "../PasswordResetRequestPage.tsx";
+import { ResetPasswordPage } from "../ResetPasswordPage.tsx";
+import { PasswordResetRequestsPage } from "../PasswordResetRequestsPage.tsx";
 import { ChangePasswordPage } from "../ChangePasswordPage.tsx";
 import { useAuth } from "../../../lib/auth-store.ts";
 import { ToastProvider } from "../../../components/ui.tsx";
 import { ApiError, NETWORK_MESSAGE, networkError } from "../../../lib/api.ts";
-import * as firebase from "../../../lib/firebase.ts";
 import { validateIdentifier } from "../../../lib/identifier.ts";
 
 const wrap = (ui: React.ReactNode) => render(
@@ -92,65 +93,143 @@ describe("SignInPage", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     expect((screen.getByLabelText("Phone number or email") as HTMLInputElement).value).toBe("9865882977");
   });
-  it("Google sign-in says so when this app has no Firebase configuration, and calls no server", async () => {
-    const f = vi.spyOn(globalThis, "fetch");
+  it("has no Google sign-in anywhere, and offers Request Password Reset instead of Forgot password", () => {
     wrap(<SignInPage />);
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Google/ }));
-    expect(await screen.findByText("Google sign-in is not set up for this app yet.")).toBeTruthy();
-    expect(f).not.toHaveBeenCalled();
+    expect(screen.queryByText(/google/i)).toBeNull();
+    expect(screen.queryByText(/forgot password/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /continue with/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "Request Password Reset" }).getAttribute("href")).toBe("/request-password-reset");
   });
 });
 
-describe("Continue with Google", () => {
-  const user = { id: "3f2b8c1e-5a4d-4e7b-9c6a-1d2e3f4a5b6c", fullName: "Office User", email: "o@example.com", phone: "9000000001", role: "OFFICE_STAFF", permissions: [], mustChangePassword: false };
-  const ok = () => vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ accessToken: "a".repeat(30), refreshToken: "r".repeat(40), user }), { status: 200, headers: { "Content-Type": "application/json" } }));
-  const asGoogle = (impl: () => Promise<string>) => vi.spyOn(firebase, "getGoogleIdToken").mockImplementation(impl);
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const fetched = (f: { mock: { calls: unknown[][] } }) => (f.mock.calls as [RequestInfo, RequestInit | undefined][]).map(([u, i]) => ({ url: String(u), method: i?.method ?? "GET", body: i?.body ? JSON.parse(i.body as string) : undefined }));
 
-  it("sends the Google token to the INAIVO backend and starts an INAIVO session", async () => {
-    asGoogle(async () => "firebase-id-token");
-    const f = ok();
-    wrap(<SignInPage />);
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Google/ }));
-    await waitFor(() => expect(useAuth.getState().user?.role).toBe("OFFICE_STAFF"));
-    const [url, init] = f.mock.calls[0]!;
-    expect(String(url)).toMatch(/\/auth\/google$/);
-    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ idToken: "firebase-id-token" });
+describe("PasswordResetRequestPage", () => {
+  it("validates: one field is needed and each must be well formed", () => {
+    expect(validateResetRequest("", "").form).toMatch(/registered phone number or email/);
+    expect(validateResetRequest("12345", "").phone).toMatch(/10-digit/);
+    expect(validateResetRequest("", "nope").email).toMatch(/valid email/);
+    expect(validateResetRequest("9865882977", "")).toEqual({});
+    expect(validateResetRequest("", "a@b.co")).toEqual({});
+    expect(validateResetRequest("9865882977", "a@b.co")).toEqual({});
   });
-  it("a cancelled Google window is a quiet note, not an error banner, and calls no server", async () => {
-    asGoogle(async () => { throw new firebase.GoogleSignInError("cancelled", "Google sign-in was cancelled."); });
+  it("shows the title, description, both fields and the submit button", () => {
+    wrap(<PasswordResetRequestPage />);
+    expect(screen.getByRole("heading", { name: "Request Password Reset" })).toBeTruthy();
+    expect(screen.getByText("Enter your registered phone number or email address. Your request will be sent to the Admin for verification.")).toBeTruthy();
+    expect(screen.getByLabelText("Registered Phone Number")).toBeTruthy();
+    expect(screen.getByLabelText("Registered Email Address")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Submit Reset Request" })).toBeTruthy();
+  });
+  it("sends nothing when empty or malformed", async () => {
     const f = vi.spyOn(globalThis, "fetch");
-    wrap(<SignInPage />);
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Google/ }));
-    expect(await screen.findByText("Google sign-in was cancelled.")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
+    wrap(<PasswordResetRequestPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Submit Reset Request" }));
+    expect(await screen.findByText("Enter your registered phone number or email address.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Registered Email Address"), { target: { value: "bad" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit Reset Request" }));
+    expect(await screen.findByText("Enter a valid email address")).toBeTruthy();
     expect(f).not.toHaveBeenCalled();
   });
-  it("shows the server's reason when the Google account is not an INAIVO user, and starts no session", async () => {
-    asGoogle(async () => "firebase-id-token");
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code: "GOOGLE_ACCOUNT_NOT_AUTHORIZED", message: "No INAIVO account is registered for this Google email. Ask your administrator to add it." }), { status: 403, headers: { "Content-Type": "application/json" } }));
-    wrap(<SignInPage />);
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Google/ }));
-    expect(await screen.findByText(/No INAIVO account is registered/)).toBeTruthy();
-    expect(useAuth.getState().user).toBeNull();
+  it("submits a phone number and shows only the generic confirmation", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(json(202, { message: "Your password reset request has been submitted successfully. Please contact your Admin if you need further assistance." }));
+    wrap(<PasswordResetRequestPage />);
+    fireEvent.change(screen.getByLabelText("Registered Phone Number"), { target: { value: "9865882977" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit Reset Request" }));
+    expect(await screen.findByText("Your password reset request has been submitted successfully. Please contact your Admin if you need further assistance.")).toBeTruthy();
+    const calls = fetched(f);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toMatch(/\/auth\/password-reset-requests$/);
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].body).toEqual({ phone: "9865882977" });
   });
-  it("maps Firebase error codes to plain messages", () => {
-    expect(firebase.mapFirebaseCode("auth/popup-closed-by-user").kind).toBe("cancelled");
-    expect(firebase.mapFirebaseCode("auth/popup-blocked").kind).toBe("popup_blocked");
-    expect(firebase.mapFirebaseCode("auth/network-request-failed").kind).toBe("network");
-    expect(firebase.mapFirebaseCode("auth/internal-error").kind).toBe("failed");
+  it("submits an email, and both fields together", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(json(202, { message: "ok" }));
+    wrap(<PasswordResetRequestPage />);
+    fireEvent.change(screen.getByLabelText("Registered Phone Number"), { target: { value: "9865882977" } });
+    fireEvent.change(screen.getByLabelText("Registered Email Address"), { target: { value: "a@b.co" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit Reset Request" }));
+    await waitFor(() => expect(fetched(f)).toHaveLength(1));
+    expect(fetched(f)[0].body).toEqual({ phone: "9865882977", email: "a@b.co" });
+  });
+  it("tells the person to wait when rate limited, without any account information", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(429, { code: "RATE_LIMITED", message: "Too many requests. Please wait and try again." }));
+    wrap(<PasswordResetRequestPage />);
+    fireEvent.change(screen.getByLabelText("Registered Phone Number"), { target: { value: "9865882977" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit Reset Request" }));
+    expect(await screen.findByText(/Too many requests/)).toBeTruthy();
   });
 });
 
-describe("ForgotPasswordPage", () => {
-  it("validates, then honestly reports it is not activated without calling the server", async () => {
-    const f = vi.spyOn(globalThis, "fetch");
-    wrap(<ForgotPasswordPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByText("Enter your phone number or email")).toBeTruthy();
+describe("ResetPasswordPage", () => {
+  const fillIn = (pw2 = "My-Own-Secret-77") => {
     fireEvent.change(screen.getByLabelText("Phone number or email"), { target: { value: "9865882977" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    await waitFor(() => expect(screen.getByText(/not activated yet/)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Reset code"), { target: { value: "ABCD-EFGH" } });
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "My-Own-Secret-77" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: pw2 } });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+  };
+  it("refuses mismatched passwords without calling the server", async () => {
+    const f = vi.spyOn(globalThis, "fetch");
+    wrap(<ResetPasswordPage />);
+    fillIn("different");
+    expect(await screen.findByText("The two passwords do not match")).toBeTruthy();
     expect(f).not.toHaveBeenCalled();
+  });
+  it("completes the reset and sends the person to sign in", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    wrap(<ResetPasswordPage />);
+    fillIn();
+    expect(await screen.findByText(/Your password has been changed/)).toBeTruthy();
+    expect(fetched(f)[0].body).toEqual({ identifier: "9865882977", code: "ABCD-EFGH", newPassword: "My-Own-Secret-77" });
+  });
+  it("shows the server's message for a bad or expired code and stays on the form", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(400, { code: "INVALID_RESET_CODE", message: "That reset code is not valid or has expired. Ask your Admin for a new one." }));
+    wrap(<ResetPasswordPage />);
+    fillIn();
+    expect(await screen.findByText(/not valid or has expired/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change password" })).toBeTruthy();
+  });
+});
+
+describe("PasswordResetRequestsPage (admin)", () => {
+  const row = { id: "r1", status: "PENDING", requestedAt: "2026-11-23T10:00:00Z", requestedPhone: "9865882977", requestedEmail: null, userId: "u1", fullName: "Sales Person", role: "SALESMAN", phone: "9865882977", email: null, codeActive: false };
+  const server = () => vi.spyOn(globalThis, "fetch").mockImplementation(async (u, init) => {
+    const url = String(u), method = init?.method ?? "GET";
+    if (url.includes("/password-reset-requests/r1/approve")) return json(200, { requestId: "r1", code: "ABCD-2345", expiresAt: "2026-11-23T10:30:00Z", validMinutes: 30 });
+    if (url.includes("/password-reset-requests/r1/reject")) return new Response(null, { status: 204 });
+    if (url.includes("/password-reset-requests") && method === "GET") return json(200, [row]);
+    return json(404, { code: "NOT_FOUND", message: "x" });
+  });
+  it("lists pending requests with contact details, status and Approve / Reject", async () => {
+    server();
+    wrap(<PasswordResetRequestsPage />);
+    expect(await screen.findByText("Sales Person")).toBeTruthy();
+    expect(screen.getAllByText("9865882977").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Pending").length).toBeGreaterThan(1);   // the filter button and the row's status badge
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
+  });
+  it("asks for confirmation before approving, then shows the one-time code (never a password)", async () => {
+    const f = server();
+    wrap(<PasswordResetRequestsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(fetched(f).some(c => c.url.includes("/approve"))).toBe(false);          // nothing is sent until confirmed
+    expect(screen.getByText(/Their password is not changed until they use the code/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Admin notes (optional)"), { target: { value: "called back on the registered number" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve and issue code" }));
+    expect(await screen.findByText("ABCD-2345")).toBeTruthy();
+    expect(screen.getByText(/shown only once/)).toBeTruthy();
+    expect(fetched(f).find(c => c.url.includes("/approve"))!.body).toEqual({ adminNotes: "called back on the registered number" });
+  });
+  it("asks for confirmation before rejecting", async () => {
+    const f = server();
+    wrap(<PasswordResetRequestsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+    expect(fetched(f).some(c => c.url.includes("/reject"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Reject request" }));
+    await waitFor(() => expect(fetched(f).some(c => c.url.includes("/r1/reject") && c.method === "POST")).toBe(true));
   });
 });
 

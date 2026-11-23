@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../data/auth_repository.dart';
 import '../design/brand.dart';
-import '../features/auth/forgot_password_screen.dart';
+import '../features/auth/password_reset_request_screen.dart';
+import '../features/auth/reset_with_code_screen.dart';
+import '../features/admin/password_resets_screen.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/admin/agency_screen.dart';
@@ -42,7 +44,7 @@ CustomTransitionPage<void> _page(GoRouterState s, Widget child) => CustomTransit
   },
 );
 
-const _public = {'/sign-in', '/forgot-password'};
+const _public = {'/sign-in', '/request-password-reset', '/reset-password'};
 const _forced = '/set-password';   // a person on a temporary password sees only this screen until they choose their own
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -72,7 +74,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/splash', pageBuilder: (_, s) => _page(s, const SplashScreen())),
       GoRoute(path: '/sign-in', pageBuilder: (_, s) => _page(s, const SignInScreen())),
       GoRoute(path: _forced, pageBuilder: (_, s) => _page(s, const ChangePasswordScreen(forced: true))),
-      GoRoute(path: '/forgot-password', pageBuilder: (_, s) => _page(s, const ForgotPasswordScreen())),
+      GoRoute(path: '/request-password-reset', pageBuilder: (_, s) => _page(s, const PasswordResetRequestScreen())),
+      GoRoute(path: '/reset-password', pageBuilder: (_, s) => _page(s, const ResetWithCodeScreen())),
       // Everything after sign-in lives inside the shell: sidebar on desktop, drawer on tablet and phone.
       ShellRoute(
         builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
@@ -87,6 +90,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/manufacturers', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN', 'CUSTOMER'], child: MastersScreen(kind: 'manufacturers')))),
           GoRoute(path: '/pricing', pageBuilder: (_, s) => _page(s, const PricingScreen())),
           GoRoute(path: '/approvals', pageBuilder: (_, s) => _page(s, const ApprovalsScreen())),
+          GoRoute(path: '/password-reset-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:reset-password'], child: PasswordResetsScreen()))),
           GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN', 'CUSTOMER'], child: AgencyScreen()))),
           GoRoute(path: '/routes', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['route:read', 'route:manage'], child: RoutesScreen()))),
           GoRoute(path: '/my-profile', pageBuilder: (_, s) => _page(s, const MyProfileScreen())),

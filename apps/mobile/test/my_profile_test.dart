@@ -14,7 +14,6 @@ const me = AuthUser(id: '1', fullName: 'M Kumar', email: 'kumar@example.com', ro
 class _FakeAuth implements AuthApi {
   @override Future<AuthUser?> restore() async => me;
   @override Future<AuthUser> signIn(String identifier, String password) async => me;
-  @override Future<AuthUser> signInWithGoogle(String idToken) async => me;
   @override Future<void> signOut() async {}
 }
 

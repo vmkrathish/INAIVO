@@ -25,8 +25,6 @@ class AuthUser {
 
 abstract class AuthApi {
   Future<AuthUser> signIn(String identifier, String password);
-  /// Continue with Google: the backend verifies the Firebase ID token and signs in an EXISTING INAIVO account only.
-  Future<AuthUser> signInWithGoogle(String idToken);
   /// Verifies a saved session. Returns null only when the server says the session is no longer valid. Throws [ApiFailure] when the server cannot be reached.
   Future<AuthUser?> restore();
   Future<void> signOut();
@@ -44,15 +42,6 @@ class AuthRepository implements AuthApi {
   Future<AuthUser> signIn(String identifier, String password) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>('/auth/login', data: {'identifier': identifier, 'password': password});
-      await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
-      return AuthUser.fromJson(res.data!['user']);
-    } catch (e) { throw ApiFailure.from(e); }
-  }
-
-  @override
-  Future<AuthUser> signInWithGoogle(String idToken) async {
-    try {
-      final res = await _dio.post<Map<String, dynamic>>('/auth/google', data: {'idToken': idToken});
       await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
       return AuthUser.fromJson(res.data!['user']);
     } catch (e) { throw ApiFailure.from(e); }
@@ -124,11 +113,6 @@ class SessionNotifier extends StateNotifier<SessionState> {
 
   Future<void> signIn(String identifier, String password) async {
     final u = await _repo.signIn(identifier, password);
-    state = SessionState(SessionStatus.signedIn, u);
-  }
-
-  Future<void> signInWithGoogle(String idToken) async {
-    final u = await _repo.signInWithGoogle(idToken);
     state = SessionState(SessionStatus.signedIn, u);
   }
 

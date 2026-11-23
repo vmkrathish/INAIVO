@@ -43,7 +43,7 @@ Route prefixes: `/platform`, `/agency`, `/sales` (salesman), `/shop` (customer).
 | ID | Screen | Route | Purpose |
 |---|---|---|---|
 | SH-01 | Sign in | `/sign-in` | Identify the user and route by role |
-| SH-02 | Forgot or reset password | `/reset` | Recover access |
+| SH-02 | Request password reset / set a new password with an Admin's code | `/request-password-reset`, `/reset-password` | Recover access through an administrator |
 | SH-03 | Notification centre | `…/notifications` | History, unread state and count, link to the related record |
 | SH-04 | My profile and sessions | `…/me` | Own details, password, signed-in devices, sign out |
 | SH-05 | Permission denied, not found, offline, session expired | — | Standard states |

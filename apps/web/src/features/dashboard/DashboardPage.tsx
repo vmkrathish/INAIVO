@@ -7,6 +7,7 @@ import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime, money } from "../../lib/format.ts";
 import { Bars, Banner, Card, CardHead, Donut, EmptyState, ErrorState, LinkButton, PageHeader, PageLoader, Skeleton, StatCard } from "../../components/ui.tsx";
 import { Icon } from "../../components/Icon.tsx";
+import { ResetCount } from "../auth/PasswordResetRequestsPage.tsx";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 
@@ -23,6 +24,7 @@ function AdminDashboard() {
   const user = useAuth(s => s.user)!, can = useCan();
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/dashboard", {}, Dashboard), enabled: can("dashboard:read"), refetchInterval: 60_000 });
   const first = user.fullName.split(" ")[0];
+  const resets = useQuery({ queryKey: ["password-reset-count"], queryFn: () => api("/password-reset-requests/count", {}, ResetCount), enabled: can("user:reset-password"), refetchInterval: 30_000, retry: false });
   const actions = <>{can("product:write") && <LinkButton to="/products/new" icon="plus">Add product</LinkButton>}{can("user:create:staff") && <LinkButton to="/users/new" variant="secondary" icon="users">Create user</LinkButton>}</>;
   if (!can("dashboard:read")) return <><PageHeader title={`${greeting()}, ${first}`} subtitle="Browse the approved catalogue from the menu." /><Card><EmptyState icon="package" title="Welcome to INAIVO" action={<LinkButton to="/products">View products</LinkButton>}>Your dashboard is for agency staff. You can browse the approved product catalogue.</EmptyState></Card></>;
   if (q.isError) return <><PageHeader title={`${greeting()}, ${first}`} /><Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card></>;
@@ -31,6 +33,7 @@ function AdminDashboard() {
   return (
     <>
       <PageHeader title={`${greeting()}, ${first}`} subtitle="Here is what is happening across your agency right now." actions={actions} />
+      {(resets.data?.pending ?? 0) > 0 && <Banner tone="warn"><b>{resets.data!.pending} password reset {resets.data!.pending === 1 ? "request is" : "requests are"} waiting.</b> <Link to="/password-reset-requests">Review them now</Link></Banner>}
       {d && d.approvals.total > 0 && can("product:approve") && <Banner tone="warn"><b>{d.approvals.total} {d.approvals.total === 1 ? "item is" : "items are"} waiting for approval.</b> <Link to="/approvals">Review them now</Link></Banner>}
       <div className="x-grid stats" style={{ marginBottom: 18 }}>
         {!d ? Array.from({ length: 8 }, (_, i) => <div key={i} className="x-card x-card-pad"><Skeleton h={14} w="50%" /><div style={{ height: 10 }} /><Skeleton h={28} w="35%" /></div>) : <>

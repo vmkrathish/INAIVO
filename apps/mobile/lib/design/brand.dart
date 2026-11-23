@@ -6,7 +6,6 @@ class Brand {
   static const Color lime = Color(0xFF8CC63F);
   static const String tagline = 'Trade Smarter. Grow Together.';
   static const String logoAsset = 'assets/brand/inaivo-logo.png';
-  static const String googleAsset = 'assets/brand/google-g.png';
 }
 
 class Motion {

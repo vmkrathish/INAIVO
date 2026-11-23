@@ -4,7 +4,9 @@ import { NETWORK_MESSAGE } from "./lib/api.ts";
 import { checkSession, isSessionVerified } from "./lib/session.ts";
 import { Splash } from "./components/BrandLoader.tsx";
 import { Button } from "./components/ui.tsx";
-import { ForgotPasswordPage } from "./features/auth/ForgotPasswordPage.tsx";
+import { PasswordResetRequestPage } from "./features/auth/PasswordResetRequestPage.tsx";
+import { ResetPasswordPage } from "./features/auth/ResetPasswordPage.tsx";
+import { PasswordResetRequestsPage } from "./features/auth/PasswordResetRequestsPage.tsx";
 import { useAuth } from "./lib/auth-store.ts";
 import { Layout } from "./features/layout/Layout.tsx";
 import { SignInPage } from "./features/auth/SignInPage.tsx";
@@ -110,7 +112,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/sign-in" element={<SignInPage />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/request-password-reset" element={<PasswordResetRequestPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<Protected />}>
         <Route index element={<DashboardPage />} />
         <Route path="products" element={<ByRole salesman={<ProductMasterPage />}><ProductsPage /></ByRole>} />
@@ -155,6 +158,7 @@ export function App() {
         <Route path="closing" element={<ClosingPage />} />
         <Route path="my-stock" element={<MyStockPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
+        <Route path="password-reset-requests" element={<Guard anyOf={["user:reset-password"]}><PasswordResetRequestsPage /></Guard>} />
         <Route path="agency" element={<NotSalesman><AgencyPage /></NotSalesman>} />
         <Route path="routes" element={<Guard anyOf={["route:read", "route:manage"]}><RoutesPage /></Guard>} />
         <Route path="my-profile" element={<MyProfilePage />} />

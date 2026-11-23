@@ -9,8 +9,8 @@
 | Loading animation (BrandLoader / PageLoader) | Done, tested | Done, tested | Reduced motion: React CSS, Flutter `disableAnimations`; unit-tested in Flutter only |
 | Sign-in redesign (desktop / tablet / phone) | Done, tested | Done, tested | Flutter checked at one width in Chrome |
 | Show/hide password | Done, tested | Done, tested | |
-| Forgot password UI | Done, tested | Done, tested | **Not activated**: no backend endpoint exists; both say so and send nothing (`RECOVERY_ACTIVE` / `recoveryActive`) |
-| Google placeholder | Done, tested | Done, tested | "Google sign-in is coming soon."; no OAuth |
+| Request Password Reset (public form, generic answer) + reset-code screen | Done, tested | Done, tested | Admin approves, then the person enters a one-time code and chooses their own password |
+| Admin: Password Reset Requests (badge, list, approve / reject with confirmation) | Done, tested | Done, tested | Administrators only |
 | Form validation | Done, tested | Done, tested | Same rules |
 | Network error handling + Retry | Done, tested | Done, tested | Offline sign-in simulated in React; Flutter via unit test and live wrong-password/timeouts |
 | Session check | Done, tested | Done, partly tested | Flutter: offline and signed-out paths unit-tested; restore of a real saved session + token refresh **not yet exercised live** (needs a real sign-in) |

@@ -4,10 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_failure.dart';
 import '../../data/auth_repository.dart';
-import '../../data/google_identity.dart';
 import '../../data/identifier.dart';
 import '../../design/tokens.g.dart';
-import '../../widgets/google_button.dart';
 import '../../widgets/password_field.dart';
 import 'auth_shell.dart';
 
@@ -22,9 +20,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   bool _busy = false;
   String? _idError, _pwError;
   ApiFailure? _failure;
-  bool _googleBusy = false;
-  String? _googleNote;          // a cancelled Google window: a quiet note, not an error
-  String? _googleError;
 
   @override void dispose() { _id.dispose(); _pw.dispose(); super.dispose(); }
 
@@ -48,21 +43,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     }
   }
 
-  Future<void> _google() async {
-    if (_busy || _googleBusy) return;
-    setState(() { _googleBusy = true; _googleNote = null; _googleError = null; _failure = null; });
-    try {
-      final idToken = await ref.read(googleTokenProvider)();
-      await ref.read(sessionProvider.notifier).signInWithGoogle(idToken);   // the router now moves to the app
-    } on GoogleSignInFailure catch (e) {
-      if (mounted) setState(() { if (e.kind == GoogleFailureKind.cancelled) { _googleNote = e.message; } else { _googleError = e.message; } });
-    } catch (e) {
-      if (mounted) setState(() => _googleError = ApiFailure.from(e).googleMessage);
-    } finally {
-      if (mounted) setState(() => _googleBusy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final f = _failure;
@@ -79,16 +59,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       const SizedBox(height: 16),
       PasswordField(controller: _pw, enabled: !_busy, errorText: _pwError, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(),
         onChanged: (_) { if (_pwError != null) setState(() => _pwError = null); }),
-      Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _busy ? null : () => context.push('/forgot-password'), child: const Text('Forgot password?'))),
+      Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _busy ? null : () => context.push('/request-password-reset'), child: const Text('Request Password Reset'))),
       if (f != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: _ErrorBanner(failure: f, onRetry: f.isNetwork ? _submit : null)),
-      if (_googleError != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: _ErrorBanner(failure: ApiFailure(FailureKind.other, _googleError!))),
-      if (_googleNote != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: Text(_googleNote!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13.5))),
       FilledButton(
-        onPressed: (_busy || _googleBusy || validateIdentifier(_id.text) != null) ? null : _submit,
+        onPressed: (_busy || validateIdentifier(_id.text) != null) ? null : _submit,
         child: _busy ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: InaivoColors.inkMuted)), SizedBox(width: 10), Text('Signing in')]) : const Text('Sign in'),
       ),
-      const _OrDivider(),
-      GoogleButton(onPressed: _busy ? null : _google, loading: _googleBusy),
     ])));
   }
 }
@@ -116,12 +92,4 @@ class _ErrorBanner extends StatelessWidget {
       ]))),
     ]),
   ));
-}
-
-class _OrDivider extends StatelessWidget {
-  const _OrDivider();
-  @override
-  Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Row(children: [
-    Expanded(child: Divider()), Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('or', style: TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted))), Expanded(child: Divider()),
-  ]));
 }

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text, update
-from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit.service import audit
@@ -12,7 +12,6 @@ from app.core.config import get_settings
 from app.core.db import set_context
 from app.core.errors import AppError, bad_request, conflict, unauthorized
 from app.models import DeviceTokens, FileAssets, RefreshTokens, Users
-from app.security.google import verify_google_id_token
 from app.security.passwords import DEFAULT_TEMPORARY_PASSWORD, DUMMY_HASH, hash_password, needs_rehash, verify_password
 from app.security.permissions import ROLE_PERMISSIONS, Role
 from app.security.principal import Principal
@@ -76,51 +75,6 @@ def login(db: Session, identifier: str, password: str, device_label: str | None)
         user.password_hash = hash_password(password)
     out = _issue(db, user, uuid.uuid4(), {"label": device_label} if device_label else None)
     audit(db, actor_id=user.id, action="auth.login", entity_type="user", entity_id=user.id)
-    db.commit()
-    out.pop("_row")
-    return out
-
-
-def google_login(db: Session, id_token: str, device_label: str | None) -> dict:
-    """Continue with Google. Only an existing, active INAIVO account can sign in: nothing is created, and no role is granted here.
-
-    The verified Google subject is the account key once linked. The first time, the account is found by its verified email and linked.
-    """
-    ident = verify_google_id_token(id_token)
-    set_context(db, auth=True)
-    now = _now()
-    try:
-        linked = db.execute(text("select user_id from user_identities where provider = 'google' and subject = :s"), {"s": ident.subject}).scalar()
-    except ProgrammingError:  # migration 0009 not applied yet
-        db.rollback()
-        raise AppError(503, "GOOGLE_NOT_READY", "Google sign-in is not available yet. Use your phone or email and password.")
-    first_link = linked is None
-    user = db.get(Users, linked) if linked else db.scalar(select(Users).where(Users.email == ident.email))
-    if user is None:
-        audit(db, actor_id=None, action="auth.google_rejected", entity_type="user", detail={"reason": "no_matching_account"})
-        db.commit()
-        raise AppError(403, "GOOGLE_ACCOUNT_NOT_AUTHORIZED", "No INAIVO account is registered for this Google email. Ask your administrator to add it.")
-    if user.status.value != "ACTIVE":
-        audit(db, actor_id=user.id, action="auth.google_rejected", entity_type="user", entity_id=user.id, detail={"reason": "inactive"})
-        db.commit()
-        raise AppError(403, "GOOGLE_ACCOUNT_NOT_AUTHORIZED", "This INAIVO account is not active. Contact your administrator.")
-    if user.locked_until and user.locked_until > now:
-        raise AppError(429, "ACCOUNT_LOCKED", "Too many failed attempts. Try again later.")
-    if first_link:
-        other = db.execute(text("select 1 from user_identities where user_id = :u and provider = 'google'"), {"u": user.id}).scalar()
-        if other:
-            audit(db, actor_id=user.id, action="auth.google_rejected", entity_type="user", entity_id=user.id, detail={"reason": "different_google_account"})
-            db.commit()
-            raise AppError(409, "GOOGLE_ACCOUNT_CONFLICT", "This INAIVO account is already linked to a different Google account.")
-        if user.must_change_password:
-            raise AppError(403, "GOOGLE_PASSWORD_SETUP_REQUIRED", "Sign in once with your temporary password and choose a new one, then you can use Google.")
-        db.execute(text("insert into user_identities (user_id, provider, subject, email) values (:u, 'google', :s, :e)"), {"u": user.id, "s": ident.subject, "e": ident.email})
-        audit(db, actor_id=user.id, action="auth.google_linked", entity_type="user", entity_id=user.id)
-    else:
-        db.execute(text("update user_identities set last_login_at = :n where provider = 'google' and subject = :s"), {"n": now, "s": ident.subject})
-    user.failed_login_count, user.last_login_at = 0, now
-    out = _issue(db, user, uuid.uuid4(), {"label": device_label, "via": "google"} if device_label else {"via": "google"})
-    audit(db, actor_id=user.id, action="auth.google_login", entity_type="user", entity_id=user.id)
     db.commit()
     out.pop("_row")
     return out

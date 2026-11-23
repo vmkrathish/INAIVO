@@ -6,10 +6,11 @@ from app.core.db import get_db
 from app.core.ratelimit import rate_limit
 from app.schemas.agency import SetLogoRequest as SetPhotoRequest   # same shape: {fileId}
 from app.storage.supabase import SupabaseStorage, get_storage
-from app.schemas.auth import ChangePasswordRequest, MyProfileUpdate, GoogleLoginRequest, LoginRequest, LoginResponse, RefreshRequest, RegisterDeviceRequest, UserOut
+from app.schemas.auth import ChangePasswordRequest, MyProfileUpdate, LoginRequest, PasswordResetCompleteIn, PasswordResetRequestIn, PasswordResetSubmitted, LoginResponse, RefreshRequest, RegisterDeviceRequest, UserOut
 from app.security.permissions import ROLE_PERMISSIONS, Role
 from app.security.principal import Principal
 from app.services import auth as svc
+from app.services import password_reset as reset
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -19,9 +20,18 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
     return svc.login(db, body.identifier, body.password, body.device_label)
 
 
-@router.post("/google", response_model=LoginResponse, dependencies=[Depends(rate_limit("google", 10))])
-def google_login(body: GoogleLoginRequest, db: Session = Depends(get_db)):
-    return svc.google_login(db, body.id_token, body.device_label)
+@router.post("/password-reset-requests", response_model=PasswordResetSubmitted, status_code=202, dependencies=[Depends(rate_limit("reset-request", 5, 900))])
+def request_password_reset(body: PasswordResetRequestIn, db: Session = Depends(get_db)):
+    """Public. Always the same generic answer: it never says whether an account exists, and it can not change any password."""
+    reset.submit_request(db, body.phone, body.email)
+    return {"message": reset.GENERIC_SUBMITTED}
+
+
+@router.post("/password-reset/complete", status_code=204, dependencies=[Depends(rate_limit("reset-complete", 10, 900))])
+def complete_password_reset(body: PasswordResetCompleteIn, db: Session = Depends(get_db)):
+    """Public, but useless without the one-time code an administrator issued to this person after approving their request."""
+    reset.complete(db, body.identifier, body.code, body.new_password)
+    return Response(status_code=204)
 
 
 @router.post("/refresh", response_model=LoginResponse, dependencies=[Depends(rate_limit("refresh", 30))])

@@ -16,7 +16,6 @@ class _NewUserAuth implements AuthApi {
   int signIns = 0;
   @override Future<AuthUser?> restore() async => null;
   @override Future<AuthUser> signIn(String identifier, String password) async { signIns++; return _fresh; }
-  @override Future<AuthUser> signInWithGoogle(String idToken) async => _fresh;
   @override Future<void> signOut() async {}
 }
 

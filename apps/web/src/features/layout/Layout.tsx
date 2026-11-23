@@ -9,10 +9,11 @@ import { api, apiVoid } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { initials, ROLE_LABEL } from "../../lib/format.ts";
 import { Icon } from "../../components/Icon.tsx";
+import { ResetCount } from "../auth/PasswordResetRequestsPage.tsx";
 import { SignedImage } from "../../components/ui.tsx";
 import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
 
-interface Item { to?: string; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "billreq" | "custreq" }
+interface Item { to?: string; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "billreq" | "custreq" | "pwreset" }
 const NAV: { title: string; items: Item[] }[] = [
   { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
   { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN", "CUSTOMER"] },
@@ -24,10 +25,10 @@ const NAV: { title: string; items: Item[] }[] = [
     { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
     { to: "/my-stock", label: "My Stock", icon: "warehouse", perm: "stock:mine" }] },
   { title: "Business Operations", items: [{ to: "/shop", label: "Shop", icon: "store", perm: "order:place" }, { to: "/bill-requests", label: "Bill Requests", icon: "rupee", anyOf: ["request:bill:create", "request:review"], badge: "billreq" }, { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }, { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices/new", label: "Create Bill", icon: "plus", perm: "invoice:manage" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" }] },
-  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/agency", label: "Agency Profile", icon: "building", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/my-profile", label: "My Profile", icon: "user" }, { label: "Settings", icon: "sliders" }] },
+  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/password-reset-requests", label: "Password Reset Requests", icon: "shield", perm: "user:reset-password", badge: "pwreset" }, { to: "/agency", label: "Agency Profile", icon: "building", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/my-profile", label: "My Profile", icon: "user" }, { label: "Settings", icon: "sliders" }] },
 ];
 const TITLES: [string, string][] = [["/dispatches/new", "Route dispatch"], ["/dispatches", "Route dispatches"], ["/invoices/new", "Create bill"], ["/routes", "Routes"], ["/invoices", "Invoices"], ["/bill-requests", "Bill requests"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
-  ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
+  ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/password-reset-requests", "Password reset requests"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
 
 /** The agency name and logo in the header. Only staff can open the Agency Profile; salesmen and customers just see the branding. */
 function AgencyChip({ link, children }: { link: boolean; children: ReactNode }) {
@@ -45,9 +46,11 @@ export function Layout() {
   const staff = user.permissions.includes("product:write");
   const agency = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyHeader), retry: false });
   const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api("/approvals", {}, Approvals), enabled: staff, refetchInterval: 60_000, retry: false });
+  const resetAdmin = user.permissions.includes("user:reset-password");
+  const resets = useQuery({ queryKey: ["password-reset-count"], queryFn: () => api("/password-reset-requests/count", {}, ResetCount), enabled: resetAdmin, refetchInterval: 30_000, retry: false });
   const reviewer = user.permissions.includes("request:review"), requester = user.permissions.includes("request:bill:create");
   const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), enabled: reviewer || requester, refetchInterval: 30_000, retry: false });
-  const badge = (b?: Item["badge"]) => b === "approvals" ? approvals.data?.total ?? 0 : b === "billreq" ? (reviewer ? (counts.data?.billRequestsAwaiting ?? 0) + (counts.data?.billRequestsToPost ?? 0) : counts.data?.billRequestsDraft ?? 0) : b === "custreq" ? counts.data?.customerRequestsPending ?? 0 : 0;
+  const badge = (b?: Item["badge"]) => b === "approvals" ? approvals.data?.total ?? 0 : b === "pwreset" ? resets.data?.pending ?? 0 : b === "billreq" ? (reviewer ? (counts.data?.billRequestsAwaiting ?? 0) + (counts.data?.billRequestsToPost ?? 0) : counts.data?.billRequestsDraft ?? 0) : b === "custreq" ? counts.data?.customerRequestsPending ?? 0 : 0;
   useEffect(() => { setOpen(false); setMenu(false); }, [loc.pathname]);
   useEffect(() => { if (desktop) setOpen(false); }, [desktop]);
   useEffect(() => {                                       // drawer open: Escape closes it, the page behind does not scroll

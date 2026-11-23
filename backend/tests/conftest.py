@@ -42,7 +42,6 @@ _PROPOSED_DIR = os.path.join(os.path.dirname(__file__), "..", "alembic", "propos
 # 0008 (route scope ALL/SPECIFIC and shop coordinates) is what the application code under test needs, so the suite always applies it. It is still only
 # *proposed*: not in alembic/versions/, so `alembic upgrade head` against the live project cannot apply it before the owner approves.
 _FEATURE_SQL = os.path.join(_PROPOSED_DIR, "0008_route_scope_and_shop_location.up.sql")
-_IDENTITY_SQL = os.path.join(_PROPOSED_DIR, "0009_user_identities.up.sql")  # Google sign-in links; also proposed only
 
 
 def _table_exists(name: str) -> bool:
@@ -91,7 +90,7 @@ def migrated():
         down = open(os.path.join(_PROPOSED_DIR, "0015_invoices.down.sql"), encoding="utf-8").read()
         _run_sql("update invoices set status = 'CANCELLED' where status = 'DRAFT'; update invoices set invoice_number = 'T-' || replace(id::text, '-', '') where invoice_number is null")
         _run_sql(down[down.index("end $$;") + len("end $$;"):])   # without its data-protection guard: the test database holds only test data
-    _run_sql("drop table if exists user_identities")
+    _run_sql("drop table if exists user_identities, password_reset_codes, password_reset_requests")   # 0009 (Google sign-in, removed) and 0035 live outside alembic's chain: remove what a previous run left behind
     _run_sql("drop function if exists app_salesman_has_route(uuid)")  # 0008 lives outside alembic's chain: remove what a previous run left behind
     # Imported (retailer-price-less) rows from the previous run block the 0010 downgrade by design; prices are never deleted in production, only here.
     _run_sql("do $$ begin if to_regclass('public.product_prices') is not null then alter table product_prices disable trigger trg_no_delete; "
@@ -111,7 +110,6 @@ def migrated():
     command.upgrade(cfg, "head")
     if os.environ.get("INAIVO_TEST_LIVE_SCHEMA") != "1":  # =1 mimics production today (0006 + 0010 only): used to prove the code degrades, see docs
         _run_sql(open(_FEATURE_SQL, encoding="utf-8").read())
-        _run_sql(open(_IDENTITY_SQL, encoding="utf-8").read())
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0011_agency_address_detail.up.sql"), encoding="utf-8").read())  # village/locality + district
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0012_inventory.up.sql"), encoding="utf-8").read())  # centralised inventory (Phase 1)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0013_sales_orders.up.sql"), encoding="utf-8").read())  # sales, orders, reservations, returns, closing (Phase 2)
@@ -129,6 +127,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0030_manual_hsn_code.up.sql"), encoding="utf-8").read())  # manual HSN code (no foreign key to the rule table)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0032_drop_distributor_price.up.sql"), encoding="utf-8").read())  # distributor purchase price removed
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0034_brand_controls_classification.up.sql"), encoding="utf-8").read())  # brand controls category and manufacturer
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0035_password_reset_requests.up.sql"), encoding="utf-8").read())  # admin-managed password reset requests
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

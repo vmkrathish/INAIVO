@@ -8,6 +8,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import 'role_dashboards.dart';
 import 'customer_dashboard.dart';
+import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
 final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/dashboard'));
@@ -38,7 +39,7 @@ class DashboardScreen extends ConsumerWidget {
         if (user.can('product:write')) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products/new'), icon: const Icon(Icons.add), label: const Text('Add product')),
         if (user.can('user:create:staff') || user.can('user:create:customer')) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/new'), icon: const Icon(Icons.group_add_outlined), label: const Text('Create user')),
       ],
-      child: AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(dashboardProvider), builder: (d) => _Body(d: d, user: user)),
+      child: AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(dashboardProvider), builder: (d) => _Body(d: d, user: user, resetCount: user.can('user:reset-password') ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0)),
     );
   }
 }
@@ -84,8 +85,8 @@ class _Stat extends StatelessWidget {
 }
 
 class _Body extends StatelessWidget {
-  final Map<String, dynamic> d; final AuthUser user;
-  const _Body({required this.d, required this.user});
+  final Map<String, dynamic> d; final AuthUser user; final int resetCount;
+  const _Body({required this.d, required this.user, this.resetCount = 0});
   @override
   Widget build(BuildContext context) {
     final products = _m(d['products']), people = _m(d['people']), stock = _m(d['stock']), approvals = _m(d['approvals']), sales = _m(d['sales']);
@@ -132,6 +133,11 @@ class _Body extends StatelessWidget {
     return LayoutBuilder(builder: (context, c) {
       final wide = c.maxWidth >= 1000;
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (resetCount > 0) Padding(padding: const EdgeInsets.only(bottom: 16), child: Container(
+          width: double.infinity, padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)),
+          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('$resetCount password reset ${resetCount == 1 ? 'request is' : 'requests are'} waiting.', style: const TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w700)),
+            TextButton(onPressed: () => context.go('/password-reset-requests'), child: const Text('Review them now'))]))),
         if (pendingTotal > 0 && user.can('product:approve')) Padding(padding: const EdgeInsets.only(bottom: 16), child: Container(
           width: double.infinity, padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)),
           child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
