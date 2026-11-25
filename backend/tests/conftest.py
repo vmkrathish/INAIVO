@@ -129,6 +129,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0034_brand_controls_classification.up.sql"), encoding="utf-8").read())  # brand controls category and manufacturer
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0035_password_reset_requests.up.sql"), encoding="utf-8").read())  # admin-managed password reset requests
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0036_product_field_approval.up.sql"), encoding="utf-8").read())  # field-level product approval for office staff
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0037_staff_guard_followup.up.sql"), encoding="utf-8").read())  # low-stock level stays with office staff; packaging is guarded in the database
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

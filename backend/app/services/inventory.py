@@ -163,6 +163,11 @@ def stock_rows(db: Session, *, location_type: str = "GODOWN", location_id: UUID 
                                                  {"lt": location_type, "loc": location_id, "prod": product_id, "q": f"%{search.strip()}%" if search and search.strip() else None, "held": held_only}).mappings()]
     summary = {"products": len(rows), "out_of_stock": sum(r["status"] == "OUT_OF_STOCK" for r in rows), "low": sum(r["status"] == "LOW" for r in rows),
                "total_pieces": sum(r["total_pieces"] for r in rows)}
+    per_product: dict = {}                           # a product held in several locations is split ONCE, on its combined pieces, exactly as the dashboard does
+    for r in rows:
+        held, pc = per_product.get(r["product_id"], (0, r["pieces_per_case"]))
+        per_product[r["product_id"]] = (held + r["total_pieces"], pc)
+    summary["total_cases"], summary["total_loose_pieces"] = qty.mixed_pack_split(per_product.values())
     cats: dict = {}
     for r in rows:                                   # category-wise view: counted over everything the search matched, before the category / status filters
         c = cats.setdefault(r["category_id"], {"id": r["category_id"], "name": r["category"] or "Uncategorised", "products": 0, "total_pieces": 0, "low": 0, "out_of_stock": 0})

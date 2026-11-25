@@ -49,3 +49,8 @@ Applied to production 2026-11-25. Policies and one trigger only; no data is chan
 - `trg_aa_staff_columns` (BEFORE UPDATE on `products`): office staff may change only name, HSN code and image of an approved product; any other column is refused with 42501.
 - `product_change_requests`: `staff_all` replaced by `staff_read`, `staff_insert` (own requests only) and `admin_update`; `trg_admin_decision` now also protects reviewed_by / reviewed_at / review_note.
 - Down script restores the previous policies and trigger arguments.
+
+## 0037_staff_guard_followup (audit follow-up to 0036)
+Applied to production 2026-11-25. Functions and one trigger only; no data is changed.
+- `low_stock_pieces` is an inventory control (inventory:write, which office staff already hold), so the 0036 column guard no longer refuses it.
+- `trg_aa_staff_packaging` on `product_packaging_options`: office staff cannot insert, update or delete packaging of an APPROVED product directly (42501); a PENDING / REJECTED product stays editable by its author. Administrators and the approval functions are unaffected.

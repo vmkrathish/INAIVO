@@ -1,6 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from app.core import quantity as qty
 from app.security.principal import Principal
 
 LOW_STOCK_DEFAULT_CASES = 2
@@ -16,18 +17,7 @@ _ACTIONS = {
 }
 
 
-def mixed_pack_split(rows) -> tuple[int, int]:
-    """(whole cases, loose pieces) over (pieces on hand, pieces per case) pairs. Each product is split by its OWN pack size, never one common size, and the results are
-    added up: a mixed-pack total. A product with no usable case size has no cases: all of its pieces count as loose, so cases x pack size + loose always rebuilds the pieces."""
-    cases = loose = 0
-    for pieces, ppc in rows:
-        pieces = max(int(pieces), 0)
-        if ppc and ppc > 0:
-            cases += pieces // ppc
-            loose += pieces % ppc
-        else:
-            loose += pieces
-    return cases, loose
+mixed_pack_split = qty.mixed_pack_split   # one shared calculation (app.core.quantity); kept under this name for callers and tests
 
 
 def build(db: Session, principal: Principal) -> dict:

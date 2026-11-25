@@ -228,7 +228,7 @@ def test_salesman_and_customer_cannot_edit_price_or_request_anything(client, wor
 def test_database_lets_office_staff_change_only_name_hsn_and_image_on_an_approved_product(world):
     with app_conn(user_id=world.office, role="OFFICE_STAFF") as c:
         run(c, "update products set name = 'Direct name', hsn_code = '2202', updated_by = :u where id = :p", p=world.product, u=world.office)
-        for column, value in (("description", "'x'"), ("barcode", "'123'"), ("tax_rate", "12"), ("low_stock_pieces", "5")):
+        for column, value in (("description", "'x'"), ("barcode", "'123'"), ("tax_rate", "12"), ("status", "'INACTIVE'"), ("product_code", "'HACK'")):
             with pytest.raises(DBAPIError, match="only the name, HSN code and image"):
                 run(c, f"update products set {column} = {value} where id = :p", p=world.product)
             c.rollback()
@@ -324,3 +324,90 @@ def test_a_zero_or_missing_pack_size_is_refused(client, world):
     assert client.put(f"/api/v1/products/{pid}/packaging", headers=admin, json={}).status_code == 422
     with pytest.raises(DBAPIError, match="full-case option is required"):     # and the database will not keep an approved product without a case size
         osql("update product_packaging_options set active = false where product_id = :p and unit_code = 'CASE'", p=world.product)
+
+
+# ---- audit follow-up (0037): every column and every write path is classified ---------------------------------------------------------------------
+# Where each products column stands. A new column fails test_every_products_column_is_classified until someone decides which side it is on.
+COLUMN_RULES = {
+    "name": "office now", "hsn_code": "office now", "image_file_id": "office now",
+    "description": "approval", "barcode": "approval", "brand_id": "approval", "category_id": "approval (follows the brand)", "manufacturer_id": "approval (follows the brand)",
+    "tax_rate": "approval (administrator only: no edit path exists)", "status": "administrator only", "product_code": "fixed after creation",
+    "low_stock_pieces": "inventory control (inventory:write), not catalogue data",
+    "id": "system", "created_by": "system", "updated_by": "system", "approved_by": "system", "approved_at": "system", "rejection_reason": "system",
+    "created_at": "system", "updated_at": "system",
+}
+
+
+def test_every_products_column_is_classified():
+    cols = {r[0] for r in osql("select column_name from information_schema.columns where table_schema = 'public' and table_name = 'products'")}
+    assert cols == set(COLUMN_RULES), f"unclassified: {cols - set(COLUMN_RULES)}, stale: {set(COLUMN_RULES) - cols}"
+    assert {k for k, v in COLUMN_RULES.items() if v.startswith("office now")} == P.STAFF_IMMEDIATE
+    assert {k for k, v in COLUMN_RULES.items() if v.startswith("approval") and k in P.FIELDS} == P.STAFF_NEEDS_APPROVAL
+
+
+def test_office_staff_can_still_set_the_low_stock_level(client, world):
+    off = H(client, world, "office")
+    assert client.put(f"/api/v1/inventory/products/{world.product}/low-stock", headers=off, json={"pieces": 45}).status_code == 204
+    assert osql("select low_stock_pieces from products where id = :p", p=world.product)[0][0] == 45
+    assert client.put(f"/api/v1/inventory/products/{world.product}/low-stock", headers=H(client, world, "salesman"), json={"pieces": 1}).status_code == 403
+
+
+def test_database_refuses_office_packaging_writes_on_an_approved_product(world):
+    pid = world.product
+    with app_conn(user_id=world.office, role="OFFICE_STAFF") as c:
+        for sql in ("update product_packaging_options set piece_quantity = piece_quantity + 1 where product_id = :p and unit_code = 'CASE'",
+                    "update product_packaging_options set active = false where product_id = :p",
+                    "delete from product_packaging_options where product_id = :p"):
+            with pytest.raises(DBAPIError, match="packaging of an approved product"):
+                run(c, sql, p=pid)
+            c.rollback()
+            run(c, "select set_config('app.user_id', :u, true), set_config('app.role', 'OFFICE_STAFF', true)", u=str(world.office))
+    assert osql("select piece_quantity from product_packaging_options where product_id = :p and unit_code = 'CASE' and active", p=pid)[0][0] == 9
+
+
+def test_office_staff_can_still_complete_packaging_of_their_own_pending_product(client, world):
+    off = H(client, world, "office")
+    pid = world.new_product(approved=False)
+    r = client.put(f"/api/v1/products/{pid}/packaging", headers=off, json={"piecesPerCase": 12, "halfCasePieces": 6, "quarterCasePieces": 3})
+    assert r.status_code == 200, r.text
+
+
+def test_administrator_packaging_change_still_works_in_the_database(client, world):
+    adm = H(client, world, "admin")
+    assert client.put(f"/api/v1/products/{world.product}/packaging", headers=adm, json={"piecesPerCase": 9, "halfCasePieces": None, "quarterCasePieces": None}).status_code == 200
+
+
+# ---- every stock display agrees (dashboard, office tile, Godown Stock, categories, Stock Reports) --------------------------------------------------
+def test_all_stock_views_agree_with_the_stock_tables(client, world):
+    adm, off = H(client, world, "admin"), H(client, world, "office")
+    for per_case, held in ((24, 125), (12, 29), (9, 40), (6, 0)):
+        pid = world.new_product(per_case=per_case, half=per_case // 2, quarter=per_case // 3)
+        if held:
+            world.stock(pid, held)
+    # the oracle: the stock tables themselves, split product by product. The dashboard and Stock Reports count every GODOWN location; the Godown Stock page and the
+    # office tile count active godowns only. Production has one active godown, so they are equal there (checked against production separately); the test database
+    # keeps inactive godowns from other tests, so each basis gets its own oracle.
+    def oracle(active_only):
+        rows = osql("select p.id, sum(b.quantity_pieces), (select o.piece_quantity from product_packaging_options o where o.product_id = p.id and o.unit_code = 'CASE' and o.active) "
+                    "from products p join stock_balances b on b.product_id = p.id join stock_locations l on l.id = b.stock_location_id where p.status = 'APPROVED' and l.location_type = 'GODOWN'"
+                    + (" and l.active" if active_only else "") + " group by p.id")
+        return rows, sum(int(q) for _, q, _ in rows), sum(int(q) // n for _, q, n in rows if n), sum(int(q) % n if n else int(q) for _, q, n in rows)
+    rows, pieces, cases, loose = oracle(False)
+    dash = client.get("/api/v1/dashboard", headers=adm).json()["stock"]
+    assert (dash["godownPieces"], dash["godownCases"], dash["godownLoosePieces"]) == (pieces, cases, loose)
+    rep = client.get("/api/v1/inventory/reports/products", headers=adm).json()
+    assert sum(r["godownPieces"] for r in rep) == pieces                      # Stock Reports use the same godown stock
+    _, apieces, acases, aloose = oracle(True)
+    for who in (adm, off):                                                   # the office tile reads the Godown Stock summary
+        s = client.get("/api/v1/inventory/stock?limit=1", headers=who).json()["summary"]
+        assert (s["totalPieces"], s["totalCases"], s["totalLoosePieces"]) == (apieces, acases, aloose)
+    full = client.get("/api/v1/inventory/stock?limit=500", headers=adm).json()
+    assert sum(c["totalPieces"] for c in full["categories"]) == apieces       # Stock by Category adds back up to the same total
+    if full["total"] <= 500:
+        assert sum(r["totalPieces"] for r in full["items"]) == apieces        # Godown Stock rows too (nothing counted twice)
+    if apieces == pieces:                                                    # one active godown, as in production: every view shows one and the same figure
+        assert (s["totalPieces"], s["totalCases"], s["totalLoosePieces"]) == (dash["godownPieces"], dash["godownCases"], dash["godownLoosePieces"])
+    low = {x["productId"]: x for x in dash["lowStock"]}
+    for pid, q, n in rows:                                                    # the low-stock table shows the same case count per product
+        if str(pid) in low:
+            assert low[str(pid)]["pieces"] == int(q) and low[str(pid)]["cases"] == int(q) // n

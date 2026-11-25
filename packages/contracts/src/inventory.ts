@@ -16,7 +16,7 @@ export const StockRow = z.object({
   loadedPieces: Int, soldPieces: Int, returnedPieces: Int, openingPieces: Int, remainingPieces: Int,
 });
 export type StockRow = z.infer<typeof StockRow>;
-export const StockSummary = z.object({ products: Int, outOfStock: Int, low: Int, totalPieces: Int });
+export const StockSummary = z.object({ products: Int, outOfStock: Int, low: Int, totalPieces: Int, totalCases: Int.optional(), totalLoosePieces: Int.optional() });
 export const StockCategory = z.object({ id: Id.nullable(), name: z.string(), products: Int, totalPieces: Int, low: Int, outOfStock: Int });
 export const StockList = z.object({ items: z.array(StockRow), total: Int, summary: StockSummary, categories: z.array(StockCategory).default([]) });
 export type StockList = z.infer<typeof StockList>;

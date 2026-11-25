@@ -6,6 +6,7 @@ import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import 'dashboard_screen.dart' show godownSplitLines;
 
 String _greeting() { final h = DateTime.now().hour; return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 
@@ -58,7 +59,7 @@ class OfficeDashboard extends ConsumerWidget {
         _Tile(to: '/bill-requests', icon: Icons.check_circle_outline, label: 'Approved, ready to bill', value: v(c['billRequestsToPost']), hot: n(c['billRequestsToPost']) > 0),
         _Tile(to: '/customer-requests', icon: Icons.person_add_alt_outlined, label: 'Customer requests', value: v(c['customerRequestsPending']), hot: n(c['customerRequestsPending']) > 0),
         _Tile(to: '/inventory/inwards', icon: Icons.move_to_inbox_outlined, label: 'Stock inwards pending', value: v(inwards?['total'])),
-        _Tile(to: '/inventory/stock', icon: Icons.warehouse_outlined, label: 'Godown stock (pieces)', value: sum == null ? '–' : whole(sum['totalPieces']), hint: sum == null ? null : '${n(sum['low'])} low · ${n(sum['outOfStock'])} finished'),
+        _Tile(to: '/inventory/stock', icon: Icons.warehouse_outlined, label: 'Godown stock (pieces)', value: sum == null ? '–' : whole(sum['totalPieces']), hint: sum == null ? null : '${n(sum['low'])} low · ${n(sum['outOfStock'])} finished\n${godownSplitLines({'godownCases': sum['totalCases'], 'godownLoosePieces': sum['totalLoosePieces']}).join('\n')}'),
         const _Tile(to: '/orders', icon: Icons.shopping_cart_outlined, label: 'Orders', value: 'Open'),
       ]),
       const SizedBox(height: 16),

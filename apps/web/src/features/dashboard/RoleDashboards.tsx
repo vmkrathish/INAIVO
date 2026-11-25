@@ -13,7 +13,7 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good 
 const live = { refetchInterval: 30_000, refetchOnWindowFocus: true, staleTime: 5_000 } as const;
 
 /** A big, tappable work tile: what needs doing, and how many. */
-function Tile({ to, icon, label, value, hint, hot }: { to: string; icon: string; label: string; value: React.ReactNode; hint?: string; hot?: boolean }) {
+function Tile({ to, icon, label, value, hint, hot }: { to: string; icon: string; label: string; value: React.ReactNode; hint?: React.ReactNode; hot?: boolean }) {
   return (
     <Link to={to} className={`x-tile${hot ? " hot" : ""}`}>
       <span className="x-tile-icon"><Icon name={icon} /></span>
@@ -45,7 +45,7 @@ export function OfficeDashboard() {
         <Tile to="/bill-requests" icon="check" label="Approved, ready to bill" value={c?.billRequestsToPost ?? "–"} hot={(c?.billRequestsToPost ?? 0) > 0} />
         <Tile to="/customer-requests" icon="users" label="Customer requests" value={c?.customerRequestsPending ?? "–"} hot={(c?.customerRequestsPending ?? 0) > 0} />
         <Tile to="/inventory/inwards" icon="inbox" label="Stock inwards pending" value={inwards.data?.total ?? "–"} />
-        <Tile to="/inventory/stock" icon="warehouse" label="Godown stock (pieces)" value={s ? s.totalPieces.toLocaleString("en-IN") : "–"} hint={s ? `${s.low} low · ${s.outOfStock} finished` : undefined} />
+        <Tile to="/inventory/stock" icon="warehouse" label="Godown stock (pieces)" value={s ? s.totalPieces.toLocaleString("en-IN") : "–"} hint={s ? <><span>{s.low} low · {s.outOfStock} finished</span><span className="x-godown-split"><small data-testid="godown-cases">{(s.totalCases ?? 0).toLocaleString("en-IN")} Cases <i title="Counted product by product, each in its own pack size">(mixed packs)</i></small><small data-testid="godown-loose">{(s.totalLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small></span></> : undefined} />
         <Tile to="/orders" icon="cart" label="Orders" value="Open" />
       </div>
       <div className="x-grid cols-2" style={{ marginTop: 18 }}>

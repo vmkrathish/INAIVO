@@ -42,6 +42,18 @@ def split(total: int, per_case: int | None) -> tuple[int, int]:
     return total // per_case, total % per_case
 
 
+def mixed_pack_split(rows) -> tuple[int, int]:
+    """(whole cases, loose pieces) over (pieces on hand, pieces per case) pairs. Each product is split by its OWN pack size, never one common size, and the results are
+    added up: a mixed-pack total. A product with no usable case size has no cases: all of its pieces count as loose, so cases x pack size + loose always rebuilds the pieces.
+    The one place this is calculated: the dashboards and the stock summaries all use it."""
+    cases = loose = 0
+    for pieces, ppc in rows:
+        c, l = split(max(int(pieces), 0), ppc)
+        cases += c
+        loose += l
+    return cases, loose
+
+
 def total_pieces(cases: int, loose: int, per_case: int | None) -> int:
     cases, loose = _whole("Cases", cases), _whole("Loose pieces", loose)
     if cases and (not per_case or per_case < 1):

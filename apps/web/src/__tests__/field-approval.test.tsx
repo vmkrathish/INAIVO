@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProductFormPage, PENDING_MESSAGE } from "../features/catalogue/ProductFormPage.tsx";
 import { ApprovalsPage } from "../features/approvals/ApprovalsPage.tsx";
 import { DashboardPage } from "../features/dashboard/DashboardPage.tsx";
+import { OfficeDashboard } from "../features/dashboard/RoleDashboards.tsx";
 import { ToastProvider } from "../components/ui.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 
@@ -150,5 +151,16 @@ describe("Dashboard godown card", () => {
     await screen.findByText("Pieces on hand");
     expect(screen.getByTestId("godown-cases").textContent).toContain("0 Cases");
     expect(screen.getByTestId("godown-loose").textContent).toBe("0 Loose Pieces");
+  });
+});
+
+describe("Office dashboard godown tile", () => {
+  it("shows the same pieces, cases and loose pieces as the Admin card, from the stock summary", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => String(input).includes("/inventory/stock") ? json({ items: [], total: 0, categories: [], summary: { products: 3, outOfStock: 1, low: 2, totalPieces: 53695, totalCases: 4120, totalLoosePieces: 215 } }) : String(input).includes("/notifications") ? json({ unread: 0, items: [] }) : json({}));
+    asRole("OFFICE_STAFF", ["product:write", "inventory:read"]);
+    wrap(<OfficeDashboard />);
+    expect(await screen.findByText("53,695")).toBeTruthy();
+    expect(screen.getByTestId("godown-cases").textContent).toContain("4,120 Cases");
+    expect(screen.getByTestId("godown-loose").textContent).toBe("215 Loose Pieces");
   });
 });
