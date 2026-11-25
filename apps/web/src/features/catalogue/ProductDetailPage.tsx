@@ -79,9 +79,8 @@ export function ProductDetailPage() {
       {modal === "history" && <PriceHistoryModal product={p} onClose={() => setModal(null)} />}
       {modal === "image" && <Modal title={p.imageFileId ? "Replace product image" : "Add product image"} onClose={() => { setModal(null); setFile(null); }}
         footer={<><Button variant="secondary" onClick={() => { setModal(null); setFile(null); }}>Cancel</Button><Button disabled={!file} loading={act.isPending} onClick={() => act.mutate({ run: async () => { const fid = await apiUpload(file!, "product_image"); await api(`/products/${p.id}/image`, { method: "PUT", body: JSON.stringify({ fileId: fid }) }, Product); },
-          ok: admin || p.status === "PENDING" || p.status === "REJECTED" ? "Image saved." : "Image submitted for approval." })}>Save image</Button></>}>
+          ok: "Image saved." })}>Save image</Button></>}>
         <ImagePicker file={file} onFile={setFile} currentFileId={p.imageFileId} name={p.name} maxMb={3} />
-        {!admin && p.status !== "PENDING" && p.status !== "REJECTED" && <div className="muted small" style={{ marginTop: 12 }}>This product is approved, so the new image goes to an administrator for approval first.</div>}
       </Modal>}
       {modal === "reject" && <ConfirmDialog title="Reject this product?" confirmLabel="Reject product" danger busy={act.isPending} reason={{ label: "Reason (shown to the person who proposed it)", min: 3 }} onClose={() => setModal(null)}
         onConfirm={(r) => act.mutate({ run: post(`/products/${p.id}/reject`, { reason: r }), ok: "Product rejected." })}><span>{p.name} will not appear in the catalogue.</span></ConfirmDialog>}

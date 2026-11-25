@@ -45,7 +45,7 @@ export function Layout() {
   const loc = useLocation(), nav = useNavigate(), menuRef = useRef<HTMLDivElement>(null);
   const staff = user.permissions.includes("product:write");
   const agency = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyHeader), retry: false });
-  const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api("/approvals", {}, Approvals), enabled: staff, refetchInterval: 60_000, retry: false });
+  const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api("/approvals", {}, Approvals), enabled: staff, refetchInterval: 30_000, retry: false });
   const resetAdmin = user.permissions.includes("user:reset-password");
   const resets = useQuery({ queryKey: ["password-reset-count"], queryFn: () => api("/password-reset-requests/count", {}, ResetCount), enabled: resetAdmin, refetchInterval: 30_000, retry: false });
   const reviewer = user.permissions.includes("request:review"), requester = user.permissions.includes("request:bill:create");

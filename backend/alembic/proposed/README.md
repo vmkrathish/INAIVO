@@ -43,3 +43,9 @@ Catalogue import: `python -m app.cli import-catalogue --admin-phone P [--dry-run
 
 Adds `password_reset_requests` and `password_reset_codes` (both with row-level security; no password or token is ever stored, codes are kept only as a keyed hash). Additive: nothing existing is altered. Rollback drops only these two tables.
 `0009_user_identities` (Google sign-in links) is no longer used by the application; the table is empty and is left in place until a separate approval to drop it.
+
+## 0036_product_field_approval (field-level product approval)
+Applied to production 2026-11-25. Policies and one trigger only; no data is changed or deleted.
+- `trg_aa_staff_columns` (BEFORE UPDATE on `products`): office staff may change only name, HSN code and image of an approved product; any other column is refused with 42501.
+- `product_change_requests`: `staff_all` replaced by `staff_read`, `staff_insert` (own requests only) and `admin_update`; `trg_admin_decision` now also protects reviewed_by / reviewed_at / review_note.
+- Down script restores the previous policies and trigger arguments.

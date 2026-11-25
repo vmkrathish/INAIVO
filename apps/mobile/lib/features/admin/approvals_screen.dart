@@ -2,14 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
+import '../../data/api_failure.dart';
 import '../../data/auth_repository.dart';
+import '../shell/notifications.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../catalogue/price_dialogs.dart';
 import '../shell/app_shell.dart' show approvalsProvider;
 
-const _fieldLabel = {'name': 'Name', 'description': 'Description', 'barcode': 'Barcode', 'category_id': 'Category', 'brand_id': 'Brand', 'manufacturer_id': 'Manufacturer', 'image_file_id': 'Product image'};
 const _paths = {'product': 'products', 'price': 'prices', 'change': 'change-requests'};
 
 /// Everything waiting for an administrator: new products, price changes and edits to approved products. GET /approvals, then approve / reject.
@@ -24,17 +25,42 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
   Future<void> _decide(String kind, String id, String label, {required bool approve}) async {
     String? reason;
     if (!approve) {
-      reason = await askReason(context, title: 'Reject $label?');
+      reason = await askReason(context, title: 'Reject $label?', optional: kind == 'change');
       if (reason == null) return;
+    } else {
+      final detail = kind == 'price' ? 'The new price becomes the active price from now on; the old price stays in the history.' : kind == 'change' ? 'Only the requested fields are applied to the product.' : 'The product becomes available.';
+      if (!await confirmDialog(context, title: 'Approve this?', body: '$label. $detail', confirm: 'Approve')) return;
     }
     setState(() => _busyId = id);
     try {
       final api = ref.read(apiProvider);
-      await api.post('/${_paths[kind]}/$id/${approve ? 'approve' : 'reject'}', approve ? null : {'reason': reason});
-      refreshCatalogue(ref); ref.invalidate(approvalsProvider);
+      Future<void> send({bool ack = false}) => api.post('/${_paths[kind]}/$id/${approve ? 'approve' : 'reject'}', approve ? (ack ? {'acknowledgeConflict': true} : null) : {'reason': reason});
+      try { await send(); } catch (e) {
+        // the product changed after the request was made: approving over it needs a second, explicit yes
+        if (approve && kind == 'change' && ApiFailure.from(e).code == 'STALE_REQUEST') {
+          if (!mounted || !await confirmDialog(context, title: 'Product changed since this request', body: '$label was edited after this request was made, so the approved values are no longer the ones the requester saw. Approving applies the requested fields on top of the current product. Reject it instead if the request is out of date.', confirm: 'Approve anyway', danger: true)) { if (mounted) setState(() => _busyId = null); return; }
+          await send(ack: true);
+        } else { rethrow; }
+      }
+      refreshCatalogue(ref); ref.invalidate(approvalsProvider); ref.invalidate(notificationsProvider);
       if (mounted) notify(context, approve ? 'Approved: $label' : 'Rejected: $label');
     } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
     if (mounted) setState(() => _busyId = null);
+  }
+
+  /// Field by field: what is approved now against what was asked for. A field the product has moved on from since the request is flagged.
+  Widget _comparison(Map<String, dynamic> c) {
+    final rows = ((c['changes'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    return Padding(padding: const EdgeInsets.only(top: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, key: const ValueKey('field-comparison'), children: [
+      if (c['conflict'] == true) const Text('This product was changed after the request was made. Check the current values before approving.', style: TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600, fontSize: 12.5)),
+      for (final r in rows) Padding(padding: const EdgeInsets.only(top: 3), child: Text.rich(TextSpan(style: const TextStyle(fontSize: 13), children: [
+        TextSpan(text: '${r['label']}: ', style: const TextStyle(fontWeight: FontWeight.w600)),
+        TextSpan(text: '${r['current'] ?? '—'}', style: const TextStyle(color: InaivoColors.inkMuted)),
+        const TextSpan(text: '  →  '),
+        TextSpan(text: '${r['requested'] ?? 'cleared'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+        if (r['conflict'] == true) const TextSpan(text: '  (changed since the request)', style: TextStyle(color: InaivoColors.brick)),
+      ]))),
+    ]));
   }
 
   @override
@@ -75,10 +101,10 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
               OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40), foregroundColor: InaivoColors.brick), onPressed: _busyId == '${p['id']}' ? null : () => _decide('price', '${p['id']}', '${p['productName']} price', approve: false), child: const Text('Reject')),
               FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 40)), onPressed: () => showRetailerPriceDialog(context, ref, priceId: '${p['id']}', productId: '${p['productId']}', name: '${p['productName']}', caseMrp: p['caseMrp'] as String?), child: const Text('Set retailer price')),
             ]))]))],
-          if (changes.isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Edits to approved products', subtitle: '${changes.length} waiting', child: Column(children: [for (final c in changes) item(
+          if (changes.isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Product modifications', subtitle: '${changes.length} waiting', child: Column(children: [for (final c in changes) item(
             title: '${c['productName'] ?? 'Product'}', goto: c['productId'] == null ? null : '/products/${c['productId']}',
-            sub: '${c['productCode'] ?? ''} · requested by ${c['requestedByName'] ?? 'unknown'} · ${dateText(c['createdAt'], time: true)}',
-            extra: Padding(padding: const EdgeInsets.only(top: 4), child: Text([for (final e in (c['proposedData'] as Map).entries) '${_fieldLabel[e.key] ?? e.key}: ${'${e.key}'.endsWith('_id') ? 'changed' : (e.value ?? '—')}'].join('  ·  '))),
+            sub: '${c['productCode'] ?? ''} · ${c['requestType'] ?? 'Product Modification'} · requested by ${c['requestedByName'] ?? 'unknown'} · ${dateText(c['createdAt'], time: true)} · ${c['status'] ?? 'PENDING'}',
+            extra: _comparison(c),
             action: admin ? actions('change', '${c['id']}', '${c['productName'] ?? 'change'}') : null)]))],
           if (stock > 0) ...[const SizedBox(height: 16), SectionCard(title: 'Stock inwards', child: Text('$stock stock inward${stock == 1 ? '' : 's'} waiting. Stock inward is not available in the app yet.', style: const TextStyle(color: InaivoColors.inkMuted)))],
         ]);

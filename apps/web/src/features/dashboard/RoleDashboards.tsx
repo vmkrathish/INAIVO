@@ -6,6 +6,7 @@ import { useAuth } from "../../lib/auth-store.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Card, CardHead, EmptyState, ErrorState, SkeletonRows } from "../../components/ui.tsx";
 import { Icon } from "../../components/Icon.tsx";
+import { NotificationsCard } from "./NotificationsCard.tsx";
 import { RequestBadge } from "../requests/shared.tsx";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
@@ -38,6 +39,7 @@ export function OfficeDashboard() {
           <p>{counts.isLoading ? "Checking what is waiting…" : todo === 0 ? "Nothing is waiting for you right now." : `${todo} ${todo === 1 ? "item is" : "items are"} waiting for the office.`}</p></div>
         <div className="x-hero-actions"><Link className="x-btn" to="/inventory/inwards"><Icon name="inbox" />Record stock inward</Link><Link className="x-btn secondary" to="/inventory/vehicles"><Icon name="truck" />Load a vehicle</Link></div>
       </div>
+      <div style={{ marginBottom: 16 }}><NotificationsCard /></div>
       <div className="x-tiles">
         <Tile to="/bill-requests" icon="rupee" label="Bill requests to review" value={c?.billRequestsAwaiting ?? "–"} hot={(c?.billRequestsAwaiting ?? 0) > 0} />
         <Tile to="/bill-requests" icon="check" label="Approved, ready to bill" value={c?.billRequestsToPost ?? "–"} hot={(c?.billRequestsToPost ?? 0) > 0} />

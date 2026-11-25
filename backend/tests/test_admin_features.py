@@ -98,17 +98,17 @@ def test_a_rejected_product_can_be_corrected_and_resubmitted_by_office(client, w
 def test_editing_an_approved_product_office_submits_admin_applies(client, world):
     office, admin = H(client, world, "office"), H(client, world, "admin")
     pid = str(world.product)
-    r = client.patch(f"/api/v1/products/{pid}", headers=office, json={"name": "Renamed by office"})
-    assert r.status_code == 202 and r.json()["name"] == "Sample product" and r.json()["pendingChangeRequests"] >= 1  # nothing changed yet
-    cr = next(c for c in client.get("/api/v1/approvals", headers=admin).json()["changeRequests"] if c["productId"] == pid and c["proposedData"].get("name") == "Renamed by office")
+    r = client.patch(f"/api/v1/products/{pid}", headers=office, json={"description": "Renamed by office"})
+    assert r.status_code == 202 and r.json()["description"] != "Renamed by office" and r.json()["pendingChangeRequests"] >= 1  # nothing changed yet
+    cr = next(c for c in client.get("/api/v1/approvals", headers=admin).json()["changeRequests"] if c["productId"] == pid and c["proposedData"].get("description") == "Renamed by office")
     assert client.post(f"/api/v1/change-requests/{cr['id']}/approve", headers=office).status_code == 403
     assert client.post(f"/api/v1/change-requests/{cr['id']}/approve", headers=admin).status_code == 204
-    assert client.get(f"/api/v1/products/{pid}", headers=admin).json()["name"] == "Renamed by office"
-    r = client.patch(f"/api/v1/products/{pid}", headers=office, json={"name": "Never applied"})
-    cr2 = next(c for c in client.get("/api/v1/approvals", headers=admin).json()["changeRequests"] if c["proposedData"].get("name") == "Never applied")
+    assert client.get(f"/api/v1/products/{pid}", headers=admin).json()["description"] == "Renamed by office"
+    r = client.patch(f"/api/v1/products/{pid}", headers=office, json={"description": "Never applied"})
+    cr2 = next(c for c in client.get("/api/v1/approvals", headers=admin).json()["changeRequests"] if c["proposedData"].get("description") == "Never applied")
     assert client.post(f"/api/v1/change-requests/{cr2['id']}/reject", headers=admin, json={"reason": "Not needed"}).status_code == 204
-    assert client.get(f"/api/v1/products/{pid}", headers=admin).json()["name"] == "Renamed by office"
-    assert client.patch(f"/api/v1/products/{pid}", headers=admin, json={"name": "Direct by admin"}).status_code == 200  # the approver edits directly
+    assert client.get(f"/api/v1/products/{pid}", headers=admin).json()["description"] == "Renamed by office"
+    assert client.patch(f"/api/v1/products/{pid}", headers=admin, json={"description": "Direct by admin"}).status_code == 200  # the approver edits directly
 
 
 def test_only_an_administrator_can_deactivate_and_the_catalogue_follows(client, world):
@@ -156,10 +156,12 @@ def test_price_proposals_history_and_snapshots(client, world):
     assert client.get(f"/api/v1/products/{pid}/prices", headers=admin).json()[0]["rejectionReason"] == "Too high"
 
 
-def test_packaging_is_admin_only_validated_and_keeps_internal_unit_prices(client, world):
+def test_packaging_is_applied_by_admin_only_validated_and_keeps_internal_unit_prices(client, world):
     office, admin = H(client, world, "office"), H(client, world, "admin")
     pid = str(world.product)
-    assert client.put(f"/api/v1/products/{pid}/packaging", headers=office, json={"piecesPerCase": 12}).status_code == 403
+    asked = client.put(f"/api/v1/products/{pid}/packaging", headers=office, json={"piecesPerCase": 12})
+    assert asked.status_code == 202 and asked.json()["packaging"]["piecesPerCase"] == 9   # office staff can only ask: the approved packaging stays until an administrator decides
+    assert client.put(f"/api/v1/products/{pid}/packaging", headers=H(client, world, "salesman"), json={"piecesPerCase": 12}).status_code == 403
     assert client.put(f"/api/v1/products/{pid}/packaging", headers=admin, json={"piecesPerCase": 12, "halfCasePieces": 12}).json()["code"] == "INVALID_PACKAGING"
     r = client.put(f"/api/v1/products/{pid}/packaging", headers=admin, json={"piecesPerCase": 12, "halfCasePieces": 6})
     assert r.json()["packaging"] == {"piecesPerCase": 12, "halfCasePieces": 6, "quarterCasePieces": None}
@@ -442,7 +444,7 @@ def upload(client, fake, headers, name="a.png", size=2048, purpose="product_imag
     return j["fileId"]
 
 
-def test_product_image_upload_replace_preview_and_the_approval_rule(client, world, fake):
+def test_product_image_upload_replace_preview_and_the_immediate_rule(client, world, fake):
     office, admin, cust = H(client, world, "office"), H(client, world, "admin"), H(client, world, "cust_user1")
     pending = client.post("/api/v1/products", headers=office, json=body(world)).json()["id"]
     f1 = upload(client, fake, office)
@@ -450,9 +452,8 @@ def test_product_image_upload_replace_preview_and_the_approval_rule(client, worl
     approved = str(world.product)
     f2 = upload(client, fake, office, "b.png")
     r = client.put(f"/api/v1/products/{approved}/image", headers=office, json={"fileId": f2})
-    assert r.status_code == 202 and r.json()["imageFileId"] is None  # an approved product: submitted for approval
-    cr = next(c for c in client.get("/api/v1/approvals", headers=admin).json()["changeRequests"] if c["productId"] == approved and "image_file_id" in c["proposedData"])
-    assert client.post(f"/api/v1/change-requests/{cr['id']}/approve", headers=admin).status_code == 204
+    assert r.status_code == 200 and r.json()["imageFileId"] == f2 and r.json()["updateOutcome"]["pending"] == []  # the picture is one of the fields office staff change at once: no approval
+    assert not [c for c in client.get("/api/v1/approvals", headers=admin).json()["changeRequests"] if c["productId"] == approved and "image_file_id" in c["proposedData"]]
     shown = client.get(f"/api/v1/products/{approved}", headers=cust).json()
     assert shown["imageFileId"] == f2
     url = client.get(f"/api/v1/files/{shown['imageFileId']}/download-url", headers=cust)  # shops see the picture through a signed URL

@@ -6,7 +6,7 @@ export const Dashboard = z.object({
   products: z.object({ total: n, approved: n, pending: n, inactive: n, rejected: n }),
   people: z.object({ customers: n, officeStaff: n, salesmen: n, admins: n }),
   stock: z.object({
-    godownPieces: n, lowStockThresholdCases: n, lowStockCount: n,
+    godownPieces: n, godownCases: n.optional(), godownLoosePieces: n.optional(), lowStockThresholdCases: n, lowStockCount: n,
     lowStock: z.array(z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), pieces: n, cases: n.nullable() })),
     byCategory: z.array(z.object({ name: z.string(), pieces: n })),
   }),

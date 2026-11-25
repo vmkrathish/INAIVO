@@ -11,9 +11,66 @@ from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.domain.packaging import Packaging, PackagingError, validate_packaging
 from app.models import FileAssets, Products
 from app.security.principal import Principal
+from app.services.notifications import admin_ids, notify
 
 UNITS = (("CASE", "Case"), ("HALF_CASE", "Half case"), ("QUARTER_CASE", "Quarter case"), ("PIECE", "Piece"))
 FIELDS = ("name", "description", "barcode", "category_id", "brand_id", "manufacturer_id", "image_file_id", "hsn_code")
+
+
+# ---------------------------------------------------------------- who may change which field
+# Every editable field of a product, in one place. Administrators change any of them at once. Office staff on an APPROVED product change STAFF_IMMEDIATE
+# at once and everything else becomes a pending request: the approved value stays in force until an administrator decides. Category and manufacturer are
+# not chosen by anyone: they follow the brand, so they travel with a brand request. Outside this tuple: packaging (pieces per case, half, quarter),
+# piece MRP and the retailer price (the price workflow, below) and status (administrator only) always need an administrator when office staff ask.
+STAFF_IMMEDIATE = frozenset({"name", "hsn_code", "image_file_id"})
+STAFF_NEEDS_APPROVAL = frozenset({"description", "barcode", "brand_id", "category_id", "manufacturer_id"})
+if set(FIELDS) != STAFF_IMMEDIATE | STAFF_NEEDS_APPROVAL:
+    raise RuntimeError("every editable product field must be classified as immediate or approval-required for office staff")
+LABELS = {"name": "Name", "description": "Description", "barcode": "Barcode", "brand_id": "Brand", "category_id": "Category", "manufacturer_id": "Manufacturer",
+          "image_file_id": "Product image", "hsn_code": "HSN code", "packaging": "Packaging (pieces per case)", "status": "Status"}
+PENDING_MESSAGE = "Your product changes have been submitted for Admin approval. The existing approved product information will remain active until the changes are approved."
+
+
+def _jsonable(v):
+    return str(v) if isinstance(v, UUID) else v
+
+
+def _packaging_now(db: Session, product_id: UUID) -> dict:
+    rows = {r[0]: r[1] for r in db.execute(text("select unit_code, piece_quantity from product_packaging_options where product_id = :p and active"), {"p": product_id})}
+    return {"pieces_per_case": rows.get("CASE"), "half_case_pieces": rows.get("HALF_CASE"), "quarter_case_pieces": rows.get("QUARTER_CASE")}
+
+
+def _names(keys) -> str:
+    return ", ".join(LABELS.get(k, k) for k in sorted(keys))
+
+
+def _submit_request(db: Session, principal: Principal, p: Products, fields: dict, base: dict) -> UUID:
+    """Stores what was asked for, plus the approved values the person was looking at (`_base`) so a later approval can tell whether they moved on. The product is not touched."""
+    payload = {k: _jsonable(v) for k, v in fields.items()}
+    for rid, data in db.execute(text("select id, proposed_data from product_change_requests where product_id = :p and requested_by = :u and status = 'PENDING'"), {"p": p.id, "u": principal.user_id}):
+        if {k: v for k, v in (data or {}).items() if not k.startswith("_")} == payload:
+            return rid   # the same request is already waiting: no duplicate
+    payload["_base"] = base
+    rid = db.execute(text("insert into product_change_requests (product_id, request_type, proposed_data, requested_by) values (:p, 'PRODUCT_UPDATE', cast(:d as jsonb), :u) returning id"),
+                     {"p": p.id, "d": json.dumps(payload), "u": principal.user_id}).scalar_one()
+    who = db.execute(text("select full_name from users where id = :u"), {"u": principal.user_id}).scalar() or "Office staff"
+    notify(db, admin_ids(db), title="Product change waiting for approval", body=f"{who} asked to change {_names(fields)} on {p.name} ({p.product_code}).", kind="PRODUCT_CHANGE_REQUESTED",
+           ref_type="product", ref_id=p.id, dedupe=f"cr:{rid}:requested")
+    notify(db, [principal.user_id], title="Change submitted for approval", body=PENDING_MESSAGE, kind="PRODUCT_CHANGE_SUBMITTED", ref_type="product", ref_id=p.id, dedupe=f"cr:{rid}:submitted")
+    return rid
+
+
+def change_conflicts(db: Session, product: Products, data: dict) -> list[str]:
+    """Requested fields whose approved value is no longer what the requester saw (an administrator or another approval changed it since)."""
+    base = data.get("_base") or {}
+    out = []
+    for k in data:
+        if k.startswith("_") or k not in base:
+            continue
+        cur = _packaging_now(db, product.id) if k == "packaging" else _jsonable(getattr(product, k, None))
+        if cur != base[k]:
+            out.append(k)
+    return out
 
 
 def _check_packaging(ppc: int, half: int | None, quarter: int | None) -> None:
@@ -135,8 +192,9 @@ def _collect_changes(req) -> dict:
     return changes
 
 
-def update_product(db: Session, principal: Principal, product_id: UUID, req) -> bool:
-    """Returns True when the change was applied now, False when it was submitted for approval (office staff changing an approved product)."""
+def update_product(db: Session, principal: Principal, product_id: UUID, req) -> dict:
+    """Saves what the caller may save now and queues the rest. Returns {"applied": [...], "pending": [...], "request_id": id | None}.
+    Administrator: everything now. Office staff on an approved product: name, HSN code and image now; every other field as one pending request."""
     p = db.get(Products, product_id)
     if p is None:
         raise not_found("Product")
@@ -150,51 +208,80 @@ def update_product(db: Session, principal: Principal, product_id: UUID, req) -> 
     admin = principal.has("product:approve")
     if new_status and not admin:
         raise forbidden("Only an administrator can activate or deactivate a product")
+    applied: list[str] = []
+    pending: list[str] = []
+    request_id = None
+    before: dict = {}
+    after: dict = {}
     try:
-        if admin:
-            if new_status and new_status != p.status.value:
+        if admin or p.status.value in ("PENDING", "REJECTED"):
+            was_rejected = p.status.value == "REJECTED" and not admin
+            before = {k: _jsonable(getattr(p, k)) for k in changes}
+            if admin and new_status and new_status != p.status.value:
                 if p.status.value not in ("APPROVED", "INACTIVE"):
                     raise conflict("NOT_ACTIVATABLE", "Only an approved product can be activated or deactivated")
+                before["status"] = p.status.value
                 p.status = new_status
-            _apply(db, p, changes, principal.user_id)
-            applied = True
-        elif p.status.value in ("PENDING", "REJECTED"):
-            was_rejected = p.status.value == "REJECTED"
+                applied.append("status")
             _apply(db, p, changes, principal.user_id)
             db.flush()
             if was_rejected:
                 db.execute(text("select resubmit_product(:p)"), {"p": p.id})  # editing a rejected product resubmits it (status itself is guarded)
                 db.refresh(p)
-            applied = True
+            applied += sorted(changes)
+            after = {k: _jsonable(getattr(p, k)) if k != "status" else str(getattr(p.status, "value", p.status)) for k in before}
         else:
             if not changes:
                 raise bad_request("NOTHING_TO_CHANGE", "No changes were sent")
-            payload = {k: (str(v) if isinstance(v, UUID) else v) for k, v in changes.items()}
-            db.execute(text("insert into product_change_requests (product_id, request_type, proposed_data, requested_by) values (:p, 'PRODUCT_UPDATE', cast(:d as jsonb), :u)"),
-                       {"p": p.id, "d": json.dumps(payload), "u": principal.user_id})
-            applied = False
+            now = {k: v for k, v in changes.items() if k in STAFF_IMMEDIATE}
+            later = {k: v for k, v in changes.items() if k not in STAFF_IMMEDIATE and k not in ("category_id", "manufacturer_id")}   # category and manufacturer follow the brand when it is approved
+            base = {k: _jsonable(getattr(p, k)) for k in later}
+            before = {k: _jsonable(getattr(p, k)) for k in now}
+            if now:
+                _apply(db, p, now, principal.user_id)   # the two kinds are handled independently: these are in effect now
+                db.flush()
+                applied = sorted(now)
+                after = {k: _jsonable(getattr(p, k)) for k in now}
+            if later:
+                request_id = _submit_request(db, principal, p, later, base)
+                pending = sorted(later)
         db.flush()
     except IntegrityError as e:
         db.rollback()
         raise _unique_error(e) from None
-    audit(db, actor_id=principal.user_id, action="product.updated" if applied else "product.change_requested", entity_type="product", entity_id=p.id, detail={"fields": sorted(changes)})
+    if applied:
+        audit(db, actor_id=principal.user_id, action="product.updated", entity_type="product", entity_id=p.id, detail={"fields": sorted(applied), "before": before, "after": after})
+    if pending:
+        audit(db, actor_id=principal.user_id, action="product.change_requested", entity_type="product", entity_id=p.id, detail={"fields": pending, "request_id": str(request_id)})
     db.commit()
-    return applied
+    return {"applied": applied, "pending": pending, "request_id": request_id, "message": PENDING_MESSAGE if pending else None}
 
 
-def set_packaging(db: Session, principal: Principal, product_id: UUID, req) -> None:
-    _need_approver(principal)  # how a product is ordered affects stock and bills: administrator only
-    if db.get(Products, product_id) is None:
+def set_packaging(db: Session, principal: Principal, product_id: UUID, req) -> dict:
+    """Pieces per case, half case and quarter case decide how a product is ordered and billed. An administrator sets them now; office staff on an approved
+    product submit them for approval and the approved packaging stays in force until then."""
+    p = db.get(Products, product_id)
+    if p is None:
         raise not_found("Product")
     _check_packaging(req.pieces_per_case, req.half_case_pieces, req.quarter_case_pieces)
+    wanted = {"pieces_per_case": req.pieces_per_case, "half_case_pieces": req.half_case_pieces, "quarter_case_pieces": req.quarter_case_pieces}
+    current = _packaging_now(db, product_id)
+    if not principal.has("product:approve") and p.status.value not in ("PENDING", "REJECTED"):
+        if wanted == current:
+            raise bad_request("NOTHING_TO_CHANGE", "The packaging is already like that")
+        rid = _submit_request(db, principal, p, {"packaging": wanted}, {"packaging": current})
+        audit(db, actor_id=principal.user_id, action="product.change_requested", entity_type="product", entity_id=product_id, detail={"fields": ["packaging"], "request_id": str(rid)})
+        db.commit()
+        return {"applied": [], "pending": ["packaging"], "request_id": rid, "message": PENDING_MESSAGE}
     _write_packaging(db, product_id, req.pieces_per_case, req.half_case_pieces, req.quarter_case_pieces)
     try:
         db.execute(text("set constraints all immediate"))
     except DBAPIError:
         db.rollback()
         raise bad_request("INVALID_PACKAGING", "That packaging combination is not allowed") from None
-    audit(db, actor_id=principal.user_id, action="product.packaging_changed", entity_type="product", entity_id=product_id)
+    audit(db, actor_id=principal.user_id, action="product.packaging_changed", entity_type="product", entity_id=product_id, detail={"before": current, "after": wanted})
     db.commit()
+    return {"applied": ["packaging"], "pending": [], "request_id": None, "message": None}
 
 
 def propose_price(db: Session, principal: Principal, product_id: UUID, req) -> UUID:
@@ -214,6 +301,11 @@ def propose_price(db: Session, principal: Principal, product_id: UUID, req) -> U
     if req.approve_now:
         db.execute(text("select approve_price(:i, :u, true)"), {"i": price_id, "u": principal.user_id})
     audit(db, actor_id=principal.user_id, action="price.proposed", entity_type="product", entity_id=product_id, detail={"approved": req.approve_now})
+    if not req.approve_now:
+        who = db.execute(text("select full_name from users where id = :u"), {"u": principal.user_id}).scalar() or "Office staff"
+        notify(db, admin_ids(db), title="Price change waiting for approval", body=f"{who} proposed a new price for {p.name} ({p.product_code}). The current approved price stays in force until you decide.",
+               kind="PRICE_CHANGE_REQUESTED", ref_type="product", ref_id=product_id, dedupe=f"price:{price_id}:requested")
+        notify(db, [principal.user_id], title="Price change submitted for approval", body=PENDING_MESSAGE, kind="PRICE_CHANGE_SUBMITTED", ref_type="product", ref_id=product_id, dedupe=f"price:{price_id}:submitted")
     db.commit()
     return price_id
 
@@ -290,15 +382,23 @@ def decide_product(db: Session, principal: Principal, product_id: UUID, approve:
 
 def decide_price(db: Session, principal: Principal, price_id: UUID, approve: bool, reason: str | None = None) -> None:
     _need_approver(principal)
-    row = db.execute(text("select product_id, approval_status::text, full_case_price from product_prices where id = :i"), {"i": price_id}).first()
+    row = db.execute(text("select product_id, approval_status::text, full_case_price, piece_mrp, pieces_per_case, created_by from product_prices where id = :i"), {"i": price_id}).first()
     if row is None:
         raise not_found("Price")
     if row[1] != "PENDING":
         raise conflict("NOT_PENDING", "This price has already been decided")
     if approve:
         _need_retailer_price(row[2])
+    prev = db.execute(text("select full_case_price, piece_mrp, pieces_per_case from product_prices where product_id = :p and approval_status = 'APPROVED' and effective_from <= now() "
+                           "and (effective_to is null or effective_to > now()) order by effective_from desc limit 1"), {"p": row[0]}).first()
     db.execute(text("select approve_price(:i, :u, :a, :r)"), {"i": price_id, "u": principal.user_id, "a": approve, "r": reason})
-    audit(db, actor_id=principal.user_id, action="price.approved" if approve else "price.rejected", entity_type="product", entity_id=row[0])
+    audit(db, actor_id=principal.user_id, action="price.approved" if approve else "price.rejected", entity_type="product", entity_id=row[0],
+          detail={"price_id": str(price_id), "reason": reason, "previous": None if prev is None else {"retailer": str(prev[0]), "pieceMrp": str(prev[1]), "piecesPerCase": prev[2]},
+                  "requested": {"retailer": None if row[2] is None else str(row[2]), "pieceMrp": None if row[3] is None else str(row[3]), "piecesPerCase": row[4]}})
+    pr = db.execute(text("select name, product_code from products where id = :p"), {"p": row[0]}).first()
+    notify(db, [row[5]], title="Price change approved" if approve else "Price change rejected",
+           body=(f"The new price for {pr[0]} ({pr[1]}) is now in effect." if approve else f"The new price for {pr[0]} ({pr[1]}) was rejected" + (f": {reason}" if reason else ".") + " The previous price stays in force."),
+           kind="PRICE_CHANGE_APPROVED" if approve else "PRICE_CHANGE_REJECTED", ref_type="product", ref_id=row[0], dedupe=f"price:{price_id}:decided")
     db.commit()
 
 
@@ -318,30 +418,60 @@ def set_retailer_price(db: Session, principal: Principal, price_id: UUID, retail
     return row[0]
 
 
-def decide_change_request(db: Session, principal: Principal, cr_id: UUID, approve: bool, note: str | None = None) -> None:
+def decide_change_request(db: Session, principal: Principal, cr_id: UUID, approve: bool, note: str | None = None, acknowledge_conflict: bool = False) -> None:
+    """Approve applies only the requested fields, after checking them again against the product as it is now. If the approved values moved on since the
+    request was made, the administrator must acknowledge that first. Reject changes nothing on the product. Either way the requester is told."""
     _need_approver(principal)
-    row = db.execute(text("select product_id, proposed_data, status::text from product_change_requests where id = :i for update"), {"i": cr_id}).first()
+    row = db.execute(text("select product_id, proposed_data, status::text, requested_by from product_change_requests where id = :i for update"), {"i": cr_id}).first()
     if row is None:
         raise not_found("Change request")
     if row[2] != "PENDING":
         raise conflict("NOT_PENDING", "This change has already been decided")
+    p = db.scalar(select(Products).where(Products.id == row[0]).with_for_update())
+    if p is None:
+        raise conflict("PRODUCT_GONE", "This product no longer exists; reject the request")
+    data = row[1] or {}
+    before: dict = {}
+    after: dict = {}
+    stale = change_conflicts(db, p, data)
     if approve:
-        p = db.get(Products, row[0])
-        changes = {k: (UUID(v) if k.endswith("_id") and isinstance(v, str) else v) for k, v in (row[1] or {}).items() if k in FIELDS}
+        if stale and not acknowledge_conflict:
+            raise conflict("STALE_REQUEST", f"The approved {_names(stale)} changed after this request was made. Compare the current values, then approve again to apply the request anyway.")
+        changes = {k: (UUID(v) if k.endswith("_id") and isinstance(v, str) else v) for k, v in data.items() if k in FIELDS}
+        if changes.get("brand_id") is not None:
+            changes["category_id"], changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"])   # a brand request brings its category and manufacturer
+        before = {k: _jsonable(getattr(p, k)) for k in changes}
         try:
             _apply(db, p, changes, principal.user_id)
             db.flush()
         except IntegrityError as e:
             db.rollback()
             raise _unique_error(e) from None
+        after = {k: _jsonable(getattr(p, k)) for k in changes}
+        pk = data.get("packaging")
+        if pk:
+            _check_packaging(pk["pieces_per_case"], pk.get("half_case_pieces"), pk.get("quarter_case_pieces"))
+            before["packaging"], after["packaging"] = _packaging_now(db, p.id), pk
+            _write_packaging(db, p.id, pk["pieces_per_case"], pk.get("half_case_pieces"), pk.get("quarter_case_pieces"))
+            try:
+                db.execute(text("set constraints all immediate"))
+            except DBAPIError:
+                db.rollback()
+                raise bad_request("INVALID_PACKAGING", "That packaging combination is not allowed") from None
     db.execute(text("update product_change_requests set status = :s, reviewed_by = :u, reviewed_at = now(), review_note = :n where id = :i"),
                {"s": "APPROVED" if approve else "REJECTED", "u": principal.user_id, "n": note, "i": cr_id})
-    audit(db, actor_id=principal.user_id, action="product.change_approved" if approve else "product.change_rejected", entity_type="product", entity_id=row[0])
+    asked = [k for k in data if not k.startswith("_")]
+    audit(db, actor_id=principal.user_id, action="product.change_approved" if approve else "product.change_rejected", entity_type="product", entity_id=p.id,
+          detail={"request_id": str(cr_id), "requested_by": str(row[3]), "fields": asked, "before": before, "after": after, "conflict_acknowledged": bool(stale and acknowledge_conflict), "reason": note})
+    notify(db, [row[3]], title="Product change approved" if approve else "Product change rejected",
+           body=(f"Your changes to {p.name} ({p.product_code}) ({_names(asked)}) were approved and are now in effect." if approve
+                 else f"Your changes to {p.name} ({p.product_code}) ({_names(asked)}) were rejected" + (f": {note}" if note else ".") + " The existing approved information stays active."),
+           kind="PRODUCT_CHANGE_APPROVED" if approve else "PRODUCT_CHANGE_REJECTED", ref_type="product", ref_id=p.id, dedupe=f"cr:{cr_id}:decided")
     db.commit()
 
 
-def set_image(db: Session, principal: Principal, product_id: UUID, file_id: UUID, storage=None) -> bool:
-    """Same approval rule as any other edit: an administrator applies it now; office staff on an approved product submit it for approval."""
+def set_image(db: Session, principal: Principal, product_id: UUID, file_id: UUID, storage=None) -> dict:
+    """The picture is one of the fields office staff may change at once (see STAFF_IMMEDIATE); the previous picture is discarded only after the new one is saved."""
     class _R:  # reuse update_product's logic for a single field
         def model_dump(self, exclude_unset=True):
             return {"image_file_id": file_id}
@@ -352,8 +482,8 @@ def set_image(db: Session, principal: Principal, product_id: UUID, file_id: UUID
         raise bad_request("INVALID_IMAGE", "Upload the image first and use the file you uploaded")
     product = db.get(Products, product_id)
     old_id = product.image_file_id if product is not None else None
-    applied = update_product(db, principal, product_id, _R())
-    if applied and storage is not None and old_id and old_id != file_id:   # the previous picture goes only after the new one is saved
+    outcome = update_product(db, principal, product_id, _R())
+    if "image_file_id" in outcome["applied"] and storage is not None and old_id and old_id != file_id:
         from app.services.files import discard_file
         discard_file(db, storage, old_id)
-    return applied
+    return outcome

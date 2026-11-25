@@ -53,3 +53,10 @@ See `docs/DATABASE.md` (decisions for the owner) and `docs/SECURITY.md` (remaini
 - Notification types: booking, order, payment, chat, reminder, system.
 - Notification history with read/unread state and unread counts, deep links into the relevant screen, and multi-device token management (one person, several devices; tokens move on account switch and are removed on logout).
 - Architecture already compatible: `device_tokens` table and `claim_device_token()`, `POST/DELETE /auth/devices`, `outbox_events` and the worker, `notifications` table, optional `requirements-fcm.txt` (`firebase-admin`). The Firebase client packages are in the Flutter app but unused, and the Android build removes their notification permissions until this phase.
+
+## Product field-level approval (2026-11-25)
+- Admin: everything immediate. Office staff: name, HSN code and image immediate; brand (and so category/manufacturer), description, barcode, packaging (pieces per case, half, quarter) and every price go to an administrator as a `product_change_requests` row or a PENDING `product_prices` row. Mixed edits save the immediate part and queue the rest. Salesman and customer cannot write (403; RLS and triggers also refuse).
+- A pending request never touches the approved product, price, stock or invoices. Approve re-checks the product (409 `STALE_REQUEST` unless the admin acknowledges), applies only the requested fields, audits old/new values and notifies the requester. Reject records admin, time and optional reason.
+- Notifications: `GET /notifications`, `POST /notifications/read-all`, `POST /notifications/{id}/read`; dashboard card (web and mobile), polled every 30 s.
+- Dashboard godown card: pieces, plus `godownCases` and `godownLoosePieces` computed per product (floor / mod of its own pack size), shown as mixed-pack cases.
+- Migration 0036 applied to production. Web, mobile and API behave the same.

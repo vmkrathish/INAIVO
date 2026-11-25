@@ -16,6 +16,20 @@ _ACTIONS = {
 }
 
 
+def mixed_pack_split(rows) -> tuple[int, int]:
+    """(whole cases, loose pieces) over (pieces on hand, pieces per case) pairs. Each product is split by its OWN pack size, never one common size, and the results are
+    added up: a mixed-pack total. A product with no usable case size has no cases: all of its pieces count as loose, so cases x pack size + loose always rebuilds the pieces."""
+    cases = loose = 0
+    for pieces, ppc in rows:
+        pieces = max(int(pieces), 0)
+        if ppc and ppc > 0:
+            cases += pieces // ppc
+            loose += pieces % ppc
+        else:
+            loose += pieces
+    return cases, loose
+
+
 def build(db: Session, principal: Principal) -> dict:
     scalar = lambda sql, **p: db.execute(text(sql), p).scalar_one()  # noqa: E731
     out: dict = {}
@@ -36,7 +50,9 @@ def build(db: Session, principal: Principal) -> dict:
     by_cat: dict[str, int] = {}
     for r in godown:
         by_cat[r["category"]] = by_cat.get(r["category"], 0) + r["pieces"]
-    out["stock"] = {"godown_pieces": sum(r["pieces"] for r in godown), "low_stock_threshold_cases": threshold, "low_stock": low[:8], "low_stock_count": len(low),
+    cases, loose = mixed_pack_split([(r["pieces"], r["ppc"]) for r in godown])
+    out["stock"] = {"godown_pieces": sum(r["pieces"] for r in godown), "godown_cases": cases, "godown_loose_pieces": loose,
+                    "low_stock_threshold_cases": threshold, "low_stock": low[:8], "low_stock_count": len(low),
                     "by_category": [{"name": k, "pieces": v} for k, v in sorted(by_cat.items(), key=lambda kv: -kv[1])][:8]}
 
     pend = {"products": scalar("select count(*) from products where status = 'PENDING'"), "prices": scalar("select count(*) from product_prices where approval_status = 'PENDING'"),

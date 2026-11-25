@@ -15,6 +15,10 @@ export const Product = z.object({
   priceEffectiveFrom: z.string().nullable(), hsnCode: z.string().nullable(), taxRate: MoneySchema, packaging: Packaging, pendingPrice: PendingPrice.nullable(),
   pendingChangeRequests: z.number().int(), rejectionReason: z.string().nullable(),
 });
+/** What one edit did: fields in `applied` are in effect now, fields in `pending` wait for an administrator (the approved values stay in force until then). */
+export const UpdateOutcome = z.object({ applied: z.array(z.string()), pending: z.array(z.string()), requestId: z.string().uuid().nullable().optional(), message: z.string().nullable().optional() });
+/** The answer to an edit (PATCH product, PUT packaging / image): the product as it is now, plus what happened to this edit. */
+export const ProductSaved = Product.extend({ updateOutcome: UpdateOutcome.optional() });
 export const OrderUnit = z.object({ id: z.string().uuid(), unitCode: z.enum(["CASE", "HALF_CASE", "QUARTER_CASE", "PIECE"]), displayName: z.string(), pieceQuantity: z.number().int().positive(), amount: MoneySchema.nullable() });
 export const PriceHistory = z.object({
   id: z.string().uuid(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(), retailerCasePrice: MoneySchema.nullable(), piecesPerCase: z.number().int().nullable(),
@@ -45,10 +49,15 @@ export const Lookup = z.object({ id: z.string().uuid(), name: z.string(), detail
 export const ApprovalProduct = z.object({ id: z.string().uuid(), productCode: z.string(), name: z.string(), createdByName: z.string().nullable(), createdAt: z.string(), kind: z.string() });
 export const ApprovalPrice = z.object({
   id: z.string().uuid(), productId: z.string().uuid(), productCode: z.string(), productName: z.string(), pieceMrp: MoneySchema.nullable(), caseMrp: MoneySchema.nullable(),
-  retailerCasePrice: MoneySchema.nullable(), currentRetailerCasePrice: MoneySchema.nullable(), createdByName: z.string().nullable(), createdAt: z.string(),
+  retailerCasePrice: MoneySchema.nullable(), currentRetailerCasePrice: MoneySchema.nullable(), currentPieceMrp: MoneySchema.nullable().optional(), currentCaseMrp: MoneySchema.nullable().optional(),
+  requestType: z.string().optional(), createdByName: z.string().nullable(), createdAt: z.string(),
 });
+export const ApprovalFieldChange = z.object({ field: z.string(), label: z.string(), current: z.string().nullable(), requested: z.string().nullable(), conflict: z.boolean() });
 export const ApprovalChange = z.object({
   id: z.string().uuid(), productId: z.string().uuid().nullable(), productCode: z.string().nullable(), productName: z.string().nullable(), requestType: z.string(),
   proposedData: z.record(z.string(), z.unknown()), requestedByName: z.string().nullable(), createdAt: z.string(),
+  status: z.string().optional(), changes: z.array(ApprovalFieldChange).optional(), conflict: z.boolean().optional(),
 });
+export const AppNotification = z.object({ id: z.string().uuid(), title: z.string(), body: z.string().nullable(), kind: z.string(), referenceType: z.string().nullable(), referenceId: z.string().uuid().nullable(), readAt: z.string().nullable(), createdAt: z.string() });
+export const AppNotifications = z.object({ unread: z.number().int(), items: z.array(AppNotification) });
 export const Approvals = z.object({ products: z.array(ApprovalProduct), prices: z.array(ApprovalPrice), changeRequests: z.array(ApprovalChange), stockInwards: z.number().int(), total: z.number().int() });

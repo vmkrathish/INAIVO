@@ -4,7 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { z } from "zod";
-import { MasterOut, Product, ProductForm } from "@inaivo/contracts";
+import { MasterOut, Product, ProductForm, ProductSaved, UpdateOutcome } from "@inaivo/contracts";
+
+type UpdateOutcomeT = z.infer<typeof UpdateOutcome>;
+export const PENDING_MESSAGE = "Your product changes have been submitted for Admin approval. The existing approved product information will remain active until the changes are approved.";
 import { api, apiUpload } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { caseMrpText, money, toPaise } from "../../lib/format.ts";
@@ -43,7 +46,7 @@ export function ProductFormPage() {
     if ((half !== null || quarter !== null) && !ppc) return "Enter the pieces per case first.";
     return undefined;
   }, [half, quarter, ppc]);
-  const canEditPackaging = !editing || admin;
+  const canEditPackaging = true;   // office staff may ask for packaging changes; on an approved product they go to an administrator
   const approvedByOffice = editing && !admin && p && p.status !== "PENDING" && p.status !== "REJECTED";
 
   const [confirm, setConfirm] = useState<z.output<typeof ProductForm> | null>(null);
@@ -60,6 +63,7 @@ export function ProductFormPage() {
   const save = useMutation({
     mutationFn: async (f: z.output<typeof ProductForm>) => {
       let pid = id;
+      const outcomes: (UpdateOutcomeT | undefined)[] = [];
       if (!editing) {
         const created = await api("/products", { method: "POST", body: JSON.stringify({ productCode: f.productCode.trim(), name: f.name.trim(), description: f.description?.trim() || null, barcode: f.barcode?.trim() || null, categoryId: f.categoryId,
           brandId: f.brandId, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice || null, hsnCode: f.hsnCode?.trim() || null, approveNow: admin && approveNow && !!f.retailerCasePrice }) }, Product);
@@ -71,7 +75,7 @@ export function ProductFormPage() {
         if ((f.barcode ?? "").trim() !== (p.barcode ?? "")) { if (f.barcode?.trim()) body.barcode = f.barcode.trim(); else body.clearBarcode = true; }
         if ((f.brandId ?? "") !== (p.brandId ?? "")) body.brandId = f.brandId;   // category and manufacturer are never sent: the server takes them from the brand
         if ((f.hsnCode ?? "").trim() !== (p.hsnCode ?? "")) { if (f.hsnCode?.trim()) body.hsnCode = f.hsnCode.trim(); else body.clearHsn = true; }
-        if (Object.keys(body).length) await api(`/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }, Product);
+        if (Object.keys(body).length) outcomes.push((await api(`/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }, ProductSaved)).updateOutcome);
         const base = p.pendingPrice;
         const pricingChanged = admin && (f.piecesPerCase !== (p.packaging.piecesPerCase ?? 0)
           || toPaise(f.pieceMrp) !== toPaise(base?.pieceMrp ?? p.pieceMrp ?? "0")
@@ -79,15 +83,16 @@ export function ProductFormPage() {
         if (pricingChanged)
           await api(`/products/${p.id}/pricing`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp,
             retailerCasePrice: f.retailerCasePrice || null, approveNow: approveNow && !!f.retailerCasePrice }) }, Product);
-        else if (admin && (num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces))
-          await api(`/products/${p.id}/packaging`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces) }) }, Product);
+        else if (admin ? (num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces)
+          : (Number(f.piecesPerCase) !== (p.packaging.piecesPerCase ?? 0) || num(f.halfCasePieces) !== p.packaging.halfCasePieces || num(f.quarterCasePieces) !== p.packaging.quarterCasePieces))
+          outcomes.push((await api(`/products/${p.id}/packaging`, { method: "PUT", body: JSON.stringify({ piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces) }) }, ProductSaved)).updateOutcome);
       }
       let imageError: string | null = null;   // the product itself is already saved: a picture that fails must not make the person save it twice
       if (file && pid) { try { const fid = await apiUpload(file, "product_image"); await api(`/products/${pid}/image`, { method: "PUT", body: JSON.stringify({ fileId: fid }) }, Product); } catch (e) { imageError = errorText(e); } }
-      return { pid: pid!, imageError };
+      return { pid: pid!, imageError, pending: outcomes.some(o => (o?.pending.length ?? 0) > 0) };
     },
-    onSuccess: ({ pid, imageError }) => { for (const k of ["products", "product", "approvals", "dashboard", "masters"]) qc.invalidateQueries({ queryKey: [k] });
-      toast.success(editing ? (approvedByOffice ? "Changes submitted for approval." : "Product saved.") : admin && approveNow ? "Product added and approved." : "Product added and sent for approval."); if (imageError) toast.error(`Saved, but the picture was not uploaded: ${imageError} Open the product and choose the picture again.`); nav(`/products/${pid}`); },
+    onSuccess: ({ pid, imageError, pending }) => { for (const k of ["products", "product", "approvals", "dashboard", "masters"]) qc.invalidateQueries({ queryKey: [k] });
+      toast.success(editing ? (pending ? PENDING_MESSAGE : "Product saved.") : admin && approveNow ? "Product added and approved." : "Product added and sent for approval."); if (imageError) toast.error(`Saved, but the picture was not uploaded: ${imageError} Open the product and choose the picture again.`); nav(`/products/${pid}`); },
     onError: (e) => toast.error(errorText(e)),
   });
 
@@ -98,7 +103,7 @@ export function ProductFormPage() {
     <>
       <PageHeader crumbs={[{ to: "/products", label: "Products" }, ...(editing && p ? [{ to: `/products/${p.id}`, label: p.productCode }, { label: "Edit" }] : [{ label: "Add product" }])]} title={editing ? `Edit ${p?.name ?? "product"}` : "Add product"}
         subtitle={editing ? undefined : admin ? "As the administrator you can approve the product straight away." : "A new product goes to an administrator for approval before it appears in the catalogue."} />
-      {approvedByOffice && <Banner tone="info">This product is approved, so your changes are sent to an administrator and only take effect once approved.</Banner>}
+      {approvedByOffice && <Banner tone="info">You can change the name, HSN code and image straight away. Every other change, including packaging and price, goes to an administrator, and the approved product stays as it is until then.</Banner>}
       <Card>
         <form onSubmit={handleSubmit(f => submit(f as z.output<typeof ProductForm>))} noValidate>
           <section className="x-form-section"><h3>Basic information</h3><div className="sub">How the product is named and identified.</div>
@@ -122,8 +127,9 @@ export function ProductFormPage() {
             <div className="x-form-grid">
               <Field label="HSN code" inputMode="numeric" maxLength={8} placeholder="e.g. 22021090" help="4, 6 or 8 digits, numbers only. Leave empty if you do not have it yet." {...register("hsnCode")} error={errors.hsnCode?.message} />
             </div></section>
-          <section className="x-form-section"><h3>Packaging</h3><div className="sub">{canEditPackaging ? "Pieces per case, plus optional half and quarter cases for authorised order processing. They never appear as prices in the catalogue." : "Only an administrator can change the packaging."}</div>
+          <section className="x-form-section"><h3>Packaging</h3><div className="sub">{canEditPackaging ? "Pieces per case, plus optional half and quarter cases for authorised order processing. They never appear as prices in the catalogue." : "Only an administrator can change the packaging."}{approvedByOffice && " Packaging changes are sent to an administrator."}</div>
             <div className="x-form-grid">
+              {editing && !admin && <Field label="Pieces per case" required type="number" min={1} step={1} help="Whole pieces in one full case." {...register("piecesPerCase")} error={errors.piecesPerCase?.message as string | undefined} />}
               <Field label="Half case (pieces)" type="number" min={1} disabled={!canEditPackaging} help="Optional, e.g. 5 for a 9-piece case." {...register("halfCasePieces")} />
               <Field label="Quarter case (pieces)" type="number" min={1} disabled={!canEditPackaging} help="Optional, e.g. 3 for a 9-piece case." {...register("quarterCasePieces")} error={packError} />
             </div>{packError && <div className="x-err" style={{ marginTop: 8 }}>{packError}</div>}</section>

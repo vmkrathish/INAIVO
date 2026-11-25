@@ -61,7 +61,7 @@ Map<String, dynamic> invoice({String status = 'ISSUED', bool canIssue = true}) =
   'lines': <dynamic>[], 'payments': <dynamic>[], 'seller': {}, 'buyer': {'shopName': 'Corner Store'}, 'totals': {},
 };
 
-Widget host(Widget page, AuthUser user, Server server, {FakePdf? pdf}) {
+Widget host(Widget page, AuthUser user, Server server, {FakePdf? pdf, Map<String, dynamic>? approvals}) {
   final router = GoRouter(routes: [ShellRoute(builder: (c, s, child) => AppShell(location: s.uri.path, child: child),
     routes: [GoRoute(path: '/', builder: (_, __) => page)])]);
   return ProviderScope(
@@ -69,7 +69,7 @@ Widget host(Widget page, AuthUser user, Server server, {FakePdf? pdf}) {
       authUserProvider.overrideWithValue(user),
       dioProvider.overrideWithValue(Dio(BaseOptions(baseUrl: 'http://fake/api/v1'))..httpClientAdapter = server),
       agencyProvider.overrideWith((ref) async => {'displayName': 'SRS Agency'}),
-      approvalsProvider.overrideWith((ref) async => {'total': 0}),
+      approvalsProvider.overrideWith((ref) async => approvals ?? {'total': 0}),
       requestCountsProvider.overrideWith((ref) async => <String, dynamic>{}),
       pdfActionsProvider.overrideWithValue(pdf ?? FakePdf()),
     ],

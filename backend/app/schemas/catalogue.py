@@ -28,6 +28,14 @@ class PendingPriceOut(CamelModel):
     created_at: datetime
 
 
+class UpdateOutcome(CamelModel):
+    """What one edit did. Fields in `applied` are already in effect; fields in `pending` wait for an administrator and the approved values stay active until then."""
+    applied: list[str] = []
+    pending: list[str] = []
+    request_id: UUID | None = None
+    message: str | None = None
+
+
 class ProductOut(CamelModel):
     """The catalogue presentation: image, name, code, category, brand, pieces per case, piece MRP, case MRP, retailer price per case, status.
     There is deliberately no retailer price per piece anywhere in this shape."""
@@ -55,6 +63,7 @@ class ProductOut(CamelModel):
     pending_price: PendingPriceOut | None = None
     pending_change_requests: int = 0
     rejection_reason: str | None = None
+    update_outcome: UpdateOutcome | None = None   # present only on the response to an edit: what was saved now and what went to an administrator
 
 
 class OrderUnitOut(CamelModel):
@@ -184,6 +193,11 @@ class RejectRequest(CamelModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
 
 
+class RejectOptional(CamelModel):
+    """Rejecting a price or a product edit may come with a reason, but does not need one."""
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+
+
 class SetImageRequest(CamelModel):
     file_id: UUID
 
@@ -239,8 +253,19 @@ class ApprovalPrice(CamelModel):
     case_mrp: Decimal | None
     retailer_case_price: Decimal | None
     current_retailer_case_price: Decimal | None
+    current_piece_mrp: Decimal | None = None
+    current_case_mrp: Decimal | None = None
+    request_type: str = "Price Change"
     created_by_name: str | None
     created_at: datetime
+
+
+class ApprovalFieldChange(CamelModel):
+    field: str
+    label: str
+    current: str | None          # the approved value today
+    requested: str | None        # what the office staff member asked for
+    conflict: bool = False       # the approved value changed after the request was made (an administrator or another approval edited it)
 
 
 class ApprovalChange(CamelModel):
@@ -252,6 +277,29 @@ class ApprovalChange(CamelModel):
     proposed_data: dict
     requested_by_name: str | None
     created_at: datetime
+    status: str = "PENDING"
+    changes: list[ApprovalFieldChange] = []
+    conflict: bool = False
+
+
+class ApproveChangeBody(CamelModel):
+    acknowledge_conflict: bool = False   # the administrator has seen that the approved values moved on since the request and still wants to apply it
+
+
+class NotificationOut(CamelModel):
+    id: UUID
+    title: str
+    body: str | None
+    kind: str
+    reference_type: str | None
+    reference_id: UUID | None
+    read_at: datetime | None
+    created_at: datetime
+
+
+class NotificationsOut(CamelModel):
+    unread: int
+    items: list[NotificationOut]
 
 
 class ApprovalsOut(CamelModel):

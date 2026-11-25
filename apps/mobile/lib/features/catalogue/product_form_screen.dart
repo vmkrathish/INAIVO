@@ -18,12 +18,15 @@ class ProductFormScreen extends ConsumerStatefulWidget {
   @override ConsumerState<ProductFormScreen> createState() => _ProductFormScreenState();
 }
 
+/// Shown when part of an edit went to an administrator. Exactly the web text.
+const kPendingApprovalMessage = 'Your product changes have been submitted for Admin approval. The existing approved product information will remain active until the changes are approved.';
+
 class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   final _form = GlobalKey<FormState>();
   final _code = TextEditingController(), _name = TextEditingController(), _desc = TextEditingController(), _barcode = TextEditingController(),
     _ppc = TextEditingController(), _half = TextEditingController(), _quarter = TextEditingController(), _mrp = TextEditingController(), _retail = TextEditingController(), _hsn = TextEditingController();
   String? _brand;
-  bool _approveNow = false, _busy = false, _loaded = false; String? _error; PickedFile? _image;
+  bool _approveNow = false, _busy = false, _loaded = false, _pendingSubmitted = false; String? _error; PickedFile? _image;
   Map<String, dynamic>? _orig;
 
   @override void dispose() { for (final c in [_code, _name, _desc, _barcode, _ppc, _half, _quarter, _mrp, _retail, _hsn]) { c.dispose(); } super.dispose(); }
@@ -114,7 +117,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     final missing = _missingMapping(_brandRow(_brand));
     if (missing.isNotEmpty) { setState(() => _error = 'This brand has no $missing configured. Ask an Admin to set it under Catalogue > Brands.'); return; }
     if (admin && !await _confirmPrices()) return;
-    setState(() { _busy = true; _error = null; });
+    setState(() { _busy = true; _error = null; _pendingSubmitted = false; });
     final api = ref.read(apiProvider), editing = widget.id != null;
     try {
       var pid = widget.id;
@@ -133,7 +136,9 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if (_barcode.text.trim() != (p['barcode'] ?? '')) { if (_barcode.text.trim().isEmpty) { body['clearBarcode'] = true; } else { body['barcode'] = _barcode.text.trim(); } }
         if ((_brand ?? '') != (p['brandId'] ?? '') && _brand != null) body['brandId'] = _brand;   // category and manufacturer are never sent: the server takes them from the brand
         if (_hsn.text.trim() != (p['hsnCode'] ?? '')) { if (_hsn.text.trim().isEmpty) { body['clearHsn'] = true; } else { body['hsnCode'] = _hsn.text.trim(); } }
-        if (body.isNotEmpty) await api.patch('/products/$pid', body);
+        bool pendingPart = false;
+        bool pendingOf(Object? r) => r is Map && ((r['updateOutcome'] as Map?)?['pending'] as List?)?.isNotEmpty == true;
+        if (body.isNotEmpty) pendingPart = pendingOf(await api.patch('/products/$pid', body)) || pendingPart;
         final pk = (p['packaging'] as Map?)?.cast<String, dynamic>() ?? const {};
         final pend = (p['pendingPrice'] as Map?)?.cast<String, dynamic>();
         final pricingChanged = admin && (int.parse(_ppc.text.trim()) != (pk['piecesPerCase'] ?? 0)
@@ -142,9 +147,11 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if (pricingChanged) {
           await api.put('/products/$pid/pricing', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text), 'pieceMrp': _mrp.text.trim(),
             'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'approveNow': _approveNow && _retail.text.trim().isNotEmpty});
-        } else if (admin && (_int(_half.text) != pk['halfCasePieces'] || _int(_quarter.text) != pk['quarterCasePieces'])) {
-          await api.put('/products/$pid/packaging', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text)});
+        } else if (admin ? (_int(_half.text) != pk['halfCasePieces'] || _int(_quarter.text) != pk['quarterCasePieces'])
+            : (int.parse(_ppc.text.trim()) != (pk['piecesPerCase'] ?? 0) || _int(_half.text) != pk['halfCasePieces'] || _int(_quarter.text) != pk['quarterCasePieces'])) {
+          pendingPart = pendingOf(await api.put('/products/$pid/packaging', {'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text)})) || pendingPart;
         }
+        _pendingSubmitted = pendingPart;
       }
       String? imageProblemText;   // the product itself is already saved: a picture that fails must not make the person save it twice
       if (_image != null && pid != null) {
@@ -156,8 +163,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
       refreshCatalogue(ref, productId: pid);
       if (!mounted) return;
       if (imageProblemText != null) notify(context, 'Saved, but the picture was not uploaded: $imageProblemText Open the product and choose the picture again.', error: true);
-      final byOffice = editing && !admin && _orig!['status'] != 'PENDING' && _orig!['status'] != 'REJECTED';
-      notify(context, editing ? (byOffice ? 'Changes submitted for approval.' : 'Product saved.') : (admin && _approveNow ? 'Product added and approved.' : 'Product added and sent for approval.'));
+      notify(context, editing ? (_pendingSubmitted ? kPendingApprovalMessage : 'Product saved.') : (admin && _approveNow ? 'Product added and approved.' : 'Product added and sent for approval.'));
       context.go('/products/$pid');
     } catch (e) { if (mounted) setState(() { _busy = false; _error = failureText(e); }); }
   }
@@ -197,10 +203,10 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
       TextFormField(controller: _desc, maxLines: 3, maxLength: 2000, decoration: deco('Description (optional)')),
       const SizedBox(height: 12),
       SectionCard(title: 'Packaging and price', subtitle: editing ? (admin ? 'A price change creates a pending version; the approved price and its history are kept until it is approved.' : 'Prices change through the Propose price action so they can be approved.') : 'The first price. An administrator can approve it straight away.', child: ResponsiveGrid(maxColumns: 2, children: [
-        field(TextFormField(controller: _ppc, enabled: !editing || admin, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), decoration: deco('Pieces per case', help: editing && !admin ? 'Only an administrator can change packaging.' : null),
+        field(TextFormField(controller: _ppc, enabled: true, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), decoration: deco('Pieces per case', help: editing && !admin ? 'Packaging changes are sent to an administrator.' : null),
           validator: (v) { final n = int.tryParse((v ?? '').trim()); return n == null || n < 1 ? 'At least 1 whole piece' : (n > 100000 ? 'Too large' : null); })),
-        field(TextFormField(controller: _half, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Half-case pieces (optional)'), validator: optInt)),
-        field(TextFormField(controller: _quarter, enabled: !editing || admin, keyboardType: TextInputType.number, decoration: deco('Quarter-case pieces (optional)'), validator: optInt)),
+        field(TextFormField(controller: _half, enabled: true, keyboardType: TextInputType.number, decoration: deco('Half-case pieces (optional)'), validator: optInt)),
+        field(TextFormField(controller: _quarter, enabled: true, keyboardType: TextInputType.number, decoration: deco('Quarter-case pieces (optional)'), validator: optInt)),
         if (!editing || admin) field(TextFormField(controller: _mrp, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}), decoration: deco('Individual piece MRP', prefix: '₹ '), validator: validateMoney)),
         if (!editing || admin) field(InputDecorator(decoration: deco('Total case MRP', prefix: '₹ ', help: 'Calculated: piece MRP × pieces per case. It cannot be edited.'),
           child: Text(caseMrp(_mrp.text, _ppc.text) ?? '—', key: const ValueKey('case-mrp'), style: const TextStyle(fontWeight: FontWeight.w600)))),

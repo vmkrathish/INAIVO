@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require
 from app.core.db import get_db
-from app.schemas.catalogue import (OrderUnitOut, PackagingUpdate, PriceHistoryOut, PriceProposal, PricingSave, ProductCreate, ProductOut, ProductUpdate, RejectRequest, RetailerPriceIn, SetImageRequest)
+from app.schemas.catalogue import (ApproveChangeBody, OrderUnitOut, PackagingUpdate, PriceHistoryOut, PriceProposal, PricingSave, ProductCreate, ProductOut, ProductUpdate, RejectOptional, RejectRequest, RetailerPriceIn, SetImageRequest)
 from app.security.principal import Principal
 from app.services import catalogue as read
 from app.services import products as write
@@ -34,23 +34,27 @@ def get_product(product_id: UUID, principal: Principal = Depends(require("catalo
 
 @router.patch("/products/{product_id}", response_model=ProductOut, response_model_exclude_unset=True)
 def update_product(product_id: UUID, body: ProductUpdate, response: Response, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
-    if not write.update_product(db, principal, product_id, body):
-        response.status_code = 202  # accepted: waiting for an administrator
-    return read.get_product(db, principal, product_id)
+    outcome = write.update_product(db, principal, product_id, body)
+    if outcome["pending"]:
+        response.status_code = 202  # accepted: part (or all) of this edit is waiting for an administrator; the rest, if any, is already saved
+    return {**read.get_product(db, principal, product_id), "update_outcome": outcome}
 
 
 @router.put("/products/{product_id}/packaging", response_model=ProductOut, response_model_exclude_unset=True)
-def set_packaging(product_id: UUID, body: PackagingUpdate, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
-    write.set_packaging(db, principal, product_id, body)
-    return read.get_product(db, principal, product_id)
+def set_packaging(product_id: UUID, body: PackagingUpdate, response: Response, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db)):
+    outcome = write.set_packaging(db, principal, product_id, body)
+    if outcome["pending"]:
+        response.status_code = 202
+    return {**read.get_product(db, principal, product_id), "update_outcome": outcome}
 
 
 @router.put("/products/{product_id}/image", response_model=ProductOut, response_model_exclude_unset=True)
 def set_image(product_id: UUID, body: SetImageRequest, response: Response, principal: Principal = Depends(require("product:write")), db: Session = Depends(get_db),
               storage: SupabaseStorage = Depends(get_storage)):
-    if not write.set_image(db, principal, product_id, body.file_id, storage):
+    outcome = write.set_image(db, principal, product_id, body.file_id, storage)
+    if outcome["pending"]:
         response.status_code = 202
-    return read.get_product(db, principal, product_id)
+    return {**read.get_product(db, principal, product_id), "update_outcome": outcome}
 
 
 @router.get("/products/{product_id}/order-units", response_model=list[OrderUnitOut])
@@ -101,18 +105,18 @@ def approve_price(price_id: UUID, principal: Principal = Depends(require("produc
 
 
 @router.post("/prices/{price_id}/reject", status_code=204)
-def reject_price(price_id: UUID, body: RejectRequest, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
-    write.decide_price(db, principal, price_id, False, body.reason)
+def reject_price(price_id: UUID, body: RejectOptional | None = None, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_price(db, principal, price_id, False, (body.reason or None) if body else None)
     return Response(status_code=204)
 
 
 @router.post("/change-requests/{cr_id}/approve", status_code=204)
-def approve_change(cr_id: UUID, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
-    write.decide_change_request(db, principal, cr_id, True)
+def approve_change(cr_id: UUID, body: ApproveChangeBody | None = None, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_change_request(db, principal, cr_id, True, acknowledge_conflict=bool(body and body.acknowledge_conflict))
     return Response(status_code=204)
 
 
 @router.post("/change-requests/{cr_id}/reject", status_code=204)
-def reject_change(cr_id: UUID, body: RejectRequest, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
-    write.decide_change_request(db, principal, cr_id, False, body.reason)
+def reject_change(cr_id: UUID, body: RejectOptional | None = None, principal: Principal = Depends(require("product:approve")), db: Session = Depends(get_db)):
+    write.decide_change_request(db, principal, cr_id, False, (body.reason or None) if body else None)
     return Response(status_code=204)

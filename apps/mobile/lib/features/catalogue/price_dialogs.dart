@@ -107,12 +107,12 @@ Future<void> showRetailerPriceDialog(BuildContext context, WidgetRef ref, {requi
 }
 
 /// Asks for a reason and returns it; null if cancelled.
-Future<String?> askReason(BuildContext context, {required String title, String confirm = 'Reject'}) {
+Future<String?> askReason(BuildContext context, {required String title, String confirm = 'Reject', bool optional = false}) {
   final c = TextEditingController();
   return showDialog<String>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, set) => AlertDialog(
     title: Text(title),
-    content: SizedBox(width: 400, child: TextField(controller: c, autofocus: true, maxLines: 3, maxLength: 500, onChanged: (_) => set(() {}), decoration: deco('Reason', help: 'The person who proposed it will see this.'))),
+    content: SizedBox(width: 400, child: TextField(controller: c, autofocus: true, maxLines: 3, maxLength: 500, onChanged: (_) => set(() {}), decoration: deco(optional ? 'Reason (optional)' : 'Reason', help: 'The person who proposed it will see this.'))),
     actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-      FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(100, 44), backgroundColor: InaivoColors.brick), onPressed: c.text.trim().isEmpty ? null : () => Navigator.pop(ctx, c.text.trim()), child: Text(confirm))],
+      FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(100, 44), backgroundColor: InaivoColors.brick), onPressed: !optional && c.text.trim().isEmpty ? null : () => Navigator.pop(ctx, c.text.trim()), child: Text(confirm))],
   )));
 }

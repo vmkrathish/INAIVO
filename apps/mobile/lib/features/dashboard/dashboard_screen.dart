@@ -9,6 +9,7 @@ import '../../widgets/kit.dart';
 import 'role_dashboards.dart';
 import 'customer_dashboard.dart';
 import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
+import '../shell/notifications.dart';
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
 final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/dashboard'));
@@ -39,7 +40,10 @@ class DashboardScreen extends ConsumerWidget {
         if (user.can('product:write')) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products/new'), icon: const Icon(Icons.add), label: const Text('Add product')),
         if (user.can('user:create:staff') || user.can('user:create:customer')) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/new'), icon: const Icon(Icons.group_add_outlined), label: const Text('Create user')),
       ],
-      child: AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(dashboardProvider), builder: (d) => _Body(d: d, user: user, resetCount: user.can('user:reset-password') ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (user.can('product:write')) const NotificationsCard(),
+        AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(dashboardProvider), builder: (d) => _Body(d: d, user: user, resetCount: user.can('user:reset-password') ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0)),
+      ]),
     );
   }
 }
@@ -57,9 +61,15 @@ class DashAccent {
   static const amber = DashAccent(Color(0xFFB45309), Color(0xFFFDF1DC));
 }
 
+/// The smaller lines under the godown total: whole cases (each product in its own pack size) and the loose pieces left over.
+List<String> godownSplitLines(Map<String, dynamic> stock) => [
+  '${whole((stock['godownCases'] as num?) ?? 0)} Cases (mixed packs)',
+  '${whole((stock['godownLoosePieces'] as num?) ?? 0)} Loose Pieces',
+];
+
 class _Stat extends StatelessWidget {
-  final String label; final Object value; final IconData icon; final String hint; final String? to; final DashAccent accent;
-  const _Stat(this.label, this.value, this.icon, this.hint, {this.to, this.accent = DashAccent.green});
+  final String label; final Object value; final IconData icon; final String hint; final String? to; final DashAccent accent; final List<String> extraLines;
+  const _Stat(this.label, this.value, this.icon, this.hint, {this.to, this.accent = DashAccent.green, this.extraLines = const []});
   @override
   Widget build(BuildContext context) {
     final compact = Screen.isPhone(MediaQuery.sizeOf(context).width);
@@ -78,6 +88,7 @@ class _Stat extends StatelessWidget {
           FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value is num ? whole(value) : '$value', style: TextStyle(fontSize: compact ? 26 : 30, fontWeight: FontWeight.w700, color: InaivoColors.ink, height: 1.05))),
           const SizedBox(height: 4),
           Text(hint, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5, height: 1.25)),
+          for (final l in extraLines) Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11, height: 1.25)),
         ]),
       )),
     ));
@@ -100,7 +111,7 @@ class _Body extends StatelessWidget {
       _Stat('Customers', people['customers'], Icons.storefront_outlined, 'Active shops', to: '/customers', accent: DashAccent.violet),
       _Stat('Office staff', people['officeStaff'], Icons.badge_outlined, 'Active accounts', to: '/office-staff', accent: DashAccent.blue),
       _Stat('Salesmen', people['salesmen'], Icons.local_shipping_outlined, 'Active accounts', to: '/salesmen', accent: DashAccent.rose),
-      _Stat('Godown stock', stock['godownPieces'], Icons.warehouse_outlined, 'Pieces on hand', accent: DashAccent.slate),
+      _Stat('Godown stock', stock['godownPieces'], Icons.warehouse_outlined, 'Pieces on hand', accent: DashAccent.slate, extraLines: godownSplitLines(stock)),
       _Stat('Low-stock products', stock['lowStockCount'], Icons.warning_amber_outlined, 'Under $threshold cases in the godown', accent: (stock['lowStockCount'] as int) > 0 ? DashAccent.amber : DashAccent.green),
       _Stat('Pending approvals', pendingTotal, Icons.schedule, '${approvals['products']} products · ${approvals['prices']} prices · ${approvals['changeRequests']} changes', to: '/approvals', accent: pendingTotal > 0 ? DashAccent.amber : DashAccent.green),
     ];
