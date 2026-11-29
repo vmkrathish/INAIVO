@@ -278,15 +278,18 @@ def test_issue_is_blocked_until_tax_setup_is_complete_and_nothing_is_invented(cl
     done = issue(client, world, d["id"])
     assert done.status_code == 200, done.text
     j = done.json()
-    assert j["cgstTotal"] == "45.50" and j["sgstTotal"] == "45.50" and j["igstTotal"] == "0.00" and j["grandTotal"] == "1911.00" and j["roundOff"] == "0.00"
-    assert j["lines"][0]["taxRate"] == "5.00" and j["lines"][0]["cgstAmount"] == "45.50" and j["lines"][0]["hsnCode"] == "22021010"
+    # prices include GST: 1820.00 inclusive at 5% -> GST 86.67 (CGST 43.34 + SGST 43.33), taxable 1733.33, and the total stays 1820.00 (tax is never added again)
+    assert j["cgstTotal"] == "43.34" and j["sgstTotal"] == "43.33" and j["igstTotal"] == "0.00" and j["grandTotal"] == "1820.00" and j["roundOff"] == "0.00"
+    assert D(j["cgstTotal"]) + D(j["sgstTotal"]) == D("86.67") and D(j["subtotal"]) - D(j["cgstTotal"]) - D(j["sgstTotal"]) == D("1733.33")
+    assert j["lines"][0]["taxRate"] == "5.00" and j["lines"][0]["cgstAmount"] == "43.34" and j["lines"][0]["hsnCode"] == "22021010"
     # inter-state supply uses IGST only
     osql("update customers set state = 'Kerala' where id = :c", c=world.cust1)
     inter = draft(client, world, [L(drinks["coca"], cases=1, pieces=5)])
     assert issue(client, world, inter["id"]).status_code == 200
     k = get(client, world, inter["id"]).json()
     assert k["cgstTotal"] == "0.00" and k["sgstTotal"] == "0.00" and k["igstTotal"] == D(k["lines"][0]["igstAmount"]).__str__() and D(k["igstTotal"]) > 0
-    assert D(k["subtotal"]) + D(k["igstTotal"]) + D(k["roundOff"]) == D(k["grandTotal"])
+    assert D(k["subtotal"]) + D(k["roundOff"]) == D(k["grandTotal"])      # GST is inside the price: IGST is shown, not added
+    assert D(k["igstTotal"]) == (D(k["subtotal"]) * 5 / 105).quantize(D("0.01"), rounding="ROUND_HALF_UP")
     osql("update products set hsn_code = null where id = :p", p=drinks["coca"])
     osql("delete from hsn_tax_codes where hsn_code = '22021010'")
     osql("update customers set state = null where id = :c", c=world.cust1)

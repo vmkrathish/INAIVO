@@ -1,5 +1,6 @@
 import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
+import '../common/location_name.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -7,6 +8,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'qty_lines.dart';
+import 'stock_card.dart';
 import '../common/qty.dart';
 import '../common/qty_fields.dart';
 
@@ -52,31 +54,24 @@ class _GodownState extends ConsumerState<GodownStockScreen> {
     final write = canDo(ref, 'inventory:write');
     return PageScaffold(title: 'Godown stock', subtitle: 'Godown Stock shows the quantity of products physically stored in your warehouse. Physical Stock is the total quantity present, Reserved Stock is held for confirmed customer orders, and Available Stock (Physical − Reserved) is what can be used for new bills, loading and write-offs. Damaged Stock is written off, shown separately and never sellable.',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const _StockLegend(), const SizedBox(height: 8),
+        const _StockLegend(), const SizedBox(height: 12),
         SearchField(hint: 'Search product or code', onChanged: (v) => setState(() => _search = v)),
         const SizedBox(height: 10),
-        ChoiceRow(options: const [(null, 'All'), ('IN_STOCK', 'In stock'), ('LOW', 'Low'), ('OUT_OF_STOCK', 'Out of stock')], value: _status, onChanged: (v) => setState(() => _status = v)),
-        const SizedBox(height: 8),
+        StockFilterChips(options: const [(null, 'All'), ('IN_STOCK', 'In stock'), ('LOW', 'Low'), ('OUT_OF_STOCK', 'Out of stock')], value: _status, onChanged: (v) => setState(() => _status = v), accent: statusFilterAccent),
         if (_categories.isNotEmpty) ...[
-          ChoiceRow(options: [(null, 'All categories'), for (final c in _categories) ('${c['id'] ?? 'none'}', '${s(c['name'], 'Uncategorised')} (${n(c['products'])})')], value: _category, onChanged: (v) => setState(() => _category = v)),
           const SizedBox(height: 8),
+          StockFilterChips(scroll: true, options: [(null, 'All categories'), for (final c in _categories) ('${c['id'] ?? 'none'}', '${s(c['name'], 'Uncategorised')} (${n(c['products'])})')], value: _category, onChanged: (v) => setState(() => _category = v)),
         ],
-        const SizedBox(height: 6),
+        const SizedBox(height: 12),
         PagedList(key: ValueKey(_gen), path: '/inventory/stock', pageSize: 100, query: {'search': _search, 'status': _status, 'categoryId': _category == 'none' ? null : _category}..removeWhere((_, v) => v == null || v == ''),
           emptyTitle: 'No stock matches', emptyBody: 'Try another category or clear the search.',
           header: (raw) {
             final sum = (raw['summary'] as Map?)?.cast<String, dynamic>() ?? {}, cats = rows(raw['categories']);
             if (_categories.isEmpty && cats.isNotEmpty) { WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _categories = cats); }); }
-            return Wrap(spacing: 14, runSpacing: 4, children: [Text('${n(sum['products'])} products', style: const TextStyle(fontWeight: FontWeight.w600)), Text('${whole(sum['totalPieces'])} pieces'), Text('${n(sum['low'])} low'), Text('${n(sum['outOfStock'])} out of stock')]);
+            return StockSummaryTiles(sum);
           },
-          itemBuilder: (c, r) => RecordCard(title: s(r['productName']), subtitle: '${s(r['productCode'])}${r['brand'] != null ? ' · ${r['brand']}' : ''}${r['category'] != null ? ' · ${r['category']}' : ''}',
-            trailing: chip(r['status'] as String?),
-            lines: ['Physical stock: ${describeQty(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))} · ${s(r['location'])}',
-              'Reserved: ${piecesText(n(r['reservedPieces']))}${n(r['pendingInwardPieces']) > 0 ? ' · Incoming: ${piecesText(n(r['pendingInwardPieces']))}' : ''}',
-              'Available: ${describeQty(n(r['availablePieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))}',
-              if (n(r['damagedPieces']) > 0) 'Damaged (kept apart, not sellable): ${piecesText(n(r['damagedPieces']))}',
-              'Alert at or below: ${describeQty(n(r['lowStockAt']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))}'],
-            onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ProductStockSheet(row: r, canEdit: write, onSaved: () => setState(() => _gen++))))),
+          itemBuilder: (c, r) => StockProductCard(r: r,
+            onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ProductStockSheet(row: r, canEdit: write, onSaved: () => setState(() { _gen++; })))))
       ]));
   }
 }
@@ -94,12 +89,15 @@ class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
   @override void dispose() { _lowCases.dispose(); _lowLoose.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16), child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    Text(s(widget.row['productName']), style: InaivoType.textHeading), Text(s(widget.row['productCode']), style: const TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 12),
+    Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      StockProductImage(productId: '${widget.row['productId']}', name: s(widget.row['productName']), size: 64), const SizedBox(width: 12),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(widget.row['productName']), style: InaivoType.textHeading), Text(s(widget.row['productCode']), style: const TextStyle(color: InaivoColors.inkMuted))])),
+    ]), const SizedBox(height: 12),
     FutureBuilder<Json>(future: _f, builder: (c, snap) {
       if (snap.hasError) return ErrorPanel(snap.error!);
       if (!snap.hasData) return const LoadingPanel();
       final all = [...rows(snap.data!['godown']), ...rows(snap.data!['vehicles'])];
-      return SimpleTable(headers: const ['Location', 'Physical stock', 'Reserved', 'Damaged', 'Available'], numeric: const {1, 2, 3, 4}, data: [for (final r in all) [s(r['location']), describeQty(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), piecesText(n(r['reservedPieces'])), piecesText(n(r['damagedPieces'])), describeQty(n(r['availablePieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))]]);
+      return SimpleTable(headers: const ['Location', 'Physical stock', 'Reserved', 'Damaged', 'Available'], numeric: const {1, 2, 3, 4}, data: [for (final r in all) [locationLabel(r['location']), describeQty(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), piecesText(n(r['reservedPieces'])), piecesText(n(r['damagedPieces'])), describeQty(n(r['availablePieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))]]);
     }),
     if (widget.canEdit) ...[
       const SizedBox(height: 14),
@@ -149,7 +147,7 @@ class _InwardDetailState extends ConsumerState<InwardDetailScreen> with PullRefr
     if (snap.hasError) return PageScaffold(title: 'Stock inward', child: ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _load(); })));
     if (!snap.hasData) return const PageScaffold(title: 'Stock inward', child: LoadingPanel());
     final d = snap.data!, pending = d['status'] == 'PENDING';
-    return PageScaffold(title: s(d['inwardNumber']), subtitle: '${dateText(d['inwardDate'])} · ${s(d['godown'])}', actions: [TextButton.icon(onPressed: () => context.go('/inventory/inwards'), icon: const Icon(Icons.arrow_back), label: const Text('Inwards'))],
+    return PageScaffold(title: s(d['inwardNumber']), subtitle: '${dateText(d['inwardDate'])} · ${locationLabel(d['godown'])}', actions: [TextButton.icon(onPressed: () => context.go('/inventory/inwards'), icon: const Icon(Icons.arrow_back), label: const Text('Inwards'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           FactList([('Status', chip(d['status'] as String?)), ('Supplier', txt(d['supplier'])), ('Supplier invoice', txt(d['supplierInvoiceNumber'])), ('Submitted by', txt(d['submittedByName'])),

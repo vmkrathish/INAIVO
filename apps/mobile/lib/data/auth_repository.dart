@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../design/brand.dart';
@@ -95,10 +96,20 @@ class SessionNotifier extends StateNotifier<SessionState> {
   final AuthApi _repo;
   SessionNotifier(this._repo) : super(const SessionState(SessionStatus.checking)) { restore(); }
 
+  /// How long a signed-out cold start holds the opening sequence (tests set this to zero). Signed-in starts never wait for it.
+  static Duration openingHold = Motion.opening;
+  static DateTime Function() now = DateTime.now;   // tests inject a fake clock
+  Timer? _holdTimer;
+  bool _openingShown = false;
+  Completer<void>? _skip;
+  /// Tap or key press on the opening screen: go straight on.
+  void skipOpening() { _skipped = true; final c = _skip; if (c != null && !c.isCompleted) c.complete(); }
+  bool _skipped = false;
+
   /// Start-up session check, run once. Also used by Retry after a network failure.
   Future<void> restore() async {
     state = const SessionState(SessionStatus.checking);
-    final started = DateTime.now();
+    final started = now();
     SessionState next;
     try {
       final u = await _repo.restore();
@@ -106,10 +117,23 @@ class SessionNotifier extends StateNotifier<SessionState> {
     } catch (_) {
       next = const SessionState(SessionStatus.offline);   // the saved session is kept; Retry tries again
     }
-    final wait = Motion.minSplash - DateTime.now().difference(started);
+    final wait = Motion.minSplash - now().difference(started);
     if (!wait.isNegative) await Future<void>.delayed(wait);
+    if (next.status == SessionStatus.signedOut && !_openingShown) {
+      _openingShown = true;
+      final hold = openingHold - now().difference(started);   // time left of the sequence; zero when the check itself took longer
+      if (!_skipped && hold > Duration.zero) {
+        final skip = _skip = Completer<void>();
+        _holdTimer = Timer(hold, () { if (!skip.isCompleted) skip.complete(); });
+        await skip.future;
+        _holdTimer?.cancel();
+      }
+    }
     if (mounted) state = next;
   }
+
+  @override
+  void dispose() { _holdTimer?.cancel(); final c = _skip; if (c != null && !c.isCompleted) c.complete(); super.dispose(); }
 
   Future<void> signIn(String identifier, String password) async {
     final u = await _repo.signIn(identifier, password);

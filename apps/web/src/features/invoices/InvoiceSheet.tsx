@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { InvoiceDetail } from "@inaivo/contracts";
 import { SignedImage } from "../../components/ui.tsx";
-import { formatDate } from "../../lib/format.ts";
 import { derivedPieceRate, qtyText, rs } from "./shared.tsx";
 import { describeProduct } from "../../lib/qty.ts";
 
 type Party = Record<string, unknown>;
+const BOLD_ROWS = new Set(["Current Invoice Amount", "Total Payable", "Remaining Balance"]);   // the same three rows the PDF prints in bold
 const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+/** The date the PDF prints (India date, dd/mm/yyyy), so the screen and the PDF read the same. */
+const dateText = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" });
+/** The time the PDF prints in its top-left corner (India time, "01-04-15 AM"). */
+const timeText = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: true, hour: "2-digit", minute: "2-digit", second: "2-digit" }).replace(/:/g, "-").toUpperCase();
 
 /** The invoice as an A4 sheet on screen (and when printed). Everything shown comes from the stored invoice; for an issued invoice that is the frozen snapshot. */
 export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
@@ -21,10 +25,13 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
   const disc = Number(inv.discountTotal ?? 0);
   const rows: [string, string][] = [["Gross Product Amount", rs(inv.subtotal)]];
   if (disc > 0) rows.push([`Discount${inv.discountType === "PERCENT" && inv.discountValue ? ` (${Number(inv.discountValue)}%)` : ""}`, `- ${rs(inv.discountTotal)}`]);
-  if (tax) {
-    if (Number(inv.igstTotal) > 0) rows.push(["IGST", rs(inv.igstTotal)]);
-    else rows.push(["CGST", rs(inv.cgstTotal)], ["SGST", rs(inv.sgstTotal)]);
+  const gst = Number(inv.cgstTotal) + Number(inv.sgstTotal) + Number(inv.igstTotal);
+  if (tax && gst > 0) {                                                                      // prices include GST: show the taxable value and the GST inside the price (same rows as the PDF)
+    rows.push(["Taxable Value", rs((Number(inv.subtotal) - disc - gst).toFixed(2))]);
+    if (Number(inv.igstTotal) > 0) rows.push(["IGST (incl.)", rs(inv.igstTotal)]);
+    else rows.push(["CGST (incl.)", rs(inv.cgstTotal)], ["SGST (incl.)", rs(inv.sgstTotal)]);
   }
+  const bank = ([["Bank", s(ag.bankName)], ["A/c No.", s(ag.bankAccountNumber)], ["IFSC", s(ag.bankIfsc)]] as [string, string][]).filter(([, v]) => v);
   const received = inv.receivedOnInvoice ?? "0.00", payable = inv.totalPayable ?? inv.amountPayable;
   rows.push(["Round Off", `(${roundOff < 0 ? "-" : "+"} ${Math.abs(roundOff).toFixed(2)})`], ["Current Invoice Amount", rs(inv.grandTotal)], ["Previous Outstanding", rs(inv.previousOutstanding ?? inv.balancePayable)],
     ["Total Payable", rs(payable)], ["Payment Received", `- ${rs(received)}`], ["Remaining Balance", rs(inv.remainingBalance ?? (Number(payable) - Number(received)).toFixed(2))]);
@@ -32,7 +39,7 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
   return (
     <article className="x-sheet" aria-label={`Invoice ${inv.invoiceNumber ?? "draft"}`} data-testid="invoice-sheet">
       {mark && <div className="x-sheet-mark" aria-hidden="true">{mark}</div>}
-      <div className="x-sheet-top"><span>Date: {formatDate(date)}</span></div>
+      <div className="x-sheet-top"><span>Time: {timeText(date)}</span><span>Date: {dateText(date)}</span></div>
       <header className="x-sheet-head">
         <div className="x-sheet-brand">
           {s(ag.logoFileId) && <div className="x-sheet-logo"><SignedImage fileId={s(ag.logoFileId)} alt="" fallback={null} /></div>}
@@ -44,8 +51,9 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
         </div>
         <div className="x-sheet-no">
           <div>Invoice ID : <b>{inv.invoiceNumber ?? "DRAFT (not numbered yet)"}</b></div>
-          <div>Invoice Date: {formatDate(date)}</div>
+          <div>Invoice Date: {dateText(date)}</div>
           {mark && <div className="x-sheet-status">STATUS: {mark}{mark === "DRAFT" ? " - NOT A TAX INVOICE" : ""}</div>}
+          {!mark && tax && <div className="x-sheet-taxinv" data-testid="tax-invoice-label">TAX INVOICE</div>}
         </div>
       </header>
       <section className="x-sheet-contact">
@@ -73,8 +81,12 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
         </table>
       </div>
       <section className="x-sheet-foot">
-        <div className="x-sheet-sign"><div>For <b>{name}</b></div><div className="x-sheet-line">( Authorized Signatory )</div><div className="x-sheet-line">Recipient&apos;s Signature</div></div>
-        <dl className="x-sheet-totals">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>: {v}</dd></div>)}</dl>
+        <div className="x-sheet-left">
+          {bank.length > 0 && <div className="x-sheet-bank" data-testid="invoice-bank"><b>Bank Details</b>{bank.map(([k, v]) => <div key={k}>{k}: {v}</div>)}</div>}
+          <div className="x-sheet-sigblock" data-testid="sign-authorized"><div className="x-sheet-rule" /><div className="x-sheet-for">For <b>{name}</b></div><div>( Authorized Signatory )</div></div>
+        </div>
+        <div className="x-sheet-mid"><div className="x-sheet-sigblock" data-testid="sign-recipient"><div className="x-sheet-rule" /><div>Recipient&apos;s Signature</div></div></div>
+        <div className="x-sheet-totals-wrap"><div className="x-sheet-incl"><i>Prices Inclusive of GST</i></div><dl className="x-sheet-totals">{rows.map(([k, v]) => { const b = BOLD_ROWS.has(k) ? "b" : undefined; return <div key={k} className={b}><dt>{k}</dt><dd>: {v}</dd></div>; })}</dl></div>
       </section>
       {inv.amountInWords && <p className="x-sheet-words"><b>Amount in words: </b>{inv.amountInWords}</p>}
       {s(ag.invoiceDeclaration) && <p className="x-sheet-note"><b>Declaration: </b>{s(ag.invoiceDeclaration)}</p>}

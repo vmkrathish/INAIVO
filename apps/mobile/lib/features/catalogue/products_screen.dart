@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
 import 'catalogue_api.dart';
 import 'product_filters.dart';
@@ -92,7 +93,7 @@ class ProductRow extends StatelessWidget {
       ? Text(money(p['retailerCasePrice']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: InaivoColors.forest))
       : (status == 'INACTIVE' || status == 'REJECTED' ? const Text('—') : const StatusChip(pendingRetailerPrice, tone: Tone.wait));
     final meta = [p['category'], p['brand']].where((e) => e != null && '$e'.isNotEmpty).join(' · ');
-    return Semantics(label: '${p['name']}, ${p['productCode']}', child: Material(
+    return Semantics(label: '${p['name']}, ${p['productCode']}', child: HoverLift(radius: 12, shadow: kHoverShadowCard, child: Material(
       color: tint, borderRadius: BorderRadius.circular(12), elevation: 0,
       child: InkWell(borderRadius: BorderRadius.circular(12), onTap: () => context.go('/products/${p['id']}'), child: Container(
         padding: const EdgeInsets.all(14),
@@ -118,6 +119,6 @@ class ProductRow extends StatelessWidget {
             child: Row(children: [const Expanded(child: Text('Retailer price / case', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12))), const SizedBox(width: 8), Flexible(child: retailer)])),
         ]),
       )),
-    ));
+    )));
   }
 }

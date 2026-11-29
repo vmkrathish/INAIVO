@@ -52,6 +52,7 @@ def test_inward_is_pending_until_an_administrator_approves_once(client, world):
     row = next(x for x in client.get(f"{API}/stock", params={"limit": 500}, headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
     assert (row["cases"], row["loosePieces"], row["totalPieces"], row["status"]) == (2, 3, 21, "IN_STOCK")
     assert row["lastMovementAt"] is not None
+    assert "imageFileId" in row            # the stock row carries the product's existing picture reference (no second upload, no new bucket); null when it has none
 
 
 def test_an_administrator_can_approve_the_inward_they_submitted_and_stock_is_added_once(client, world):

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'dashboard_screen.dart' show godownSplitLines;
@@ -15,10 +16,10 @@ class _Tile extends StatelessWidget {
   final String to, label; final IconData icon; final Object value; final String? hint; final bool hot;
   const _Tile({required this.to, required this.icon, required this.label, required this.value, this.hint, this.hot = false});
   @override
-  Widget build(BuildContext context) => Semantics(button: true, label: '$label: $value', child: Material(color: hot ? InaivoColors.amberTint : Colors.white, borderRadius: BorderRadius.circular(14), child: InkWell(borderRadius: BorderRadius.circular(14), onTap: () => context.go(to),
+  Widget build(BuildContext context) => Semantics(button: true, label: '$label: $value', child: HoverLift(radius: 14, hoverBorder: hot ? null : InaivoColors.forest, child: Material(color: hot ? InaivoColors.amberTint : Colors.white, borderRadius: BorderRadius.circular(14), child: InkWell(borderRadius: BorderRadius.circular(14), onTap: () => context.go(to),
     child: Container(constraints: const BoxConstraints(minHeight: 84), padding: const EdgeInsets.all(14), decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: hot ? InaivoColors.amber : InaivoColors.line)),
       child: Row(children: [Icon(icon, color: hot ? InaivoColors.amber : InaivoColors.forest), const SizedBox(width: 12),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text('$value', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: InaivoColors.ink)), Text(label, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)), if (hint != null) Text(hint!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12))]))])))));
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text('$value', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: InaivoColors.ink)), Text(label, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)), if (hint != null) Text(hint!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12))]))]))))));
 }
 
 class _Shortcuts extends StatelessWidget {

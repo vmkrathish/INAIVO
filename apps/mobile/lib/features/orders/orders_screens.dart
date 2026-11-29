@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../common/location_name.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -38,7 +39,7 @@ class _OrdersState extends ConsumerState<OrdersScreen> {
           ChoiceRow(options: const [('ACTIVE', 'Active'), ('CONSUMED', 'Delivered'), ('RELEASED', 'Released'), (null, 'All')], value: _resStatus, onChanged: (v) => setState(() => _resStatus = v)), const SizedBox(height: 14),
           PagedList(key: ValueKey(_resStatus), path: '/orders/reservations', query: {'status': _resStatus}..removeWhere((_, v) => v == null), emptyTitle: 'No reservations',
             itemBuilder: (c, r) => RecordCard(title: s(r['productName']), subtitle: '${s(r['orderNumber'])} · ${s(r['shopName'])}', trailing: chip(r['status'] as String?),
-              lines: ['Kept ${whole(r['reservedPieces'])} · Delivered ${whole(r['consumedPieces'])} · Released ${whole(r['releasedPieces'])} · Active ${whole(r['activePieces'])} pieces', '${s(r['location'])} · ${dateText(r['createdAt'])}'], onTap: () => context.go('/orders/${r['orderId']}'))),
+              lines: ['Kept ${whole(r['reservedPieces'])} · Delivered ${whole(r['consumedPieces'])} · Released ${whole(r['releasedPieces'])} · Active ${whole(r['activePieces'])} pieces', '${locationLabel(r['location'])} · ${dateText(r['createdAt'])}'], onTap: () => context.go('/orders/${r['orderId']}'))),
         ],
       ]));
   }

@@ -116,10 +116,10 @@ describe("godown stock figures and low-stock threshold", () => {
     as("ADMIN", ["inventory:read", "inventory:write"]);
     serve((u, m) => (m === "PUT" ? {} : { items: [row], total: 1, summary: { products: 1, outOfStock: 0, low: 0, totalPieces: 1200 }, categories: [] }));
     mount(<GodownStockPage />);
-    const r = (await screen.findByText("Coca-Cola Original 1.25L")).closest("tr")!;
-    expect(r.textContent).toContain("Physical100 cases (1,200 pieces)");
-    expect(r.textContent).toContain("Reserved0 pieces"); expect(r.textContent).not.toContain("Damaged");     // damaged shows only when there is some
-    expect(r.textContent).toContain("Available100 cases (1,200 pieces)");
+    const r = (await screen.findByText("Coca-Cola Original 1.25L")).closest("article")!;
+    expect(r.querySelector(".x-sc-tile--phys")!.textContent).toContain("Physical Stock100 cases1,200 pieces");
+    expect(r.querySelector(".x-sc-tile--res")!.textContent).toContain("Reserved Stock0 pieces"); expect(r.textContent).not.toContain("Damaged");     // damaged shows only when there is some
+    expect(r.querySelector(".x-sc-tile--avail")!.textContent).toContain("Available Stock100 cases1,200 pieces");
     fireEvent.click(within(r).getByRole("button", { name: "Alert level" }));
     fireEvent.change(await screen.findByLabelText(/Low-stock threshold \(Cases\)/), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText(/Low-stock threshold \(Loose pieces\)/), { target: { value: "4" } });
@@ -132,8 +132,8 @@ describe("godown stock figures and low-stock threshold", () => {
     as("OFFICE_STAFF", ["inventory:read"]);
     serve(() => ({ items: [{ ...row, lowStockAt: 28 }], total: 1, summary: { products: 1, outOfStock: 0, low: 0, totalPieces: 1200 }, categories: [] }));
     mount(<GodownStockPage />);
-    const r = (await screen.findByText("Coca-Cola Original 1.25L")).closest("tr")!;
-    expect(within(r).getByText("Alert at or below: 2 cases + 4 pieces (28 pieces)")).toBeTruthy();
+    const r = (await screen.findByText("Coca-Cola Original 1.25L")).closest("article")!;
+    expect(r.textContent).toContain("Alert threshold: 2 cases + 4 pieces (28 pieces)");
     expect(within(r).queryByRole("button", { name: "Alert level" })).toBeNull();
   });
 });

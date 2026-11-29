@@ -81,20 +81,29 @@ void _renewOnce(WidgetRef ref, String fileId, String badUrl) {
 /// A product image or logo from storage; falls back to the initials of [name] when there is none or it cannot load.
 class StoredImage extends ConsumerWidget {
   final String? fileId; final String name; final double size; final bool round;
+  /// [BoxFit.contain] shows the whole picture (stock cards); the default [BoxFit.cover] fills the square (catalogue).
+  final BoxFit fit;
+  /// A neutral picture icon instead of the initials when there is no picture or it cannot load (stock cards).
+  final bool neutralPlaceholder;
   /// Tapping the picture opens it full screen. Off where the tap means something else (the header's agency chip).
   final bool viewable;
-  const StoredImage({super.key, required this.fileId, required this.name, this.size = 44, this.round = false, this.viewable = true});
+  /// Shown instead of the built-in placeholder while there is no picture, it is loading, or it fails to load (the Users list keeps its initials avatar).
+  final Widget? fallbackChild;
+  const StoredImage({super.key, required this.fileId, required this.name, this.size = 44, this.round = false, this.viewable = true, this.fit = BoxFit.cover, this.neutralPlaceholder = false, this.fallbackChild});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final radius = BorderRadius.circular(round ? size : 8);
-    Widget fallback() => Container(width: size, height: size, alignment: Alignment.center, decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: radius),
+    Widget fallback() => fallbackChild != null ? SizedBox(width: size, height: size, child: fallbackChild) : neutralPlaceholder
+      ? Container(width: size, height: size, alignment: Alignment.center, decoration: BoxDecoration(color: InaivoColors.sunk, borderRadius: radius),
+          child: Icon(Icons.image_outlined, size: size * .42, color: InaivoColors.inkMuted, semanticLabel: 'No picture'))
+      : Container(width: size, height: size, alignment: Alignment.center, decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: radius),
       child: Text(initialsOf(name), style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w700, fontSize: size * .34)));
     if (fileId == null) return fallback();
     final linked = ref.watch(fileUrlProvider(fileId!)).valueOrNull;
     final url = ref.read(pictureLinksProvider).peek(fileId!) ?? linked;   // a remembered link paints on the first frame
     if (url == null) return fallback();
     final px = (size * MediaQuery.devicePixelRatioOf(context)).round();                                         // decoded at the size it is shown, not at full resolution
-    final pic = ClipRRect(borderRadius: radius, child: Image.network(url, width: size, height: size, fit: BoxFit.cover, cacheWidth: px, gaplessPlayback: true,
+    final pic = ClipRRect(borderRadius: radius, child: Image.network(url, width: size, height: size, fit: fit, cacheWidth: px, gaplessPlayback: true,
       frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : fallback(),
       errorBuilder: (_, __, ___) { _renewOnce(ref, fileId!, url); return fallback(); }));
     if (!viewable) return pic;

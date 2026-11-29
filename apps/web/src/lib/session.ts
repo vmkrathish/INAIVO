@@ -5,7 +5,7 @@ import { useAuth } from "./auth-store.ts";
 /** What the start-up check concluded. "offline" keeps the saved session: the server did not give a verdict. "invalid" means it did, and the session is gone. */
 export type SessionResult = { status: "ok" } | { status: "offline"; message: string } | { status: "invalid" };
 
-export const startup = { deadlineMs: 70_000 };   // the whole check, refresh included, can never take longer than this (tests shorten it)
+export const startup = { deadlineMs: 70_000, openingMs: 1600 };   // openingMs: how long a signed-out cold start holds the opening sequence (0 = off; tests set 0)   // the whole check, refresh included, can never take longer than this (tests shorten it)
 const UNAVAILABLE = "The INAIVO server is busy right now. Please try again in a moment.";
 
 /** True once this page load has a verified session (set by a successful sign-in or the start-up check), so the splash is shown once, not on every navigation. */

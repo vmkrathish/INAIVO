@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { NETWORK_MESSAGE } from "./lib/api.ts";
-import { checkSession, isSessionVerified } from "./lib/session.ts";
+import { checkSession, isSessionVerified, startup } from "./lib/session.ts";
 import { Splash } from "./components/BrandLoader.tsx";
 import { Button } from "./components/ui.tsx";
 import { PasswordResetRequestPage } from "./features/auth/PasswordResetRequestPage.tsx";
@@ -73,16 +73,30 @@ function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; mes
   const [message, setMessage] = useState(NETWORK_MESSAGE);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(a => a + 1), []);
+  const holding = useRef(false), mounted = useRef(true);   // holding: a saved session is being judged and the opening may still be playing, so a cleared token must not jump to sign-in yet
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    if (!token) { setState("none"); return; }
+    if (!token) { setState(holding.current ? "checking" : "none"); return; }
     if (isSessionVerified()) { setState("ok"); return; }
     let live = true; const started = Date.now(); setState("checking");
+    holding.current = !openingPlayed && startup.openingMs > 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const skip = () => { openingPlayed = true; timer && clearTimeout(timer); finish?.(); };
+    let finish: (() => void) | null = null;
     checkSession().catch(() => ({ status: "offline", message: NETWORK_MESSAGE }) as const).then(r => {
-      const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - started));
-      setTimeout(() => {
-        if (!live) return;
+      // A rejected saved session ends signed out, like a first launch: it gets the same opening hold (skippable), as on the phone. A valid or unreachable one never waits for it.
+      const signedOut = r.status !== "ok" && r.status !== "offline", hold = signedOut && holding.current ? startup.openingMs : 0;
+      if (!signedOut) holding.current = false;
+      const wait = Math.max(0, Math.max(MIN_SPLASH_MS, hold) - (Date.now() - started));
+      const done = () => {
+        clearTimeout(timer); window.removeEventListener("keydown", skip); window.removeEventListener("pointerdown", skip);
+        holding.current = false;
+        if (signedOut) openingPlayed = true;
+        if (!mounted.current || (!live && !signedOut)) return;
         if (r.status === "offline") { setMessage(r.message); setState("offline"); } else setState(r.status === "ok" ? "ok" : "none");
-      }, wait);
+      };
+      finish = done; timer = setTimeout(done, wait);
+      if (hold > 0) { window.addEventListener("keydown", skip); window.addEventListener("pointerdown", skip); }
     });
     return () => { live = false; };
   }, [token, attempt]);
@@ -108,8 +122,28 @@ function Protected() {
   return user.mustChangePassword ? <ChangePasswordPage forced /> : <Layout />;
 }
 
+/** Signed-out cold start: play the opening sequence once per page load (startup.openingMs), tap / key / click skips it.
+ *  A saved session never waits for it: Protected shows the same screen only while the session check is actually pending. */
+let openingPlayed = false;
+export function resetOpening() { openingPlayed = false; }
+function Opening({ children }: { children: JSX.Element }) {
+  const token = useAuth(s => s.accessToken), loc = useLocation();
+  const [show, setShow] = useState(() => {
+    return !openingPlayed && !token && startup.openingMs > 0 && loc.pathname !== "/reset-password";
+  });
+  useEffect(() => {
+    if (!show) return;
+    const done = () => { openingPlayed = true; setShow(false); };
+    const t = setTimeout(done, startup.openingMs);
+    window.addEventListener("keydown", done); window.addEventListener("pointerdown", done);
+    return () => { clearTimeout(t); window.removeEventListener("keydown", done); window.removeEventListener("pointerdown", done); };
+  }, [show]);
+  return show ? <Splash message="Checking your session" /> : children;
+}
+
 export function App() {
   return (
+    <Opening>
     <Routes>
       <Route path="/sign-in" element={<SignInPage />} />
       <Route path="/request-password-reset" element={<PasswordResetRequestPage />} />
@@ -167,5 +201,6 @@ export function App() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Opening>
   );
 }

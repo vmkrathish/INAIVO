@@ -20,7 +20,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const mount = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={["/users"]}>
-  <Routes><Route element={<Layout />}><Route path="/users" element={<div>users page</div>} /><Route path="/customers" element={<div>customers page</div>} /></Route></Routes></MemoryRouter></QueryClientProvider>);
+  <Routes><Route element={<Layout />}><Route path="/users" element={<div>users page</div>} /><Route path="/products" element={<div>products page</div>} /></Route></Routes></MemoryRouter></QueryClientProvider>);
 const side = () => document.querySelector("aside.x-side") as HTMLElement;
 const burger = () => screen.queryByRole("button", { name: /navigation/i });
 
@@ -28,7 +28,7 @@ describe("responsive sidebar", () => {
   it.each([1024, 1280, 1920])("%ipx: permanent sidebar, no hamburger, nothing inert", (w) => {
     width = w; mount();
     expect(burger()).toBeNull(); expect(side().hasAttribute("inert")).toBe(false); expect(side().getAttribute("aria-hidden")).toBeNull();
-    expect(screen.getByRole("link", { name: /Customers/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Products/ })).toBeTruthy();
   });
 
   it.each([1023, 820, 768, 390])("%ipx: collapsed behind a hamburger", (w) => {
@@ -48,8 +48,8 @@ describe("responsive sidebar", () => {
 
   it("choosing a nav item closes the drawer and goes to the page", () => {
     width = 800; mount();
-    fireEvent.click(burger()!); fireEvent.click(screen.getByRole("link", { name: /Customers/, hidden: true }));
-    expect(screen.getByText("customers page")).toBeTruthy(); expect(side().classList.contains("open")).toBe(false);
+    fireEvent.click(burger()!); fireEvent.click(screen.getByRole("link", { name: /^Products/, hidden: true }));
+    expect(screen.getByText("products page")).toBeTruthy(); expect(side().classList.contains("open")).toBe(false);
   });
 
   it("Escape closes the drawer", () => {

@@ -28,8 +28,9 @@ const navGroups = <NavGroup>[
   NavGroup('Catalogue', [NavItem('Products', Icons.inventory_2_outlined, path: '/products'), NavItem('Categories', Icons.sell_outlined, path: '/categories', hideFor: ['SALESMAN', 'CUSTOMER']),
     NavItem('Brands', Icons.workspace_premium_outlined, path: '/brands', hideFor: ['SALESMAN', 'CUSTOMER']), NavItem('Manufacturers', Icons.factory_outlined, path: '/manufacturers', hideFor: ['SALESMAN', 'CUSTOMER']),
     NavItem('Pricing', Icons.currency_rupee, path: '/pricing', perm: 'product:write')]),
-  NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:create:staff'), NavItem('Office Staff', Icons.badge_outlined, path: '/office-staff', perm: 'user:create:staff'),
-    NavItem('Salesmen', Icons.local_shipping_outlined, path: '/salesmen', perm: 'user:create:staff'), NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer')]),
+  NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:create:staff'),
+    // Administrators reach every account type through Users; office staff and salesmen cannot open Users, so they keep the Customers page.
+    NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer', hideFor: ['ADMIN'])]),
   NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined, path: '/inventory/stock', perm: 'inventory:read'), NavItem('Stock Inward', Icons.move_to_inbox_outlined, path: '/inventory/inwards', perm: 'inventory:read'),
     NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Route Dispatches', Icons.alt_route, path: '/dispatches', perm: 'dispatch:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
     NavItem('Damage & Adjustments', Icons.report_problem_outlined, path: '/inventory/adjustments', perm: 'inventory:read'), NavItem('Stock Reports', Icons.trending_up, path: '/inventory/reports', perm: 'inventory:read'),
@@ -182,7 +183,7 @@ class _NavTile extends StatelessWidget {
     final soon = item.path == null;
     return Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1), child: Material(
       color: active ? Brand.lime.withValues(alpha: .17) : Colors.transparent, borderRadius: BorderRadius.circular(8),
-      child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, child: Opacity(opacity: soon ? .5 : 1, child: Container(
+      child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, hoverColor: active || soon ? Colors.transparent : Colors.white.withValues(alpha: .07), child: Opacity(opacity: soon ? .5 : 1, child: Container(
         constraints: const BoxConstraints(minHeight: 44), padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
           Icon(item.icon, size: 18, color: active ? Colors.white : const Color(0xFFD3E3D3)), const SizedBox(width: 11),
           Expanded(child: Text(item.label, style: TextStyle(color: active ? Colors.white : const Color(0xFFD3E3D3), fontSize: 14, fontWeight: active ? FontWeight.w500 : FontWeight.w400))),

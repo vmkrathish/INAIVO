@@ -90,8 +90,8 @@ def test_discount_is_shared_across_lines_so_gst_is_charged_on_the_discounted_amo
     d = draft(client, world, [L(drinks["coca"], cases=1), L(drinks["fanta"], cases=1)], discount=dsc("FIXED", "182.00"))   # 1820 - 182 = 1638 taxable, 6% + 6%
     j = get(client, world, d["id"]).json()
     assert D(str(j["subtotal"])) == D("1820.00") and D(str(j["discountTotal"])) == D("182.00")
-    assert D(str(j["cgstTotal"])) == D("98.28") and D(str(j["sgstTotal"])) == D("98.28")
-    assert D(str(j["grandTotal"])) == D("1835") and D(str(j["roundOff"])) == D("0.44")    # 1638 + 196.56 = 1834.56
+    assert D(str(j["cgstTotal"])) + D(str(j["sgstTotal"])) == D("175.50") and abs(D(str(j["cgstTotal"])) - D(str(j["sgstTotal"]))) <= D("0.02")   # GST inside the discounted price: 1638 x 12 / 112 = 175.50 (an odd paisa per line goes to SGST)
+    assert D(str(j["grandTotal"])) == D("1638") and D(str(j["roundOff"])) == D("0.00")
     osql("update agency_profile set tax_enabled = false where id = 1")
 
 

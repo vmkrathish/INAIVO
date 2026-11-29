@@ -17,7 +17,7 @@ def get_profile(db: Session) -> AgencyProfile:
     return p
 
 
-_EXTRA = ("locality", "district", "upi_id", "upi_payee_name", "fssai_number", "invoice_declaration")  # optional columns added by the proposed migrations 0011, 0015 and 0017
+_EXTRA = ("locality", "district", "upi_id", "upi_payee_name", "fssai_number", "invoice_declaration", "bank_name", "bank_account_number", "bank_ifsc")  # optional columns added by the proposed migrations 0011, 0015 and 0017
 
 
 def extra_columns_present(db: Session) -> set[str]:

@@ -27,7 +27,7 @@ LEFT, RIGHT = 20.0, W - 20.0
 IST = ZoneInfo("Asia/Kolkata")
 ROW = 22.0
 QR_SIZE = 104.0
-BOTTOM_BLOCK_TOP = 275.0   # the totals block (signature, totals, words, declaration) occupies everything below this on the last page
+BOTTOM_BLOCK_TOP = 258.0   # the totals block (signature, totals, words, declaration) occupies everything below this on the last page
 LABELS = {"ORDERED": "Ordered", "COMPLEMENTARY": "Complementary"}
 
 
@@ -219,6 +219,10 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
         c.drawString(RIGHT - 170, top - 68, "STATUS: " + ctx["status"] + (" - NOT A TAX INVOICE" if ctx["status"] == "DRAFT" else ""))
         c.setFillColorRGB(0, 0, 0)
         c.setFont("Helvetica", 9)
+    elif ctx.get("tax_enabled"):                                  # an issued invoice with GST is marked as the tax invoice; a draft never is
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(RIGHT - 170, top - 68, "TAX INVOICE")
+        c.setFont("Helvetica", 9)
     # contact row
     y2 = top - hb
     ch = 50
@@ -298,6 +302,13 @@ def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: floa
         for (title, w, a), cell in zip(cols, cells):
             if x > LEFT:
                 c.line(x, y, x, y - ROW)
+            if a == "l" and c.stringWidth(_t(cell), "Times-Roman", 9) > w - 8:      # a long product description wraps onto a second line instead of being cut off
+                c.setFont("Times-Roman", 8)
+                for k, part in enumerate(_wrap(c, cell, "Times-Roman", 8, w - 10, 2)):
+                    c.drawString(x + 6, y - 10 - k * 9, part)
+                c.setFont("Times-Roman", 9)
+                x += w
+                continue
             cell = _fit(c, cell, "Times-Roman", 9, w - 8)
             if a == "l":
                 c.drawString(x + 6, y - 14, cell)
@@ -311,54 +322,81 @@ def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: floa
     return n, y
 
 
+def _bank_lines(ag: dict) -> list[tuple[str, str]]:
+    """(label, value) for each bank detail the agency has saved. Nothing is invented: an unset field is not printed, and the block is omitted when all three are empty."""
+    rows = [("Bank", ag.get("bank_name")), ("A/c No.", ag.get("bank_account_number")), ("IFSC", ag.get("bank_ifsc"))]
+    return [(k, _t(str(v).strip())) for k, v in rows if v is not None and str(v).strip()]
+
+
 def _bottom(c: canvas.Canvas, ctx: dict) -> None:
-    """Signature, totals, amount in words, declaration and footer: fixed positions measured from the page bottom, so they stay at the bottom whatever the row count."""
+    """Totals, bank details, signatures, amount in words, declaration and footer: fixed positions measured from the page bottom, so they stay at the bottom whatever the row count.
+    Left: bank details, then the authorised signature (with 'For <agency>' centred beneath its line). Lower middle: the recipient's signature. Right: the totals, headed by a centred 'Prices Inclusive of GST'."""
     ag, t = ctx["agency"], ctx["totals"]
     name = ag.get("display_name") or ag.get("legal_name") or ""
-    top = 262                                                    # baseline of the first totals row; "For <agency>" sits on the same line, as in the reference
-    c.setFont("Helvetica-Bold", 10)
-    c.drawString(LEFT + 80, top, "For " + _fit(c, name, "Helvetica-Bold", 10, 200))
-    c.setFont("Helvetica", 9)
-    c.drawString(LEFT + 80, top - 22, "( Authorized Signatory )")
-    c.setFont("Helvetica-Bold", 10)
-    c.drawString(LEFT + 70, 138, "Recipient's Signature")
-    z = Decimal(0)
+    top = 238                                                    # baseline of the first totals row
+    # ---- totals (right) ----
     dt = Decimal(t.get("discount_total") or 0)
-    rows = [("Gross Product Amount", money(t["subtotal"]))]
+    gross_amt = Decimal(t["subtotal"])
+    cg, sg, ig = Decimal(t["cgst"]), Decimal(t["sgst"]), Decimal(t["igst"])
+    rows = [("Gross Product Amount", money(gross_amt))]
     if dt > 0:
         dl = "Discount" + (f" ({Decimal(t['discount_value']).normalize():f}%)" if t.get("discount_type") == "PERCENT" and t.get("discount_value") is not None else "")
         rows.append((dl, "- " + money(dt)))
-    if ctx.get("tax_enabled"):
-        if Decimal(t["cgst"]) or Decimal(t["sgst"]):
-            rows += [("CGST", money(t["cgst"])), ("SGST", money(t["sgst"]))]
-        if Decimal(t["igst"]):
-            rows.append(("IGST", money(t["igst"])))
+    if ctx.get("tax_enabled") and (cg or sg or ig):                 # GST is INSIDE the price: the taxable value and the GST are shown, never added again
+        rows.append(("Taxable Value", money(gross_amt - dt - cg - sg - ig)))
+        if cg or sg:
+            rows += [("CGST (incl.)", money(cg)), ("SGST (incl.)", money(sg))]
+        if ig:
+            rows.append(("IGST (incl.)", money(ig)))
     ro = Decimal(t["round_off"])
     prev = Decimal(t.get("balance_payable") or 0)
     got = Decimal(t.get("received") or 0)
     rows += [("Round Off", f"({'-' if ro < 0 else '+'} {abs(ro):.2f})"), ("Current Invoice Amount", money(t["gross"])), ("Previous Outstanding", money(prev)),
              ("Total Payable", money(t["amount_payable"])), ("Payment Received", "- " + money(got)), ("Remaining Balance", money(Decimal(t["amount_payable"]) - got))]
+    c.setFont("Helvetica-BoldOblique", 9)
+    c.drawCentredString(RIGHT - 120, top + 14, "Prices Inclusive of GST")           # centred over the totals block
     y = top
     for label, value in rows:
         bold = label in ("Current Invoice Amount", "Total Payable", "Remaining Balance")
         c.setFont("Helvetica-Bold" if bold else "Helvetica", 9)
         c.drawString(RIGHT - 215, y, label)
         c.drawString(RIGHT - 95, y, ": " + value)
-        y -= 14
-    c.setFont("Helvetica-Bold", 10)
-    c.drawString(LEFT + 10, 100, "Amount in words: ")
+        y -= 13
+    # ---- bank details (left, under the notes) ----
+    bank = _bank_lines(ag)
+    if bank:
+        bx, bw, bh = LEFT + 10, 250, 15 + 12 * len(bank)
+        c.setLineWidth(0.6)
+        c.rect(bx, top + 8 - bh, bw, bh)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(bx + 6, top - 4, "Bank Details")
+        c.setFont("Helvetica", 9)
+        for i, (k, v) in enumerate(bank):
+            c.drawString(bx + 6, top - 17 - i * 12, f"{k:<8}: " + _fit(c, v, "Helvetica", 9, bw - 70))
+    # ---- signatures: each has its own centred line; "For <agency>" and "( Authorized Signatory )" sit centred beneath the authorized line ----
+    sig_y, aw, ax, rx = 142, 125, LEFT + 10, LEFT + 165
+    c.setLineWidth(0.5)
+    c.line(ax, sig_y, ax + aw, sig_y)
+    c.line(rx, sig_y, rx + aw, sig_y)
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawCentredString(ax + aw / 2, sig_y - 13, "For " + _fit(c, name, "Helvetica-Bold", 9.5, aw - 14))
     c.setFont("Helvetica", 9)
-    c.drawString(LEFT + 10 + c.stringWidth("Amount in words: ", "Helvetica-Bold", 10), 100, _fit(c, amount_in_words(t["gross"]), "Helvetica", 9, RIGHT - LEFT - 130))
+    c.drawCentredString(ax + aw / 2, sig_y - 25, "( Authorized Signatory )")
+    c.drawCentredString(rx + aw / 2, sig_y - 13, "Recipient's Signature")
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(LEFT + 10, 92, "Amount in words: ")
+    c.setFont("Helvetica", 9)
+    c.drawString(LEFT + 10 + c.stringWidth("Amount in words: ", "Helvetica-Bold", 10), 92, _fit(c, amount_in_words(t["gross"]), "Helvetica", 9, RIGHT - LEFT - 130))
     decl = ag.get("invoice_declaration")
     if decl:
         c.setFont("Helvetica-Bold", 9)
-        c.drawString(LEFT + 10, 80, "Declaration:")
+        c.drawString(LEFT + 10, 76, "Declaration:")
         c.setFont("Helvetica", 8)
         for i, line in enumerate(_wrap(c, decl, "Helvetica", 8, RIGHT - LEFT - 90, 3)):
-            c.drawString(LEFT + 72, 80 - i * 10, line)
+            c.drawString(LEFT + 72, 76 - i * 10, line)
     if ag.get("invoice_footer"):
         c.setFont("Helvetica-Oblique", 8)
-        c.drawString(LEFT + 10, 48, _fit(c, ag["invoice_footer"], "Helvetica-Oblique", 8, RIGHT - LEFT - 20))
+        c.drawString(LEFT + 10, 46, _fit(c, ag["invoice_footer"], "Helvetica-Oblique", 8, RIGHT - LEFT - 20))
 
 
 def _draw(ctx: dict, total_pages: int | None) -> tuple[bytes, int]:
@@ -375,8 +413,6 @@ def _draw(ctx: dict, total_pages: int | None) -> tuple[bytes, int]:
         page += 1
         if mark:
             _watermark(c, mark)                                   # behind the content
-        c.setLineWidth(1.4)
-        c.rect(LEFT - 2, 40, RIGHT - LEFT + 4, H - 30 - 40)      # outer frame
         top_y = _header(c, ctx, page == 1)
         y = _table_header(c, top_y, tax) if not need_totals_page else top_y
         end_y = y
@@ -393,12 +429,21 @@ def _draw(ctx: dict, total_pages: int | None) -> tuple[bytes, int]:
         last = done and (end_y >= BOTTOM_BLOCK_TOP or need_totals_page)   # otherwise the totals block gets a page of its own
         if done and not last:
             need_totals_page = True
+        frame_bottom = 40.0
         if last:
+            # The totals / bank / signature block follows the product table directly (as on screen) instead of leaving a gap above a page-bottom block; with many rows it sits at the page bottom.
+            shift = max(0.0, (top_y if need_totals_page else end_y) - 8 - BOTTOM_BLOCK_TOP)
+            c.saveState()
+            c.translate(0, shift)
             _bottom(c, ctx)
+            c.restoreState()
+            frame_bottom = 40.0 + shift
+        c.setLineWidth(1.4)
+        c.rect(LEFT - 2, frame_bottom, RIGHT - LEFT + 4, H - 30 - frame_bottom)      # outer frame
         c.setFont("Times-Roman", 9)
-        c.drawString(LEFT - 10, 26, f"Page: {page} of {total_pages if total_pages else '?'}")
+        c.drawString(LEFT - 10, frame_bottom - 14, f"Page: {page} of {total_pages if total_pages else '?'}")
         c.setFont("Helvetica", 8)
-        c.drawString(LEFT + 200, 26, "This is a Computer generated document")
+        c.drawString(LEFT + 200, frame_bottom - 14, "This is a Computer generated document")
         c.showPage()
         if last:
             break

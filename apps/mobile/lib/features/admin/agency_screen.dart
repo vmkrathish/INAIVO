@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../data/auth_repository.dart';
+import '../../data/bank_search.dart';
 import '../../data/capabilities.dart';
 import '../../data/saved_check.dart';
 import '../../data/validators.dart';
@@ -22,7 +23,7 @@ class AgencyScreen extends ConsumerStatefulWidget {
 
 class _AgencyScreenState extends ConsumerState<AgencyScreen> {
   final _form = GlobalKey<FormState>();
-  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'upiId', 'upiPayeeName', 'fssaiNumber'];
+  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'upiId', 'upiPayeeName', 'fssaiNumber', 'bankName', 'bankAccountNumber', 'bankIfsc'];
   final _c = {for (final k in _keys) k: TextEditingController()};
   String _country = 'IN';
   bool _tax = true, _filled = false, _busy = false, _logoBusy = false, _dirty = false, _refreshing = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
@@ -47,6 +48,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
         'legalName': _c['legalName']!.text.trim(), 'displayName': _c['displayName']!.text.trim(), 'ownerName': n('ownerName'), 'gstin': n('gstin')?.toUpperCase(),
         'addressLine1': n('addressLine1'), 'addressLine2': n('addressLine2'), 'district': n('district'), 'state': _c['state']!.text.trim(), 'postalCode': _c['postalCode']!.text.trim(),
         'countryCode': _country, 'phone': _c['phone']!.text.trim(), 'email': _c['email']!.text.trim(), 'invoicePrefix': _c['invoicePrefix']!.text.trim(), 'invoiceFooter': n('invoiceFooter'), 'upiId': n('upiId'), 'upiPayeeName': n('upiPayeeName'), 'fssaiNumber': n('fssaiNumber'),
+        'bankName': n('bankName')?.replaceAll(RegExp(r'\s+'), ' '), 'bankAccountNumber': n('bankAccountNumber')?.replaceAll(RegExp(r'[ -]'), ''), 'bankIfsc': n('bankIfsc')?.replaceAll(' ', '').toUpperCase(),
         'timezone': _profile?['timezone'] ?? 'Asia/Kolkata', 'currencyCode': _profile?['currencyCode'] ?? 'INR', 'taxEnabled': _tax,
       };
       final saved = await ref.read(apiProvider).put('/agency/profile', sent);
@@ -167,6 +169,16 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               (f('state', 'State', required: true), false),
               (f('postalCode', 'PIN code', type: TextInputType.number, help: india ? 'Exactly 6 digits.' : null, formatters: india ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)] : null, required: true, v: india ? Rules.pin : null), false),
               (_Lab('Country', true, TextFormField(key: ValueKey('af:country|$_country'), initialValue: _country, enabled: false, style: const TextStyle(fontSize: 14.5, color: _muted), decoration: _dec(help: 'India'))), false),
+            ])),
+            _Section('Bank details', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Padding(padding: EdgeInsets.only(bottom: 12), child: Text('Optional. Printed under the signature on every invoice when set. Copy them from a cheque or the passbook; nothing is filled in for you, and only an administrator can change them.', style: TextStyle(fontSize: 12.5, color: _muted))),
+              _Grid([
+                (_BankNameField(controller: _c['bankName']!, enabled: admin, decoration: _dec(help: 'Choose from the list or type your own.', hint: 'Search or type a bank name'), onChanged: () => setState(() => _dirty = true)), false),
+                (f('bankAccountNumber', 'Account number', type: TextInputType.number, help: '6 to 24 digits.', formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 -]')), LengthLimitingTextInputFormatter(29)], v: (x) { final t = (x ?? '').replaceAll(RegExp(r'[ -]'), ''); return t.isEmpty || RegExp(r'^[0-9]{6,24}$').hasMatch(t) ? null : 'The account number must be 6 to 24 digits'; }, onChanged: (_) => setState(() {})), false),
+                (f('bankIfsc', 'IFSC code', hint: 'e.g. ABCD0123456', help: ifscBankHint(_c['bankName']!.text, _c['bankIfsc']!.text) ?? '11 characters: 4 letters, 0, then 6 letters or digits.', formatters: [UpperCaseFormatter(), LengthLimitingTextInputFormatter(11)], v: (x) { final t = (x ?? '').replaceAll(' ', '').toUpperCase(); return t.isEmpty || RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(t) ? null : 'The IFSC must be 11 characters: 4 letters, the digit 0, then 6 letters or digits'; }, onChanged: (_) => setState(() {})), false),
+              ]),
+              if (ifscBankHint(_c['bankName']!.text, _c['bankIfsc']!.text) != null) Container(key: const ValueKey('bank-hint'), margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFFFFF7E0), border: Border.all(color: const Color(0xFFECD9A0)), borderRadius: BorderRadius.circular(8)),
+                child: Text(ifscBankHint(_c['bankName']!.text, _c['bankIfsc']!.text)!, style: const TextStyle(fontSize: 13, color: Color(0xFF5E4A0F)))),
             ])),
             _Section('Invoice settings', Padding(padding: const EdgeInsets.only(top: 0), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               _InvBlock(key: const ValueKey('inv-prefix'), child: f('invoicePrefix', 'Invoice number prefix', required: true, help: '1 to 10 letters, digits, - or /. Changes only the invoices you create from now on.', formatters: [UpperCaseFormatter(), LengthLimitingTextInputFormatter(10)], onChanged: (_) => setState(() {}), v: Rules.invoicePrefix)),
@@ -291,4 +303,33 @@ class _Dashed extends CustomPainter {
     for (final m in (Path()..addRRect(r)).computeMetrics()) { for (var d = 0.0; d < m.length; d += 7) { canvas.drawPath(m.extractPath(d, d + 4), p); } }
   }
   @override bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+
+/// Searchable bank-name field: type to filter the bank directory and tap a suggestion, or keep any custom name. The value is always plain text in [controller].
+class _BankNameField extends StatefulWidget {
+  final TextEditingController controller; final bool enabled; final InputDecoration decoration; final VoidCallback onChanged;
+  const _BankNameField({required this.controller, required this.enabled, required this.decoration, required this.onChanged});
+  @override State<_BankNameField> createState() => _BankNameFieldState();
+}
+
+class _BankNameFieldState extends State<_BankNameField> {
+  final _focus = FocusNode();
+  @override void dispose() { _focus.dispose(); super.dispose(); }
+  TextEditingController get controller => widget.controller;
+  bool get enabled => widget.enabled;
+  InputDecoration get decoration => widget.decoration;
+  VoidCallback get onChanged => widget.onChanged;
+  @override
+  Widget build(BuildContext context) => _Lab('Bank name', false, RawAutocomplete<String>(
+    textEditingController: controller, focusNode: _focus,
+    optionsBuilder: (v) { final names = searchBanks(v.text).map((b) => b.name).toList(); return enabled ? names : const <String>[]; },
+    onSelected: (_) => onChanged(),
+    fieldViewBuilder: (context, c, focus, submit) => Semantics(label: 'Bank name', textField: true, child: TextFormField(
+      key: const ValueKey('af:bankName'), controller: c, focusNode: focus, enabled: enabled, onChanged: (_) => onChanged(), onFieldSubmitted: (_) => submit(),
+      style: const TextStyle(fontSize: 14.5, color: _ink), decoration: decoration)),
+    optionsViewBuilder: (context, onSelected, options) => Align(alignment: Alignment.topLeft, child: Material(elevation: 4, borderRadius: BorderRadius.circular(10), child: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 260, maxWidth: 420), child: ListView(padding: EdgeInsets.zero, shrinkWrap: true, children: [for (final o in options)
+        InkWell(onTap: () => onSelected(o), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13), child: Row(children: [Expanded(child: Text(o, style: const TextStyle(fontSize: 14.5))), Text(findBank(o)?.ifscPrefix ?? '', style: const TextStyle(fontSize: 11, color: _muted))])))])))),
+  ));
 }

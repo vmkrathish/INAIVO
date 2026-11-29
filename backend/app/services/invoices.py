@@ -152,6 +152,8 @@ left join invoice_versions v on v.id = i.current_version_id left join users du o
 def _parties_live(db: Session, customer_id: UUID) -> tuple[dict, dict, bool]:
     ag = db.execute(text("""select legal_name, display_name, address_line1, address_line2, locality, city, district, state, postal_code, phone, email, gstin, fssai_number, upi_id,
                                    to_jsonb(agency_profile) ->> 'upi_payee_name' as upi_payee_name,   -- null until migration 0017 is applied
+                                   to_jsonb(agency_profile) ->> 'bank_name' as bank_name, to_jsonb(agency_profile) ->> 'bank_account_number' as bank_account_number,
+                                   to_jsonb(agency_profile) ->> 'bank_ifsc' as bank_ifsc,   -- null until migration 0038 is applied
                                    invoice_footer, invoice_declaration, logo_file_id, tax_enabled from agency_profile limit 1""")).mappings().first()
     by = db.execute(text("""select c.shop_name, c.owner_name, c.customer_code, c.phone, c.address, c.city, c.postal_code, c.gstin, c.state, r.route_name as route
                             from customers c left join routes r on r.id = c.route_id where c.id = :c"""), {"c": customer_id}).mappings().first()

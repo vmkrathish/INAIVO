@@ -2,7 +2,7 @@
 /// must never produce a "saved" message. null and '' count as the same "empty".
 const savedFields = {
   'displayName': 'Agency name', 'ownerName': 'Proprietor name', 'gstin': 'GSTIN', 'addressLine1': 'Address line 1', 'addressLine2': 'Address line 2', 'district': 'District',
-  'state': 'State', 'postalCode': 'PIN code', 'phone': 'Phone', 'email': 'Email', 'invoicePrefix': 'Invoice prefix', 'invoiceFooter': 'Invoice footer', 'upiId': 'UPI ID', 'upiPayeeName': 'UPI payee name', 'currencyCode': 'Currency', 'taxEnabled': 'Tax setting',
+  'state': 'State', 'postalCode': 'PIN code', 'phone': 'Phone', 'email': 'Email', 'invoicePrefix': 'Invoice prefix', 'invoiceFooter': 'Invoice footer', 'upiId': 'UPI ID', 'upiPayeeName': 'UPI payee name', 'bankName': 'Bank name', 'bankAccountNumber': 'Account number', 'bankIfsc': 'IFSC code', 'currencyCode': 'Currency', 'taxEnabled': 'Tax setting',
 };
 
 String _norm(Object? v) => v == null ? '' : '$v'.trim();

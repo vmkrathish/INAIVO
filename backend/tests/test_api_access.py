@@ -186,3 +186,24 @@ def test_office_and_salesman_can_never_create_staff_accounts(client, world):
     assert osql("select count(*) from users where full_name like 'Blocked %'")[0][0] == 0
     ok = client.post("/api/v1/users", headers=hdr(admin), json={"fullName": "Allowed Staff", "phone": "7" + str(uuid.uuid4().int)[:9], "password": PW, "role": "SALESMAN"})
     assert ok.status_code == 201
+
+
+def test_agency_bank_details_are_admin_only_validated_editable_and_never_in_the_staff_card(client, world):
+    admin, office, sales = tok(client, world, "admin"), tok(client, world, "office"), tok(client, world, "salesman")
+    bank = {"bankName": "Test Bank", "bankAccountNumber": "1002 0030 0400", "bankIfsc": "test0abc123"}
+    r = client.put("/api/v1/agency/profile", headers=hdr(admin), json={**PROFILE, **bank})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["bankName"] == "Test Bank" and j["bankAccountNumber"] == "100200300400" and j["bankIfsc"] == "TEST0ABC123"    # spaces removed, IFSC upper-cased
+    assert client.put("/api/v1/agency/profile", headers=hdr(office), json={**PROFILE, **bank}).status_code == 403                     # ordinary users cannot change it
+    card = client.get("/api/v1/agency/profile", headers=hdr(office)).json()
+    assert "bankAccountNumber" not in card and "bankIfsc" not in card and "bankName" not in card                                       # staff identity card never carries bank data
+    assert "bankAccountNumber" not in client.get("/api/v1/agency/profile", headers=hdr(sales)).json()
+    for bad in ({"bankIfsc": "TESX001234"}, {"bankIfsc": "TST0001234X"}, {"bankAccountNumber": "12ab"}, {"bankAccountNumber": "123"}, {"bankName": "<b>x</b>"}):
+        assert client.put("/api/v1/agency/profile", headers=hdr(admin), json={**PROFILE, **bank, **bad}).status_code == 422, bad
+    # editable: clearing a field stores nothing (never a placeholder)
+    r = client.put("/api/v1/agency/profile", headers=hdr(admin), json={**PROFILE, "bankName": "Other Bank", "bankAccountNumber": "", "bankIfsc": ""})
+    assert r.status_code == 200 and r.json()["bankAccountNumber"] is None and r.json()["bankIfsc"] is None and r.json()["bankName"] == "Other Bank"
+    assert osql("select bank_name, bank_account_number, bank_ifsc from agency_profile where id = 1")[0] == ("Other Bank", None, None)
+    client.put("/api/v1/agency/profile", headers=hdr(admin), json=PROFILE)
+    osql("update agency_profile set bank_name = null, bank_account_number = null, bank_ifsc = null where id = 1")

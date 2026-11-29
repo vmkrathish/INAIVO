@@ -10,7 +10,7 @@ export type StockStatus = z.infer<typeof StockStatus>;
 export const DecisionStatus = z.enum(["PENDING", "APPROVED", "REJECTED"]);
 
 export const StockRow = z.object({
-  productId: Id, productCode: z.string(), productName: z.string(), brand: z.string().nullable(), categoryId: Id.nullable().optional(), category: z.string().nullable().optional(), locationId: Id, location: z.string(),
+  productId: Id, productCode: z.string(), productName: z.string(), brand: z.string().nullable(), imageFileId: Id.nullable().optional(), categoryId: Id.nullable().optional(), category: z.string().nullable().optional(), locationId: Id, location: z.string(),
   piecesPerCase: Int.nullable(), cases: Int, loosePieces: Int, totalPieces: Int, status: StockStatus, lowStockAt: Int, lastMovementAt: When,
   pendingInwardPieces: Int, pendingOutPieces: Int, reservedPieces: Int, damagedPieces: Int, availablePieces: Int,
   loadedPieces: Int, soldPieces: Int, returnedPieces: Int, openingPieces: Int, remainingPieces: Int,

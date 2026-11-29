@@ -8,6 +8,7 @@ import { formatDateTime } from "../../lib/format.ts";
 import { Banner, Button, Card, ConfirmDialog, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, StatusBadge, TextareaField, useToast } from "../../components/ui.tsx";
 import { INV, live, pieces, Qty, useApprovedProducts, useInventoryRefresh } from "./shared.tsx";
 import { QtyFields } from "../../components/QtyFields.tsx";
+import { locationLabel } from "../../lib/locationName.ts";
 
 const LIMIT = 25;
 const KIND: Record<string, string> = { DAMAGE: "Damaged stock", SHORTAGE: "Shortage", CORRECTION_ADD: "Correction: add stock", CORRECTION_REMOVE: "Correction: remove stock" };
@@ -30,7 +31,7 @@ export function AdjustmentsPage() {
         <div className="x-toolbar"><Segmented value={tab} onChange={t => { setTab(t); setOffset(0); }} options={[{ value: "PENDING", label: "Waiting" }, { value: "APPROVED", label: "Approved" }, { value: "REJECTED", label: "Rejected" }, { value: "ALL", label: "All" }]} /></div>
         {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : rows.length === 0 ? <EmptyState icon="alert" title="No requests here">{tab === "PENDING" ? "Nothing is waiting for approval." : "Nothing to show."}</EmptyState> : (
           <div className="x-table-wrap"><table className="x-table cards" aria-label="Adjustments"><thead><tr><th>Reference</th><th>Type</th><th>Product</th><th>Location</th><th className="num">Quantity</th><th>Reason</th><th>Requested by</th><th>Status</th>{approve && <th />}</tr></thead><tbody>
-            {rows.map(a => <tr key={a.id}><td className="lead">{a.adjustmentNumber}<div className="muted small">{formatDateTime(a.requestedAt)}</div></td><td data-label="Type">{KIND[a.kind]}</td><td data-label="Product">{a.productName}<div className="muted small">{a.productCode}</div></td><td data-label="Location">{a.location}</td>
+            {rows.map(a => <tr key={a.id}><td className="lead">{a.adjustmentNumber}<div className="muted small">{formatDateTime(a.requestedAt)}</div></td><td data-label="Type">{KIND[a.kind]}</td><td data-label="Product">{a.productName}<div className="muted small">{a.productCode}</div></td><td data-label="Location">{locationLabel(a.location)}</td>
               <td className="num strong" data-label="Quantity">{pieces(a.quantityPieces)}</td><td data-label="Reason" style={{ maxWidth: 260 }}>{a.reason}{a.reviewNote && <div className="muted small">Decision: {a.reviewNote}</div>}</td><td data-label="Requested by">{a.requestedByName}</td><td data-label="Status"><StatusBadge status={a.status} /></td>
               {approve && <td className="num">{a.status === "PENDING" && <span style={{ display: "inline-flex", gap: 6 }}><Button sm variant="danger-outline" onClick={() => setReject(a)}>Reject</Button><Button sm loading={decide.isPending && decide.variables?.id === a.id} onClick={() => decide.mutate({ id: a.id, approve: true })}>Approve</Button></span>}</td>}</tr>)}
           </tbody></table></div>)}
@@ -69,7 +70,7 @@ function NewAdjustment({ onClose }: { onClose: () => void }) {
       <div style={{ display: "grid", gap: 12 }}>
         <Banner tone="info">Nothing changes until an administrator approves this request.</Banner>
         <SelectField label="What happened" value={kind} onChange={e => setKind(e.target.value)} options={Object.entries(KIND).map(([value, label]) => ({ value, label }))} />
-        <SelectField label="Where is the stock" required value={loc} onChange={e => setLoc(e.target.value)} placeholder="Choose godown or vehicle" options={(locs.data ?? []).filter(l => l.active).map(l => ({ value: l.id, label: l.name }))} />
+        <SelectField label="Where is the stock" required value={loc} onChange={e => setLoc(e.target.value)} placeholder="Choose godown or vehicle" options={(locs.data ?? []).filter(l => l.active).map(l => ({ value: l.id, label: locationLabel(l.name) }))} />
         <SelectField label="Product" required value={product} onChange={e => setProduct(e.target.value)} placeholder="Choose a product" options={(products.data ?? []).map(x => ({ value: x.id, label: `${x.name} (${x.productCode})` }))} />
         <QtyFields perCase={p?.piecesPerCase} cases={cases} loose={loose} disabled={!p} available={atLoc} where="at this location" onChange={(c, l) => { setCases(c); setLoose(l); }} hideSummary />
         {p && total > 0 && <span className="muted small">Total: <b>{pieces(total)}</b> (<Qty cases={Number(cases || 0)} loose={Number(loose || 0)} perCase={p.piecesPerCase} />)</span>}

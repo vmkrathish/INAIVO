@@ -30,7 +30,8 @@ PRICE_CATEGORIES = ["[DEMO] Retail", "[DEMO] Wholesale", "[DEMO] Institutional"]
 SUPPLIERS = ["[DEMO] Supplier A (fictional)", "[DEMO] Supplier B (fictional)"]
 ROUTES = ["[DEMO] Route A", "[DEMO] Route B", "[DEMO] Route C"]
 VEHICLES = [("DEMO-VEH-001", "[DEMO] Delivery van 1"), ("DEMO-VEH-002", "[DEMO] Delivery van 2")]
-GODOWN = "[DEMO] Main godown"
+GODOWN = "Main Godown"                 # the name people see
+LEGACY_GODOWN = "[DEMO] Main godown"   # the name older databases still hold until migration 0039 renames that row; the seed accepts either so it never adds a second godown
 CUSTOMER_ROUTE = [0, 0, 1, 1, 2]  # route index for customers 1..5
 
 # code, name, brand index, category index, pieces per case, half case, quarter case, illustrative retailer case price (INR), opening stock in pieces, illustrative piece MRP (INR)
@@ -78,7 +79,9 @@ def seed_demo(db: Session, admin_id: UUID) -> dict[str, int]:
     routes = [_ensure(db, "insert into routes (route_name, description) values (:n, :d) on conflict (route_name) do nothing", "select id from routes where route_name = :n", n=n, d=DEMO_NOTE) for n in ROUTES]
     vehicles = [_ensure(db, "insert into vehicles (registration_number, vehicle_name) values (:r, :n) on conflict (registration_number) do nothing",
                         "select id from vehicles where registration_number = :r", r=r, n=n) for r, n in VEHICLES]
-    godown = _ensure(db, "insert into stock_locations (name, location_type) values (:n, 'GODOWN') on conflict (name) do nothing", "select id from stock_locations where name = :n", n=GODOWN)
+    godown = _first(db, "select id from stock_locations where location_type = 'GODOWN' and name in (:a, :b) order by (name = :a) desc limit 1", a=GODOWN, b=LEGACY_GODOWN)
+    if godown is None:
+        godown = _ensure(db, "insert into stock_locations (name, location_type) values (:n, 'GODOWN') on conflict (name) do nothing", "select id from stock_locations where name = :n", n=GODOWN)
     for i, v in enumerate(vehicles, 1):
         _ensure(db, "insert into stock_locations (name, location_type, vehicle_id) values (:n, 'VEHICLE', :v) on conflict (name) do nothing",
                 "select id from stock_locations where name = :n", n=f"[DEMO] Van {i} stock", v=v)
@@ -149,7 +152,7 @@ def demo_counts(db: Session) -> dict[str, int]:
         "suppliers": "select count(*) from suppliers where name like '[DEMO]%'",
         "routes": "select count(*) from routes where route_name like '[DEMO]%'",
         "vehicles": "select count(*) from vehicles where registration_number like 'DEMO-%'",
-        "stock_locations": "select count(*) from stock_locations where name like '[DEMO]%'",
+        "stock_locations": "select count(*) from stock_locations where name like '[DEMO]%' or name = 'Main Godown'",
         "customer_users": "select count(*) from users where full_name like '[DEMO]%'",
         "customers": "select count(*) from customers where shop_name like '[DEMO]%'",
         "customer_route_assignments": "select count(*) from customer_route_assignments where customer_id in (select id from customers where shop_name like '[DEMO]%')",

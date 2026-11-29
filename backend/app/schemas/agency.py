@@ -36,8 +36,11 @@ class AgencyProfileIn(CamelModel):
     upi_payee_name: str | None = Field(default=None, max_length=100, description="Optional payee name shown by UPI apps when the invoice QR code is scanned (needs migration 0017)")
     fssai_number: str | None = Field(default=None, max_length=14, description="Optional 14-digit FSSAI License / Registration Number")
     invoice_declaration: str | None = Field(default=None, max_length=2000, description="Optional declaration printed on invoices, exactly as the agency words it (needs migration 0015)")
+    bank_name: str | None = Field(default=None, max_length=100, description="Optional bank name printed on invoices (needs migration 0038)")
+    bank_account_number: str | None = Field(default=None, max_length=24, description="Optional account number printed on invoices (needs migration 0038)")
+    bank_ifsc: str | None = Field(default=None, max_length=11, description="Optional IFSC printed on invoices (needs migration 0038)")
 
-    @field_validator("upi_id", "upi_payee_name", "fssai_number", "invoice_declaration", mode="before")
+    @field_validator("upi_id", "upi_payee_name", "fssai_number", "invoice_declaration", "bank_name", "bank_account_number", "bank_ifsc", mode="before")
     @classmethod
     def _opt_invoice_text(cls, v):
         return blank_to_none(v)
@@ -56,6 +59,33 @@ class AgencyProfileIn(CamelModel):
             v = " ".join(v.split())
             if not re.fullmatch(r"[\w .,'&()/-]{2,100}", v):
                 raise ValueError("Enter the payee name using letters, digits and . , ' & ( ) / - only")
+        return v
+
+    @field_validator("bank_name")
+    @classmethod
+    def _bank_name(cls, v):
+        if v is not None:
+            v = " ".join(v.split())
+            if not re.fullmatch(r"[\w .,'&()/-]{2,100}", v):
+                raise ValueError("Enter the bank name using letters, digits and . , ' & ( ) / - only")
+        return v
+
+    @field_validator("bank_account_number")
+    @classmethod
+    def _bank_account(cls, v):
+        if v is not None:
+            v = re.sub(r"[ -]", "", v)
+            if not re.fullmatch(r"[0-9]{6,24}", v):
+                raise ValueError("The account number must be 6 to 24 digits")
+        return v
+
+    @field_validator("bank_ifsc")
+    @classmethod
+    def _bank_ifsc(cls, v):
+        if v is not None:
+            v = v.replace(" ", "").upper()
+            if not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", v):
+                raise ValueError("The IFSC must be 11 characters: 4 letters, the digit 0, then 6 letters or digits (for example ABCD0123456)")
         return v
 
     @field_validator("fssai_number")
@@ -177,6 +207,9 @@ class AgencyProfileOut(CamelModel):
     upi_payee_name: str | None = None
     fssai_number: str | None = None
     invoice_declaration: str | None = None
+    bank_name: str | None = None
+    bank_account_number: str | None = None
+    bank_ifsc: str | None = None
     logo_file_id: UUID | None
     updated_at: datetime
 

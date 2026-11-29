@@ -82,7 +82,7 @@ void size(WidgetTester t, double w, [double h = 1800]) { t.view.physicalSize = S
 void main() {
   group('navigation per role mirrors the web nav', () {
     for (final (user, shown, hidden) in [
-      (adminUser, ['Godown Stock', 'Users', 'Agency Profile', 'Create Bill', 'Routes', 'My Profile'], <String>[]),
+      (adminUser, ['Godown Stock', 'Users', 'Agency Profile', 'Create Bill', 'Routes', 'My Profile'], ['Office Staff', 'Salesmen', 'Customers']),   // one Users entry; the types are its filters
       (officeUser, ['Godown Stock', 'Customers', 'Categories', 'Brands', 'Manufacturers', 'Agency Profile', 'Create Bill', 'Routes'], ['Users']),
       (salesUser, ['Orders', 'My Profile', 'Routes', 'Bill Requests'], ['Godown Stock', 'Users', 'Pricing', 'Agency Profile', 'Create Bill']),
       (customerUser, ['Orders', 'Products', 'My Profile'], ['Godown Stock', 'Users', 'Pricing', 'Categories', 'Brands', 'Manufacturers', 'Agency Profile', 'Create Bill', 'Routes']),

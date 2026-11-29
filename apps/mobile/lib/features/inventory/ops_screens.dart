@@ -1,5 +1,6 @@
 import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
+import '../common/location_name.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -97,7 +98,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
     return PageScaffold(title: '${s(d['loadNumber'], 'Load')} · ${unload ? 'Unload' : 'Load'}', subtitle: '${s(d['vehicleName'])} · ${dateText(d['loadDate'])}', actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          FactList([('Status', chip(d['status'] as String?)), ('Vehicle', txt('${s(d['vehicleName'])} · ${s(d['registrationNumber'])}')), ('Salesman', txt(d['salesmanName'])), ('Godown', txt(d['godown'])), ('Created by', txt(d['createdByName'])),
+          FactList([('Status', chip(d['status'] as String?)), ('Vehicle', txt('${s(d['vehicleName'])} · ${s(d['registrationNumber'])}')), ('Salesman', txt(d['salesmanName'])), ('Godown', txt(locationLabel(d['godown']))), ('Created by', txt(d['createdByName'])),
             if (d['approvedByName'] != null) ('Decided by', txt('${d['approvedByName']} · ${dateText(d['approvedAt'], time: true)}')), if (d['rejectionReason'] != null) ('Reason', txt(d['rejectionReason'])), if (d['notes'] != null) ('Notes', txt(d['notes']))]),
           if (d['status'] == 'PENDING' && canDo(ref, 'inventory:approve')) Padding(padding: const EdgeInsets.only(top: 12), child: decisionButtons(context, ref, '/inventory/loads/${widget.id}/decision', noun: 'load', effect: 'Approving moves this stock from the godown onto the vehicle now. It cannot be undone.', onDone: () => setState(() { _f = _load(); }))),
         ])),
@@ -181,7 +182,7 @@ class _MovementsState extends ConsumerState<MovementsScreen> {
       PagedList(path: '/inventory/movements', pageSize: 50, query: {'type': _type, 'from': _from, 'to': _to}..removeWhere((_, v) => v == null), emptyTitle: 'No movements for these filters',
         itemBuilder: (c, r) {
           final d = n(r['quantityDeltaPieces']);
-          return RecordCard(title: s(r['productName']), subtitle: '${movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?)} · ${s(r['location'])}',
+          return RecordCard(title: s(r['productName']), subtitle: '${movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?)} · ${locationLabel(r['location'])}',
             trailing: Text('${d > 0 ? '+' : ''}${whole(d)}', style: TextStyle(fontWeight: FontWeight.w700, color: d < 0 ? InaivoColors.brick : InaivoColors.forest)), lines: ['${dateText(r['createdAt'], time: true)} · ${s(r['createdByName'])}${r['notes'] != null ? ' · ${r['notes']}' : ''}']);
         }),
     ]));
@@ -203,7 +204,7 @@ class _AdjustmentsState extends ConsumerState<AdjustmentsScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
         PagedList(key: ValueKey('$_gen$_status'), path: '/inventory/adjustments', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No adjustments yet',
-          itemBuilder: (c, r) => RecordCard(title: '${s(r['adjustmentNumber'])} · ${_kinds[r['kind']] ?? r['kind']}', subtitle: '${s(r['productName'])} · ${s(r['location'])}', trailing: chip(r['status'] as String?),
+          itemBuilder: (c, r) => RecordCard(title: '${s(r['adjustmentNumber'])} · ${_kinds[r['kind']] ?? r['kind']}', subtitle: '${s(r['productName'])} · ${locationLabel(r['location'])}', trailing: chip(r['status'] as String?),
             lines: ['${whole(r['quantityPieces'])} pieces (${n(r['cases'])} cases + ${n(r['loosePieces'])} loose)', s(r['reason']), 'Requested ${dateText(r['requestedAt'])} by ${s(r['requestedByName'])}${r['reviewNote'] != null ? ' · Review: ${r['reviewNote']}' : ''}'],
             chips: [if (r['status'] == 'PENDING' && approve) ...[
               ActionChip(avatar: const Icon(Icons.check_circle_outline, size: 18, color: InaivoColors.forest), label: const Text('Approve'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment', approve: true, effect: 'Approving applies this adjustment to the stock ledger now. It cannot be undone.')) setState(() => _gen++); }),

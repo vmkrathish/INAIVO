@@ -27,16 +27,22 @@ export function PageLoader({ label = "Loading", compact = false, slowAfterMs = 6
   );
 }
 
-/** Full-screen start-up screen: dark forest, logo, name and tagline stacked as one lockup, with the ring beneath. */
+/** Full-screen opening / start-up screen. Same sequence as the Flutter app: logo, wordmark, a three-node route line with a lime dot travelling along it,
+ *  then "Powering Every Move." The dot keeps travelling while a session check is pending. CSS only (no library); static under prefers-reduced-motion. */
 export function Splash({ message = "Loading your workspace" }: { message?: string }) {
   return (
-    <div className="x-splash">
+    <div className="x-splash x-op" role="status" aria-live="polite">
       <div className="x-splash-lockup">
-        <BrandLoader size={92} tone="dark" />
-        <div className="x-splash-name">INAIVO</div>
-        <div className="x-splash-tag">Trade Smarter. Grow Together.</div>
+        <img className="x-op-logo" src="/brand/inaivo-logo-128.png" alt="INAIVO" width={84} height={84} draggable={false} />
+        <div className="x-splash-name x-op-word">INAIVO</div>
+        <svg className="x-op-route" viewBox="0 0 168 14" width={168} height={14} aria-hidden="true">
+          <line className="x-op-line" x1="3.5" y1="7" x2="164.5" y2="7" pathLength="100" />
+          <circle className="x-op-node n1" cx="3.5" cy="7" r="3.5" /><circle className="x-op-node n2" cx="84" cy="7" r="3.5" /><circle className="x-op-node n3" cx="164.5" cy="7" r="3.5" />
+          <g className="x-op-dot"><circle className="halo" cx="3.5" cy="7" r="8" /><circle cx="3.5" cy="7" r="4.5" /></g>
+        </svg>
+        <div className="x-op-tag">Powering Every Move.</div>
       </div>
-      <div className="x-splash-msg">{message}…</div>
+      <div className="x-splash-msg x-op-msg">{message}…</div>
     </div>
   );
 }

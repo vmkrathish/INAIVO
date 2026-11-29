@@ -68,6 +68,12 @@ def migrated():
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
+        if _column_exists("agency_profile", "bank_name"):
+            try:    # newest first: 0040, then 0038 (0039 is a data-only rename). 0040's down refuses (by design) once GST-inclusive invoices exist, e.g. rows left by an earlier test run: then it stays applied
+                _run_sql(open(os.path.join(_PROPOSED_DIR, "0040_gst_inclusive_pricing.down.sql"), encoding="utf-8").read())
+            except Exception:
+                pass
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0038_agency_bank_details.down.sql"), encoding="utf-8").read())
         if _column_exists("invoice_items", "piece_rate"):
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0034_brand_controls_classification.down.sql"), encoding="utf-8").read()) if _column_exists("brands", "category_id") else None   # 0034 sits on top: its rollback runs first
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0032_drop_distributor_price.down.sql"), encoding="utf-8").read()) if not _column_exists("product_prices", "distributor_case_price") else None   # 0032 / 0030 sit on top: their rollbacks run first
@@ -130,6 +136,9 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0035_password_reset_requests.up.sql"), encoding="utf-8").read())  # admin-managed password reset requests
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0036_product_field_approval.up.sql"), encoding="utf-8").read())  # field-level product approval for office staff
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0037_staff_guard_followup.up.sql"), encoding="utf-8").read())  # low-stock level stays with office staff; packaging is guarded in the database
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0038_agency_bank_details.up.sql"), encoding="utf-8").read())  # bank name / account / IFSC on the agency profile
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0039_rename_main_godown.up.sql"), encoding="utf-8").read())  # guarded rename of the seed godown (no-op where the row is absent)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0040_gst_inclusive_pricing.up.sql"), encoding="utf-8").read())  # prices include GST: tax is backed out of the price, never added
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

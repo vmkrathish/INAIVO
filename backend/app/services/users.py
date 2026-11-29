@@ -13,7 +13,7 @@ from app.security.permissions import Role
 from app.security.principal import Principal
 
 _LIST_SQL = """
-select u.id, u.full_name, u.phone, u.email, u.role::text as role, u.status::text as status, u.last_login_at, u.created_at, u.must_change_password, u.password_changed_at,
+select u.id, u.full_name, u.phone, u.email, u.role::text as role, u.status::text as status, u.last_login_at, u.created_at, u.must_change_password, u.password_changed_at, u.avatar_file_id,
        c.shop_name, coalesce(cr.route_name, sr.route_name) as route_name
 from users u
 left join customers c on c.user_id = u.id

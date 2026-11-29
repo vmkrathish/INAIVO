@@ -6,6 +6,7 @@ import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../catalogue/catalogue_api.dart' show StoredImage;
 import '../shell/app_shell.dart' show roleLabel;
 
 const _limit = 25;
@@ -61,11 +62,12 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
           SizedBox(width: 320, child: TextField(controller: _box, decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: role == 'CUSTOMER' ? 'Search shop, owner, phone or email' : 'Search name, phone or email', isDense: true,
             suffixIcon: _box.text.isEmpty ? null : IconButton(icon: const Icon(Icons.close), onPressed: () { _box.clear(); setState(() { _search = ''; _offset = 0; }); })),
             onChanged: (v) { _debounce?.cancel(); _debounce = Timer(const Duration(milliseconds: 300), () { if (mounted) setState(() { _search = v.trim(); _offset = 0; }); }); })),
-          if (role == null) Wrap(spacing: 8, runSpacing: 8, children: [
+          // One row that scrolls sideways on a narrow screen instead of wrapping onto several lines.
+          if (role == null) ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width - 60), child: SingleChildScrollView(key: const ValueKey('user-filters'), scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: [
             for (final (v, l, n) in [('', 'All', total), ('ADMIN', 'Administrators', counts['ADMIN'] ?? 0), ('OFFICE_STAFF', 'Office staff', counts['OFFICE_STAFF'] ?? 0), ('SALESMAN', 'Salesmen', counts['SALESMAN'] ?? 0), ('CUSTOMER', 'Customers', counts['CUSTOMER'] ?? 0)])
-              ChoiceChip(label: Text('$l  $n'), selected: _filter == v, onSelected: (_) => setState(() { _filter = v; _offset = 0; })),
-          ]),
-          SizedBox(width: 170, child: DropdownButtonFormField<String>(initialValue: _status, isDense: true, decoration: const InputDecoration(isDense: true), items: const [
+              Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text('$l  $n'), selected: _filter == v, onSelected: (_) => setState(() { _filter = v; _offset = 0; }))),
+          ]))),
+          SizedBox(width: 170, child: DropdownButtonFormField<String>(initialValue: _status, isDense: true, isExpanded: true, decoration: const InputDecoration(isDense: true), items: const [
             DropdownMenuItem(value: '', child: Text('Any status')), DropdownMenuItem(value: 'ACTIVE', child: Text('Active')), DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')), DropdownMenuItem(value: 'SUSPENDED', child: Text('Suspended'))],
             onChanged: (v) => setState(() { _status = v ?? ''; _offset = 0; }))),
         ])),
@@ -99,7 +101,11 @@ class _UserRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shop = u['shopName'] as String?, name = shop ?? u['fullName'] as String, active = u['status'] == 'ACTIVE';
-    final avatar = CircleAvatar(radius: 19, backgroundColor: active ? InaivoColors.forest : const Color(0xFF9AA59D), child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)));
+    final initialsAvatar = CircleAvatar(radius: 19, backgroundColor: active ? InaivoColors.forest : const Color(0xFF9AA59D), child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)));
+    // The person's own profile photo (same file as My profile), cropped to the circle; initials when there is none, while it loads, or if it cannot load.
+    final photoId = u['avatarFileId'] as String?;
+    final avatar = photoId == null ? initialsAvatar
+      : SizedBox(key: const ValueKey('user-photo'), width: 38, height: 38, child: ClipOval(child: StoredImage(fileId: photoId, name: name, size: 38, round: true, viewable: false, fallbackChild: initialsAvatar)));
     final title = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15), overflow: TextOverflow.ellipsis),
       if (shop != null) Text(u['fullName'] as String, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5), overflow: TextOverflow.ellipsis),

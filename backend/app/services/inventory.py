@@ -108,7 +108,7 @@ def _name(db: Session, user_id) -> str | None:
 
 _STOCK_SQL = """
 select * from (
-  select p.id as product_id, p.product_code, p.name as product_name, br.name as brand, p.category_id, cat.name as category, l.id as location_id, l.name as location, l.location_type::text as location_type,
+  select p.id as product_id, p.product_code, p.name as product_name, br.name as brand, p.image_file_id, p.category_id, cat.name as category, l.id as location_id, l.name as location, l.location_type::text as location_type,
          coalesce(sb.quantity_pieces, 0) as total_pieces, cs.piece_quantity as pieces_per_case,
          coalesce(p.low_stock_pieces, cs.piece_quantity, 0) as low_at,
          (select max(m.created_at) from stock_movements m where m.product_id = p.id and m.stock_location_id = l.id) as last_movement_at,
@@ -147,7 +147,7 @@ def _shape(r: dict) -> dict:
     total, pc = int(r["total_pieces"]), r["pieces_per_case"]
     cases, loose = split(total, pc)
     status = "OUT_OF_STOCK" if total <= 0 else ("LOW" if total <= int(r["low_at"] or 0) else "IN_STOCK")
-    out = {"product_id": r["product_id"], "product_code": r["product_code"], "product_name": r["product_name"], "brand": r["brand"], "location_id": r["location_id"],
+    out = {"product_id": r["product_id"], "product_code": r["product_code"], "product_name": r["product_name"], "brand": r["brand"], "image_file_id": r.get("image_file_id"), "location_id": r["location_id"],
            "location": r["location"], "category_id": r["category_id"], "category": r["category"], "pieces_per_case": pc, "cases": cases, "loose_pieces": loose, "total_pieces": total, "status": status,
            "low_stock_at": int(r["low_at"] or 0), "last_movement_at": r["last_movement_at"], "pending_inward_pieces": int(r["pending_inward_pieces"]),
            "pending_out_pieces": int(r["pending_out_pieces"]), "reserved_pieces": int(r["reserved_pieces"]), "damaged_pieces": int(r["damaged_pieces"]),

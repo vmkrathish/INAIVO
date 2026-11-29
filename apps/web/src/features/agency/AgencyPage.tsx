@@ -1,16 +1,17 @@
 import { notStored, notStoredMessage } from "./verify-saved.ts";
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { AgencyProfile, AgencyProfileIn, invoiceNumberExample } from "@inaivo/contracts";
+import { AgencyProfile, AgencyProfileIn, ifscBankHint, invoiceNumberExample } from "@inaivo/contracts";
 import { api, ApiError, apiUpload } from "../../lib/api.ts";
 import { RefreshProfile, refreshAgency } from "./RefreshProfile.tsx";
 import { useCan } from "../../lib/permissions.ts";
 import { initials } from "../../lib/format.ts";
 import { Banner, Button, Card, CardHead, errorText, ErrorState, Field, forgetPictureLinks, PageHeader, SignedImage, Viewable, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
 import { ImagePicker } from "../../components/ImagePicker.tsx";
+import { BankSelect } from "../../components/BankSelect.tsx";
 
 type Values = z.input<typeof AgencyProfileIn>;
 const EMPTY: Values = { legalName: "", displayName: "", ownerName: "", gstin: "", addressLine1: "", addressLine2: "", locality: "", city: "", district: "", state: "", postalCode: "", countryCode: "IN", phone: "", email: "", invoicePrefix: "INV", invoiceFooter: "", timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true };
@@ -26,14 +27,16 @@ function AgencyAdminPage() {
   const p = q.data;
   const caps = useQuery({ queryKey: ["capabilities"], queryFn: () => api("/capabilities", {}, z.object({ agencyAddressDetail: z.boolean().optional() }).passthrough()), retry: false });
   const detailOk = caps.data?.agencyAddressDetail === true || (p != null && p.district !== undefined);   // village / locality and district need a database update that may not be applied yet
-  const { register, handleSubmit, reset, setError, watch, formState: { errors, isDirty } } = useForm<Values>({ resolver: zodResolver(AgencyProfileIn), defaultValues: EMPTY, mode: "onTouched" });
+  const { register, handleSubmit, reset, setError, watch, control, formState: { errors, isDirty } } = useForm<Values>({ resolver: zodResolver(AgencyProfileIn), defaultValues: EMPTY, mode: "onTouched" });
   const prefix = watch("invoicePrefix") ?? "";
+  const bankHint = ifscBankHint(watch("bankName"), watch("bankIfsc"));
   const [file, setFile] = useState<File | null>(null);
-  useEffect(() => { if (p) reset({ ...EMPTY, ...p, ownerName: p.ownerName ?? "", gstin: p.gstin ?? "", addressLine2: p.addressLine2 ?? "", locality: p.locality ?? "", district: p.district ?? "", invoiceFooter: p.invoiceFooter ?? "", upiId: p.upiId ?? "", upiPayeeName: p.upiPayeeName ?? "", fssaiNumber: p.fssaiNumber ?? "", invoiceDeclaration: p.invoiceDeclaration ?? "" }); }, [p, reset]);
+  useEffect(() => { if (p) reset({ ...EMPTY, ...p, ownerName: p.ownerName ?? "", gstin: p.gstin ?? "", addressLine2: p.addressLine2 ?? "", locality: p.locality ?? "", district: p.district ?? "", invoiceFooter: p.invoiceFooter ?? "", upiId: p.upiId ?? "", upiPayeeName: p.upiPayeeName ?? "", fssaiNumber: p.fssaiNumber ?? "", invoiceDeclaration: p.invoiceDeclaration ?? "", bankName: p.bankName ?? "", bankAccountNumber: p.bankAccountNumber ?? "", bankIfsc: p.bankIfsc ?? "" }); }, [p, reset]);
   const notSet = q.isError && (q.error as { code?: string }).code === "PROFILE_NOT_CONFIGURED";
   const save = useMutation({
     mutationFn: async ({ city: _city, locality: _locality, ...v }: Values) => {
-      const sent = { ...v, invoicePrefix: (v.invoicePrefix ?? "").trim().toUpperCase(), ownerName: (v.ownerName ?? "").trim(), gstin: (v.gstin ?? "").trim().toUpperCase() || null, addressLine2: (v.addressLine2 ?? "").trim() || null, upiId: (v.upiId ?? "").trim() || null, upiPayeeName: (v.upiPayeeName ?? "").trim() || null, fssaiNumber: (v.fssaiNumber ?? "").trim() || null, invoiceDeclaration: (v.invoiceDeclaration ?? "").trim() || null, district: (v.district ?? "").trim() || null, invoiceFooter: v.invoiceFooter || null };
+      const sent = { ...v, invoicePrefix: (v.invoicePrefix ?? "").trim().toUpperCase(), ownerName: (v.ownerName ?? "").trim(), gstin: (v.gstin ?? "").trim().toUpperCase() || null, addressLine2: (v.addressLine2 ?? "").trim() || null, upiId: (v.upiId ?? "").trim() || null, upiPayeeName: (v.upiPayeeName ?? "").trim() || null, fssaiNumber: (v.fssaiNumber ?? "").trim() || null, invoiceDeclaration: (v.invoiceDeclaration ?? "").trim() || null, district: (v.district ?? "").trim() || null, invoiceFooter: v.invoiceFooter || null,
+        bankName: (v.bankName ?? "").replace(/\s+/g, " ").trim() || null, bankAccountNumber: (v.bankAccountNumber ?? "").replace(/[ -]/g, "") || null, bankIfsc: (v.bankIfsc ?? "").replace(/ /g, "").toUpperCase() || null };
       const saved = await api("/agency/profile", { method: "PUT", body: JSON.stringify(sent) }, AgencyProfile);
       const missing = notStored(sent, saved as unknown as Record<string, unknown>);
       if (missing.length) throw new Error(notStoredMessage(missing));   // never say "saved" for something the server did not keep
@@ -85,6 +88,15 @@ function AgencyAdminPage() {
               <Field label="PIN code" required disabled={dis} inputMode="numeric" autoComplete="postal-code" help="Exactly 6 digits." {...register("postalCode")} error={errors.postalCode?.message} />
               <Field label="Country" required disabled {...register("countryCode")} help="India" />
             </div></section>
+            <section className="x-form-section"><h3>Bank details</h3>
+              <p className="muted small" style={{ margin: "6px 0 0" }}>Optional. Printed under the signature on every invoice when set. Copy them from a cheque or the passbook; nothing is filled in for you, and only an administrator can change them.</p>
+              <div className="x-form-grid" style={{ marginTop: 14 }} data-testid="bank-details">
+                <Controller control={control} name="bankName" render={({ field }) => <BankSelect label="Bank name" value={field.value ?? ""} onChange={field.onChange} onBlur={field.onBlur} disabled={dis} error={errors.bankName?.message} help="Choose from the list or type your own." />} />
+                <Field label="Account number" disabled={dis} inputMode="numeric" autoComplete="off" maxLength={29} help="6 to 24 digits." {...register("bankAccountNumber")} error={errors.bankAccountNumber?.message} />
+                <Field label="IFSC code" disabled={dis} autoCapitalize="characters" autoComplete="off" maxLength={11} placeholder="e.g. ABCD0123456" help={bankHint ?? "11 characters: 4 letters, 0, then 6 letters or digits."} {...register("bankIfsc")} error={errors.bankIfsc?.message} />
+              </div>
+              {bankHint && <div className="x-bank-hint" role="status">{bankHint}</div>}
+            </section>
             <section className="x-form-section"><h3>Invoice settings</h3><div className="x-inv-stack">
               <div className="x-inv-block" data-testid="inv-prefix"><Field label="Invoice number prefix" required disabled={dis} maxLength={10} autoCapitalize="characters" help="1 to 10 letters, digits, - or /. Changes only the invoices you create from now on." {...register("invoicePrefix")} error={errors.invoicePrefix?.message} /></div>
               <div className="x-inv-block x-invoice-preview" aria-live="polite" data-testid="invoice-preview">

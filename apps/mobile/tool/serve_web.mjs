@@ -1,6 +1,7 @@
 // Serves the release Flutter web build and proxies /api/* to the backend (same-origin, like the React Vite proxy).
 // usage: BACKEND=http://localhost:8000 PORT=5174 node tool/serve_web.mjs
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +13,10 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
 
 http.createServer((req, res) => {
   if (req.url.startsWith('/api/')) {
-    const up = http.request({ hostname: backend.hostname, port: backend.port, path: req.url, method: req.method, headers: { ...req.headers, host: backend.host } }, (r) => {
+    // An https backend (the hosted API) needs the https client on 443; the plain http client only gets a 301/307 redirect to the https URL,
+    // which a browser cannot follow for a preflighted request, so every API call (sign-in included) would fail or loop.
+    const tls = backend.protocol === 'https:';
+    const up = (tls ? https : http).request({ hostname: backend.hostname, port: backend.port || (tls ? 443 : 80), path: req.url, method: req.method, headers: { ...req.headers, host: backend.host } }, (r) => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });

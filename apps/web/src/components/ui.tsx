@@ -107,8 +107,8 @@ export const TextareaField = forwardRef<HTMLTextAreaElement, AreaProps>(function
   const auto = useId(); const tid = id ?? rest.name ?? auto;
   return <div className="x-field"><label htmlFor={tid}>{label}</label><textarea className="x-textarea" id={tid} ref={ref} {...rest} />{error ? <small className="x-err">{error}</small> : help ? <small className="x-help">{help}</small> : null}</div>;
 });
-export function Segmented<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[] }) {
-  return <div className="x-seg" role="group">{options.map(o => <button key={o.value} type="button" data-v={o.value} aria-pressed={value === o.value} onClick={() => onChange(o.value)}>{o.label}{o.count !== undefined && <span className="n">{o.count}</span>}</button>)}</div>;
+export function Segmented<T extends string>({ value, onChange, options, className = "" }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[]; className?: string }) {
+  return <div className={`x-seg ${className}`.trim()} role="group">{options.map(o => <button key={o.value} type="button" data-v={o.value} aria-pressed={value === o.value} onClick={() => onChange(o.value)}>{o.label}{o.count !== undefined && <span className="n">{o.count}</span>}</button>)}</div>;
 }
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: string }[] }) {
   return <div className="x-tabs" role="tablist">{tabs.map(t => <button key={t.value} role="tab" aria-selected={value === t.value} onClick={() => onChange(t.value)}>{t.label}</button>)}</div>;

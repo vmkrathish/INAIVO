@@ -253,10 +253,14 @@ class _Totals extends StatelessWidget {
     // Same order and wording as the invoice PDF and the web sheet. The figures come from the server; nothing is recalculated here.
     final previous = inv['previousOutstanding'] ?? inv['balancePayable'], payable = inv['totalPayable'] ?? inv['amountPayable'];
     final remaining = inv['remainingBalance'] ?? payable;
+    final gst = d(inv['cgstTotal']) + d(inv['sgstTotal']) + d(inv['igstTotal']);
     return Column(key: const Key('invoice-totals'), children: [
+      const Align(alignment: Alignment.centerLeft, child: Text('Prices Inclusive of GST', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w700, fontSize: 12.5))),
       row('Gross Product Amount', inv['subtotal']),
       if (disc > 0) row(discLabel, '-${inv['discountTotal']}'),
-      if (tax) ...[row('CGST', inv['cgstTotal']), row('SGST', inv['sgstTotal']), if (d(inv['igstTotal']) != 0) row('IGST', inv['igstTotal'])],
+      // Prices include GST: the taxable value and the GST inside the price are shown, never added again (same rows as the PDF and the web sheet).
+      if (tax && gst > 0) ...[row('Taxable Value', (d(inv['subtotal']) - disc - gst).toStringAsFixed(2)),
+        if (d(inv['igstTotal']) != 0) row('IGST (incl.)', inv['igstTotal']) else ...[row('CGST (incl.)', inv['cgstTotal']), row('SGST (incl.)', inv['sgstTotal'])]],
       row('Round Off', inv['roundOff']), row('Current Invoice Amount', inv['grandTotal'], bold: true),
       row('Previous Outstanding', previous),
       row('Total Payable', payable, bold: true),

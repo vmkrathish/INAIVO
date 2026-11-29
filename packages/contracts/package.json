@@ -3,6 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
+  "scripts": { "gen:banks": "cd ../../apps/web && UPDATE_BANKS=1 npx vitest run src/__tests__/bank-directory.test.ts" },
   "exports": { ".": "./src/index.ts" },
   "dependencies": { "zod": "^3.23.8" }
 }

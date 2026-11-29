@@ -174,12 +174,13 @@ describe("staff account creation is for the Admin only", () => {
       expect((await screen.findAllByRole("link", { name: label })).length).toBeGreaterThan(0);
     }
   });
-  it("People menu: Office staff see Customers only even with an old-server user:read; Admin sees all four", () => {
+  it("People menu: Office staff see Customers only even with an old-server user:read; Admin sees a single Users entry", () => {
     as(OFFICE_OLD_SERVER); layout();
     expect(has(/^Users/)).toBe(false); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false);
     cleanup(); as({ ...OFFICE_OLD_SERVER, permissions: [...OFFICE_OLD_SERVER.permissions, "user:read:customer"] }); layout();
     expect(has(/^Customers/)).toBe(true); expect(has(/^Users/)).toBe(false); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false);
     cleanup(); as(ADMIN); layout();
-    expect(has(/^Users/)).toBe(true); expect(has(/Office Staff/)).toBe(true); expect(has(/^Salesmen/)).toBe(true);
+    // Administrators get one Users entry; Office Staff, Salesmen and Customers are reached through its filters.
+    expect(has(/^Users/)).toBe(true); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false); expect(has(/^Customers/)).toBe(false);
   });
 });

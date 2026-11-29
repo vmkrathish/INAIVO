@@ -192,6 +192,7 @@ class UserListItem(CamelModel):
     must_change_password: bool
     shop_name: str | None = None
     route_name: str | None = None
+    avatar_file_id: UUID | None = None   # the person's own profile photo (same file as /auth/me); shown in the Users list
 
 
 class UserPage(CamelModel):

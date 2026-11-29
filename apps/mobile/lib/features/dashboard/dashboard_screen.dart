@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
 import 'role_dashboards.dart';
 import 'customer_dashboard.dart';
@@ -22,7 +23,8 @@ class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(authUserProvider)!;
+    final user = ref.watch(authUserProvider);
+    if (user == null) return const SizedBox.shrink();   // the session just ended: the router is already sending the person to sign-in
     final first = user.fullName.split(' ').first;
     if (user.role == 'CUSTOMER') return const CustomerDashboardScreen();
     if (user.role == 'OFFICE_STAFF') return const OfficeDashboard();      // each role lands on its own dashboard, as on the web
@@ -73,7 +75,7 @@ class _Stat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compact = Screen.isPhone(MediaQuery.sizeOf(context).width);
-    return Semantics(label: '$label: ${value is num ? whole(value) : value}', child: Material(
+    return Semantics(label: '$label: ${value is num ? whole(value) : value}', child: HoverLift(enabled: to != null, radius: 14, lift: 1, shadow: kHoverShadowStat, child: Material(
       color: accent.bg, borderRadius: BorderRadius.circular(14), clipBehavior: Clip.antiAlias,
       child: InkWell(onTap: to == null ? null : () => context.go(to!), child: Container(
         padding: EdgeInsets.fromLTRB(compact ? 12 : 16, compact ? 12 : 14, compact ? 10 : 14, compact ? 12 : 14),
@@ -91,7 +93,7 @@ class _Stat extends StatelessWidget {
           for (final l in extraLines) Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11, height: 1.25)),
         ]),
       )),
-    ));
+    )));
   }
 }
 

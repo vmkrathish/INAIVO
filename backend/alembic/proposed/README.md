@@ -54,3 +54,15 @@ Applied to production 2026-11-25. Policies and one trigger only; no data is chan
 Applied to production 2026-11-25. Functions and one trigger only; no data is changed.
 - `low_stock_pieces` is an inventory control (inventory:write, which office staff already hold), so the 0036 column guard no longer refuses it.
 - `trg_aa_staff_packaging` on `product_packaging_options`: office staff cannot insert, update or delete packaging of an APPROVED product directly (42501); a PENDING / REJECTED product stays editable by its author. Administrators and the approval functions are unaffected.
+
+## 0038_agency_bank_details (NOT applied to production)
+Adds nullable `bank_name`, `bank_account_number`, `bank_ifsc` to `agency_profile` with format checks (account 6–24 digits, IFSC `^[A-Z]{4}0[A-Z0-9]{6}$`). Writes no values: bank details are entered in Admin only after the IFSC and account number are verified. Down drops the checks and columns.
+
+## 0039_rename_main_godown (NOT applied to production)
+Renames the godown `e603fd3f-8eaf-4013-ac5e-f58bb784e632` from `[DEMO] Main godown` to `Main Godown` by id, guarded by the old name and by no existing `Main Godown`. Same row, so UUID, balances and relationships are unchanged. Idempotent; down reverses. The demo seed accepts either name.
+
+## 0040_gst_inclusive_pricing (NOT applied to production)
+Prices include GST: `invoice_versions_check` becomes `grand_total = subtotal - discount_total - wallet_adjustment + round_off` with `cgst+sgst+igst <= subtotal - discount_total`, and `invoice_write_lines` extracts GST from the price instead of adding it. Existing rows are unchanged. Down fails by design if inclusive-tax rows exist. Apply 0038 → 0039 → 0040 in order, with approval.
+
+## GST_CONFIGURATION_PROPOSED.sql (manual, NOT applied)
+Candidate `hsn_tax_codes` rows, each to be verified by HSN before running. No Admin screen exists for this table.

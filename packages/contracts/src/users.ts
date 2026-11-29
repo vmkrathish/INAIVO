@@ -6,6 +6,8 @@ export const UserStatus = z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]);
 export const UserListItem = z.object({
   id: z.string().uuid(), fullName: z.string(), phone: z.string(), email: z.string().nullable(), role: Role, status: UserStatus, lastLoginAt: z.string().nullable(),
   createdAt: z.string(), mustChangePassword: z.boolean(), shopName: z.string().nullable().optional(), routeName: z.string().nullable().optional(),
+  /** The person's own profile photo (the same file /auth/me returns). Optional so an older server simply shows initials. */
+  avatarFileId: z.string().uuid().nullable().optional(),
 });
 export const UserPage = z.object({ items: z.array(UserListItem), total: z.number().int(), limit: z.number().int(), offset: z.number().int(), countsByRole: z.record(z.string(), z.number()) });
 export const CustomerProfile = z.object({

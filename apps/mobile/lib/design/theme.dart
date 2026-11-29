@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'brand.dart';
 import 'tokens.g.dart';
 
 ThemeData inaivoTheme() {
   final base = ThemeData(useMaterial3: true, brightness: Brightness.light);
   final text = GoogleFonts.anekLatinTextTheme(base.textTheme).apply(bodyColor: InaivoColors.ink, displayColor: InaivoColors.ink);
   return base.copyWith(
+    hoverColor: const Color(0x0A1C211E),   // 4% ink: web table rows and list links hover to #fbfaf6
     colorScheme: const ColorScheme.light(
       primary: InaivoColors.forest,
       onPrimary: InaivoColors.onForest,
@@ -43,12 +45,20 @@ ThemeData inaivoTheme() {
       minimumSize: const Size.fromHeight(48),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(InaivoRadius.radiusMd)),
       textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+    ).copyWith(
+      // Web .x-btn:hover is forest-600 (#0a5a10), not a lighter tint. A null result lets the default disabled colours apply.
+      backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? null : (s.contains(WidgetState.hovered) || s.contains(WidgetState.pressed)) ? const Color(0xFF0A5A10) : InaivoColors.forest),
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      animationDuration: Motion.fast,
     )),
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
       foregroundColor: InaivoColors.forest,
       minimumSize: const Size.fromHeight(48),
       side: const BorderSide(color: InaivoColors.lineStrong),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(InaivoRadius.radiusMd)),
+    ).copyWith(
+      backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.hovered) && !s.contains(WidgetState.disabled) ? const Color(0xFFFAF9F5) : null),
+      animationDuration: Motion.fast,
     )),
     cardTheme: CardThemeData(
       color: InaivoColors.surface,

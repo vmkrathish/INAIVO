@@ -71,7 +71,10 @@ void main() {
     await t.pumpWidget(host(const GodownStockScreen(), admin, srv)); await t.pumpAndSettle();
     expect(find.textContaining('Physical Stock is the total quantity present, Reserved Stock is held for confirmed customer orders'), findsOneWidget);
     expect(find.byKey(const Key('stock-legend')), findsOneWidget);
-    expect(find.textContaining('Physical stock: '), findsOneWidget); expect(find.textContaining('Reserved: 10 pieces'), findsOneWidget); expect(find.textContaining('Available: '), findsOneWidget);
+    Finder inTile(String key, String text) => find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
+    expect(inTile('tile-physical', '8 cases'), findsOneWidget); expect(inTile('tile-physical', '100 pieces'), findsOneWidget);   // 100 pieces at 12 per case
+    expect(inTile('tile-reserved', '10 pieces'), findsOneWidget);
+    expect(inTile('tile-available', '7 cases'), findsOneWidget); expect(inTile('tile-available', '90 pieces'), findsOneWidget);
     expect(find.textContaining('Damaged (kept apart, not sellable): 4 pieces'), findsOneWidget);
   });
 

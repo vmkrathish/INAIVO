@@ -124,3 +124,67 @@ def test_a_draft_and_an_issued_invoice_never_show_the_proprietor_and_keep_every_
         assert "Proprietor" not in t and "M Kumar" not in t, status
         for kept in ("SRS Agency", "PINCODE: 637301", "Contact: 9865882977", "srsagenciesandco@gmail.com", "33BBUPK9981Q1ZC", "FSSAI NO", "kumarsrs2977@oksbi"):
             assert kept in t, (status, kept)
+
+
+# ---- GST-inclusive wording, bank details and the restructured bottom block -------------------------------------------------------------------------------------
+def test_prices_inclusive_of_gst_is_printed_with_the_totals_for_issued_and_draft_invoices():
+    for status in ("ISSUED", "DRAFT"):
+        t = text(render_invoice_pdf(ctx(2, status)), 1)
+        assert "Prices Inclusive of GST" in t
+        assert t.index("Prices Inclusive of GST") < t.index("Gross Product Amount")      # headed above the totals
+    assert "NOT A TAX INVOICE" in text(render_invoice_pdf(ctx(1, "DRAFT")), 1)               # a draft is never labelled a tax invoice
+
+
+def test_bank_details_print_only_what_the_agency_saved_and_never_a_made_up_value():
+    c = ctx(2); c["agency"] = {**AG, "bank_name": "Test Bank", "bank_account_number": "100200300400", "bank_ifsc": "TEST0ABC123"}
+    t = text(render_invoice_pdf(c), 1)
+    for needle in ("Bank Details", "Test Bank", "100200300400", "TEST0ABC123"):
+        assert needle in t, needle
+    none = text(render_invoice_pdf(ctx(2)), 1)
+    assert "Bank Details" not in none and "A/c No." not in none and "IFSC" not in none          # no bank saved: no block, no placeholder
+    part = ctx(2); part["agency"] = {**AG, "bank_name": "Some Bank"}
+    p = text(render_invoice_pdf(part), 1)
+    assert "Some Bank" in p and "A/c No." not in p and "IFSC" not in p
+
+
+def test_signatures_sit_left_and_lower_middle_and_the_bank_block_does_not_overlap_the_totals():
+    c = ctx(3); c["agency"] = {**AG, "bank_name": "Test Bank", "bank_account_number": "100200300400", "bank_ifsc": "TEST0ABC123"}
+    t = text(render_invoice_pdf(c), 1)
+    lines = t.splitlines()
+    fr = next(i for i, l in enumerate(lines) if "For SRS Agency" in l)
+    assert "Recipient's Signature" in lines[fr] and lines[fr].index("For SRS Agency") < lines[fr].index("Recipient's Signature")   # the recipient's label sits beside "For <agency>", to its right
+    auth = next(i for i, l in enumerate(lines) if "Authorized Signatory" in l)
+    assert auth > fr                                                                          # "( Authorized Signatory )" is below "For <agency>", which is below the signature line
+    assert t.index("Prices Inclusive of GST") < t.index("Gross Product Amount") < t.index("For SRS Agency")
+    for l in t.splitlines():
+        assert not ("Bank Details" in l and "Gross Product Amount" in l and l.index("Bank Details") > l.index("Gross Product Amount"))
+
+
+def test_gst_inside_the_price_shows_taxable_value_and_the_included_gst_and_the_total_is_not_increased():
+    c = ctx(1)
+    c["tax_enabled"] = True
+    c["totals"].update({"subtotal": "1820.00", "cgst": "43.34", "sgst": "43.33", "igst": "0.00", "round_off": "0.00", "gross": "1820.00", "amount_payable": "1820.00"})
+    t = text(render_invoice_pdf(c), 1)
+    assert "Taxable Value" in t and "1,733.33" in t.replace("Rs.", "") or "1733.33" in t
+    assert "CGST (incl.)" in t and "SGST (incl.)" in t and "IGST" not in t
+    assert t.count("1820.00") + t.count("1,820.00") >= 2                                    # gross amount and current invoice amount are the same figure
+    inter = ctx(1); inter["tax_enabled"] = True
+    inter["totals"].update({"subtotal": "1820.00", "cgst": "0.00", "sgst": "0.00", "igst": "86.67", "gross": "1820.00", "amount_payable": "1820.00"})
+    ti = text(render_invoice_pdf(inter), 1)
+    assert "IGST (incl.)" in ti and "CGST" not in ti
+
+
+def test_an_issued_gst_invoice_is_marked_tax_invoice_and_a_draft_never_is():
+    issued = {**ctx(1), "tax_enabled": True}
+    assert "TAX INVOICE" in text(render_invoice_pdf(issued), 1) and "NOT A TAX INVOICE" not in text(render_invoice_pdf(issued), 1)
+    draft = {**ctx(1, status="DRAFT"), "tax_enabled": True}
+    t = text(render_invoice_pdf(draft), 1)
+    assert "NOT A TAX INVOICE" in t and len(re.findall(r"TAX INVOICE", t)) == 1          # only inside "NOT A TAX INVOICE"
+    assert "TAX INVOICE" not in text(render_invoice_pdf(ctx(1)), 1)                       # no GST on the invoice: no tax-invoice label
+
+
+def test_a_long_product_description_wraps_onto_a_second_line_instead_of_being_cut_off():
+    c = ctx(2)
+    c["lines"][0]["description"] = "Coca-Cola Original Taste 250 ml Returnable Glass Bottle Extra Long Description For Wrapping"
+    t = text(render_invoice_pdf(c), 1)
+    assert "Extra Long Description For Wrapping" in t and "..." not in t

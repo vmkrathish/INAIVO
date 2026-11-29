@@ -10,8 +10,10 @@ class SplashScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final offline = ref.watch(sessionProvider).status == SessionStatus.offline;
-    if (!offline) return const SplashView(message: 'Checking your session');
+    final skip = ref.read(sessionProvider.notifier).skipOpening;
+    if (!offline) return SplashView(message: 'Checking your session', onSkip: skip);
     return SplashView(
+      onSkip: skip,
       message: kNetworkMessage,
       action: FilledButton.icon(
         onPressed: () => ref.read(sessionProvider.notifier).restore(),

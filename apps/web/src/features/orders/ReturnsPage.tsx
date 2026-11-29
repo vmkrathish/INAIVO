@@ -8,6 +8,7 @@ import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Banner, Button, Card, EmptyState, ErrorState, errorText, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, TextareaField, useToast } from "../../components/ui.tsx";
 import { live, ORD, OUTCOME_LABEL, rupees, StateBadge, useOrdersRefresh } from "./shared.tsx";
+import { locationLabel } from "../../lib/locationName.ts";
 
 const LIMIT = 25;
 
@@ -68,13 +69,13 @@ function ReturnDialog({ id, onClose }: { id: string; onClose: () => void }) {
           {r.items.map(i => (
             <div key={i.id} className="x-ret-item">
               <div><b>{i.productName}</b> <span className="muted small">{i.productCode}</span><div className="muted small">{i.quantityPieces} pieces · {rupees(i.unitValue)} each</div></div>
-              {i.outcome && i.outcome !== "PENDING_INSPECTION" ? <span>{OUTCOME_LABEL[i.outcome]}{i.location ? ` · ${i.location}` : ""}</span> : manage ? (
+              {i.outcome && i.outcome !== "PENDING_INSPECTION" ? <span>{OUTCOME_LABEL[i.outcome]}{i.location ? ` · ${locationLabel(i.location)}` : ""}</span> : manage ? (
                 <SelectField label="Decision" value={out[i.id] ?? ""} onChange={e => setOut(s => ({ ...s, [i.id]: e.target.value as ReturnOutcome }))} placeholder={i.outcome === "PENDING_INSPECTION" ? "Needs inspection" : "Choose"}
                   options={(["RESTOCK", "DAMAGED", "REJECTED", "PENDING_INSPECTION"] as const).filter(o => (o !== "DAMAGED" || admin) && !(o === "PENDING_INSPECTION" && i.outcome === "PENDING_INSPECTION")).map(o => ({ value: o, label: OUTCOME_LABEL[o] }))} />
               ) : <span className="muted">{i.outcome ? OUTCOME_LABEL[i.outcome] : "Waiting for the agency"}</span>}
             </div>))}
           {manage && todo.length > 0 && <>
-            <SelectField label="Goods go to" value={loc} onChange={e => setLoc(e.target.value)} placeholder="Choose godown or vehicle" options={(locs.data ?? []).filter(l => l.active).map(l => ({ value: l.id, label: l.name }))} />
+            <SelectField label="Goods go to" value={loc} onChange={e => setLoc(e.target.value)} placeholder="Choose godown or vehicle" options={(locs.data ?? []).filter(l => l.active).map(l => ({ value: l.id, label: locationLabel(l.name) }))} />
             <TextareaField label="Note" value={note} maxLength={500} onChange={e => setNote(e.target.value)} />
           </>}
           {err && <small className="x-err" role="alert">{err}</small>}

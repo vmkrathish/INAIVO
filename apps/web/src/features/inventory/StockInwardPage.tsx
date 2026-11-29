@@ -8,6 +8,7 @@ import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime } from "../../lib/format.ts";
 import { Banner, Button, Card, ConfirmDialog, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, Pager, SearchBox, Segmented, SelectField, SkeletonRows, StatusBadge, TextareaField, useToast } from "../../components/ui.tsx";
 import { emptyLine, INV, Line, LinesEditor, linesToItems, live, pieces, Qty, useApprovedProducts, useDebounced, useInventoryRefresh } from "./shared.tsx";
+import { locationLabel } from "../../lib/locationName.ts";
 
 type Tab = "PENDING" | "APPROVED" | "REJECTED" | "ALL";
 const LIMIT = 25;
@@ -79,7 +80,7 @@ function InwardDetail({ id, onClose }: { id: string; onClose: () => void }) {
             <div><dt className="muted small">Date</dt><dd style={{ margin: 0 }}>{formatDate(d.inwardDate)}</dd></div>
             <div><dt className="muted small">Supplier</dt><dd style={{ margin: 0 }}>{d.supplier ?? "—"}</dd></div>
             <div><dt className="muted small">Supplier invoice no.</dt><dd style={{ margin: 0 }}>{d.supplierInvoiceNumber ?? "—"}</dd></div>
-            <div><dt className="muted small">Received into</dt><dd style={{ margin: 0 }}>{d.godown}</dd></div>
+            <div><dt className="muted small">Received into</dt><dd style={{ margin: 0 }}>{locationLabel(d.godown)}</dd></div>
             <div><dt className="muted small">Entered by</dt><dd style={{ margin: 0 }}>{d.submittedByName}</dd></div>
             {d.approvedByName && <div><dt className="muted small">{d.status === "APPROVED" ? "Approved by" : "Rejected by"}</dt><dd style={{ margin: 0 }}>{d.approvedByName} · {formatDateTime(d.approvedAt)}</dd></div>}
           </dl>
@@ -92,7 +93,7 @@ function InwardDetail({ id, onClose }: { id: string; onClose: () => void }) {
           </tbody></table></div>
         </div>)}
       {approve && d && <ConfirmDialog title="Approve this stock inward?" confirmLabel="Yes, approve" busy={decide.isPending} onClose={() => setApprove(false)} onConfirm={() => decide.mutate({ approve: true })}>
-        <span>This adds <b>{pieces(totalPieces)} pieces</b> ({d.items.length} {d.items.length === 1 ? "product" : "products"}) to {d.godown ?? "the godown"} now. It is recorded once and cannot be undone.{own ? " You entered this inward yourself, so your name will be recorded as both the person who entered it and the person who approved it." : ""}</span>
+        <span>This adds <b>{pieces(totalPieces)} pieces</b> ({d.items.length} {d.items.length === 1 ? "product" : "products"}) to {d.godown ? locationLabel(d.godown) : "the godown"} now. It is recorded once and cannot be undone.{own ? " You entered this inward yourself, so your name will be recorded as both the person who entered it and the person who approved it." : ""}</span>
       </ConfirmDialog>}
       {reject && <ConfirmDialog title="Reject this stock inward?" confirmLabel="Reject" danger busy={decide.isPending} reason={{ label: "Reason (shown to the person who entered it)", min: 3 }} onClose={() => setReject(false)} onConfirm={n => decide.mutate({ approve: false, note: n })}><span>No stock will be added and this inward is closed. The reason is recorded with your name and the time. It cannot be undone.</span></ConfirmDialog>}
     </Modal>

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../common/location_name.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api_client.dart';
@@ -71,7 +72,7 @@ class _ReturnDialogState extends ConsumerState<_ReturnDialog> {
         if (manage && todo.isNotEmpty && !admin) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Damaged goods are decided by an administrator. Office staff can mark goods as good, rejected or needing inspection.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
         for (final i in items) Container(margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.all(10), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w700)), Text('${s(i['productCode'])} · ${whole(i['quantityPieces'])} pieces · ${money(i['unitValue'])} each', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
-          if (i['outcome'] != null && i['outcome'] != 'PENDING_INSPECTION') Text('${_outcomeLabel[i['outcome']] ?? i['outcome']}${i['location'] != null ? ' · ${i['location']}' : ''}')
+          if (i['outcome'] != null && i['outcome'] != 'PENDING_INSPECTION') Text('${_outcomeLabel[i['outcome']] ?? i['outcome']}${i['location'] != null ? ' · ${locationLabel(i['location'])}' : ''}')
           else if (manage) DropdownButtonFormField<String>(initialValue: _out['${i['id']}'], isExpanded: true, decoration: deco('Decision'), items: [for (final o in _outcomeLabel.keys.where((o) => (o != 'DAMAGED' || admin) && !(o == 'PENDING_INSPECTION' && i['outcome'] == 'PENDING_INSPECTION'))) DropdownMenuItem(value: o, child: Text(_outcomeLabel[o]!))], onChanged: (v) => setState(() => _out['${i['id']}'] = v))
           else Text(i['outcome'] != null ? _outcomeLabel['${i['outcome']}']! : 'Waiting for the agency', style: const TextStyle(color: InaivoColors.inkMuted)),
         ])),

@@ -31,6 +31,7 @@ def list_users(role: str | None = Query(default=None, pattern="^(ADMIN|OFFICE_ST
     page = svc.list_users(db, role=role, status=status, search=search, limit=limit, offset=offset)
     if not principal.has("user:read"):   # no head-count of staff accounts for office staff or salesmen
         page["counts_by_role"] = {k: (v if k == "CUSTOMER" else 0) for k, v in page["counts_by_role"].items()}
+        page["items"] = [{**i, "avatar_file_id": None} for i in page["items"]]   # profile photos stay with those who can already read every account
     return page
 
 

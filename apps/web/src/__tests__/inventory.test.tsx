@@ -45,14 +45,14 @@ describe("Godown stock", () => {
       return json({ items: [row(), row({ productId: id(101), productName: "Empty Item", cases: 0, loosePieces: 0, totalPieces: 0, status: "OUT_OF_STOCK" })], total: 2, summary });
     });
     mount(<GodownStockPage />);
-    const r = (await screen.findByText("Sample Soap")).closest("tr")!;
+    const r = (await screen.findByText("Sample Soap")).closest("article")!;
     expect(within(r).getByText("In stock")).toBeTruthy();
-    expect(r.textContent).toContain("Physical2 cases + 3 pieces (21 pieces)");   // units are always spelled out
+    const tile = (k: string) => r.querySelector(`.x-sc-tile--${k}`)!.textContent;
+    expect(tile("phys")).toContain("Physical Stock2 cases+ 3 pieces21 pieces");   // units are always spelled out: cases, loose pieces, total
     expect(screen.getByText(/Physical Stock is the total quantity present, Reserved Stock is held for confirmed customer orders/)).toBeTruthy();   // the plain-language note under the heading
     expect(screen.getByText("What do Physical, Reserved and Available mean?")).toBeTruthy(); expect(screen.getAllByText(/Available Stock/).length).toBeGreaterThan(0);
-    expect(r.querySelector(".x-stk--phys")).toBeTruthy(); expect(r.querySelector(".x-stk--res")).toBeTruthy(); expect(r.querySelector(".x-stk--avail")).toBeTruthy();   // three distinct treatments
-    expect(r.textContent).toContain("Reserved0 pieces"); expect(r.textContent).not.toContain("Damaged");     // damaged shows only when there is some
-    expect(within(r).getAllByText("2").length).toBeGreaterThan(0);
+    expect(r.querySelector(".x-sc-tile--phys")).toBeTruthy(); expect(r.querySelector(".x-sc-tile--res")).toBeTruthy(); expect(r.querySelector(".x-sc-tile--avail")).toBeTruthy();   // three distinct treatments
+    expect(tile("res")).toContain("Reserved Stock0 pieces"); expect(r.textContent).not.toContain("Damaged");     // damaged shows only when there is some
     expect(screen.getByText("Out of stock", { selector: "span.x-badge" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Low/ }));
     await waitFor(() => expect(urls.some(u => u.includes("status=LOW"))).toBe(true));
@@ -66,7 +66,7 @@ describe("Godown stock", () => {
       return json({ items: [row({ categoryId: id(701), category: "Beverages" })], total: 1, summary, categories: cats });
     });
     mount(<GodownStockPage />);
-    const r = (await screen.findByText("Sample Soap")).closest("tr")!;
+    const r = (await screen.findByText("Sample Soap")).closest("article")!;
     expect(within(r).getByText("Beverages")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: /^Snacks/ }));
     await waitFor(() => expect(urls.some(u => u.includes(`categoryId=${id(702)}`))).toBe(true));
@@ -282,8 +282,8 @@ describe("Godown stock and order reservations", () => {
   it("shows how much is reserved for confirmed orders and how much is still available", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ items: [row({ reservedPieces: 6, availablePieces: 15 })], total: 1, summary }));
     mount(<GodownStockPage />);
-    const r = (await screen.findByText("Sample Soap")).closest("tr")!;
-    expect(r.textContent).toContain("Reserved6 pieces");
-    expect(r.textContent).toContain("Available1 case + 6 pieces (15 pieces)");
+    const r = (await screen.findByText("Sample Soap")).closest("article")!;
+    expect(r.querySelector(".x-sc-tile--res")!.textContent).toContain("Reserved Stock6 pieces");
+    expect(r.querySelector(".x-sc-tile--avail")!.textContent).toContain("Available Stock1 case+ 6 pieces15 pieces");
   });
 });

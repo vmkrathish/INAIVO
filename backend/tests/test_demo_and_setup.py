@@ -180,3 +180,28 @@ def test_reset_password_unlocks_ends_sessions_and_enforces_length(client, world)
     assert client.post("/api/v1/auth/login", json={"identifier": phone, "password": PW}).status_code == 401
     assert login(client, phone, "a-brand-new-password-1")["user"]["role"] == "OFFICE_STAFF"
     assert client.post("/api/v1/auth/refresh", json={"refreshToken": old["refreshToken"]}).status_code == 401
+
+
+def test_seed_accepts_the_old_or_new_godown_name_and_the_rename_keeps_the_same_row(world):
+    """Migration 0039 renames '[DEMO] Main godown' to 'Main Godown' on the SAME row. The seed finds the godown under either name and never adds a second one.
+    Everything runs in one transaction that is rolled back, so no demo rows are left for other tests."""
+    import os
+    db = session_as(world.admin, "ADMIN")
+    q = lambda sql, **kw: db.execute(text(sql), kw).fetchall()
+    try:
+        seed_demo(db, world.admin)
+        gid = q("select id from stock_locations where location_type = 'GODOWN' and name in ('Main Godown', '[DEMO] Main godown')")[0][0]
+        db.execute(text("update stock_locations set name = '[DEMO] Main godown' where id = :i"), {"i": gid})          # an older database
+        before = q("select count(*) from stock_balances where stock_location_id = :i", i=gid)[0][0]
+        sql = open(os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed", "0039_rename_main_godown.up.sql"), encoding="utf-8").read()
+        sql = sql.replace("e603fd3f-8eaf-4013-ac5e-f58bb784e632", str(gid))
+        db.execute(text(sql)); db.execute(text(sql))                                                                    # running it twice changes nothing more
+        assert q("select name from stock_locations where id = :i", i=gid)[0][0] == "Main Godown"
+        assert q("select count(*) from stock_balances where stock_location_id = :i", i=gid)[0][0] == before      # balances stay on the same id
+        seed_demo(db, world.admin)                                                                                          # the seed accepts the new name
+        db.execute(text("update stock_locations set name = '[DEMO] Main godown' where id = :i"), {"i": gid})
+        seed_demo(db, world.admin)                                                                                          # ...and the old one
+        assert q("select count(*) from stock_locations where location_type = 'GODOWN' and name in ('Main Godown', '[DEMO] Main godown')")[0][0] == 1
+    finally:
+        db.rollback()
+        db.close()

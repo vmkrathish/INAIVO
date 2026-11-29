@@ -1,0 +1,36 @@
+-- GST CONFIGURATION — PROPOSED, NOT APPLIED. Nothing here has been run against any database.
+--
+-- Why it is needed: `hsn_tax_codes` is EMPTY in production. A product whose HSN has no active row here blocks invoice issue
+-- ("HSN not configured"). HSN validation and tax invoicing are NOT bypassed or disabled by anything in this file.
+--
+-- There is no Admin screen for this table yet, so a person with database access runs the INSERTs below, one HSN at a time,
+-- ONLY after the rate and effective date for that HSN are confirmed against the CBIC rate notification / the agency's CA.
+-- Every rate below came from secondary sources (taxclue / cleartax summaries of Notification 9/2025-CT(Rate), effective
+-- 22 Sep 2025, and the Finance Act 2026 tariff change). RBI/CBIC primary text was NOT opened. Treat them as CANDIDATES.
+-- Do not assume 5% for every product: each product uses the rate of its own HSN.
+--
+-- Check constraint: cgst_rate + sgst_rate = tax_rate AND igst_rate = tax_rate.
+--
+-- Step 1 (read only): which HSN codes do the active products use, and which are missing from the table?
+--   select p.hsn_code, count(*) as products
+--   from products p left join hsn_tax_codes h on h.hsn_code = p.hsn_code and h.active
+--   where p.status = 'APPROVED' and h.id is null group by p.hsn_code order by 1;
+--   (Products with NULL HSN — Minute Maid-Apple, Maaza 135ml, Maaza 250ml — need an HSN entered in Admin > Products first.)
+--
+-- Step 2: for each confirmed HSN, run ONE insert. Candidate rows (verify each, then un-comment):
+--
+-- 2201 10 10  mineral water                         candidate 5%   (CGST 2.5 + SGST 2.5 + IGST 5)    effective 2025-09-22  -- VERIFY
+-- insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate, active)
+-- values ('22011010', 'Mineral water', 5, 2.5, 2.5, 5, true);
+--
+-- 2201 10 20  aerated water / club soda             rate UNVERIFIED — do not insert until confirmed
+--
+-- 2202 10 10  aerated / sweetened beverages         candidate 40%  (CGST 20 + SGST 20 + IGST 40)       effective 2025-09-22  -- VERIFY
+-- insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate, active)
+-- values ('22021010', 'Aerated / sweetened beverages', 40, 20, 20, 40, true);
+--
+-- Fruit drinks / juice-based beverages: rate depends on the exact 8-digit code and on Notification 01/2026-CT(Rate) —
+-- confirm the code printed on the product and the notification before inserting.
+--
+-- Step 3: re-run Step 1. It must return no rows for products you intend to invoice. Then issue a TEST invoice in a
+-- non-production copy first; the invoice screen will show "Taxable Value" and "CGST/SGST (incl.)" for inclusive prices.

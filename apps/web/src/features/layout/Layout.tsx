@@ -18,8 +18,9 @@ const NAV: { title: string; items: Item[] }[] = [
   { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
   { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN", "CUSTOMER"] },
     { to: "/manufacturers", label: "Manufacturers", icon: "factory", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
-  { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:create:staff" }, { to: "/office-staff", label: "Office Staff", icon: "briefcase", perm: "user:create:staff" },
-    { to: "/salesmen", label: "Salesmen", icon: "truck", perm: "user:create:staff" }, { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer" }] },
+  { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:create:staff" },
+    // Administrators reach every account type through Users. Office staff and salesmen cannot open Users (it needs user:create:staff), so they keep the Customers page they already had.
+    { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer", hideFor: ["ADMIN"] }] },
   { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
     { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/dispatches", label: "Route Dispatches", icon: "truck", perm: "dispatch:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },
     { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
