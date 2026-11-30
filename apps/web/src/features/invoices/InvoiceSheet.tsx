@@ -77,6 +77,7 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
                 <td className="r">{qtyText(l.quantityPieces, l.piecesPerCase)}</td><td className="r">{l.pieceMrp ? rs(l.pieceMrp) : "—"}</td><td className="r">{rs(l.pieceRate ?? derivedPieceRate(l.ratePerCase, l.piecesPerCase))}</td>
                 <td className="r">{rs(l.ratePerCase)}</td><td className="r">{rs(l.lineTotal)}</td></tr>
             ))}
+            <tr className="x-sheet-fill" aria-hidden="true">{Array.from({ length: 7 }, (_, i) => <td key={i} />)}</tr>
           </tbody>
         </table>
       </div>

@@ -69,7 +69,8 @@ def migrated():
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
         if _column_exists("agency_profile", "bank_name"):
-            try:    # newest first: 0040, then 0038 (0039 is a data-only rename). 0040's down refuses (by design) once GST-inclusive invoices exist, e.g. rows left by an earlier test run: then it stays applied
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.down.sql"), encoding="utf-8").read())   # newest first: 0041 (issue function without bank keys)
+            try:    # then 0040, then 0038 (0039 is a data-only rename). 0040's down refuses (by design) once GST-inclusive invoices exist, e.g. rows left by an earlier test run: then it stays applied
                 _run_sql(open(os.path.join(_PROPOSED_DIR, "0040_gst_inclusive_pricing.down.sql"), encoding="utf-8").read())
             except Exception:
                 pass
@@ -139,6 +140,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0038_agency_bank_details.up.sql"), encoding="utf-8").read())  # bank name / account / IFSC on the agency profile
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0039_rename_main_godown.up.sql"), encoding="utf-8").read())  # guarded rename of the seed godown (no-op where the row is absent)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0040_gst_inclusive_pricing.up.sql"), encoding="utf-8").read())  # prices include GST: tax is backed out of the price, never added
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.up.sql"), encoding="utf-8").read())  # issued invoices freeze the bank details in their snapshot
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

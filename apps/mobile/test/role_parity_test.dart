@@ -129,6 +129,19 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    testWidgets('the seller card shows the bank details the API resolved for the invoice, and no bank rows when none were saved', (t) async {
+      size(t, 390, 2400);
+      final withBank = {...invoice(), 'agency': {'displayName': 'SRS Agencies', 'bankName': 'Test Bank', 'bankAccountNumber': '100200300400', 'bankIfsc': 'TEST0ABC123'}};
+      await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': withBank}), pdf: FakePdf()));
+      await t.pumpAndSettle();
+      for (final shown in ['Test Bank', '100200300400', 'TEST0ABC123']) { expect(find.text(shown), findsOneWidget, reason: shown); }
+      await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': {...invoice(), 'agency': {'displayName': 'SRS Agencies'}}}), pdf: FakePdf()));
+      await t.pumpAndSettle();
+      expect(find.text('A/c No.'), findsNothing);
+      expect(find.text('IFSC'), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('a draft offers Edit and Issue to managers; Issue posts to the server', (t) async {
       size(t, 390, 2000);
       final server = Server({'/invoices/i1': invoice(status: 'DRAFT')});

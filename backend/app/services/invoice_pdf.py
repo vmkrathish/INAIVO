@@ -27,7 +27,7 @@ LEFT, RIGHT = 20.0, W - 20.0
 IST = ZoneInfo("Asia/Kolkata")
 ROW = 22.0
 QR_SIZE = 104.0
-BOTTOM_BLOCK_TOP = 258.0   # the totals block (signature, totals, words, declaration) occupies everything below this on the last page
+BOTTOM_BLOCK_TOP = 268.0   # the totals block (signature, totals, words, declaration) occupies everything below this on the last page
 LABELS = {"ORDERED": "Ordered", "COMPLEMENTARY": "Complementary"}
 
 
@@ -286,6 +286,21 @@ def _table_header(c: canvas.Canvas, y: float, tax: bool) -> float:
     return y - 30
 
 
+def _fill_table(c: canvas.Canvas, y_from: float, y_to: float, tax: bool) -> None:
+    """Continues the table's column lines (and closes it) from the last product row down to the totals block, like a printed invoice form."""
+    if y_from <= y_to:
+        return
+    c.setLineWidth(0.8)
+    x = LEFT
+    for i, (_, w, _a) in enumerate(_columns(tax)):
+        if i:
+            c.line(x, y_from, x, y_to)
+        x += w
+    c.line(LEFT, y_from, LEFT, y_to)
+    c.line(RIGHT, y_from, RIGHT, y_to)
+    c.line(LEFT, y_to, RIGHT, y_to)
+
+
 def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: float, tax: bool, end: int | None = None) -> tuple[int, float]:
     cols = _columns(tax)
     n = start
@@ -374,8 +389,8 @@ def _bottom(c: canvas.Canvas, ctx: dict) -> None:
         for i, (k, v) in enumerate(bank):
             c.drawString(bx + 6, top - 17 - i * 12, f"{k:<8}: " + _fit(c, v, "Helvetica", 9, bw - 70))
     # ---- signatures: each has its own centred line; "For <agency>" and "( Authorized Signatory )" sit centred beneath the authorized line ----
-    sig_y, aw, ax, rx = 142, 125, LEFT + 10, LEFT + 165
-    c.setLineWidth(0.5)
+    sig_y, aw, ax, rx = 142, 130, LEFT + 10, LEFT + 175
+    c.setLineWidth(0.8)
     c.line(ax, sig_y, ax + aw, sig_y)
     c.line(rx, sig_y, rx + aw, sig_y)
     c.setFont("Helvetica-Bold", 9.5)
@@ -401,11 +416,12 @@ def _bottom(c: canvas.Canvas, ctx: dict) -> None:
 
 def _draw(ctx: dict, total_pages: int | None) -> tuple[bytes, int]:
     buf = BytesIO()
-    c = _Canvas(buf, pagesize=A4, pageCompression=1)
+    c = _Canvas(buf, pagesize=A4, pageCompression=1, invariant=1)   # invariant: no run-dependent timestamp / id, so the same invoice version always renders to identical bytes
     title = ctx.get("invoice_number") or "Draft invoice"
     c.setTitle(_t(f"Invoice {title}"))
     c.setAuthor(_t(ctx["agency"].get("display_name") or ""))
     c.setCreator("INAIVO")
+    c.setViewerPreference("PrintScaling", "None")                 # print at 100%: the A4 page is not shrunk to fit
     lines, tax = ctx["lines"], bool(ctx.get("tax_enabled"))
     mark = {"DRAFT": "DRAFT", "CANCELLED": "CANCELLED"}.get(ctx["status"])
     n, page, need_totals_page = 0, 0, False
@@ -429,17 +445,13 @@ def _draw(ctx: dict, total_pages: int | None) -> tuple[bytes, int]:
         last = done and (end_y >= BOTTOM_BLOCK_TOP or need_totals_page)   # otherwise the totals block gets a page of its own
         if done and not last:
             need_totals_page = True
-        frame_bottom = 40.0
         if last:
-            # The totals / bank / signature block follows the product table directly (as on screen) instead of leaving a gap above a page-bottom block; with many rows it sits at the page bottom.
-            shift = max(0.0, (top_y if need_totals_page else end_y) - 8 - BOTTOM_BLOCK_TOP)
-            c.saveState()
-            c.translate(0, shift)
+            if not need_totals_page:
+                _fill_table(c, end_y, BOTTOM_BLOCK_TOP, tax)             # the table runs down to the totals block, so the page is used top to bottom (A4, no half-empty sheet)
             _bottom(c, ctx)
-            c.restoreState()
-            frame_bottom = 40.0 + shift
+        frame_bottom = 40.0
         c.setLineWidth(1.4)
-        c.rect(LEFT - 2, frame_bottom, RIGHT - LEFT + 4, H - 30 - frame_bottom)      # outer frame
+        c.rect(LEFT - 2, frame_bottom, RIGHT - LEFT + 4, H - 30 - frame_bottom)      # outer frame: always the full A4 page
         c.setFont("Times-Roman", 9)
         c.drawString(LEFT - 10, frame_bottom - 14, f"Page: {page} of {total_pages if total_pages else '?'}")
         c.setFont("Helvetica", 8)

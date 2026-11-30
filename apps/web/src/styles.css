@@ -433,7 +433,7 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-inv-hit-actions { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .x-inv-picked { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
 .x-sheet-scroll { overflow-x: auto; padding-bottom: 4px; }
-.x-sheet { position: relative; box-sizing: border-box; width: 794px; max-width: none; min-height: 0; margin: 0 auto; padding: 28px 30px 24px; background: #fff; color: #111; border: 1px solid #333; font: 13px/1.35 Helvetica, Arial, sans-serif; box-shadow: var(--shadow-sm); }
+.x-sheet { position: relative; box-sizing: border-box; width: 794px; max-width: none; min-height: 1123px; display: flex; flex-direction: column; margin: 0 auto; padding: 28px 30px 24px; background: #fff; color: #111; border: 1px solid #333; font: 13px/1.35 Helvetica, Arial, sans-serif; box-shadow: var(--shadow-sm); }
 .x-sheet h2 { font: 700 26px/1.1 "Times New Roman", Times, serif; margin: 0 0 4px; }
 .x-sheet h3 { font: 700 17px "Times New Roman", Times, serif; margin: 4px 0 6px; }
 .x-sheet p { margin: 2px 0; }
@@ -690,3 +690,8 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-sheet-sigblock { width: 100%; height: 96px; box-sizing: border-box; padding-top: 48px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; } .x-sheet-sigblock .x-sheet-rule { width: 100%; border-top: 1px solid #333; margin-bottom: 4px; }
 .x-sheet-left .x-sheet-sigblock { margin-top: auto; }
 .x-sheet-taxinv { font-weight: 700; letter-spacing: .04em; }
+
+/* The table fills the A4 sheet down to the totals, like the PDF: an empty last row takes the spare height and keeps the column lines running. */
+.x-sheet-table-wrap { flex: 1 1 auto; display: flex; flex-direction: column; } .x-sheet-table-wrap .x-sheet-table { flex: 1 1 auto; height: 100%; }
+.x-sheet-table .x-sheet-fill { height: 100%; } .x-sheet-table .x-sheet-fill td { padding: 0; border-top: 0; }
+.x-sheet-gen { margin-top: auto; padding-top: 12px; }

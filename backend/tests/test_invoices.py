@@ -710,7 +710,7 @@ def test_pdf_shows_and_encodes_the_saved_upi_id_and_issued_invoices_keep_their_o
     # the administrator changes the UPI id
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "taxEnabled": False, "upiId": "newname@okicici"}).status_code == 200
     again = client.get(f"{API}/invoices/{d1['id']}/pdf", headers=H(client, world, "office")).content
-    assert "newname@okicici" in pdf_text(again) and UPI not in pdf_text(again)                              # every PDF follows the CURRENT saved Agency Profile
+    assert UPI in pdf_text(again) and "newname@okicici" not in pdf_text(again)                              # an ISSUED invoice's PDF keeps the UPI id frozen in its snapshot
     assert get(client, world, d1["id"]).json()["agency"]["upiId"] == UPI                                     # the saved invoice record itself is never touched
     assert not fake.data and not fake.objects                                                                # and nothing is stored
     # a new invoice uses the new value, in the text and in the QR code
@@ -785,7 +785,7 @@ def test_qr_carries_the_saved_payee_name_new_invoices_follow_edits_and_issued_on
     assert get(client, world, d1["id"]).json()["agency"]["upiPayeeName"] == PAYEE
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "taxEnabled": False, "upiId": "other@okaxis", "upiPayeeName": "Someone Else"}).status_code == 200
     old = qr_payloads(client.get(f"{API}/invoices/{d1['id']}/pdf", headers=H(client, world, "office")).content)
-    assert len(old) == 1 and "pa=other@okaxis" in old[0] and "pn=Someone%20Else" in old[0]                    # an issued invoice's PDF follows the current profile; its record keeps the snapshot
+    assert len(old) == 1 and f"pa={UPI}" in old[0] and "&pn=Kumar&" in old[0] and "other@okaxis" not in old[0] and "Someone" not in old[0]   # an issued invoice's PDF keeps its frozen UPI id and payee name
     assert get(client, world, d1["id"]).json()["agency"]["upiPayeeName"] == PAYEE
     d2 = draft(client, world, [L(drinks["fanta"], cases=1)])
     new = qr_payloads(client.get(f"{API}/invoices/{d2['id']}/pdf", headers=H(client, world, "office")).content)
@@ -795,7 +795,7 @@ def test_qr_carries_the_saved_payee_name_new_invoices_follow_edits_and_issued_on
     assert len(fb) == 1 and "pn=SRS%20Agencies" in fb[0]
 
 
-# ======================================= 6. agency details and logo always come from the saved Agency Profile =======================================
+# ======================================= 6. a draft follows the saved Agency Profile; an issued invoice keeps its frozen agency block =======================================
 
 def _png() -> bytes:
     from io import BytesIO
@@ -859,7 +859,7 @@ def test_the_saved_logo_is_used_in_preview_download_and_shared_pdfs_and_a_broken
     assert before and set(fake.data) <= set(before)                                                                              # nothing new was stored by any PDF
 
 
-def test_every_pdf_follows_the_latest_saved_profile_and_never_prints_old_or_invented_details(client, world, agency, drinks, fake):
+def test_a_draft_follows_the_latest_saved_profile_but_an_issued_invoice_keeps_its_frozen_details_in_every_pdf(client, world, agency, drinks, fake):
     osql("update customers set phone = '9442655108' where id = :c", c=world.cust1)
     osql("update agency_profile set fssai_number = '12345678901234' where id = 1")
     d = draft(client, world, [L(drinks["coca"], cases=1)])
@@ -869,16 +869,23 @@ def test_every_pdf_follows_the_latest_saved_profile_and_never_prints_old_or_inve
     _save_profile(client, world, displayName="Nila Traders", legalName="Nila Traders", ownerName="Priya N", addressLine1="99 New Street", addressLine2="Annanagar", city="Madurai",
                   postalCode="625001", phone="9123456780", email="new@nila.example")
     osql("update agency_profile set fssai_number = null where id = 1")   # FSSAI emptied
-    urls = [(f"{API}/invoices/{d['id']}/pdf", H(client, world, "office")), (f"{API}/invoices/{d['id']}/pdf?download=true", H(client, world, "office")),
-            (f"{API}/invoices/{d2['id']}/pdf", H(client, world, "office")), (link, {})]
-    for url, h in urls:
+    new = ("Nila Traders", "99 New Street", "Madurai", "PINCODE: 625001", "Contact: 9123456780", "new@nila.example", "FSSAI NO: \u2014")
+    old = ("SRS Agencies", "Vayakkadu", "Sankagiri", "9865882977", "srsagenciesandco", "12345678901234")
+    # the ISSUED invoice: preview, download and shared link all print the frozen agency block, none of today's profile
+    for url, h in ((f"{API}/invoices/{d['id']}/pdf", H(client, world, "office")), (f"{API}/invoices/{d['id']}/pdf?download=true", H(client, world, "office")), (link, {})):
         r = client.get(url, headers=h)
         assert r.status_code == 200, url
         t = pdf_text(r.content)
-        for shown in ("Nila Traders", "99 New Street", "Madurai", "PINCODE: 625001", "Contact: 9123456780", "new@nila.example", "FSSAI NO: \u2014"):
+        for shown in old:
             assert shown in t, (url, shown)
-        for old in ("SRS Agencies", "Vayakkadu", "Sankagiri", "9865882977", "srsagenciesandco", "12345678901234", "None", "Proprietor", "Priya N"):
-            assert old not in t, (url, old)
+        for gone in (*new[:6], "None", "Proprietor", "Priya N", "Test Owner"):
+            assert gone not in t, (url, gone)
+    # the DRAFT follows the latest saved profile and never prints old or invented details
+    t = pdf_text(client.get(f"{API}/invoices/{d2['id']}/pdf", headers=H(client, world, "office")).content)
+    for shown in new:
+        assert shown in t, shown
+    for gone in (*old, "None", "Proprietor", "Priya N"):
+        assert gone not in t, gone
     assert get(client, world, d["id"]).json()["agency"]["phone"] == "9865882977"                          # the saved invoice record keeps its own snapshot
     assert not fake.data and not fake.objects
 
@@ -974,3 +981,102 @@ def test_product_lookup_carries_brand_picture_pack_price_and_godown_stock(client
     hits = client.get(f"{API}/invoices/lookup/products", params={"search": code}, headers=H(client, world, "office")).json()
     hit = next(h for h in hits if h["productId"] == str(p))
     assert hit["piecesPerCase"] == 12 and hit["ratePerCase"] == "480.00" and hit["sellablePieces"] == 600 and "brand" in hit and "imageFileId" in hit
+
+
+# ======================================= 7. an issued invoice freezes its whole agency block (bank details included) for the sheet and for every PDF =======================================
+
+BANK = {"bankName": "Test Bank", "bankAccountNumber": "100200300400", "bankIfsc": "TEST0ABC123"}
+NEW_BANK = {"bankName": "Other Test Bank", "bankAccountNumber": "900800700600", "bankIfsc": "OTHR0XYZ789"}
+
+
+def _views(client, world, iid, link):
+    """The four views of one invoice: the JSON the on-screen sheet renders, the Preview PDF, the Download PDF and the shared-link PDF."""
+    o = H(client, world, "office")
+    sheet = get(client, world, iid).json()
+    preview, download = client.get(f"{API}/invoices/{iid}/pdf", headers=o), client.get(f"{API}/invoices/{iid}/pdf?download=true", headers=o)
+    shared = client.get(link) if link else None
+    assert preview.status_code == 200 and download.status_code == 200 and (shared is None or shared.status_code == 200)
+    return sheet, preview.content, download.content, (shared.content if shared is not None else None)
+
+
+def _bank_in(text: str, bank: dict) -> bool:
+    return all(bank[k] in text for k in ("bankName", "bankAccountNumber", "bankIfsc"))
+
+
+def test_a_draft_shows_the_live_bank_details_in_the_sheet_and_the_pdf_and_follows_profile_edits(client, world, agency, drinks, fake):
+    _save_profile(client, world, **BANK)
+    d = draft(client, world, [L(drinks["coca"], cases=1)])
+    sheet, preview, download, _ = _views(client, world, d["id"], None)
+    assert not sheet["isSnapshot"] and all(sheet["agency"][k] == BANK[k] for k in BANK)
+    assert _bank_in(pdf_text(preview), BANK) and _bank_in(pdf_text(download), BANK)
+    _save_profile(client, world, **NEW_BANK)                                                           # an edit before issuing is picked up everywhere
+    sheet, preview, download, _ = _views(client, world, d["id"], None)
+    assert all(sheet["agency"][k] == NEW_BANK[k] for k in NEW_BANK)
+    for pdf in (preview, download):
+        assert _bank_in(pdf_text(pdf), NEW_BANK) and BANK["bankAccountNumber"] not in pdf_text(pdf)
+
+
+def test_an_issued_invoice_keeps_the_frozen_agency_and_bank_details_in_the_sheet_and_every_pdf_after_the_profile_is_edited(client, world, agency, drinks, fake):
+    _save_profile(client, world, **BANK)
+    d = draft(client, world, [L(drinks["coca"], cases=1)])
+    iss = issue(client, world, d["id"]).json()
+    assert iss["isSnapshot"] and all(iss["agency"][k] == BANK[k] for k in BANK)                        # frozen at issue (needs migration 0041)
+    link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
+    _save_profile(client, world, displayName="Nila Traders", legalName="Nila Traders", addressLine1="99 New Street", city="Madurai", **NEW_BANK)
+    sheet, preview, download, shared = _views(client, world, d["id"], link)
+    assert sheet["agency"]["displayName"] == "SRS Agencies" and all(sheet["agency"][k] == BANK[k] for k in BANK)
+    for pdf in (preview, download, shared):
+        t = pdf_text(pdf)
+        assert _bank_in(t, BANK) and "SRS Agencies" in t and "Vayakkadu" in t
+        assert NEW_BANK["bankAccountNumber"] not in t and NEW_BANK["bankName"] not in t and "Nila Traders" not in t and "99 New Street" not in t
+    d2 = draft(client, world, [L(drinks["fanta"], cases=1)])                                           # a new invoice follows the new profile
+    assert _bank_in(pdf_text(client.get(f"{API}/invoices/{d2['id']}/pdf", headers=H(client, world, "office")).content), NEW_BANK)
+    issue(client, world, d2["id"])
+    assert all(get(client, world, d2["id"]).json()["agency"][k] == NEW_BANK[k] for k in NEW_BANK)
+    assert all(get(client, world, d["id"]).json()["agency"][k] == BANK[k] for k in BANK)               # and the first one is still untouched
+
+
+def test_the_sheet_and_all_pdfs_resolve_the_same_invoice_and_the_same_bytes_for_an_issued_version(client, world, agency, drinks, fake):
+    _save_profile(client, world, **BANK)
+    d = draft(client, world, [L(drinks["coca"], cases=2), L(drinks["fanta"], pieces=5)])
+    draft_view = _views(client, world, d["id"], None)
+    assert "DRAFT" in pdf_text(draft_view[1]) and draft_view[1] != b"" and draft_view[0]["status"] == "DRAFT"
+    iss = issue(client, world, d["id"]).json()
+    link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
+    sheet, preview, download, shared = _views(client, world, d["id"], link)
+    assert sheet["status"] == "ISSUED" and sheet["invoiceNumber"] == iss["invoiceNumber"]
+    assert preview == download == client.get(f"{API}/invoices/{d['id']}/pdf", headers=H(client, world, "office")).content      # Preview, Download and a repeat: identical bytes for one issued version
+    for pdf in (preview, download, shared):
+        t = pdf_text(pdf)
+        assert sheet["invoiceNumber"] in t and sheet["buyer"]["shopName"] in t and sheet["agency"]["displayName"] in t and _bank_in(t, BANK) and "Prices Inclusive of GST" in t and "DRAFT" not in t
+
+
+def test_an_invoice_issued_before_the_bank_details_were_frozen_never_gets_them_from_the_live_profile(client, world, agency, drinks, fake):
+    from tests.conftest import _PROPOSED_DIR, _run_sql
+    import os
+    _save_profile(client, world, **BANK)
+    d = draft(client, world, [L(drinks["coca"], cases=1)])
+    _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.down.sql"), encoding="utf-8").read())      # the issue function as it was before 0041: no bank_* keys in the snapshot
+    try:
+        issue(client, world, d["id"])
+    finally:
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.up.sql"), encoding="utf-8").read())
+    link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
+    sheet, preview, download, shared = _views(client, world, d["id"], link)
+    assert not any(sheet["agency"].get(k) for k in BANK)                                                 # documented rule: a key the snapshot never had stays absent
+    for pdf in (preview, download, shared):
+        t = pdf_text(pdf)
+        assert "Bank Details" not in t and BANK["bankAccountNumber"] not in t and BANK["bankIfsc"] not in t       # the same on the sheet and on every PDF, although the live profile has bank details
+        assert pdf[:5] == b"%PDF-"
+
+
+def test_missing_bank_details_are_handled_safely_in_drafts_issued_invoices_and_every_pdf(client, world, agency, drinks, fake):
+    _save_profile(client, world, bankName="", bankAccountNumber="", bankIfsc="")
+    d = draft(client, world, [L(drinks["coca"], cases=1)])
+    assert "Bank Details" not in pdf_text(client.get(f"{API}/invoices/{d['id']}/pdf", headers=H(client, world, "office")).content)
+    issue(client, world, d["id"])
+    link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
+    sheet, preview, download, shared = _views(client, world, d["id"], link)
+    assert not any(sheet["agency"].get(k) for k in BANK)
+    for pdf in (preview, download, shared):
+        assert pdf[:5] == b"%PDF-" and "Bank Details" not in pdf_text(pdf) and "None" not in pdf_text(pdf)

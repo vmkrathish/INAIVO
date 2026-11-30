@@ -77,6 +77,19 @@ for (const n of SCENARIOS) {
       await page.getByTestId("invoice-sheet").screenshot({ path: join(SHOTS, `sheet_${n}_1280.png`) });
     });
 
+    test("the PDF is one A4 portrait page and the sheet has the same A4 proportions", async ({ page }) => {
+      await mock(page, n, { pdf: 0 }); const { json } = load(n);
+      const info = execFileSync("pdfinfo", ["-box", join(DIR, `${n}.pdf`)], { encoding: "utf8" });
+      expect(info).toMatch(/Pages:\s+1\b/); expect(info).toMatch(/Page size:\s+595\.276 x 841\.89 pts \(A4\)/);
+      expect(info).toMatch(/MediaBox:\s+0\.00\s+0\.00\s+595\.28\s+841\.89/); expect(info).toMatch(/CropBox:\s+0\.00\s+0\.00\s+595\.28\s+841\.89/);
+      await page.setViewportSize({ width: 1280, height: 1000 }); await page.goto(`/invoices/${json.id}`);
+      const sheet = page.getByTestId("invoice-sheet"); await expect(sheet).toBeVisible();
+      const box = (await sheet.boundingBox())!;
+      expect(Math.abs(box.height / box.width - 297 / 210), "sheet is A4 portrait (210 x 297)").toBeLessThan(0.02);
+      const gap = await page.evaluate(() => { const t = document.querySelector(".x-sheet-table-wrap")!.getBoundingClientRect(), f = document.querySelector(".x-sheet-foot")!.getBoundingClientRect(); return f.top - t.bottom; });
+      expect(Math.abs(gap), "the table runs down to the totals (no empty band)").toBeLessThanOrEqual(2);
+    });
+
     test("Preview, Print and Download all fetch the same fresh server PDF", async ({ page }) => {
       const hits = { pdf: 0 }; await mock(page, n, hits); const { json, pdf } = load(n);
       await page.addInitScript(() => { (window as any).__opened = []; window.open = ((u: string) => { (window as any).__opened.push(u); return null; }) as never; });

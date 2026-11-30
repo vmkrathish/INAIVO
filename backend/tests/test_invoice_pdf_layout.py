@@ -188,3 +188,58 @@ def test_a_long_product_description_wraps_onto_a_second_line_instead_of_being_cu
     c["lines"][0]["description"] = "Coca-Cola Original Taste 250 ml Returnable Glass Bottle Extra Long Description For Wrapping"
     t = text(render_invoice_pdf(c), 1)
     assert "Extra Long Description For Wrapping" in t and "..." not in t
+
+
+def _mediabox(pdf: bytes) -> list[float]:
+    m = re.search(rb"/MediaBox\s*\[\s*([\d.\s-]+?)\s*\]", pdf)
+    return [float(x) for x in m.group(1).split()]
+
+
+def _words(pdf: bytes, page: int) -> list[tuple[float, float, float, float, str]]:
+    if not shutil.which("pdftotext"):
+        pytest.skip("pdftotext not installed")
+    with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
+        f.write(pdf); f.flush()
+        html = subprocess.run(["pdftotext", "-bbox", "-f", str(page), "-l", str(page), f.name, "-"], capture_output=True, text=True, check=True).stdout
+    import html as _html
+    return [(float(a), float(b), float(c), float(d), _html.unescape(w)) for a, b, c, d, w in re.findall(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</word>', html)]
+
+
+@pytest.mark.parametrize("rows, expected_pages", [(1, 1), (3, 1), (12, 1), (60, 2)])
+def test_every_invoice_is_a_true_a4_portrait_page_and_one_page_when_the_content_fits(rows, expected_pages):
+    pdf = render_invoice_pdf(ctx(rows))
+    box = _mediabox(pdf)
+    assert box[:2] == [0.0, 0.0] and abs(box[2] - 595.28) < 0.05 and abs(box[3] - 841.89) < 0.05           # A4 portrait: 210 x 297 mm
+    assert b"/CropBox" not in pdf or re.search(rb"/CropBox\s*\[\s*0\s+0\s+595\.2", pdf)                       # no smaller crop box
+    assert pages(pdf) >= expected_pages and (expected_pages > 1 or pages(pdf) == 1)
+    assert b"/PrintScaling /None" in pdf                                                                       # a print dialog must not shrink the page
+
+
+def test_content_stays_inside_the_page_margins_and_the_frame_covers_the_whole_page():
+    c = ctx(1); c["agency"] = {**AG, "bank_name": "Test Bank", "bank_account_number": "000012345678", "bank_ifsc": "TEST0ABC123"}
+    pdf = render_invoice_pdf(c)
+    words = _words(pdf, 1)
+    assert words and all(x0 >= 8 and x1 <= 595.28 - 8 and y1 <= 841.89 - 8 for x0, _, x1, y1, _w in words)    # nothing clipped at the paper edge
+    page_no = next(w for w in words if w[4] == "Page:")
+    assert page_no[1] > 780                                                                                    # the footer line sits at the bottom of the A4 page: the invoice uses the whole sheet
+    prices = next(w for w in words if w[4] == "Prices")
+    assert 560 < prices[1] < 640                                                                               # the totals block is pinned in the lower part of the page, even for one product
+
+
+def test_signature_lines_are_two_distinct_areas_on_one_baseline():
+    pdf = render_invoice_pdf(ctx(2))
+    words = {w[4]: w for w in _words(pdf, 1)}
+    recipient = next(w for w in _words(pdf, 1) if w[4] == "Recipient's")
+    for_word = next(w for w in _words(pdf, 1) if w[4] == "For")
+    assert abs(recipient[1] - for_word[1]) < 3                                                                 # "For <agency>" and the recipient label share one baseline
+    assert recipient[0] > for_word[2] + 40                                                                     # clearly separate columns
+    assert "Authorized" in words
+
+
+def test_a_multi_page_invoice_keeps_totals_and_signatures_on_the_last_page_only():
+    pdf = render_invoice_pdf(ctx(60))
+    n = pages(pdf)
+    assert n >= 2
+    assert "Prices Inclusive of GST" in text(pdf, n) and "Recipient's Signature" in text(pdf, n)
+    for p in range(1, n):
+        assert "Prices Inclusive of GST" not in text(pdf, p)

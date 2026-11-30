@@ -163,7 +163,7 @@ class _Banner extends StatelessWidget {
   }
 }
 
-/// Seller and buyer exactly as saved: the agency block is the current Agency Profile, the buyer comes from the invoice. A missing value shows as a dash, never as made-up text.
+/// Seller and buyer exactly as the API resolves them (the same data the web sheet and every PDF print): a DRAFT shows the current Agency Profile, an ISSUED invoice its frozen snapshot, so bank details never differ between views. A missing value shows as a dash, never as made-up text.
 class _Parties extends StatelessWidget {
   final Json inv;
   const _Parties({required this.inv});
@@ -174,7 +174,8 @@ class _Parties extends StatelessWidget {
     return ResponsiveGrid(maxColumns: 2, children: [
       SectionCard(title: 'Seller', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (a['logoFileId'] != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: _Logo(fileId: '${a['logoFileId']}')),   // no logo saved: nothing is drawn
-        FactList([('Agency', txt(a['displayName'] ?? a['legalName'])), ('Address', txt(addr)), ('Phone', txt(a['phone'])), ('Email', txt(a['email'])), ('GSTIN', txt(a['gstin'])), ('FSSAI', txt(a['fssaiNumber'])), ('UPI', txt(a['upiId']))]),
+        FactList([('Agency', txt(a['displayName'] ?? a['legalName'])), ('Address', txt(addr)), ('Phone', txt(a['phone'])), ('Email', txt(a['email'])), ('GSTIN', txt(a['gstin'])), ('FSSAI', txt(a['fssaiNumber'])), ('UPI', txt(a['upiId'])),
+          for (final (k, v) in [('Bank', a['bankName']), ('A/c No.', a['bankAccountNumber']), ('IFSC', a['bankIfsc'])]) if (v != null && '$v'.trim().isNotEmpty) (k, txt(v))]),   // bank rows only for what the saved profile / snapshot has
       ])),
       SectionCard(title: 'Bill to', child: FactList([('Shop', txt(b['shopName'] ?? inv['shopName'])), ('Owner', txt(b['ownerName'] ?? inv['ownerName'])), ('Phone', txt(b['phone'])), ('Address', txt(b['address'] ?? b['addressLine1'])), ('GSTIN', txt(b['gstin'])), ('Customer ID', txt(inv['customerCode']))])),
     ]);

@@ -161,6 +161,14 @@ def _parties_live(db: Session, customer_id: UUID) -> tuple[dict, dict, bool]:
     return ag, dict(by) if by else {}, bool(ag.get("tax_enabled"))
 
 
+def _frozen_agency(snapshot: dict) -> dict:
+    """THE rule for an issued invoice's agency block (shown by the on-screen sheet, the preview / print / download PDF and the shared-link PDF alike): exactly what was frozen into the
+    invoice-version snapshot when it was issued, and nothing from today's Agency Profile. A key the snapshot never had (for example the bank details of an invoice issued before
+    migration 0041) stays absent: it is never filled in from the live profile, so the sheet and every PDF print the same thing and the printed document never silently changes.
+    The proprietor's name is never part of an invoice, even in older snapshots."""
+    return {k: v for k, v in (snapshot.get("agency") or {}).items() if k != "owner_name"}
+
+
 def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: bool = True) -> dict:
     row = db.execute(text(_SELECT + " where i.id = :i"), {"i": invoice_id}).mappings().first()   # row-level security hides other customers' invoices and every draft from non-staff
     if row is None:
@@ -197,7 +205,7 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: boo
         ag, by, tax = _parties_live(db, inv["customer_id"])
         inv["agency"], inv["buyer"], inv["tax_enabled"] = ag, by, tax
     else:
-        inv["agency"], inv["buyer"], inv["tax_enabled"] = inv["snapshot"]["agency"], inv["snapshot"]["buyer"], bool(inv["snapshot"].get("tax_enabled"))
+        inv["agency"], inv["buyer"], inv["tax_enabled"] = _frozen_agency(inv["snapshot"]), inv["snapshot"]["buyer"], bool(inv["snapshot"].get("tax_enabled"))
     inv.pop("snapshot", None)
     inv["amount_in_words"] = amount_in_words(inv["grand_total"]) if inv["grand_total"] is not None else None
     inv["agency"] = {k: v for k, v in inv["agency"].items() if k != "owner_name"}   # older snapshots carry the proprietor: it is never part of an invoice
@@ -363,8 +371,9 @@ def _pdf_line(ln: dict) -> dict:
 
 
 def pdf_context(db: Session, storage: SupabaseStorage | None, inv: dict) -> dict:
-    """The invoice's own data (buyer, lines, tax, totals, payments) comes from its saved record or snapshot; the AGENCY block and logo always come from the current saved Agency Profile."""
-    agency = _parties_live(db, inv["customer_id"])[0]
+    """Everything printed (agency block incl. bank details and logo, buyer, lines, tax, totals, payments) is exactly what get_invoice resolved for the on-screen sheet: a DRAFT reads the current
+    saved Agency Profile, an ISSUED invoice reads its frozen snapshot. There is no second source, so the sheet, Preview, Print and Download can never differ."""
+    agency = inv["agency"]
     lines = [_pdf_line(ln) for ln in inv["lines"]]
     return {"status": inv["status"], "invoice_number": inv["invoice_number"], "invoice_date": inv["issued_at"] or datetime.now(timezone.utc), "agency": agency, "buyer": inv["buyer"],
             "vehicle_number": inv["vehicle_number"], "tax_enabled": inv["tax_enabled"], "lines": lines, "logo": _fetch_logo(db, storage, agency.get("logo_file_id")),
@@ -427,8 +436,7 @@ def public_pdf(db: Session, storage: SupabaseStorage | None, token: str) -> tupl
     snap = doc["snapshot"]
     lines = [_pdf_line(ln) for ln in doc["lines"]]
     dec = lambda k: None if doc.get(k) is None else Decimal(str(doc[k]))   # noqa: E731
-    live = doc.get("agency")                     # the current Agency Profile (migration 0018); an older database falls back to the profile saved in the invoice snapshot
-    agency = live if live else snap["agency"]
+    agency = _frozen_agency(snap)                # a shared link is only ever an ISSUED invoice: its own frozen agency block, same rule as the signed-in PDF and the sheet
     logo = None
     if storage is not None and doc.get("logo"):
         try:

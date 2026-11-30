@@ -66,3 +66,6 @@ Prices include GST: `invoice_versions_check` becomes `grand_total = subtotal - d
 
 ## GST_CONFIGURATION_PROPOSED.sql (manual, NOT applied)
 Candidate `hsn_tax_codes` rows, each to be verified by HSN before running. No Admin screen exists for this table.
+
+## 0041_invoice_snapshot_bank_details (NOT applied to production)
+Replaces only `invoice_issue_draft` so that issuing an invoice also freezes `bank_name`, `bank_account_number` and `bank_ifsc` inside the invoice-version snapshot. Requires 0038. No table, column, grant or existing row changes; invoices already issued keep their snapshot unchanged (they have no bank keys and print no bank box). Down restores the previous function body; snapshots already written stay as they are.
