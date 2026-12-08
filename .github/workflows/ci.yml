@@ -1,4 +1,5 @@
-# Not yet run on GitHub: written to mirror the commands verified locally.
+# Runs on every push and pull request. CI only tests: nothing here deploys (Render deploys by itself from `main`).
+# Toolchains are pinned: pnpm 9.12.0 (package.json packageManager), Node 22.23.5, Flutter 3.44.4, Python 3.12, Postgres 16.
 name: ci
 on: [push, pull_request]
 jobs:
@@ -34,10 +35,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # pnpm: no `version:` here. The root package.json `packageManager` (pnpm@9.12.0) is the single source; the action reads it. Naming a version in both places makes the action fail.
       - uses: pnpm/action-setup@v4
-        with: { version: 9 }
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: "22.23.5", cache: pnpm }   # root package.json engines: node >=22.18; exact so a run on a later day uses the same Node
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm test:web
@@ -46,8 +47,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Pinned to the Flutter the project is developed and tested with. `stable` floats: it moved to 3.50, which reports 90 deprecation notices for package:flutter/material.dart
+      # (the 3.47+ move to material_ui) and failed `flutter analyze`. Move this pin on purpose, together with that migration.
       - uses: subosito/flutter-action@v2
-        with: { channel: stable }
+        with: { flutter-version: "3.44.4", channel: stable, cache: true }
       - run: flutter create . --platforms=android,ios
         working-directory: apps/mobile
       - run: rm -f test/widget_test.dart && flutter pub get && flutter analyze && flutter test
