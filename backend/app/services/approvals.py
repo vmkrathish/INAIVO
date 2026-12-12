@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -35,8 +37,10 @@ def _compare(db: Session, product: Products, data: dict) -> tuple[list[dict], bo
     new_brand = _brand_view(db, data["brand_id"]) if data.get("brand_id") else None
     rows: list[dict] = []
     for k in _ORDER:
-        if k == "category_id" and new_brand is not None:
-            rows.append({"field": k, "label": LABELS[k], "current": cur_brand["category"], "requested": new_brand["category"] or "—", "conflict": False})
+        if k == "category_id":
+            if k in asked:   # the category is the product's own: shown as asked, next to what it is now
+                names = {r[0]: r[1] for r in db.execute(text("select id, name from categories where id = any(cast(:ids as uuid[]))"), {"ids": [product.category_id, UUID(str(data["category_id"]))]})}
+                rows.append({"field": k, "label": LABELS[k], "current": names.get(product.category_id), "requested": names.get(UUID(str(data["category_id"]))) or "—", "conflict": k in stale})
         elif k == "manufacturer_id" and new_brand is not None:
             rows.append({"field": k, "label": LABELS[k], "current": cur_brand["manufacturer"], "requested": new_brand["manufacturer"] or "—", "conflict": False})
         elif k in asked:

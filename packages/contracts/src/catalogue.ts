@@ -32,7 +32,7 @@ export const ProductForm = z.object({
   productCode: z.string().trim().min(2, "Enter a product code").max(60).regex(/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/, "Letters, digits and . _ / - only"),
   name: z.string().trim().min(1, "Enter the product name").max(200),
   description: z.string().max(2000).optional(), barcode: z.string().max(100).optional(),
-  categoryId: z.string().uuid("Choose a brand that has a category configured"), brandId: z.string().uuid("Choose a brand: it sets the category and manufacturer"), manufacturerId: z.string().optional(),   // category and manufacturer come from the brand
+  categoryId: z.string().uuid("Choose a category"), brandId: z.string().uuid("Choose a brand: it sets the manufacturer and suggests the category"), manufacturerId: z.string().optional(),   // the category is the product's own (the brand's is only the suggestion); the manufacturer comes from the brand
   piecesPerCase: z.coerce.number().int("Whole pieces only").min(1, "At least 1").max(100000),
   halfCasePieces: z.string().optional(), quarterCasePieces: z.string().optional(),
   pieceMrp: money,

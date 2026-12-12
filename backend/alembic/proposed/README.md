@@ -121,3 +121,12 @@ Tests that re-applied older migrations over the invoice functions (`0041` down/u
 
 ## Hardening notes for 0043 / 0044
 Every function these migrations create, replace or patch in place (including `invoice_cancel`, `invoice_share_document`, `stop_reminders_on_delivery`) is now in its migration's REVOKE block, so none is executable by PUBLIC/anon/authenticated; `tests/test_security_hardening.py` fails if a created function is missing from its revoke list.
+
+
+## 0060_product_level_category (proposed; waiting for the owner's approval)
+
+Lets a product keep its own category. Replaces the bodies of two trigger functions only (same triggers, same names): `apply_brand_classification()` no longer overwrites
+`products.category_id` from the brand (the brand's category becomes the default used only when a product is inserted without one; the manufacturer still follows the brand), and
+`propagate_brand_classification()` no longer rewrites every product of a brand when the brand's category changes (the manufacturer is still carried). It changes no rows: every product
+keeps the category it has today. Correcting a product (for example Bisleri Club Soda 300ml -> Soda and Club Soda) is a separate edit through the app after it is applied.
+The `.down.sql` restores the previous bodies exactly. **Apply the migration before deploying the application code that sends a category.** The test suite always applies it (see `tests/conftest.py`).

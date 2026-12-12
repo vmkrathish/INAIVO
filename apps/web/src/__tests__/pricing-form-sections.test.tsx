@@ -107,49 +107,124 @@ describe("HSN code on the product form", () => {
   });
 });
 
-describe("brand controls category and manufacturer", () => {
-  function mountWithMasters(p: Record<string, unknown>) {
+const cat = (id: number, name: string, active = true) => ({ id: uid(id), name, active, description: null, manufacturerId: null, manufacturer: null, categoryId: null, category: null, productCount: 0 });
+
+describe("a product keeps its own category; the brand only suggests it", () => {
+  function mountWithMasters(p: Record<string, unknown>, opts: { adding?: boolean; categoriesFail?: boolean } = {}) {
     const calls: Array<{ url: string; method: string; body?: string }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input), method = init?.method ?? "GET";
       calls.push({ url, method, body: init?.body as string | undefined });
       if (url.includes("/masters/brands")) return json([brand(10, 20, "Bovonto", 30), brand(11, 21, "Tilo", 31), brand(12, null, "Plain", 32), brand(13, 22, "NoCat", null)]);
+      if (url.includes("/masters/categories")) return opts.categoriesFail ? json({ code: "SERVER", message: "down" }, 500) : json([cat(30, "Category 30"), cat(31, "Category 31"), cat(32, "Category 32"), cat(33, "Gone", false)]);
       if (url.includes("/masters/")) return json([]);
       return json(p);
     });
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={["/products/1/edit"]}><Routes><Route path="/products/:id/edit" element={<ProductFormPage />} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={[opts.adding ? "/products/new" : "/products/1/edit"]}><Routes><Route path="/products/new" element={<ProductFormPage />} /><Route path="/products/:id/edit" element={<ProductFormPage />} /><Route path="/products/:id" element={<div>detail</div>} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
     return calls;
   }
   const pick = async (value: string) => { const el = (await screen.findByLabelText(/^Brand/)) as HTMLSelectElement; await waitFor(() => expect(el.querySelector(`option[value="${value}"]`)).toBeTruthy()); fireEvent.change(el, { target: { value } }); };
-  const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+  const category = () => screen.getByLabelText(/^Category/) as HTMLSelectElement;
+  const manufacturer = () => screen.getByLabelText("Manufacturer") as HTMLInputElement;
+  const patchBody = (calls: Array<{ method: string; body?: string; url: string }>) => JSON.parse(calls.find(c => c.method === "PATCH")!.body!);
 
-  it("shows Category and Manufacturer read-only, taken from the brand, with a note that the Brand decides them", async () => {
-    mountWithMasters(product());
-    await waitFor(() => expect(field("Category").value).toBe("Category 30"));
-    expect(field("Manufacturer").value).toBe("Maker 20");
-    expect(field("Category").disabled && field("Category").readOnly && field("Manufacturer").disabled).toBe(true);
-    expect(screen.getAllByText("Determined by the Brand.").length).toBe(2);
-    expect(screen.getByTestId("classification-section").textContent).toMatch(/Brand decides the Category and Manufacturer/);
+  it("shows the product's actual category in an editable list, and the manufacturer read-only from the brand", async () => {
+    mountWithMasters(product({ categoryId: uid(32), category: "Category 32" }));   // the product's category differs from its brand's default (Category 30)
+    await waitFor(() => expect(category().value).toBe(uid(32)));
+    expect(category().disabled).toBe(false);
+    expect(manufacturer().value).toBe("Maker 20"); expect(manufacturer().disabled && manufacturer().readOnly).toBe(true);
+    expect(screen.getByText("Saved on this product only.")).toBeTruthy();
+    expect(screen.getByTestId("classification-section").textContent).toMatch(/does not change the brand or any other product/);
   });
 
-  it("changing the brand changes both and sends only the brand to the server", async () => {
-    const calls = mountWithMasters(product());
-    await pick(uid(11));
-    await waitFor(() => expect(field("Category").value).toBe("Category 31"));
-    expect(field("Manufacturer").value).toBe("Maker 21");
+  it("an unrelated edit never sends a category", async () => {
+    const calls = mountWithMasters(product({ categoryId: uid(32), category: "Category 32" }));
+    await waitFor(() => expect(category().value).toBe(uid(32))); await filled();
+    fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));
-    expect(JSON.parse(calls.find(c => c.method === "PATCH")!.body!)).toEqual({ brandId: uid(11) });
+    expect(patchBody(calls)).toEqual({ name: "Renamed" });
   });
 
-  it("a brand with no category or manufacturer configured blocks saving and points to the Brands menu", async () => {
+  it("changing only the category sends only the category", async () => {
     const calls = mountWithMasters(product());
-    await pick(uid(13));
-    expect(await screen.findByText(/has no Category configured/)).toBeTruthy();
-    expect(screen.getAllByText(/Catalogue > Brands/).length).toBeGreaterThan(0);
-    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(category().value).toBe(uid(30))); await filled();
+    fireEvent.change(category(), { target: { value: uid(31) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));
+    expect(patchBody(calls)).toEqual({ categoryId: uid(31) });
+  });
+
+  it("changing the brand of an existing product changes the manufacturer but leaves its category alone", async () => {
+    const calls = mountWithMasters(product({ categoryId: uid(32), category: "Category 32" }));
+    await waitFor(() => expect(category().value).toBe(uid(32)));
+    await pick(uid(11));
+    await waitFor(() => expect(manufacturer().value).toBe("Maker 21"));
+    expect(category().value).toBe(uid(32));   // the new brand's default (Category 31) is not applied silently
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));
+    expect(patchBody(calls)).toEqual({ brandId: uid(11) });
+  });
+
+  it("a brand with no manufacturer blocks saving; a brand with no default category does not", async () => {
+    const calls = mountWithMasters(product());
+    await waitFor(() => expect(category().value).toBe(uid(30)));
     await pick(uid(12));
     expect(await screen.findByText(/has no Manufacturer configured/)).toBeTruthy();
+    expect(screen.getAllByText(/Catalogue > Brands/).length).toBeGreaterThan(0);
+    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+    await pick(uid(13));
+    await waitFor(() => expect(screen.queryByText(/has no Manufacturer configured/)).toBeNull());
+    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(false);
     expect(calls.some(c => c.method === "PATCH")).toBe(false);
+  });
+
+  it("an inactive category the product already has stays shown, marked inactive, and is not changed by saving something else", async () => {
+    const calls = mountWithMasters(product({ categoryId: uid(33), category: "Gone" }));
+    await waitFor(() => expect(category().value).toBe(uid(33)));
+    expect(within(category()).getByText("Gone (inactive)")).toBeTruthy();
+    expect(within(category()).queryByText("Gone")).toBeNull();
+    await filled();
+    fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));
+    expect(patchBody(calls)).toEqual({ name: "Renamed" });
+  });
+
+  it("a new product is suggested the brand's category, which can be changed, and the chosen one is what is saved", async () => {
+    const calls = mountWithMasters(product(), { adding: true });
+    await pick(uid(10));
+    await waitFor(() => expect(category().value).toBe(uid(30)));
+    expect(screen.getByText(/Suggested from the brand: Category 30/)).toBeTruthy();
+    fireEvent.change(category(), { target: { value: uid(32) } });
+    await pick(uid(11));                                       // choosing another brand afterwards does not undo the person's choice
+    await waitFor(() => expect(manufacturer().value).toBe("Maker 21"));
+    expect(category().value).toBe(uid(32));
+    fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: "Club Soda" } });
+    fireEvent.change(screen.getByLabelText(/^Product code/), { target: { value: "BIS-CS" } });
+    fireEvent.change(screen.getByLabelText(/Individual piece MRP/), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add product$/ }));
+    await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url.endsWith("/products"))).toBe(true));
+    const sent = JSON.parse(calls.find(c => c.method === "POST")!.body!);
+    expect(sent.categoryId).toBe(uid(32)); expect(sent.brandId).toBe(uid(11));
+  });
+
+  it("a new product with a brand that has no default category must have one chosen", async () => {
+    const calls = mountWithMasters(product(), { adding: true });
+    await pick(uid(13));
+    await waitFor(() => expect(manufacturer().value).toBe("Maker 22"));
+    expect(category().value).toBe("");
+    fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: "X" } });
+    fireEvent.change(screen.getByLabelText(/^Product code/), { target: { value: "X-1" } });
+    fireEvent.change(screen.getByLabelText(/Individual piece MRP/), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add product$/ }));
+    expect(await screen.findByText("Choose a category")).toBeTruthy();
+    expect(calls.some(c => c.method === "POST")).toBe(false);
+  });
+
+  it("says so, and offers a retry, when the categories cannot be loaded", async () => {
+    mountWithMasters(product(), { categoriesFail: true });
+    expect(await screen.findByText(/categories could not be loaded/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });

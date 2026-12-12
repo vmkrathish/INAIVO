@@ -19,8 +19,9 @@ FIELDS = ("name", "description", "barcode", "category_id", "brand_id", "manufact
 
 # ---------------------------------------------------------------- who may change which field
 # Every editable field of a product, in one place. Administrators change any of them at once. Office staff on an APPROVED product change STAFF_IMMEDIATE
-# at once and everything else becomes a pending request: the approved value stays in force until an administrator decides. Category and manufacturer are
-# not chosen by anyone: they follow the brand, so they travel with a brand request. Outside this tuple: packaging (pieces per case, half, quarter),
+# at once and everything else becomes a pending request: the approved value stays in force until an administrator decides. Manufacturer is
+# not chosen by anyone: it follows the brand. Category is the product's own: the brand's category is only the default suggested for a new product, and a change
+# of category is an approval-required field for office staff. Outside this tuple: packaging (pieces per case, half, quarter),
 # piece MRP and the retailer price (the price workflow, below) and status (administrator only) always need an administrator when office staff ask.
 STAFF_IMMEDIATE = frozenset({"name", "hsn_code", "image_file_id"})
 STAFF_NEEDS_APPROVAL = frozenset({"description", "barcode", "brand_id", "category_id", "manufacturer_id"})
@@ -87,24 +88,35 @@ def _check_prices(piece_mrp: Decimal, retailer_case: Decimal | None, ppc: int) -
         raise bad_request("PRICE_ABOVE_MRP", f"The retailer price per case cannot be higher than the case MRP ({piece_mrp * ppc})")
 
 
-def _brand_classification(db: Session, brand_id, *, new_assignment: bool = True) -> tuple[UUID, UUID]:
-    """(category_id, manufacturer_id) a brand defines. Brand is the single source of truth: a product never chooses these itself.
+def _check_category(db: Session, category_id) -> None:
+    """A category chosen for a product must exist and be active. (A product that keeps the category it already has is never checked: deactivating a category leaves its products as they are.)"""
+    row = db.execute(text("select name, active from categories where id = :c"), {"c": category_id}).first()
+    if row is None:
+        raise bad_request("REFERENCE_NOT_FOUND", "That category does not exist")
+    if not row[1]:
+        raise bad_request("CATEGORY_INACTIVE", f"The category '{row[0]}' is inactive and cannot be given to a product. Choose an active category, or ask an Admin to activate it under Masters > Categories.")
 
-    new_assignment: the product is being given this brand now (created, or switched to it). Then the brand, and the category and manufacturer it carries,
-    must all be active. A product that keeps the brand it already has is never blocked: deactivating a master record leaves existing products as they are."""
+
+def _brand_classification(db: Session, brand_id, *, new_assignment: bool = True, need_category: bool = True) -> tuple[UUID | None, UUID]:
+    """(default category_id, manufacturer_id) a brand defines. The manufacturer always follows the brand. The brand's category is only the DEFAULT for a product:
+    the product keeps its own category_id, chosen independently.
+
+    new_assignment: the product is being given this brand now (created, or switched to it). Then the brand, and the manufacturer (and, when need_category, the default
+    category) it carries, must all be active. A product that keeps the brand it already has is never blocked: deactivating a master record leaves existing products as they are.
+    need_category: False when the caller supplies the category itself, so the brand's default category (missing or inactive) is irrelevant."""
     if brand_id is None:
-        raise bad_request("BRAND_REQUIRED", "Select a Brand. The Category and Manufacturer are set automatically from the Brand.")
+        raise bad_request("BRAND_REQUIRED", "Select a Brand. The Manufacturer is set automatically from the Brand, and the Category is suggested from it.")
     row = db.execute(text("select b.name, b.category_id, b.manufacturer_id, b.active, c.name, c.active, m.name, m.active "
                           "from brands b left join categories c on c.id = b.category_id left join manufacturers m on m.id = b.manufacturer_id where b.id = :b"), {"b": brand_id}).first()
     if row is None:
         raise bad_request("REFERENCE_NOT_FOUND", "That brand does not exist")
-    missing = [label for label, v in (("Category", row[1]), ("Manufacturer", row[2])) if v is None]
+    missing = [label for label, v in (("Category", row[1] if need_category else True), ("Manufacturer", row[2])) if v is None]
     if missing:
         raise bad_request("BRAND_MAPPING_INCOMPLETE", f"The brand '{row[0]}' has no {' or '.join(missing)} configured. Ask an Admin to set it under Masters > Brands, then try again.")
     if new_assignment:
         if not row[3]:
             raise bad_request("BRAND_INACTIVE", f"The brand '{row[0]}' is inactive and cannot be given to a product. Choose an active brand, or ask an Admin to activate it under Masters > Brands.")
-        if not row[5]:
+        if need_category and not row[5]:
             raise bad_request("CATEGORY_INACTIVE", f"The brand '{row[0]}' belongs to the inactive category '{row[4]}', so it cannot be given to a product now. Ask an Admin to activate the category or move the brand to another category.")
         if not row[7]:
             raise bad_request("MANUFACTURER_INACTIVE", f"The brand '{row[0]}' belongs to the inactive manufacturer '{row[6]}', so it cannot be given to a product now. Ask an Admin to activate the manufacturer or move the brand to another manufacturer.")
@@ -151,7 +163,10 @@ def _need_approver(principal: Principal) -> None:
 def create_product(db: Session, principal: Principal, req) -> UUID:
     _check_packaging(req.pieces_per_case, req.half_case_pieces, req.quarter_case_pieces)
     _check_prices(req.piece_mrp, req.retailer_case_price, req.pieces_per_case)
-    category_id, manufacturer_id = _brand_classification(db, req.brand_id)  # Brand decides Category and Manufacturer; any values sent for them are ignored
+    default_category, manufacturer_id = _brand_classification(db, req.brand_id, need_category=req.category_id is None)   # the manufacturer follows the brand; any manufacturer sent is ignored
+    if req.category_id is not None:
+        _check_category(db, req.category_id)   # the product's own category, chosen by the user
+    category_id = req.category_id if req.category_id is not None else default_category   # none chosen: the brand's default category
     if req.approve_now:
         _need_approver(principal)
         _need_retailer_price(req.retailer_case_price)
@@ -186,7 +201,7 @@ def _apply(db: Session, product: Products, changes: dict, user_id: UUID) -> None
 
 def _collect_changes(req) -> dict:
     d = req.model_dump(exclude_unset=True)
-    changes = {k: d[k] for k in ("name", "description", "image_file_id") if d.get(k) is not None}   # category / manufacturer are never sent: the brand decides them
+    changes = {k: d[k] for k in ("name", "description", "image_file_id", "category_id") if d.get(k) is not None}   # category is the product's own; manufacturer is never sent: the brand decides it
     for k in ("brand_id", "barcode"):
         if getattr(req, "clear_" + (k.split("_")[0] if k != "barcode" else "barcode")):
             changes[k] = None
@@ -214,7 +229,13 @@ def update_product(db: Session, principal: Principal, product_id: UUID, req) -> 
         if changes["brand_id"] is None:
             raise bad_request("BRAND_REQUIRED", "A product must have a Brand: it decides the Category and Manufacturer")
         if changes["brand_id"] != p.brand_id:
-            changes["category_id"], changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"])   # a new brand brings its own category and manufacturer
+            # a new brand brings its manufacturer; the category stays what the product has unless the caller chose another (never reassigned silently)
+            changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"], need_category=False)[1]
+    if "category_id" in changes:
+        if changes["category_id"] == p.category_id:
+            del changes["category_id"]   # not a change: nothing is saved, audited or sent for approval
+        else:
+            _check_category(db, changes["category_id"])
     new_status = req.status
     admin = principal.has("product:approve")
     if new_status and not admin:
@@ -245,7 +266,7 @@ def update_product(db: Session, principal: Principal, product_id: UUID, req) -> 
             if not changes:
                 raise bad_request("NOTHING_TO_CHANGE", "No changes were sent")
             now = {k: v for k, v in changes.items() if k in STAFF_IMMEDIATE}
-            later = {k: v for k, v in changes.items() if k not in STAFF_IMMEDIATE and k not in ("category_id", "manufacturer_id")}   # category and manufacturer follow the brand when it is approved
+            later = {k: v for k, v in changes.items() if k not in STAFF_IMMEDIATE and k != "manufacturer_id"}   # the manufacturer follows the brand when it is approved; a category change is requested
             base = {k: _jsonable(getattr(p, k)) for k in later}
             before = {k: _jsonable(getattr(p, k)) for k in now}
             if now:
@@ -450,7 +471,9 @@ def decide_change_request(db: Session, principal: Principal, cr_id: UUID, approv
             raise conflict("STALE_REQUEST", f"The approved {_names(stale)} changed after this request was made. Compare the current values, then approve again to apply the request anyway.")
         changes = {k: (UUID(v) if k.endswith("_id") and isinstance(v, str) else v) for k, v in data.items() if k in FIELDS}
         if changes.get("brand_id") is not None:
-            changes["category_id"], changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"], new_assignment=changes["brand_id"] != p.brand_id)   # a brand request brings its category and manufacturer
+            changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"], new_assignment=changes["brand_id"] != p.brand_id, need_category=False)[1]   # a brand request brings its manufacturer
+        if changes.get("category_id") is not None and changes["category_id"] != p.category_id:
+            _check_category(db, changes["category_id"])   # a requested category must still exist and be active when it is approved
         before = {k: _jsonable(getattr(p, k)) for k in changes}
         try:
             _apply(db, p, changes, principal.user_id)

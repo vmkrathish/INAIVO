@@ -25,7 +25,8 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   final _form = GlobalKey<FormState>();
   final _code = TextEditingController(), _name = TextEditingController(), _desc = TextEditingController(), _barcode = TextEditingController(),
     _ppc = TextEditingController(), _half = TextEditingController(), _quarter = TextEditingController(), _mrp = TextEditingController(), _retail = TextEditingController(), _hsn = TextEditingController();
-  String? _brand;
+  String? _brand, _category;   // the category is the product's own; the brand only suggests it for a NEW product
+  bool _categoryTouched = false;
   bool _approveNow = false, _busy = false, _loaded = false, _pendingSubmitted = false; String? _error; PickedFile? _image;
   Map<String, dynamic>? _orig;
 
@@ -42,17 +43,22 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     _retail.text = '${(pend != null ? pend['retailerCasePrice'] : p['retailerCasePrice']) ?? ''}';
     _hsn.text = '${p['hsnCode'] ?? ''}';
     _brand = p['brandId'] as String?;
+    _category = p['categoryId'] as String?;
   }
 
-  /// One rule, same on the server and in the web app: the Brand decides the Category and Manufacturer. They are shown read-only and always follow the chosen brand.
+  /// One rule, same on the server and in the web app: the Brand decides the Manufacturer (read-only). The Category belongs to the product: the brand's category is only the suggestion
+  /// for a NEW product until the person chooses one; editing a product never changes its category unless the person does.
   Map<String, dynamic>? _brandRow(String? brandId) {
     if (brandId == null) return null;
     for (final b in ref.read(mastersProvider('brands')).valueOrNull ?? const <Map<String, dynamic>>[]) { if (b['id'] == brandId) return b; }
     return null;
   }
-  /// Which of Category / Manufacturer the chosen brand has not configured (empty when it is complete or nothing is chosen).
-  String _missingMapping(Map<String, dynamic>? b) => b == null ? '' : [if (b['categoryId'] == null) 'Category', if (b['manufacturerId'] == null) 'Manufacturer'].join(' and ');
-  void _brandChanged(String? next) => setState(() => _brand = next);
+  /// 'Manufacturer' when the chosen brand has none configured (empty when it is complete or nothing is chosen). A brand without a default category is fine: the category is chosen.
+  String _missingMapping(Map<String, dynamic>? b) => b == null ? '' : (b['manufacturerId'] == null ? 'Manufacturer' : '');
+  void _brandChanged(String? next) => setState(() {
+    _brand = next;
+    if (widget.id == null && !_categoryTouched) _category = _brandRow(next)?['categoryId'] as String?;   // suggest the brand's category on a new product, until the person chooses
+  });
 
 
   int? _int(String s) => s.trim().isEmpty ? null : int.tryParse(s.trim());
@@ -124,7 +130,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
       if (!editing) {
         final created = await api.post('/products', {
           'productCode': _code.text.trim(), 'name': _name.text.trim(), 'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(), 'barcode': _barcode.text.trim().isEmpty ? null : _barcode.text.trim(),
-          'brandId': _brand, 'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text),
+          'brandId': _brand, 'categoryId': _category, 'piecesPerCase': int.parse(_ppc.text.trim()), 'halfCasePieces': _int(_half.text), 'quarterCasePieces': _int(_quarter.text),
           'pieceMrp': _mrp.text.trim(), 'retailerCasePrice': _retail.text.trim().isEmpty ? null : _retail.text.trim(), 'hsnCode': _hsn.text.trim().isEmpty ? null : _hsn.text.trim(),
           'approveNow': admin && _approveNow && _retail.text.trim().isNotEmpty,
         }) as Map<String, dynamic>;
@@ -134,7 +140,8 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if (_name.text.trim() != p['name']) body['name'] = _name.text.trim();
         if (_desc.text.trim() != (p['description'] ?? '')) body['description'] = _desc.text.trim().isEmpty ? null : _desc.text.trim();
         if (_barcode.text.trim() != (p['barcode'] ?? '')) { if (_barcode.text.trim().isEmpty) { body['clearBarcode'] = true; } else { body['barcode'] = _barcode.text.trim(); } }
-        if ((_brand ?? '') != (p['brandId'] ?? '') && _brand != null) body['brandId'] = _brand;   // category and manufacturer are never sent: the server takes them from the brand
+        if ((_brand ?? '') != (p['brandId'] ?? '') && _brand != null) body['brandId'] = _brand;   // the manufacturer is never sent: the server takes it from the brand
+        if (_category != null && _category != (p['categoryId'] ?? '')) body['categoryId'] = _category;   // sent only when the person changed it: an unrelated edit never touches the category
         if (_hsn.text.trim() != (p['hsnCode'] ?? '')) { if (_hsn.text.trim().isEmpty) { body['clearHsn'] = true; } else { body['hsnCode'] = _hsn.text.trim(); } }
         bool pendingPart = false;
         bool pendingOf(Object? r) => r is Map && ((r['updateOutcome'] as Map?)?['pending'] as List?)?.isNotEmpty == true;
@@ -174,9 +181,9 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     if (!me.can('product:write')) return const PageScaffold(refreshable: false, title: 'Product', child: EmptyState(title: 'Not available', body: 'Only administrators and office staff can add or edit products.', icon: Icons.lock_outline));
     final existing = editing ? ref.watch(productProvider(widget.id!)) : null;
     if (existing?.valueOrNull != null) _fill(existing!.value!);
-    final brands = ref.watch(mastersProvider('brands'));
+    final brands = ref.watch(mastersProvider('brands')), categories = ref.watch(mastersProvider('categories'));
     List<DropdownMenuItem<String>> items(AsyncValue<List<Map<String, dynamic>>> a, String? keep) => [for (final m in a.valueOrNull ?? const <Map<String, dynamic>>[])
-      if (m['active'] == true || m['id'] == keep) DropdownMenuItem(value: m['id'] as String, child: Text(m['name'] as String, overflow: TextOverflow.ellipsis))];
+      if (m['active'] == true || m['id'] == keep) DropdownMenuItem(value: m['id'] as String, child: Text(m['active'] == true ? m['name'] as String : '${m['name']} (inactive)', overflow: TextOverflow.ellipsis))];
     String? req(String? v, String m) => (v == null || v.trim().isEmpty) ? m : null;
     String? optInt(String? v) => (v == null || v.trim().isEmpty || (int.tryParse(v.trim()) ?? 0) > 0) ? null : 'Whole pieces only';
     Widget field(Widget w) => w;
@@ -189,12 +196,19 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
           return RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\/-]*$').hasMatch(v.trim()) ? null : 'Letters, digits and . _ / - only';
         })),
         field(TextFormField(controller: _name, decoration: deco('Product name'), validator: (v) => req(v, 'Enter the product name'))),
-        field(DropdownButtonFormField<String>(key: const ValueKey('brand-field'), initialValue: items(brands, _brand).any((e) => e.value == _brand) ? _brand : null, isExpanded: true, decoration: deco('Brand', help: 'The Brand decides the Category and Manufacturer.'),
+        field(DropdownButtonFormField<String>(key: const ValueKey('brand-field'), initialValue: items(brands, _brand).any((e) => e.value == _brand) ? _brand : null, isExpanded: true, decoration: deco('Brand', help: 'The Brand decides the Manufacturer and suggests the Category.'),
           items: items(brands, _brand), onChanged: _brandChanged, validator: (v) => v == null ? 'Choose a brand' : null)),
-        field(InputDecorator(key: const ValueKey('category-readonly'), decoration: deco('Category', help: 'Determined by the Brand.'), child: Text(chosen == null ? 'Set automatically from the brand' : (chosen['category'] as String? ?? 'Not configured'), style: const TextStyle(color: InaivoColors.inkMuted)))),
+        field(KeyedSubtree(key: ValueKey('category-wrap-${_category ?? 'none'}-${categories.hasValue}'), child: DropdownButtonFormField<String>(key: const ValueKey('category-field'),
+          initialValue: items(categories, _category).any((e) => e.value == _category) ? _category : null, isExpanded: true,
+          decoration: deco('Category', help: editing ? 'Saved on this product only.' : (chosen?['category'] != null ? 'Suggested from the brand: ${chosen!['category']}. You can choose another.' : "Choose the product's category.")),
+          hint: Text(categories.isLoading ? 'Loading categories…' : 'Choose a category'),
+          items: items(categories, _category), onChanged: categories.hasValue ? (v) => setState(() { _category = v; _categoryTouched = true; }) : null, validator: (v) => v == null ? 'Choose a category' : null))),
         field(InputDecorator(key: const ValueKey('manufacturer-readonly'), decoration: deco('Manufacturer', help: 'Determined by the Brand.'), child: Text(chosen == null ? 'Set automatically from the brand' : (chosen['manufacturer'] as String? ?? 'Not configured'), style: const TextStyle(color: InaivoColors.inkMuted)))),
         field(TextFormField(controller: _barcode, decoration: deco('Barcode (optional)'))),
       ])),
+      if (categories.hasError) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
+        const Expanded(child: Text('The categories could not be loaded, so the category cannot be chosen.', key: ValueKey('categories-error'), style: TextStyle(color: InaivoColors.brick))),
+        TextButton(key: const ValueKey('categories-retry'), onPressed: () => ref.invalidate(mastersProvider('categories')), child: const Text('Try again'))])),
       if (missing.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text("The brand '${chosen!['name']}' has no $missing configured. Ask an Admin to set it under Catalogue > Brands, then choose the brand again.", key: const ValueKey('brand-mapping-warning'), style: const TextStyle(color: InaivoColors.brick))),
       const SizedBox(height: 12),
       SectionCard(title: 'HSN code', subtitle: 'The Harmonized System code of this product. Optional; it is printed on invoices and kept on every bill.', child: TextFormField(key: const ValueKey('hsn-field'), controller: _hsn, keyboardType: TextInputType.number, maxLength: 8,
