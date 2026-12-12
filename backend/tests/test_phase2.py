@@ -516,7 +516,8 @@ def test_i_role_boundaries_on_the_new_endpoints(client, world):
         assert client.get(f"{API}/orders/reservations", headers=H(client, world, who)).status_code == 403
     assert client.get(f"{API}/closings", headers=H(client, world, "cust_user1")).status_code == 403
     assert client.post(f"{API}/orders", headers={**H(client, world, "office"), "Idempotency-Key": key()}, json={"items": [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"), "quantity": 1}]}).status_code == 403
-    assert bill(client, world, who="cust_user1").status_code == 403 and bill(client, world, who="office").status_code == 403   # only a salesman raises a bill request
+    assert bill(client, world, who="cust_user1").status_code == 403   # a customer never raises a bill request
+    assert bill(client, world, who="office").status_code == 400    # office staff may, but must name the salesman whose vehicle supplies the goods (see test_requests_workflow)
     assert client.post(f"{API}/orders", headers=H(client, world, "cust_user1"), json={"items": []}).status_code in (400, 422)       # the key is mandatory
     assert client.get(f"{API}/orders").status_code == 401
     recon = client.get(f"{INV}/reconciliation", headers=H(client, world, "admin")).json()

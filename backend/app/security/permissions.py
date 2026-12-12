@@ -17,7 +17,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
                            "file:upload:evidence", "file:upload:avatar", "audit:read",
                            "inventory:read", "inventory:write", "inventory:approve", "vehicle:manage",
                            "order:read", "order:manage", "return:read", "return:manage", "closing:read", "closing:review", "sale:read",
-                           "request:review", "user:read:customer", "invoice:read", "invoice:manage", "invoice:cancel", "invoice:share",
+                           "request:review", "request:customer:approve", "request:customer:create", "user:read:customer", "invoice:read", "invoice:manage", "invoice:cancel", "invoice:share",
                            "dispatch:read", "dispatch:manage", "dispatch:cancel",
                            "payment:read", "payment:verify", "payment:reversal:request", "payment:reverse",
                            "delivery:read", "delivery:record", "delivery:review", "settings:read", "settings:write"}),
@@ -25,7 +25,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
                                   "dashboard:read", "file:upload:product", "file:upload:invoice", "file:upload:announcement", "file:upload:evidence", "file:upload:avatar",
                                   "inventory:read", "inventory:write",
                                   "order:read", "order:manage", "return:read", "return:manage", "closing:read", "closing:review", "sale:read",
-                                  "request:review", "invoice:read", "invoice:manage", "invoice:share", "dispatch:read", "dispatch:manage",
+                                  "request:review", "request:customer:create", "request:bill:create", "invoice:read", "invoice:manage", "invoice:share", "dispatch:read", "dispatch:manage",
                                   "payment:read", "payment:verify", "payment:reversal:request",
                                   "delivery:read", "delivery:record", "delivery:review", "settings:read"}),
     # A salesman never creates users, products or prices and never posts a sale by himself: he raises requests (customer, location, bill) that the office

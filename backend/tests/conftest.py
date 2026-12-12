@@ -9,6 +9,17 @@ from contextlib import contextmanager
 
 APP_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://inaivo_app:app_pw@localhost:5432/inaivo_test")
 OWNER_URL = os.environ.get("TEST_MIGRATION_DATABASE_URL", "postgresql+psycopg://inaivo_owner:owner_pw@localhost:5432/inaivo_test")
+def assert_disposable_database(*urls: str) -> None:
+    """Refuses to run the suite against anything but a local, disposable PostgreSQL: a Supabase / production URL (or any remote host) stops the run before a single statement is sent."""
+    from urllib.parse import urlparse
+    for url in urls:
+        host = (urlparse(url).hostname or "").lower()
+        if host not in ("localhost", "127.0.0.1", "::1", "postgres", "db") or "supabase" in url.lower():
+            raise RuntimeError(f"Refusing to run tests against {host or 'an unknown host'}: tests use a local disposable PostgreSQL only, never Supabase or production.")
+
+
+assert_disposable_database(APP_URL, OWNER_URL)
+
 os.environ.update(DATABASE_URL=APP_URL, MIGRATION_DATABASE_URL=OWNER_URL, ENV="test", RATE_LIMIT_ENABLED="false",
                   JWT_SECRET="test-only-" + "k" * 48, CORS_ORIGINS="http://localhost:5173", SUPABASE_URL="https://example-project.supabase.test",
                   SUPABASE_SERVICE_ROLE_KEY="test-service-key-not-real")
@@ -76,6 +87,9 @@ def migrated():
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
+        if _column_exists("customer_requests", "alt_phone"):   # 0059 (requests workflow) is the newest of all: rolled back first (test data only: its guard has no override)
+            _run_sql("delete from customer_request_events where event in ('RETURNED', 'EDITED', 'RESUBMITTED'); delete from customer_request_events where request_id in (select id from customer_requests where status = 'RETURNED'); delete from customer_requests where status = 'RETURNED'; update bill_requests set created_by = null, delivery_notes = null, requested_for = null")
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0059_requests_workflow.down.sql"), encoding="utf-8").read())
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.down.sql"), encoding="utf-8").read())   # 0058 / 0057 (invoice tax switch removal) are the newest: rolled back first
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.down.sql"), encoding="utf-8").read())
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0056_delivery_collection.down.sql"), encoding="utf-8").read())   # 0056 (one function) is the newest: rolled back first
@@ -191,6 +205,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0056_delivery_collection.up.sql"), encoding="utf-8").read())  # delivery + money collected in one transaction
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.up.sql"), encoding="utf-8").read())  # the invoice functions stop reading agency_profile.tax_enabled
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.up.sql"), encoding="utf-8").read())  # the column is dropped (guarded: refuses while a function still uses it)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0059_requests_workflow.up.sql"), encoding="utf-8").read())  # requests workflow: returned status, shop details, on-behalf bill requests
     if PROPOSED:
         raw = _owner.raw_connection()
         try:

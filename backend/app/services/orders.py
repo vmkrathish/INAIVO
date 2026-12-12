@@ -178,7 +178,7 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
     customer = principal.role == "CUSTOMER"
     q = f"%{search.strip()}%" if search and search.strip() else None
     prods = [dict(r) for r in db.execute(text("""
-        select p.id, p.product_code, p.name, br.name as brand from products p left join brands br on br.id = p.brand_id
+        select p.id, p.product_code, p.name, br.name as brand, ca.name as category from products p left join brands br on br.id = p.brand_id left join categories ca on ca.id = p.category_id
         where p.status = 'APPROVED' and (cast(:q as text) is null or p.name ilike cast(:q as text) or p.product_code ilike cast(:q as text) or br.name ilike cast(:q as text))
         order by p.name limit :lim"""), {"q": q, "lim": limit}).mappings()]
     ids = [r["id"] for r in prods]
@@ -201,7 +201,7 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
         case = next((u for u in units if u["product_id"] == r["id"] and u["unit_code"] == "CASE"), None)
         price = prices.get(r["id"])
         priced = price is not None and case is not None
-        row = {"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "brand": r["brand"], "priced": priced,
+        row = {"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "brand": r["brand"], "category": r["category"], "priced": priced,
                "case_pieces": int(case["piece_quantity"]) if case else None, "case_label": case["display_name"] if case else None,
                "units": [{"id": u["id"], "unit_code": u["unit_code"], "display_name": u["display_name"], "piece_quantity": int(u["piece_quantity"]),
                           "unit_price": str(line_amount_decimal(price, int(case["piece_quantity"]), int(u["piece_quantity"]))) if priced else None} for u in mine]}

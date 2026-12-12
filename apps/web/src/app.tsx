@@ -43,7 +43,8 @@ import { MyStockPage } from "./features/inventory/MyStockPage.tsx";
 import { ShopPage } from "./features/orders/ShopPage.tsx";
 import { OrdersPage, OrderDetailPage } from "./features/orders/OrdersPage.tsx";
 import { BillRequestsPage, BillRequestEditPage, BillRequestDetailPage } from "./features/requests/BillRequests.tsx";
-import { CustomerRequestsPage } from "./features/requests/CustomerRequests.tsx";
+import { CustomerRequestsPage, CustomerRequestDetailPage } from "./features/requests/CustomerRequests.tsx";
+import { CustomerRequestFormPage } from "./features/requests/CustomerRequestForm.tsx";
 import { ProductMasterPage } from "./features/catalogue/ProductMasterPage.tsx";
 import { useCan } from "./lib/permissions.ts";
 import { EmptyState, Card, LinkButton } from "./components/ui.tsx";
@@ -204,6 +205,9 @@ export function App() {
         <Route path="bill-requests/:id/edit" element={<Guard anyOf={["request:bill:create"]}><BillRequestEditPage /></Guard>} />
         <Route path="bill-requests/:id" element={<Guard anyOf={["request:bill:create", "request:review"]}><BillRequestDetailPage /></Guard>} />
         <Route path="customer-requests" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestsPage /></Guard>} />
+        <Route path="customer-requests/new" element={<Guard anyOf={["request:customer:create"]}><CustomerRequestFormPage /></Guard>} />
+        <Route path="customer-requests/:id/edit" element={<Guard anyOf={["request:customer:create"]}><CustomerRequestFormPage /></Guard>} />
+        <Route path="customer-requests/:id" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestDetailPage /></Guard>} />
                 <Route path="invoices" element={<Guard anyOf={["invoice:read"]}><InvoicesPage /></Guard>} />
         <Route path="invoices/new" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
         <Route path="invoices/:id" element={<Guard anyOf={["invoice:read"]}><InvoiceDetailPage /></Guard>} />
