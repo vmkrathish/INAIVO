@@ -145,3 +145,31 @@ def test_moving_club_soda_changes_no_other_bisleri_or_bisberi_product_row(client
     assert snapshot() == before                                   # no sibling product, price, packaging, stock, brand or audit row moved
     assert {_cat_of(i) for i in ids} == {water} and _cat_of(club) == soda
     assert str(osql("select brand_id from products where id = :p", p=club)[0][0]) == bisleri   # the product stays under its brand
+
+
+def _maker_of(pid):
+    return str(osql("select manufacturer_id from products where id = :p", p=pid)[0][0])
+
+
+def test_a_category_chosen_on_create_overrides_the_brand_default_and_the_manufacturer_still_follows_the_brand(client, world):
+    default_cat, chosen = _cat(), _cat()
+    b = _brand_with(default_cat)
+    brand_maker = str(osql("select manufacturer_id from brands where id = :b", b=b)[0][0])
+    r = client.post("/api/v1/products", headers=H(client, world, "admin"), json=body(world, brandId=b, categoryId=chosen, approveNow=True))
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert _cat_of(p["id"]) == chosen and _maker_of(p["id"]) == brand_maker
+    assert _cat_of(_product(client, world, b)["id"]) == default_cat   # no category chosen: the brand default
+
+
+def test_switching_a_products_brand_keeps_its_category_and_moves_only_the_manufacturer(client, world):
+    a = H(client, world, "admin")
+    water, soda, other_default = _cat(), _cat(), _cat()
+    b1, b2 = _brand_with(water), _brand_with(other_default)
+    p = _product(client, world, b1)
+    assert client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"categoryId": soda}).status_code == 200
+    b2_maker = str(osql("select manufacturer_id from brands where id = :b", b=b2)[0][0])
+    r = client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"brandId": b2})
+    assert r.status_code == 200, r.text
+    assert _cat_of(p["id"]) == soda and _maker_of(p["id"]) == b2_maker   # category is the product's own; manufacturer follows the new brand
+    assert str(osql("select brand_id from products where id = :p", p=p["id"])[0][0]) == b2
