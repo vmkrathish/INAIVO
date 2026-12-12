@@ -31,7 +31,8 @@ class AgencyProfileIn(CamelModel):
     invoice_footer: str | None = Field(default=None, max_length=2000)
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
     currency_code: str = Field(default="INR", min_length=3, max_length=3)
-    tax_enabled: bool = True
+    # Retired: the invoice-tax switch no longer exists. Accepted and ignored (never stored, never returned) so an older app that still sends it can save the profile.
+    tax_enabled: bool | None = Field(default=None, exclude=True)
     upi_id: str | None = Field(default=None, max_length=100, description="Optional UPI id printed as a QR code on invoices (needs migration 0015)")
     upi_payee_name: str | None = Field(default=None, max_length=100, description="Optional payee name shown by UPI apps when the invoice QR code is scanned (needs migration 0017)")
     fssai_number: str | None = Field(default=None, max_length=14, description="Optional 14-digit FSSAI License / Registration Number")
@@ -201,7 +202,6 @@ class AgencyProfileOut(CamelModel):
     invoice_footer: str | None
     timezone: str
     currency_code: str
-    tax_enabled: bool
     owner_name: str | None = None
     upi_id: str | None = None
     upi_payee_name: str | None = None

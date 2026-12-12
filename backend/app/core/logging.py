@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from app.core.context import request_id_var
 
 _SENSITIVE_KEY = re.compile(r"pass(word)?|secret|token|authorization|cookie|api[_-]?key|gstin|phone|email", re.I)
-_JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+_JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|sb_secret_[A-Za-z0-9_-]{8,}")   # JWTs (signed links, legacy keys) and new-format Supabase secret keys
 
 
 def redact(value):

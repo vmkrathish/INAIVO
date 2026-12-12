@@ -103,8 +103,8 @@ def reissue(invoice_id: UUID, key: str | None = _KEY, principal: Principal = Dep
 
 
 @router.post("/invoices/{invoice_id}/payments", status_code=201)
-def record_payment(invoice_id: UUID, body: InvoicePaymentIn, principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
-    return out(svc.record_payment(db, principal, invoice_id, body))
+def record_payment(invoice_id: UUID, body: InvoicePaymentIn, key: str | None = _KEY, principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
+    return out(svc.record_payment(db, principal, invoice_id, body, key))
 
 
 @router.get("/invoices/{invoice_id}/pdf")

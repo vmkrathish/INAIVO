@@ -86,7 +86,7 @@ class _PasswordResetsScreenState extends ConsumerState<PasswordResetsScreen> {
       subtitle: 'People who could not sign in. Confirm who they are (for example, call them back on the registered number) before you approve. Approving does not change their password.',
       actions: [OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _refresh, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Wrap(spacing: 8, runSpacing: 8, children: [for (final f in _filters) ChoiceChip(label: Text(f.$2), selected: _status == f.$1, onSelected: (_) => setState(() => _status = f.$1))]),
+        Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(options: _filters, value: _status, onChanged: (v) => setState(() => _status = v))),
         const SizedBox(height: 14),
         AsyncView<List<Map<String, dynamic>>>(value: q, onRetry: _refresh, builder: (rows) {
           if (rows.isEmpty) return SectionCard(child: EmptyState(title: _status == 'PENDING' ? 'No pending requests' : 'Nothing here', body: _status == 'PENDING' ? 'You are all caught up.' : 'No requests with this status.', icon: Icons.check_circle_outline));
@@ -106,7 +106,7 @@ class _PasswordResetsScreenState extends ConsumerState<PasswordResetsScreen> {
           Text('${r['fullName']}', style: const TextStyle(fontWeight: FontWeight.w600)),
           Text('${_roles[r['role']] ?? r['role']} · ${r['phone']}${r['email'] != null ? ' · ${r['email']}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
           Text('Requested with: $contact', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
-          Text('Requested: ${'${r['requestedAt']}'.replaceFirst('T', ' ').split('.').first}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
+          Text('Requested: ${dateText(r['requestedAt'], time: true)}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
           Padding(padding: const EdgeInsets.only(top: 6), child: StatusChip.status(status)),
           if (status == 'APPROVED') Text(r['codeActive'] == true ? 'A code has been issued and is still valid.' : 'The code has expired: issue a new one.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
           if (r['reviewedByName'] != null && status != 'PENDING') Text('by ${r['reviewedByName']}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),

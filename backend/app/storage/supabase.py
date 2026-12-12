@@ -166,5 +166,30 @@ class SupabaseStorage:
         return "created" if r.status_code < 300 else f"error-{r.status_code}"
 
 
+class ReadOnlySupabaseStorage:
+    """Development only (LOCAL_STORAGE_READONLY). The real Supabase storage client behind a short allow-list: it can create signed DOWNLOAD links and fetch a signed link, nothing else.
+    Every other operation (signed uploads, uploads, deletes, bucket creation, object listing) is refused here, so running the local app against the real project can never change it."""
+
+    _ALLOWED = ("signed_download_url", "signed_download_urls", "get_signed", "download_seconds", "image_seconds")
+
+    def __init__(self) -> None:
+        self._inner = SupabaseStorage()
+
+    def __getattr__(self, name: str):
+        if name in self._ALLOWED:
+            return getattr(self._inner, name)
+
+        def _refuse(*_a, **_k):
+            raise AppError(503, "LOCAL_STORAGE_READ_ONLY", "The local app reads the real storage but never writes to it")
+        return _refuse
+
+
 def get_storage() -> SupabaseStorage:
+    from app.storage.local_files import LocalFileStorage, enabled
+
+    if get_settings().local_storage_readonly and not get_settings().is_production:
+        return ReadOnlySupabaseStorage()  # type: ignore[return-value]
+
+    if enabled():  # development only: images come from LOCAL_IMAGE_DIR, never from Supabase
+        return LocalFileStorage()  # type: ignore[return-value]
     return SupabaseStorage()

@@ -20,7 +20,21 @@ Server serve(List<Map<String, dynamic>> items, {List<Map<String, dynamic>>? prod
 });
 Finder inTile(String key, String text) => find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
 
+
+Server serveEmpty() => Server({
+  '/inventory/stock': {'items': [row('p1', 'A', total: 0, reserved: 0, status: 'OUT_OF_STOCK')], 'total': 1, 'categories': <dynamic>[], 'summary': {'products': 1, 'totalPieces': 0, 'low': 0, 'outOfStock': 1}},
+  '/products': <Map<String, dynamic>>[], '/files/download-urls': {'items': <dynamic>[], 'missing': <dynamic>[]},
+});
+
 void main() {
+  testWidgets('Godown Stock says "Stock is not verified yet" while nothing is on hand, and not once stock exists (as the web)', (t) async {
+    size(t, 900);
+    await t.pumpWidget(host(const GodownStockScreen(), adminUser, serveEmpty())); await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stock-not-verified')), findsOneWidget);
+    expect(find.textContaining('Stock is not verified yet'), findsOneWidget);
+    await t.pumpWidget(host(const GodownStockScreen(), adminUser, serve([row('p1', 'A')]))); await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stock-not-verified')), findsNothing);
+  });
   group('quantity layout (same arithmetic as describeQty)', () {
     test('cases + loose pieces and the total', () {
       expect(qtyView(3610, 12), (primary: '300 cases', loose: '+ 10 pieces', total: '3,610 pieces'));

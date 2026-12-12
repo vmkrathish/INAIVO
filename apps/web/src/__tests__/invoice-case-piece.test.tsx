@@ -78,9 +78,9 @@ describe("Invoice sheet: the seven columns", () => {
     const table = within(getByTestId("invoice-sheet")).getByRole("table", { name: "Invoice items" });
     expect(Array.from(table.querySelectorAll("th")).map(h => h.textContent)).toEqual(["Sno.", "Product Description", "Qty", "Piece MRP", "Piece Rate", "Case Rate", "Amount"]);
     const rows = Array.from(table.querySelectorAll("tbody tr")).map(r => Array.from(r.querySelectorAll("td")).map(c => c.textContent));
-    expect(rows[0]).toEqual(["1", "Bisleri 1L 12qty", "5.02", "Rs.20.00", "Rs.12.50", "Rs.150.00", "Rs.775.00"]);
-    expect(rows[1]).toEqual(["2", "Coca-Cola Original 2.25L 9qty", "0.03", "Rs.100.00", "Rs.90.00", "Rs.810.00", "Rs.270.00"]);
-    expect(rows[2]).toEqual(["3", "Old line 24qty", "2.06", "—", "Rs.37.92", "Rs.910.00", "Rs.2,047.50"]);   // an older issued line keeps its stored amount
+    expect(rows[0]).toEqual(["1", "Bisleri 1L 12qty", "5.02", "₹20.00", "₹12.50", "₹150.00", "₹775.00"]);
+    expect(rows[1]).toEqual(["2", "Coca-Cola Original 2.25L 9qty", "0.03", "₹100.00", "₹90.00", "₹810.00", "₹270.00"]);
+    expect(rows[2]).toEqual(["3", "Old line 24qty", "2.06", "—", "₹37.92", "₹910.00", "₹2,047.50"]);   // an older issued line keeps its stored amount
     for (const td of Array.from(table.querySelectorAll("tbody tr")[0]!.querySelectorAll("td")).slice(2)) expect(td.className).toBe("r");
   });
 });

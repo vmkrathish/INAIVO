@@ -157,7 +157,8 @@ def list_users(db: Session, *, role: str | None, status: str | None, search: str
     params = {"role": role, "status": status, "q": _like(search)}
     rows = db.execute(text(_LIST_SQL + _FILTER + " order by u.full_name, u.created_at limit :limit offset :offset"), {**params, "limit": limit, "offset": offset}).mappings().all()
     total = db.execute(text("select count(*) from users u left join customers c on c.user_id = u.id" + _FILTER), params).scalar_one()
-    counts = {r[0]: r[1] for r in db.execute(text("select role::text, count(*) from users group by 1"))}
+    # The role tabs count the same status the list shows (Active by default), so a tab never promises people the list will not show.
+    counts = {r[0]: r[1] for r in db.execute(text("select role::text, count(*) from users where (cast(:status as text) is null or status::text = :status) group by 1"), {"status": status})}
     return {"items": [{k: v for k, v in dict(r).items() if k != "password_changed_at"} for r in rows], "total": total, "limit": limit, "offset": offset, "counts_by_role": {k: counts.get(k, 0) for k in ("ADMIN", "OFFICE_STAFF", "SALESMAN", "CUSTOMER")}}
 
 
@@ -225,6 +226,8 @@ def update_user(db: Session, principal: Principal, user_id: UUID, req) -> None:
                         setattr(c, k, data[k])
                 if data.get("phone"):
                     c.phone = data["phone"]
+                if "status" in data and data["status"]:
+                    c.status = data["status"]   # the customer record carries the same status as the sign-in, so salesmen (who cannot read sign-in rows) see it too
                 if data.get("state"):
                     _set_state(db, c.id, data["state"])
                 if req.clear_location:

@@ -179,8 +179,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
             help: (capsKnown && !_caps.routeScope && _routeId.isEmpty) ? 'Pick a specific route. "All Routes" is not available on this server yet.' : _routeId == allRoutes ? 'Can work every active route, including routes added later.' : _routeId.isNotEmpty ? 'Limited to this route only.' : 'Nothing assigned: this salesman cannot work any route yet.'),
           _dropdown('Vehicle', _vehicleId, vehicleOpts, 'No vehicle yet', (v) => setState(() => _vehicleId = v)),
         ]),
-        if (_role == 'ADMIN' && !_editing) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 20), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)),
-          child: const Text('An administrator can approve products and prices, create and deactivate users and change the agency profile. Create one only for someone you fully trust.', style: TextStyle(color: InaivoColors.amber))),
+        if (_role == 'ADMIN' && !_editing) const InfoBanner(tone: Tone.wait, margin: EdgeInsets.only(bottom: 20), text: 'An administrator can approve products and prices, create and deactivate users and change the agency profile. Create one only for someone you fully trust.'),
         const Divider(),
         const SizedBox(height: 12),
         Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 10, children: [
@@ -205,8 +204,7 @@ class _CreatedPanel extends StatelessWidget {
   const _CreatedPanel({required this.info, required this.onAnother});
   @override
   Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'Account created', subtitle: '${info['name']} can now sign in.', child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(8)),
-      child: const Text('Share these sign-in details securely. The password is shown only now and is never stored in readable form. They must change it the first time they sign in.', style: TextStyle(color: InaivoColors.forest))),
+    const InfoBanner(tone: Tone.good, text: 'Share these sign-in details securely. The password is shown only now and is never stored in readable form. They must change it the first time they sign in.'),
     const SizedBox(height: 16),
     FactList([('Sign in with', txt(info['phone'])), ('Temporary password', Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
       SelectableText('${info['password']}', style: const TextStyle(fontSize: 17, fontFamily: 'monospace', letterSpacing: .8)),

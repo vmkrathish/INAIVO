@@ -53,6 +53,19 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  for (final w in [768.0, 1024.0, 1280.0]) {
+    testWidgets('at ${w.toInt()} px the list is a table (Name, Phone, Email, Role, Route, Status, Last sign-in) with no overflow', (t) async {
+      await open(t, UsersServer(everyone), w);
+      for (final h in ['Name', 'Phone', 'Email', 'Role', 'Route', 'Status', 'Last sign-in']) { expect(find.text(h), findsOneWidget, reason: h); }
+      expect(t.takeException(), isNull);
+    });
+  }
+  testWidgets('on a 390 px phone the table header is gone and the cards remain', (t) async {
+    await open(t, UsersServer(everyone), 390);
+    expect(find.text('Last sign-in'), findsNothing);
+    expect(row('Anita Admin'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
   testWidgets('each filter shows only its type in place (no navigation) and All brings everyone back', (t) async {
     final s = UsersServer(everyone);
     await open(t, s);

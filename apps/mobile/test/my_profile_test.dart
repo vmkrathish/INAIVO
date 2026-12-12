@@ -15,6 +15,7 @@ class _FakeAuth implements AuthApi {
   @override Future<AuthUser?> restore() async => me;
   @override Future<AuthUser> signIn(String identifier, String password) async => me;
   @override Future<void> signOut() async {}
+  @override Future<bool> sessionIsOver() async => true;
 }
 
 /// Keeps the signed-in person's record so a save followed by a reopen proves persistence; refuses a phone change without the right password.

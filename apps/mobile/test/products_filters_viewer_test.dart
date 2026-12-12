@@ -27,7 +27,7 @@ class Fake implements HttpClientAdapter {
     calls.add(o.path); Object data = {};
     if (o.path.endsWith('/products')) data = list;
     if (o.path.endsWith('/files/download-urls')) data = {'items': [for (final i in '${o.queryParameters['ids']}'.split(',')) {'fileId': i, 'url': 'http://f.fake/$i.png', 'expiresInSeconds': 3600}], 'missing': []};
-    if (o.path.endsWith('/agency/profile')) data = {'displayName': 'SRS Agency', 'logoFileId': noLogo ? null : id(777), 'legalName': '', 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'countryCode': 'IN', 'invoicePrefix': 'INV', 'taxEnabled': true, 'updatedAt': '2026-11-16T00:00:00Z'};
+    if (o.path.endsWith('/agency/profile')) data = {'displayName': 'SRS Agency', 'logoFileId': noLogo ? null : id(777), 'legalName': '', 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'countryCode': 'IN', 'invoicePrefix': 'INV', 'updatedAt': '2026-11-16T00:00:00Z'};
     if (o.path.endsWith('/capabilities')) data = {'agencyAddressDetail': true};
     return ResponseBody.fromString(jsonEncode(data), 200, headers: {Headers.contentTypeHeader: ['application/json']});
   }
@@ -51,6 +51,12 @@ void main() {
     await t.tap(find.text(option).last); await t.pumpAndSettle();
   }
 
+  testWidgets('the status tabs (All / Approved / Pending / Inactive / Rejected) sit on one compact row, as on React', (t) async {
+    await open(t, user('ADMIN', ['product:write']), const ProductsScreen());
+    expect(t.getTopLeft(find.text('All').first).dy, t.getTopLeft(find.text('Rejected').first).dy);
+    expect(t.getTopLeft(find.text('Rejected').first).dx - t.getTopLeft(find.text('All').first).dx, lessThan(520));
+    await t.pump(const Duration(milliseconds: 100));
+  });
   for (final (role, perms) in [('ADMIN', ['product:write']), ('CUSTOMER', <String>[])]) {
     testWidgets('$role: category, brand and both together filter the list with no new request, and Clear filters resets it', (t) async {
       final f = await open(t, user(role, perms), const ProductsScreen());

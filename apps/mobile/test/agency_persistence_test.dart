@@ -17,7 +17,7 @@ class AgencyServer implements HttpClientAdapter {
   Map<String, dynamic> stored = {
     'legalName': 'SRS Agency', 'displayName': 'SRS Agency', 'ownerName': 'M Kumar', 'gstin': '33BBUPK9981Q1ZC', 'addressLine1': 'D.no 101, Vayakkadhu', 'addressLine2': null, 'locality': null, 'district': null,
     'city': 'Salem', 'state': 'Tamil Nadu', 'postalCode': '637301', 'countryCode': 'IN', 'phone': '9865882977', 'email': 'srsagenciesandco@gmail.com',
-    'invoicePrefix': 'INV', 'invoiceFooter': null, 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'taxEnabled': true, 'logoFileId': null,
+    'invoicePrefix': 'INV', 'invoiceFooter': null, 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'logoFileId': null,
   };
   Map<String, dynamic>? lastPut;
   @override
@@ -34,6 +34,7 @@ class AgencyServer implements HttpClientAdapter {
 }
 
 void main() {
+  declarationTests();
   Future<void> open(WidgetTester t, AgencyServer s) async {
     t.view.physicalSize = const Size(390, 844); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     final dio = Dio(BaseOptions(baseUrl: 'http://fake/api/v1'))..httpClientAdapter = s;
@@ -111,7 +112,7 @@ void main() {
       await open(t, AgencyServer());
       t.view.physicalSize = Size(w, 900);
       await t.pumpAndSettle();
-      final keys = ['inv-prefix', 'invoice-preview', 'inv-currency', 'inv-tax'];
+      final keys = ['inv-prefix', 'invoice-preview', 'inv-currency'];
       for (final k in keys) { await t.ensureVisible(find.byKey(ValueKey(k))); await t.pumpAndSettle(); }
       Rect r(String k) => t.getRect(find.byKey(ValueKey(k)));
       var prev = -1e9;
@@ -124,4 +125,22 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+}
+
+void declarationTests() {
+  testWidgets('Invoice declaration is loaded, edited, sent as written, and survives a reopen', (t) async {
+    final s = AgencyServer()..stored['invoiceDeclaration'] = 'Goods once sold will not be taken back.'..stored['district'] = 'Salem';
+    t.view.physicalSize = const Size(390, 844); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    final dio = Dio(BaseOptions(baseUrl: 'http://fake/api/v1'))..httpClientAdapter = s;
+    await t.pumpWidget(ProviderScope(key: UniqueKey(), overrides: [authUserProvider.overrideWithValue(admin), dioProvider.overrideWithValue(dio)], child: const MaterialApp(home: Scaffold(body: AgencyScreen()))));
+    await t.pumpAndSettle();
+    final f = agencyField('Invoice declaration');
+    await t.ensureVisible(f);
+    expect(t.widget<TextFormField>(f).controller!.text, 'Goods once sold will not be taken back.');
+    await t.enterText(f, 'Subject to Salem jurisdiction.');
+    for (var i = 0; i < 4; i++) { final page = t.state<ScrollableState>(find.byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.vertical).first); page.position.jumpTo(page.position.maxScrollExtent); await t.pump(); }
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save profile')); await t.pumpAndSettle();
+    expect(s.lastPut?['invoiceDeclaration'], 'Subject to Salem jurisdiction.');
+  });
 }

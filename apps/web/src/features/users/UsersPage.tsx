@@ -4,15 +4,15 @@ import { Link } from "react-router-dom";
 import { UserPage } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
-import { formatDateTime, initials, ROLE_LABEL } from "../../lib/format.ts";
-import { Badge, Card, EmptyState, ErrorState, LinkButton, PageHeader, Pager, SearchBox, Segmented, SelectField, SignedImage, SkeletonRows, StatusBadge } from "../../components/ui.tsx";
+import { formatDateTime, ROLE_LABEL } from "../../lib/format.ts";
+import { Badge, Card, EmptyState, ErrorState, LinkButton, PageHeader, Pager, Avatar, SearchBox, Segmented, SelectField, SkeletonRows, StatusBadge } from "../../components/ui.tsx";
 
 const TITLES: Record<string, [string, string]> = { OFFICE_STAFF: ["Office staff", "People who manage the catalogue, customers and approvals' proposals."], SALESMAN: ["Salesmen", "Field salesmen with their routes and vehicles."], CUSTOMER: ["Customers", "The shops you supply."] };
 const LIMIT = 25;
 
 export function UsersPage({ role }: { role?: "OFFICE_STAFF" | "SALESMAN" | "CUSTOMER" }) {
   const can = useCan();
-  const [filter, setFilter] = useState<string>(role ?? ""), [search, setSearch] = useState(""), [debounced, setDebounced] = useState(""), [status, setStatus] = useState(""), [offset, setOffset] = useState(0);
+  const [filter, setFilter] = useState<string>(role ?? ""), [search, setSearch] = useState(""), [debounced, setDebounced] = useState(""), [status, setStatus] = useState("ACTIVE"), [offset, setOffset] = useState(0);
   useEffect(() => { setFilter(role ?? ""); setOffset(0); }, [role]);
   useEffect(() => { const t = setTimeout(() => { setDebounced(search); setOffset(0); }, 250); return () => clearTimeout(t); }, [search]);
   const active = role ?? filter;
@@ -35,12 +35,12 @@ export function UsersPage({ role }: { role?: "OFFICE_STAFF" | "SALESMAN" | "CUST
         {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.data!.items.length === 0 ? (
           <EmptyState icon="users" title={debounced || status ? "No one matches" : "No one here yet"} action={!debounced && !status && canCreate ? <LinkButton to={`/users/new${role ? `?role=${role}` : ""}`} icon="plus">Create the first one</LinkButton> : undefined}>{debounced || status ? "Try a different search or filter." : "Accounts you create appear here."}</EmptyState>
         ) : (
-          <div className="x-table-wrap"><table className="x-table cards">
+          <div className="x-table-wrap"><table className="x-table cards x-table--rich">
             <thead><tr><th>Name</th><th>Phone</th><th>Email</th>{!role && <th>Role</th>}<th>{role === "CUSTOMER" ? "Route" : role === "SALESMAN" ? "Route" : "Shop / route"}</th><th>Status</th><th>Last sign-in</th></tr></thead>
             <tbody>{q.data!.items.map(u => (
               <tr key={u.id}>
-                <td className="lead"><div className="x-cell-product" style={{ minWidth: 220 }}><span className="x-avatar" data-testid="user-avatar" style={{ background: u.status === "ACTIVE" ? "var(--forest)" : "#9aa59d" }}><SignedImage fileId={u.avatarFileId} alt={`Photo of ${u.shopName ?? u.fullName}`} fallback={initials(u.shopName ?? u.fullName)} /></span><div><Link className="name" to={`/users/${u.id}`}>{u.shopName ?? u.fullName}</Link>{u.shopName && <div className="muted small">{u.fullName}</div>}</div></div></td>
-                <td data-label="Phone" className="nowrap">{u.phone}</td><td data-label="Email" className="muted">{u.email ?? "—"}</td>{!role && <td data-label="Role"><Badge tone={u.role === "ADMIN" ? "info" : ""}>{ROLE_LABEL[u.role]}</Badge></td>}
+                <td className="lead"><div className="x-cell-product" style={{ minWidth: 220 }}><Avatar fileId={u.avatarFileId} name={u.shopName ?? u.fullName} size={40} className={u.status === "ACTIVE" ? "" : "off"} /><div><Link className="name" to={`/users/${u.id}`}>{u.shopName ?? u.fullName}</Link>{u.shopName && <div className="muted small">{u.fullName}</div>}<div className="muted small" title={u.id}>ID {u.id.slice(0, 8)}</div></div></div></td>
+                <td data-label="Phone" className="nowrap">{u.phone}</td><td data-label="Email" className="muted">{u.email ?? "—"}</td>{!role && <td data-label="Role"><span className={`x-role x-role--${u.role.toLowerCase()}`}>{ROLE_LABEL[u.role]}</span></td>}
                 <td data-label="Route">{u.routeName ?? "—"}</td>
                 <td data-label="Status"><StatusBadge status={u.status} />{u.mustChangePassword && <div className="muted small" style={{ marginTop: 4 }}>Must change password</div>}</td>
                 <td data-label="Last sign-in" className="muted nowrap">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Never"}</td>

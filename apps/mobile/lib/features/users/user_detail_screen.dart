@@ -9,8 +9,11 @@ import '../../data/capabilities.dart';
 import '../../data/password_policy.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/tags.dart';
 import '../../widgets/shop_map.dart';
+import '../catalogue/catalogue_api.dart' show StoredImage;
 import '../shell/app_shell.dart' show roleLabel;
+import 'discount_policy_card.dart';
 import 'users_screen.dart' show usersProvider;
 
 final userDetailProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/users/$id'));
@@ -84,13 +87,13 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
         final actions = <Widget>[
           if (canEdit) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/${u['id']}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
           if (me.can('user:reset-password') && !self) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _reset(u['fullName'] as String), icon: const Icon(Icons.key_outlined), label: const Text('Reset password')),
-          if (canEdit && !self) active
+          if (me.can('user:update') && !self) active
             ? OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44), foregroundColor: InaivoColors.brick, side: const BorderSide(color: InaivoColors.brick)), onPressed: _busy ? null : () async {
                 if (await confirmDialog(context, title: 'Deactivate ${u['fullName']}?', body: 'They will be signed out of every device immediately and will not be able to sign in again until you activate the account. Nothing is deleted.', confirm: 'Deactivate', danger: true)) _setStatus('INACTIVE'); }, child: const Text('Deactivate'))
             : FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _setStatus('ACTIVE'), child: const Text('Activate')),
         ];
         final account = SectionCard(title: 'Account', child: FactList([
-          ('Full name', txt(u['fullName'])), ('Phone (sign-in)', txt(u['phone'])), ('Email', txt(u['email'])), ('Role', txt(roleLabel(role))), ('Created', txt(dateText(u['createdAt']))),
+          ('Full name', txt(u['fullName'])), ('Phone (sign-in)', txt(u['phone'])), ('Email', txt(u['email'])), ('Role', Align(alignment: Alignment.centerLeft, child: RoleBadge(role: role, label: roleLabel(role)))), ('Created', txt(dateText(u['createdAt']))),
           ('Last sign-in', txt(u['lastLoginAt'] == null ? 'Never' : dateText(u['lastLoginAt'], time: true))),
           ('Password', u['mustChangePassword'] == true ? const Align(alignment: Alignment.centerLeft, child: StatusChip('Temporary: must be changed at next sign-in', tone: Tone.wait)) : txt(u['passwordChangedAt'] != null ? 'Changed ${dateText(u['passwordChangedAt'])}' : 'Set')),
         ]));
@@ -100,6 +103,7 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
             ('Shop name', txt(c['shopName'])), ('Owner', txt(c['ownerName'])), ('GSTIN', txt(c['gstin'], empty: 'Not provided')),
             ('Address', txt('${c['address']}, ${c['city']} ${c['postalCode']}')), ('Route', txt(c['routeName'])), ('Credit limit', txt(money(c['creditLimit']))),
           ])));
+          if (me.role == 'ADMIN' || me.role == 'OFFICE_STAFF') cards.add(DiscountPolicyCard(userId: u['id'] as String));
           final lat = (c['latitude'] as num?)?.toDouble(), lng = (c['longitude'] as num?)?.toDouble();
           if (shopMaps || lat != null) { cards.add(SectionCard(title: 'Shop location', subtitle: lat != null ? 'Saved map pin' : null,
             trailing: canEdit ? TextButton(onPressed: () => context.go('/users/${u['id']}/edit'), child: Text(lat != null ? 'Change' : 'Add')) : null,
@@ -123,8 +127,13 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
           title: title, actions: actions,
           subtitle: [roleLabel(role), if (!active) (u['status'] as String).toLowerCase(), if (self) 'this is you'].join('  ·  '),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (!active) Padding(padding: const EdgeInsets.only(bottom: 14), child: Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)),
-              child: Text('This account is ${(u['status'] as String).toLowerCase()}. The person cannot sign in.', style: const TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w600)))),
+            // The person's own photo (the same file as the Users list and My profile), large, opening the full-screen viewer; initials when there is none or it cannot load.
+            Padding(padding: const EdgeInsets.only(bottom: 16), child: Row(key: const ValueKey('user-hero'), children: [
+              StoredImage(fileId: u['avatarFileId'] as String?, name: title, size: 72, round: true),
+              const SizedBox(width: 14),
+              Expanded(child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [RoleBadge(role: role, label: roleLabel(role)), StatusChip.status(u['status'] as String)])),
+            ])),
+            if (!active) InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 14), text: 'This account is ${(u['status'] as String).toLowerCase()}. The person cannot sign in.'),
             ResponsiveGrid(maxColumns: 2, gap: 16, children: cards),
             if (_shownPassword != null) Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Share this temporary password with ${u['fullName']} securely. It is shown once and they must change it when they sign in.', style: const TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600)),

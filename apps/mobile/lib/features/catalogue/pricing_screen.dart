@@ -8,6 +8,19 @@ import 'catalogue_api.dart';
 import 'price_dialogs.dart';
 
 /// Piece MRP, case MRP and retailer price per case for every product, with the price history and the propose-a-price action.
+/// The list width from which prices sit in aligned columns under a header (the web table); below it each product is a card.
+const double kPriceTableMinWidth = 760;
+
+class _PriceHead extends StatelessWidget {
+  const _PriceHead();
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (c, k) {
+    if (k.maxWidth < kPriceTableMinWidth) return const SizedBox.shrink();
+    Widget h(String t, int flex) => Expanded(flex: flex, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text(t, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: InaivoColors.inkMuted))));
+    return Container(color: InaivoColors.sunk, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10), child: Row(children: [h('Product', 5), h('Pieces / case', 2), h('Piece MRP', 2), h('Case MRP', 2), h('Retailer price / case', 2), h('Price status', 3), const SizedBox(width: 232)]));
+  });
+}
+
 class PricingScreen extends ConsumerStatefulWidget {
   const PricingScreen({super.key});
   @override ConsumerState<PricingScreen> createState() => _PricingScreenState();
@@ -28,7 +41,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
         AsyncView<List<Map<String, dynamic>>>(value: q, onRetry: () => ref.invalidate(productsProvider), builder: (all) {
           final rows = all.where((p) => _search.isEmpty || '${p['name']} ${p['productCode']}'.toLowerCase().contains(_search)).toList();
           if (rows.isEmpty) return const EmptyState(title: 'No products to price', body: 'Add a product first.', icon: Icons.currency_rupee);
-          return Column(children: [for (final p in rows) _PriceRow(p: p, last: p == rows.last)]);
+          return Column(children: [const _PriceHead(), for (final p in rows) _PriceRow(p: p, last: p == rows.last)]);
         }),
       ])),
     );
@@ -40,11 +53,11 @@ class _PriceRow extends ConsumerWidget {
   const _PriceRow({required this.p, required this.last});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    Widget kv(String k, String v, {bool strong = false}) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(k, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5)), Text(v, style: TextStyle(fontWeight: strong ? FontWeight.w700 : FontWeight.w500, fontSize: 14))]);
-    final prices = [kv('Pieces / case', '${p['piecesPerCase'] ?? '—'}'), kv('Piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp'])),
-      kv('Case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp'])),
-      p['retailerCasePrice'] == null ? const StatusChip(pendingRetailerPrice, tone: Tone.wait) : kv('Retailer price / case', money(p['retailerCasePrice']), strong: true),];
+    Widget kv(String k, String v, {bool strong = false, bool label = true}) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (label) Text(k, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5)), Text(v, style: TextStyle(fontWeight: strong ? FontWeight.w700 : FontWeight.w500, fontSize: 14))]);
+    List<Widget> priceCells(bool label) => [kv('Pieces / case', '${p['piecesPerCase'] ?? '—'}', label: label), kv('Piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp']), label: label),
+      kv('Case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp']), label: label),
+      p['retailerCasePrice'] == null ? const StatusChip(pendingRetailerPrice, tone: Tone.wait) : kv('Retailer price / case', money(p['retailerCasePrice']), strong: true, label: label)];
     final state = p['pendingPrice'] != null ? const StatusChip('Change pending', tone: Tone.wait) : p['retailerCasePrice'] != null ? Text('In effect ${dateText(p['priceEffectiveFrom'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)) : const StatusChip('No approved price');
     final actions = Wrap(spacing: 8, runSpacing: 8, children: [
       OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)), onPressed: () => showPriceHistory(context, p), child: const Text('History')),
@@ -57,10 +70,10 @@ class _PriceRow extends ConsumerWidget {
         Row(children: [Flexible(child: Text('${p['productCode']}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5), overflow: TextOverflow.ellipsis)), const SizedBox(width: 8), StatusChip.status('${p['status']}')])]))]));
     return Container(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12), decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: InaivoColors.line))),
       child: LayoutBuilder(builder: (context, c) {
-        if (c.maxWidth >= 900) {
-          return Row(children: [Expanded(flex: 4, child: title), for (final w in prices) Expanded(flex: 2, child: w), Expanded(flex: 2, child: state), actions]);
+        if (c.maxWidth >= kPriceTableMinWidth) {
+          return Row(children: [Expanded(flex: 5, child: title), for (final w in priceCells(false)) Expanded(flex: 2, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: w)), Expanded(flex: 3, child: state), SizedBox(width: 232, child: actions)]);
         }
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, const SizedBox(height: 10), Wrap(spacing: 22, runSpacing: 8, children: prices), const SizedBox(height: 8), state, const SizedBox(height: 10), actions]);
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, const SizedBox(height: 10), Wrap(spacing: 22, runSpacing: 8, children: priceCells(true)), const SizedBox(height: 8), state, const SizedBox(height: 10), actions]);
       }));
   }
 }

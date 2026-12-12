@@ -10,7 +10,7 @@ import { useAuth } from "../lib/auth-store.ts";
  *  The fake server keeps its own record and records every request, so each step is observed, not assumed. */
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const PRODUCTION_LIKE = { legalName: "", displayName: "SRS Agency", gstin: "33BBUPK9981Q1ZC", addressLine1: "Vayakkadhu, Mavelipalayam, Sankagiri", addressLine2: null, locality: null, city: "Sankari", district: "Salem", state: "Tamil Nadu", postalCode: "637301",
-  countryCode: "IN", phone: "9865882977", email: "srsagenciesandco@gmail.com", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true, ownerName: "M Kumar", logoFileId: null, updatedAt: "2026-11-15T00:00:00Z" };
+  countryCode: "IN", phone: "9865882977", email: "srsagenciesandco@gmail.com", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", ownerName: "M Kumar", logoFileId: null, updatedAt: "2026-11-15T00:00:00Z" };
 
 let stored: Record<string, unknown>; let requests: { method: string; url: string; body?: Record<string, unknown> }[];
 let serverKnowsDistrict: boolean; let capabilities: "yes" | "missing"; let failWith: number | null;
@@ -49,7 +49,6 @@ describe("agency profile data flow (React)", () => {
     expect(input(/Address line 1/).value).toBe("Vayakkadhu, Mavelipalayam, Sankagiri"); expect(input(/Address line 2/).value).toBe("");
     expect(input(/^State/).value).toBe("Tamil Nadu"); expect(input(/PIN code/).value).toBe("637301");
     expect(input(/Invoice number prefix/).value).toBe("INV"); expect(input(/Invoice footer/).value).toBe("");
-    expect((screen.getByLabelText(/Apply tax on invoices/) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toMatch(/^INV-\d{2}-\d{2}-\d{4}-001$/);
   });
 
@@ -91,16 +90,14 @@ describe("agency profile data flow (React)", () => {
     type(/Address line 1/, "D.No. 101, Vayakkadhu"); type(/Address line 2/, "Aiveli Village"); type(/^State/, "Tamil Nadu"); type(/PIN code/, "637302");
     type(/Invoice number prefix/, "srs"); type(/Invoice footer/, "Payment within 7 days");
     expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toMatch(/^SRS-\d{2}-\d{2}-\d{4}-001$/);   // live while typing
-    fireEvent.click(screen.getByLabelText(/Apply tax on invoices/));
     fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
     expect(await screen.findByText("Agency profile saved.")).toBeTruthy();
     expect(puts()[0].body).toMatchObject({ displayName: "SRS Agencies", ownerName: "M Kumar Sr", gstin: "33ABCDE1234F1Z5", phone: "9000000002", email: "new@example.com", addressLine1: "D.No. 101, Vayakkadhu",
-      addressLine2: "Aiveli Village", state: "Tamil Nadu", postalCode: "637302", invoicePrefix: "SRS", invoiceFooter: "Payment within 7 days", taxEnabled: false, currencyCode: "INR", countryCode: "IN" });
+      addressLine2: "Aiveli Village", state: "Tamil Nadu", postalCode: "637302", invoicePrefix: "SRS", invoiceFooter: "Payment within 7 days", currencyCode: "INR", countryCode: "IN" });
     first.unmount(); mount();
     await waitFor(() => expect(input(/Agency name/).value).toBe("SRS Agencies"));
     expect(input(/GSTIN/).value).toBe("33ABCDE1234F1Z5"); expect(input(/Phone number/).value).toBe("9000000002"); expect(input(/Address line 2/).value).toBe("Aiveli Village");
     expect(input(/Invoice number prefix/).value).toBe("SRS"); expect(input(/Invoice footer/).value).toBe("Payment within 7 days");
-    expect((screen.getByLabelText(/Apply tax on invoices/) as HTMLInputElement).checked).toBe(false);
     expect(screen.getByTestId("invoice-preview").querySelector("code")!.textContent).toMatch(/^SRS-\d{2}-\d{2}-\d{4}-001$/);
   });
 
@@ -174,5 +171,18 @@ describe("agency profile data flow (React)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
     expect(await screen.findByText(/District was NOT saved/)).toBeTruthy();
     expect(screen.queryByText("Agency profile saved.")).toBeNull();
+  });
+});
+
+describe("agency profile shares the server record with the app header", () => {
+  it("shows the whole saved profile even when the header has already loaded the same endpoint (no stripped copy is reused)", async () => {
+    const { useQuery } = await import("@tanstack/react-query");
+    const { api } = await import("../lib/api.ts");
+    const { AgencyHeader } = await import("@inaivo/contracts");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });   // data counts as fresh, exactly like the app after the header has loaded
+    const Header = () => { useQuery({ queryKey: ["agency", "header"], queryFn: () => api("/agency/profile", {}, AgencyHeader) }); return null; };
+    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter><Header /><AgencyPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
+    await waitFor(() => expect(input(/GSTIN/).value).toBe("33BBUPK9981Q1ZC"));
+    expect(input(/Phone number/).value).toBe("9865882977"); expect(input(/Address line 1/).value).toBe("Vayakkadhu, Mavelipalayam, Sankagiri");
   });
 });

@@ -19,8 +19,8 @@ describe("the on-screen invoice mirrors the PDF", () => {
     render(<InvoiceSheet inv={make()} />);
     expect(screen.getByText("Prices Inclusive of GST")).toBeTruthy();
     for (const l of ["Taxable Value", "CGST (incl.)", "SGST (incl.)"]) expect(screen.getByText(l)).toBeTruthy();
-    expect(screen.getByText(": Rs.1,795.24")).toBeTruthy();                       // 1885.00 - 44.88 - 44.88, never added on top
-    expect(screen.getByText("Current Invoice Amount").nextSibling?.textContent).toBe(": Rs.1,885.00");
+    expect(screen.getByText(": ₹1,795.24")).toBeTruthy();                       // 1885.00 - 44.88 - 44.88, never added on top
+    expect(screen.getByText("Current Invoice Amount").nextSibling?.textContent).toBe(": ₹1,885.00");
   });
 
   it("marks an issued GST invoice as a TAX INVOICE and never marks a draft that way", () => {
@@ -32,11 +32,19 @@ describe("the on-screen invoice mirrors the PDF", () => {
     expect(screen.getByText(/NOT A TAX INVOICE/)).toBeTruthy();
   });
 
+  it("lists the bank details as Account Number, then Bank Name, then IFSC Code, with the whole account number", () => {
+    render(<InvoiceSheet inv={make({}, { bankName: "Sample Bank", bankAccountNumber: "1684135000009216", bankIfsc: "ABCD0123456" })} />);
+    const box = screen.getByTestId("invoice-bank");
+    expect(Array.from(box.querySelectorAll("dt")).map((e) => e.textContent)).toEqual(["Account Number", "Bank Name", "IFSC Code"]);
+    expect(within(box).getByText("1684135000009216")).toBeTruthy();
+  });
+
   it("prints only the bank fields the agency has saved, and no block at all when none are saved", () => {
     const { unmount } = render(<InvoiceSheet inv={make({}, { bankName: "Sample Bank", bankAccountNumber: "000012345678" })} />);
     const box = within(screen.getByTestId("invoice-bank"));
-    expect(box.getByText("Bank: Sample Bank")).toBeTruthy(); expect(box.getByText("A/c No.: 000012345678")).toBeTruthy();
-    expect(box.queryByText(/IFSC/)).toBeNull();
+    expect(box.getByText("Bank Name")).toBeTruthy(); expect(box.getByText("Sample Bank")).toBeTruthy();
+    expect(box.getByText("Account Number")).toBeTruthy(); expect(box.getByText("000012345678")).toBeTruthy();
+    expect(box.queryByText("IFSC Code")).toBeNull();
     unmount();
     render(<InvoiceSheet inv={make()} />);
     expect(screen.queryByTestId("invoice-bank")).toBeNull();

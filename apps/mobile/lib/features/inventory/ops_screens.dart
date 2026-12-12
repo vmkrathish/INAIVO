@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../common/qty_fields.dart';
@@ -21,18 +22,18 @@ class _VehiclesState extends ConsumerState<VehiclesScreen> {
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'vehicle:manage'), write = canDo(ref, 'inventory:write');
-    return PageScaffold(title: 'Vehicles & loading', subtitle: 'Vehicles, their stock and approved load / unload movements',
+    return PageScaffold(title: 'Vehicles & Loading', subtitle: 'Each vehicle is a mobile godown. Stock moves between the godown and a vehicle only through an approved loading or unloading.',
       actions: [if (canDo(ref, 'dispatch:manage')) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/dispatches/new'), icon: const Icon(Icons.merge_type), label: const Text('Merge Bills & Prepare Route Dispatch')),
         if (manage) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => _addVehicle(context), icon: const Icon(Icons.add), label: const Text('Add vehicle')),
         if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads/new'), icon: const Icon(Icons.swap_vert), label: const Text('Load / unload'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ChoiceRow(options: const [('vehicles', 'Vehicles'), ('loads', 'Loads')], value: _tab, onChanged: (v) => setState(() => _tab = v ?? 'vehicles')), const SizedBox(height: 12),
+        ChoiceRow(options: const [('vehicles', 'Vehicles'), ('loads', 'Loading requests')], value: _tab, onChanged: (v) => setState(() => _tab = v ?? 'vehicles')), const SizedBox(height: 12),
         if (_tab == 'vehicles') _VehicleList(key: ValueKey(_gen), manage: manage, onChanged: () => setState(() => _gen++))
         else ...[
           ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 12),
           PagedList(path: '/inventory/loads', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No loads yet',
             itemBuilder: (c, r) => RecordCard(title: '${s(r['loadNumber'], 'Load')} · ${r['direction'] == 'UNLOAD' ? 'Unload' : 'Load'}', subtitle: '${s(r['vehicleName'])} (${s(r['registrationNumber'])}) · ${s(r['salesmanName'])}', trailing: chip(r['status'] as String?),
-              lines: ['${dateText(r['loadDate'])} · ${n(r['itemCount'])} products · ${whole(r['totalPieces'])} pieces · by ${s(r['createdByName'])}'], onTap: () => context.go('/inventory/loads/${r['id']}'))),
+              lines: ['${dateText(r['loadDate'])} · ${plural(n(r['itemCount']), 'product')} · ${plural(n(r['totalPieces']), 'piece')} · by ${s(r['createdByName'])}'], onTap: () => context.go('/inventory/loads/${r['id']}'))),
         ],
       ]));
   }
@@ -62,10 +63,11 @@ class _VehicleListState extends ConsumerState<_VehicleList> with PullRefresh {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _fetch()));
     if (!snap.hasData) return const LoadingPanel();
     if (snap.data!.isEmpty) return const EmptyState(title: 'No vehicles yet', icon: Icons.local_shipping_outlined);
-    return Column(children: [for (final v in snap.data!) Padding(padding: const EdgeInsets.only(bottom: 10), child: RecordCard(title: s(v['vehicleName']), subtitle: s(v['registrationNumber']),
-      trailing: chip(v['active'] == true ? 'ACTIVE' : 'INACTIVE'), lines: ['Salesman: ${s(v['salesmanName'], 'Unassigned')}', '${n(v['productCount'])} products · ${whole(v['totalPieces'])} pieces on board'],
-      onTap: widget.manage ? () => _manage(v) : null))]);
+    return Column(children: [for (final v in snap.data!) Padding(padding: const EdgeInsets.only(bottom: 10), child: _VehicleCard(v: v, manage: widget.manage, onAssign: () => _manage(v), onStock: () => _stock(v)))]);
   });
+
+  /// What is on this vehicle right now (GET /inventory/vehicles/{id}/stock), as the web "Stock" button shows it.
+  Future<void> _stock(Json v) => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (c) => _VehicleStockSheet(vehicle: v));
 
   Future<void> _manage(Json v) async {
     final men = await ref.read(apiProvider).map('/users', query: {'role': 'SALESMAN', 'status': 'ACTIVE', 'limit': 100}).catchError((_) => <String, dynamic>{'items': <dynamic>[]});
@@ -169,15 +171,11 @@ class MovementsScreen extends ConsumerStatefulWidget {
 class _MovementsState extends ConsumerState<MovementsScreen> {
   String? _type, _from, _to;
   @override
-  Widget build(BuildContext context) => PageScaffold(title: 'Stock movements', subtitle: 'The stock ledger: every change, newest first',
+  Widget build(BuildContext context) => PageScaffold(title: 'Stock Movements', subtitle: 'The permanent record of every change to stock. Entries are never edited or deleted: a mistake is fixed by a new, approved adjustment.',
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       DropdownButtonFormField<String?>(initialValue: _type, isExpanded: true, decoration: deco('Movement type'), items: [const DropdownMenuItem<String?>(value: null, child: Text('All types')), for (final e in movementLabels.entries) DropdownMenuItem<String?>(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _type = v)),
       const SizedBox(height: 10),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        OutlinedButton.icon(onPressed: () async { final d = await pickIsoDate(context, initial: _from); if (d != null) setState(() => _from = d); }, icon: const Icon(Icons.event, size: 18), label: Text(_from == null ? 'From date' : 'From $_from')),
-        OutlinedButton.icon(onPressed: () async { final d = await pickIsoDate(context, initial: _to); if (d != null) setState(() => _to = d); }, icon: const Icon(Icons.event, size: 18), label: Text(_to == null ? 'To date' : 'To $_to')),
-        if (_from != null || _to != null) TextButton(onPressed: () => setState(() { _from = null; _to = null; }), child: const Text('Clear dates')),
-      ]),
+      DateRangeRow(from: _from, to: _to, onFrom: (d) => setState(() => _from = d), onTo: (d) => setState(() => _to = d), onClear: () => setState(() { _from = null; _to = null; })),
       const SizedBox(height: 14),
       PagedList(path: '/inventory/movements', pageSize: 50, query: {'type': _type, 'from': _from, 'to': _to}..removeWhere((_, v) => v == null), emptyTitle: 'No movements for these filters',
         itemBuilder: (c, r) {
@@ -199,13 +197,13 @@ class _AdjustmentsState extends ConsumerState<AdjustmentsScreen> {
   @override
   Widget build(BuildContext context) {
     final write = canDo(ref, 'inventory:write'), approve = canDo(ref, 'inventory:approve');
-    return PageScaffold(refreshable: false, title: 'Damage & adjustments', subtitle: 'Write-offs and corrections. Stock changes only when approved.',
+    return PageScaffold(refreshable: false, title: 'Damage, Shortage & Adjustments', subtitle: 'Stock is never edited directly. A damage, shortage or correction is requested here and changes stock only after an administrator approves it.',
       actions: [if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () async { final ok = await showDialog<bool>(context: context, builder: (_) => const _AdjustmentDialog()); if (ok == true) setState(() => _gen++); }, icon: const Icon(Icons.add), label: const Text('New adjustment'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
         PagedList(key: ValueKey('$_gen$_status'), path: '/inventory/adjustments', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No adjustments yet',
           itemBuilder: (c, r) => RecordCard(title: '${s(r['adjustmentNumber'])} · ${_kinds[r['kind']] ?? r['kind']}', subtitle: '${s(r['productName'])} · ${locationLabel(r['location'])}', trailing: chip(r['status'] as String?),
-            lines: ['${whole(r['quantityPieces'])} pieces (${n(r['cases'])} cases + ${n(r['loosePieces'])} loose)', s(r['reason']), 'Requested ${dateText(r['requestedAt'])} by ${s(r['requestedByName'])}${r['reviewNote'] != null ? ' · Review: ${r['reviewNote']}' : ''}'],
+            lines: ['${plural(n(r['quantityPieces']), 'piece')} (${plural(n(r['cases']), 'case')} + ${n(r['loosePieces'])} loose)', s(r['reason']), 'Requested ${dateText(r['requestedAt'])} by ${s(r['requestedByName'])}${r['reviewNote'] != null ? ' · Review: ${r['reviewNote']}' : ''}'],
             chips: [if (r['status'] == 'PENDING' && approve) ...[
               ActionChip(avatar: const Icon(Icons.check_circle_outline, size: 18, color: InaivoColors.forest), label: const Text('Approve'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment', approve: true, effect: 'Approving applies this adjustment to the stock ledger now. It cannot be undone.')) setState(() => _gen++); }),
               ActionChip(avatar: const Icon(Icons.cancel_outlined, size: 18, color: InaivoColors.brick), label: const Text('Reject'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment', approve: false, effect: '')) setState(() => _gen++); })]])),
@@ -268,15 +266,11 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
   Widget build(BuildContext context) {
     final approve = canDo(ref, 'inventory:approve'), bad = _from != null && _to != null && _from!.compareTo(_to!) > 0;
     final q = {'from': _from, 'to': _to}..removeWhere((_, v) => v == null);
-    return PageScaffold(title: 'Stock reports', subtitle: 'Godown and vehicle stock, movement totals and ledger integrity',
+    return PageScaffold(title: 'Stock Reports', subtitle: "Where the stock is, what came in, and what each salesman's vehicle holds. Movement columns cover the dates you choose; stock columns are the position right now.",
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (approve) const _Integrity(),
         ChoiceRow(options: const [('products', 'By product'), ('salesmen', 'By salesman / vehicle')], value: _tab, onChanged: (v) => setState(() => _tab = v ?? 'products')), const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          OutlinedButton.icon(onPressed: () async { final d = await pickIsoDate(context, initial: _from); if (d != null) setState(() => _from = d); }, icon: const Icon(Icons.event, size: 18), label: Text(_from == null ? 'From date' : 'From $_from')),
-          OutlinedButton.icon(onPressed: () async { final d = await pickIsoDate(context, initial: _to); if (d != null) setState(() => _to = d); }, icon: const Icon(Icons.event, size: 18), label: Text(_to == null ? 'To date' : 'To $_to')),
-          if (_from != null || _to != null) TextButton(onPressed: () => setState(() { _from = null; _to = null; }), child: const Text('Clear dates')),
-        ]),
+        DateRangeRow(from: _from, to: _to, onFrom: (d) => setState(() => _from = d), onTo: (d) => setState(() => _to = d), onClear: () => setState(() { _from = null; _to = null; })),
         if (bad) const Padding(padding: EdgeInsets.only(top: 8), child: Text('The start date must be on or before the end date.', style: TextStyle(color: InaivoColors.brick))),
         const SizedBox(height: 14),
         if (!bad) _ReportTable(key: ValueKey('$_tab$_from$_to'), tab: _tab, query: q),
@@ -316,30 +310,105 @@ class _Integrity extends ConsumerWidget {
     error: (e, _) => Padding(padding: const EdgeInsets.only(bottom: 14), child: ErrorPanel(e, onRetry: () => ref.invalidate(_reconciliationProvider))),
     data: (r) {
     final ok = r['ok'] == true, bad = rows(r['mismatches']);
-    return Container(margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: ok ? InaivoColors.forestTint : InaivoColors.brickTint, borderRadius: BorderRadius.circular(10)),
-      child: Text(ok ? 'Ledger check passed: ${n(r['checked'])} balances match the ledger.' : '${bad.length} balances do not match the ledger. Contact support before approving more stock changes.', style: TextStyle(color: ok ? InaivoColors.forest : InaivoColors.brick, fontWeight: FontWeight.w600)));
+    return InfoBanner(tone: ok ? Tone.good : Tone.bad, margin: const EdgeInsets.only(bottom: 14), text: ok ? 'Ledger check passed: ${n(r['checked'])} balances match the ledger.' : '${bad.length} balances do not match the ledger. Contact support before approving more stock changes.');
   });
 }
 
 // ---------------------------------------------------------------- My stock (salesman)
-class MyStockScreen extends ConsumerWidget {
+class MyStockScreen extends ConsumerStatefulWidget {
   const MyStockScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) => PageScaffold(title: 'My stock', subtitle: 'What is on your vehicle',
+  ConsumerState<MyStockScreen> createState() => _MyStockScreenState();
+}
+
+/// Salesman: his own vehicle only, in the web page's three tabs: Stock, Movement history (every change, newest first, paged by the server) and My bills (approved or
+/// fulfilled). Everything comes from /inventory/my-stock, /inventory/my-stock/movements and /bill-requests; there are no prices anywhere.
+class _MyStockScreenState extends ConsumerState<MyStockScreen> {
+  String _tab = 'stock';
+  @override
+  Widget build(BuildContext context) => PageScaffold(title: 'My stock', subtitle: 'What is on your vehicle',
     child: AsyncView<Json>(value: ref.watch(_myStockProvider), onRetry: () => ref.invalidate(_myStockProvider), builder: (d) {
       final v = (d['vehicle'] as Map?)?.cast<String, dynamic>(), sum = (d['summary'] as Map?)?.cast<String, dynamic>() ?? {}, items = rows(d['items']), flow = rows(d['flow']);
-      if (v == null) return const EmptyState(title: 'No vehicle assigned', body: 'Ask the office to assign a vehicle to you.', icon: Icons.local_shipping_outlined);
+      if (v == null) return const EmptyState(title: 'No vehicle assigned', body: 'Ask the office to assign a vehicle to you. Your stock will appear here once stock is loaded onto it.', icon: Icons.local_shipping_outlined);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(child: FactList([('Vehicle', txt('${s(v['vehicleName'])} · ${s(v['registrationNumber'])}')), ('Products', txt(n(sum['products']))), ('Pieces on board', txt(whole(sum['totalPieces']))), ('Low / out', txt('${n(sum['low'])} low · ${n(sum['outOfStock'])} out of stock'))])),
-        const SizedBox(height: 16),
-        SectionCard(title: 'Stock on vehicle', child: items.isEmpty ? const Text('Nothing on the vehicle.') : SimpleTable(headers: const ['Product', 'Quantity', 'Reserved', 'Available'], numeric: const {1, 2, 3},
-          data: [for (final r in items) [s(r['productName']), casesText(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), whole(r['reservedPieces']), whole(r['availablePieces'])]])),
-        const SizedBox(height: 16),
-        SectionCard(title: 'Flow', child: flow.isEmpty ? const Text('No movement yet.') : SimpleTable(headers: const ['Product', 'Loaded', 'Unloaded', 'Sold', 'Returned', 'Damaged', 'Now'], numeric: const {1, 2, 3, 4, 5, 6},
-          data: [for (final r in flow) [s(r['productName']), whole(r['loaded']), whole(r['unloaded']), whole(r['sold']), whole(r['returned']), whole(r['damaged']), whole(r['currentPieces'])]])),
-        const SizedBox(height: 16),
-        SectionCard(title: 'Recent movements', child: rows(d['recent']).isEmpty ? const Text('No recent movements.') : SimpleTable(headers: const ['Product', 'Type', 'When', 'Pieces'], numeric: const {3},
-          data: [for (final r in rows(d['recent'])) [s(r['productName']), movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?), dateText(r['createdAt'], time: true), '${n(r['quantityDeltaPieces']) > 0 ? '+' : ''}${n(r['quantityDeltaPieces'])}']])),
+        const SizedBox(height: 14),
+        Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(key: const ValueKey('my-stock-tabs'), options: const [('stock', 'Stock'), ('moves', 'Movement history'), ('bills', 'My bills')], value: _tab, onChanged: (t) => setState(() => _tab = t))),
+        const SizedBox(height: 14),
+        if (_tab == 'stock') ...[
+          SectionCard(title: 'Stock on vehicle', child: items.isEmpty ? const Text('Nothing on the vehicle yet. Stock appears here once the office loads it onto you.') : SimpleTable(headers: const ['Product', 'Quantity', 'Reserved', 'Available'], numeric: const {1, 2, 3},
+            data: [for (final r in items) [s(r['productName']), casesText(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), whole(r['reservedPieces']), whole(r['availablePieces'])]])),
+          const SizedBox(height: 16),
+          SectionCard(title: 'Flow', child: flow.isEmpty ? const Text('No movement yet.') : SimpleTable(headers: const ['Product', 'Loaded', 'Unloaded', 'Sold', 'Returned', 'Damaged', 'Now'], numeric: const {1, 2, 3, 4, 5, 6},
+            data: [for (final r in flow) [s(r['productName']), whole(r['loaded']), whole(r['unloaded']), whole(r['sold']), whole(r['returned']), whole(r['damaged']), whole(r['currentPieces'])]])),
+        ],
+        if (_tab == 'moves') SectionCard(title: 'Movement history', subtitle: 'Every change to the stock on your vehicle, newest first', child: PagedList(
+          key: const ValueKey('my-moves'), path: '/inventory/my-stock/movements', emptyTitle: 'No movements yet',
+          itemBuilder: (c, r) => RecordCard(title: movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?), subtitle: s(r['productName']),
+            trailing: Text('${n(r['quantityDeltaPieces']) > 0 ? '+' : ''}${n(r['quantityDeltaPieces'])}', style: const TextStyle(fontWeight: FontWeight.w700)), lines: [dateText(r['createdAt'], time: true)]))),
+        if (_tab == 'bills') SectionCard(title: 'My bills', subtitle: 'Open a bill to view it, then print or save it as a PDF', child: PagedList(
+          key: const ValueKey('my-bills'), path: '/bill-requests', emptyTitle: 'No approved bills yet', emptyBody: 'Bills appear here once the office approves them.',
+          itemBuilder: (c, r) => r['status'] == 'APPROVED' || r['status'] == 'FULFILLED'
+            ? RecordCard(title: s(r['invoiceNumber'] ?? r['orderNumber'] ?? r['requestNumber']), subtitle: s(r['shopName']), trailing: chip(r['status'] as String?),
+                lines: ['${whole(r['pieces'])} pieces · ${dateText(r['updatedAt'])}'], onTap: () => c.go('/bill-requests/${r['id']}'))
+            : const SizedBox.shrink())),
       ]);
     }));
+}
+
+/// One vehicle: a truck tile, the name, the registration plate, an Active / Inactive chip, the salesman (or a warning when there is none) and what is on board,
+/// with the same two actions as the web table: Stock, and Assign / Change salesman (only for people who can manage vehicles).
+class _VehicleCard extends StatelessWidget {
+  final Json v; final bool manage; final VoidCallback onAssign, onStock;
+  const _VehicleCard({required this.v, required this.manage, required this.onAssign, required this.onStock});
+  @override
+  Widget build(BuildContext context) {
+    final active = v['active'] == true, man = v['salesmanName'] as String?;
+    return HoverLift(radius: 14, shadow: kHoverShadowCard, child: Container(
+      key: ValueKey('vehicle-${v['id']}'), padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: active ? Colors.white : const Color(0xFFFAF9F5), borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.line)),
+      foregroundDecoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border(left: BorderSide(color: active ? InaivoColors.forest : InaivoColors.lineStrong, width: 4))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(width: 42, height: 42, decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.local_shipping_outlined, size: 21, color: InaivoColors.forest)), const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(s(v['vehicleName']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16, height: 1.25)), const SizedBox(height: 4),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6), border: Border.all(color: InaivoColors.lineStrong)),
+              child: Text(s(v['registrationNumber']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, letterSpacing: .6))),
+          ])),
+          const SizedBox(width: 8), StatusChip(active ? 'Active' : 'Inactive', tone: active ? Tone.good : Tone.neutral),
+        ]),
+        const SizedBox(height: 10),
+        Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (man != null) Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.person_outline, size: 16, color: InaivoColors.inkMuted), const SizedBox(width: 4), Flexible(child: Text(man, style: const TextStyle(fontWeight: FontWeight.w600)))])
+          else const StatusChip('Not assigned', tone: Tone.wait),
+          Text('${n(v['productCount'])} ${n(v['productCount']) == 1 ? 'product' : 'products'} · ${whole(v['totalPieces'])} pieces on board', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: onStock, child: const Text('Stock'))),
+          if (manage) ...[const SizedBox(width: 8), Expanded(flex: 2, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: onAssign, icon: const Icon(Icons.person_outline, size: 18), label: Text(v['salesmanId'] != null ? 'Change salesman' : 'Assign salesman')))],
+        ]),
+      ]),
+    ));
+  }
+}
+
+class _VehicleStockSheet extends ConsumerWidget {
+  final Json vehicle;
+  const _VehicleStockSheet({required this.vehicle});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SafeArea(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8), child: FutureBuilder<Json>(
+    future: ref.read(apiProvider).map('/inventory/vehicles/${vehicle['id']}/stock'),
+    builder: (c, snap) => ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+      Text('Stock on ${s(vehicle['vehicleName'])}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+      Text(s(vehicle['registrationNumber']), style: const TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 10),
+      if (snap.hasError) ErrorPanel(snap.error!) else if (!snap.hasData) const LoadingPanel()
+      else if (rows(snap.data!['items']).isEmpty) const EmptyState(title: 'Nothing on board', body: 'Load stock onto this vehicle to see it here.', icon: Icons.local_shipping_outlined)
+      else for (final r in rows(snap.data!['items'])) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(r['productName']), style: const TextStyle(fontWeight: FontWeight.w600)), Text(s(r['productCode'], ''), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text(casesText(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), style: const TextStyle(fontWeight: FontWeight.w600)), Text('${whole(r['totalPieces'])} pieces', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))]),
+      ])),
+    ]),
+  )));
 }

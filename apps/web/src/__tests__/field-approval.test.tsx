@@ -41,6 +41,7 @@ describe("office staff editing an approved product", () => {
   it("a packaging change goes to approval and shows the exact submitted message; the price section is not offered", async () => {
     asRole("OFFICE_STAFF", ["product:write", "product:read"]);
     const calls = mountForm();
+    await screen.findByDisplayValue("Bisleri 2L");   // the form is filled from the product in an effect: edit only after that, or the fill can overwrite the edit
     const ppc = await screen.findByLabelText(/^Pieces per case/);
     expect(screen.queryByTestId("price-retail")).toBeNull();
     fireEvent.change(ppc, { target: { value: "12" } });
@@ -54,7 +55,7 @@ describe("office staff editing an approved product", () => {
   it("a name-only change is saved at once: no pending message", async () => {
     asRole("OFFICE_STAFF", ["product:write", "product:read"]);
     const calls = mountForm();
-    const name = await screen.findByLabelText(/^Product name/);
+    const name = await screen.findByDisplayValue("Bisleri 2L");   // found only once the form has been filled from the product (see the packaging test above)
     fireEvent.change(name, { target: { value: "Bisleri 2 Litre" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));

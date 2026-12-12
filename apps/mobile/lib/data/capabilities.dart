@@ -9,14 +9,15 @@ class Capabilities {
   final bool routeScope;      // a salesman can be given All Routes
   final bool shopLocation;    // a customer can have a map location
   final bool agencyAddressDetail;   // the agency profile can store village/locality and district
-  const Capabilities({this.routeScope = false, this.shopLocation = false, this.agencyAddressDetail = false});
+  final bool? deliveryCollection;   // null = this server does not say (it predates the field); false = its database lacks the delivery migrations
+  const Capabilities({this.routeScope = false, this.shopLocation = false, this.agencyAddressDetail = false, this.deliveryCollection});
   static const none = Capabilities();
 }
 
 final capabilitiesProvider = FutureProvider.autoDispose<Capabilities>((ref) async {
   try {
     final m = await ref.watch(apiProvider).map('/capabilities');
-    return Capabilities(routeScope: m['routeScope'] == true, shopLocation: m['shopLocation'] == true, agencyAddressDetail: m['agencyAddressDetail'] == true);
+    return Capabilities(routeScope: m['routeScope'] == true, shopLocation: m['shopLocation'] == true, agencyAddressDetail: m['agencyAddressDetail'] == true, deliveryCollection: m['deliveryCollection'] is bool ? m['deliveryCollection'] as bool : null);
   } on ApiFailure catch (e) {
     if (e.kind == FailureKind.other) return Capabilities.none;   // 404 / 405: an older server without the endpoint
     rethrow;                                                     // network, 5xx, expired session: not an answer about features

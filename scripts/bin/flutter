@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# INAIVO shim for the `flutter` command. VS Code terminals opened in this workspace put scripts/bin first on PATH (.vscode/settings.json), so a
+# plain `flutter run -d chrome` is routed through scripts/flutter_web.sh and serves on the one port Render allows (5180).
+# Every other flutter command (analyze, test, build, pub, run on a phone, ...) goes straight to the real Flutter, unchanged.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REAL=""
+IFS=: read -ra DIRS <<< "$PATH"
+for d in "${DIRS[@]}"; do
+  [ "$d" = "$HERE" ] && continue
+  if [ -x "$d/flutter" ]; then REAL="$d/flutter"; break; fi
+done
+[ -n "$REAL" ] || { echo "INAIVO flutter shim: the real flutter command was not found on PATH." >&2; exit 127; }
+
+if [ "${1:-}" = "run" ] && [ -z "${INAIVO_FLUTTER_WEB_LAUNCHER:-}" ]; then
+  web=""; prev=""
+  for a in "${@:2}"; do
+    case "$a" in -d=*|--device-id=*) v="${a#*=}" ;; *) v=""; [ "$prev" = "-d" ] || [ "$prev" = "--device-id" ] && v="$a" ;; esac
+    case "$v" in chrome|edge|web-server) web=1 ;; esac
+    prev="$a"
+  done
+  if [ -n "$web" ]; then exec "$HERE/../flutter_web.sh" "${@:2}"; fi
+fi
+exec "$REAL" "$@"

@@ -16,8 +16,9 @@ def test_which_functions_have_a_fixed_search_path():
                 "and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')")
     unpinned = {r[0] for r in rows if not r[1]}
     assert not [r[0] for r in rows if r[2] and not r[1]], "every SECURITY DEFINER function must be pinned"
-    # 0007 pins once; 0013-0015 re-pin what they create/replace, so with the chain applied only the five inlinable RLS helpers stay unpinned
-    assert unpinned == HELPERS
+    # 0007 pins once; 0013-0015 re-pin what they create/replace; 0049 pins the five RLS helpers too (it costs their planner inlining, see the 0049 header),
+    # so nothing is left unpinned once the chain is applied. Until 0049 is applied to production exactly the five helpers are the unpinned ones.
+    assert unpinned == set()
 
 
 def test_a_temp_table_cannot_shadow_the_status_rules(world):

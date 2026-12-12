@@ -17,7 +17,7 @@ The Android platform was added with `flutter create --platforms=android` (nothin
 | Release minify/shrink | off | no custom ProGuard rules are maintained |
 
 ## API address
-`lib/data/api_client.dart`: release builds default to `https://inaivo.onrender.com`; debug builds default to `http://10.0.2.2:8000` (the emulator's name for the Mac). Override with `--dart-define=API_BASE=...`.
+`lib/data/api_client.dart`: every build defaults to the production API `https://inaivo.onrender.com`. A release build (the APK) ignores any `--dart-define=API_BASE` that is not `https://`, so it can never fall back to a local server and never depends on a computer being switched on.
 
 ## Release signing
 `android/key.properties` (git-ignored) points at a keystore outside the repo. Without it the release build stops with instructions; it never falls back to the debug key.

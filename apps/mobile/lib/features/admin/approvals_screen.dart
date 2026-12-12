@@ -8,6 +8,7 @@ import '../shell/notifications.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
+import '../common/common.dart' show plural;
 import '../catalogue/price_dialogs.dart';
 import '../shell/app_shell.dart' show approvalsProvider;
 
@@ -56,7 +57,7 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
       for (final r in rows) Padding(padding: const EdgeInsets.only(top: 3), child: Text.rich(TextSpan(style: const TextStyle(fontSize: 13), children: [
         TextSpan(text: '${r['label']}: ', style: const TextStyle(fontWeight: FontWeight.w600)),
         TextSpan(text: '${r['current'] ?? '—'}', style: const TextStyle(color: InaivoColors.inkMuted)),
-        const TextSpan(text: '  →  '),
+        const WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Icon(Icons.arrow_forward, size: 15, color: InaivoColors.inkMuted))),   // an icon, not the glyph: Anek Latin has no arrow, so a text arrow would depend on the device's fallback font
         TextSpan(text: '${r['requested'] ?? 'cleared'}', style: const TextStyle(fontWeight: FontWeight.w700)),
         if (r['conflict'] == true) const TextSpan(text: '  (changed since the request)', style: TextStyle(color: InaivoColors.brick)),
       ]))),
@@ -106,7 +107,10 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
             sub: '${c['productCode'] ?? ''} · ${c['requestType'] ?? 'Product Modification'} · requested by ${c['requestedByName'] ?? 'unknown'} · ${dateText(c['createdAt'], time: true)} · ${c['status'] ?? 'PENDING'}',
             extra: _comparison(c),
             action: admin ? actions('change', '${c['id']}', '${c['productName'] ?? 'change'}') : null)]))],
-          if (stock > 0) ...[const SizedBox(height: 16), SectionCard(title: 'Stock inwards', child: Text('$stock stock inward${stock == 1 ? '' : 's'} waiting. Stock inward is not available in the app yet.', style: const TextStyle(color: InaivoColors.inkMuted)))],
+          if (stock > 0) ...[const SizedBox(height: 16), SectionCard(title: 'Stock inwards', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${plural(stock, 'stock inward')} waiting. Review and approve ${stock == 1 ? 'it' : 'them'} on the Stock Inward page.', style: const TextStyle(color: InaivoColors.inkMuted)),
+            const SizedBox(height: 10), OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/inventory/inwards'), child: const Text('Open Stock Inward')),
+          ]))],
         ]);
       }),
     );

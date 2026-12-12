@@ -5,6 +5,7 @@ import { RouteCustomer, RouteDetail, RouteRow, UserPage, Vehicle } from "@inaivo
 import { api, apiVoid } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { useAuth } from "../../lib/auth-store.ts";
+import { Icon } from "../../components/Icon.tsx";
 import { Badge, Banner, Button, Card, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, SelectField, SkeletonRows, TextareaField, useToast } from "../../components/ui.tsx";
 
 const RT = "routes";
@@ -24,17 +25,17 @@ export function RoutesPage() {
           <EmptyState icon="map" title={role === "SALESMAN" ? "No route assigned yet" : "No routes yet"} action={manage ? <Button icon="plus" onClick={() => setEdit("new")}>Create the first route</Button> : undefined}>
             {role === "SALESMAN" ? "The agency will assign you a route." : "Create a route, then add its stops and assign a vehicle and a salesman."}</EmptyState>
         ) : (
-          <div className="x-table-wrap"><table className="x-table cards" aria-label="Routes"><thead><tr><th>Code</th><th>Route</th><th>Vehicle</th>{role !== "SALESMAN" && <th>Salesman</th>}<th className="num">Stops</th>{role !== "SALESMAN" && <th className="num">Customers</th>}<th>Status</th><th /></tr></thead><tbody>
+          <div className="x-table-wrap"><table className="x-table cards x-table--rich" aria-label="Routes"><thead><tr><th>Code</th><th>Route</th><th>Vehicle</th>{role !== "SALESMAN" && <th>Salesman</th>}<th className="num">Stops</th>{role !== "SALESMAN" && <th className="num">Customers</th>}<th>Status</th><th /></tr></thead><tbody>
             {rows.map(r => (
               <tr key={r.id}>
-                <td data-label="Code" className="strong">{r.code ?? "—"}</td>
+                <td data-label="Code">{r.code ? <span className="x-code">{r.code}</span> : "—"}</td>
                 <td className="lead"><button className="name x-linkbtn" onClick={() => setOpen(r.id)}>{r.name}</button>{r.description && <div className="muted small">{r.description}</div>}</td>
-                <td data-label="Vehicle">{r.vehicleName ?? "—"}</td>
-                {role !== "SALESMAN" && <td data-label="Salesman">{r.salesmanNames.length ? r.salesmanNames.join(", ") : "—"}</td>}
+                <td data-label="Vehicle">{r.vehicleName ? <span className="x-person"><Icon name="truck" />{r.vehicleName}</span> : <span className="muted">—</span>}</td>
+                {role !== "SALESMAN" && <td data-label="Salesman">{r.salesmanNames.length ? r.salesmanNames.map(n => <span key={n} className="x-person"><Icon name="user" />{n}</span>) : <span className="muted">—</span>}</td>}
                 <td className="num" data-label="Stops">{r.stopCount}</td>
                 {role !== "SALESMAN" && <td className="num" data-label="Customers">{r.customerCount}</td>}
                 <td data-label="Status"><Badge tone={r.active ? "success" : ""}>{r.active ? "Active" : "Inactive"}</Badge></td>
-                <td className="num"><Button sm variant="ghost" onClick={() => setOpen(r.id)}>View</Button>{manage && <Button sm variant="ghost" onClick={() => setEdit(r)}>Edit</Button>}</td>
+                <td className="num"><span className="x-row-actions"><Button sm variant="secondary" icon="eye" onClick={() => setOpen(r.id)}>View</Button>{manage && <Button sm variant="secondary" icon="edit" onClick={() => setEdit(r)}>Edit</Button>}</span></td>
               </tr>))}
           </tbody></table></div>)}
       </Card>

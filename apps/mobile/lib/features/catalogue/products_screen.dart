@@ -6,6 +6,7 @@ import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/tags.dart';
 import 'catalogue_api.dart';
 import 'product_filters.dart';
 
@@ -66,13 +67,13 @@ class _StatusTabs extends StatelessWidget {
     child: Wrap(spacing: 2, runSpacing: 2, children: [for (final (v, l, dot) in _tabs) Semantics(selected: value == v, button: true, label: l, child: InkWell(
       borderRadius: BorderRadius.circular(8), onTap: () => onChanged(v),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 36), padding: const EdgeInsets.symmetric(horizontal: 12), alignment: Alignment.center,
+        constraints: const BoxConstraints(minHeight: 36), padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(color: value == v ? Colors.white : Colors.transparent, borderRadius: BorderRadius.circular(8),
           boxShadow: value == v ? const [BoxShadow(color: Color(0x14000000), blurRadius: 3, offset: Offset(0, 1))] : null),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
+        child: Center(widthFactor: 1, child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (dot != null) Container(width: 7, height: 7, margin: const EdgeInsets.only(right: 7), decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
           Text(l, style: TextStyle(fontSize: 13.5, fontWeight: value == v ? FontWeight.w600 : FontWeight.w500, color: value == v ? InaivoColors.ink : InaivoColors.inkMuted)),
-        ]),
+        ])),
       ),
     ))]),
   );
@@ -92,7 +93,7 @@ class ProductRow extends StatelessWidget {
     final retailer = p['retailerCasePrice'] != null
       ? Text(money(p['retailerCasePrice']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: InaivoColors.forest))
       : (status == 'INACTIVE' || status == 'REJECTED' ? const Text('—') : const StatusChip(pendingRetailerPrice, tone: Tone.wait));
-    final meta = [p['category'], p['brand']].where((e) => e != null && '$e'.isNotEmpty).join(' · ');
+    final brandName = '${p['brand'] ?? ''}'.isEmpty ? null : '${p['brand']}', categoryName = '${p['category'] ?? ''}'.isEmpty ? null : '${p['category']}';
     return Semantics(label: '${p['name']}, ${p['productCode']}', child: HoverLift(radius: 12, shadow: kHoverShadowCard, child: Material(
       color: tint, borderRadius: BorderRadius.circular(12), elevation: 0,
       child: InkWell(borderRadius: BorderRadius.circular(12), onTap: () => context.go('/products/${p['id']}'), child: Container(
@@ -106,7 +107,8 @@ class ProductRow extends StatelessWidget {
               Text('${p['name']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, height: 1.25)),
               const SizedBox(height: 2),
               Text('${p['productCode']}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12, letterSpacing: .2), overflow: TextOverflow.ellipsis),
-              if (meta.isNotEmpty) Text(meta, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5), overflow: TextOverflow.ellipsis),
+              if (brandName != null || categoryName != null) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 6, runSpacing: 6, children: [
+                if (brandName != null) BrandTag(brandName), if (categoryName != null) CategoryTag(categoryName)])),
             ])),
             const SizedBox(width: 8), StatusChip.status(status),
           ]),

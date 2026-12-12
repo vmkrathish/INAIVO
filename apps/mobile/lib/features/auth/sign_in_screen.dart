@@ -1,7 +1,10 @@
+import 'dart:async' show Timer;
 import 'package:flutter/services.dart' show TextInputFormatter, TextEditingValue;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode, kIsWeb;
+import '../../data/api_client.dart' show apiBase, developerNetworkHint;
 import '../../data/api_failure.dart';
 import '../../data/auth_repository.dart';
 import '../../data/identifier.dart';
@@ -17,7 +20,7 @@ class SignInScreen extends ConsumerStatefulWidget {
 class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _id = TextEditingController();
   final _pw = TextEditingController();
-  bool _busy = false;
+  bool _busy = false, _slow = false;
   String? _idError, _pwError;
   ApiFailure? _failure;
 
@@ -32,14 +35,16 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final pwErr = _pw.text.isEmpty ? 'Enter your password' : null;
     setState(() { _idError = idErr; _pwError = pwErr; _failure = null; });
     if (idErr != null || pwErr != null) return;
-    setState(() => _busy = true);
+    setState(() { _busy = true; _slow = false; });
+    final waking = Timer(const Duration(seconds: 6), () { if (mounted && _busy) setState(() => _slow = true); });   // the free server may be asleep: say so instead of looking frozen
     try {
       await ref.read(sessionProvider.notifier).signIn(_id.text.trim(), _pw.text);
       _pw.clear();   // the router now moves to the app
     } catch (e) {
       if (mounted) setState(() => _failure = ApiFailure.from(e));   // typed values stay in the form
     } finally {
-      if (mounted) setState(() => _busy = false);
+      waking.cancel();
+      if (mounted) setState(() { _busy = false; _slow = false; });
     }
   }
 
@@ -61,6 +66,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
         onChanged: (_) { if (_pwError != null) setState(() => _pwError = null); }),
       Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _busy ? null : () => context.push('/request-password-reset'), child: const Text('Request Password Reset'))),
       if (f != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: _ErrorBanner(failure: f, onRetry: f.isNetwork ? _submit : null)),
+      if (_slow) const Padding(padding: EdgeInsets.only(bottom: 10), child: Text('Still connecting. The server may be waking up after being idle; this can take up to a minute.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       FilledButton(
         onPressed: (_busy || validateIdentifier(_id.text) != null) ? null : _submit,
         child: _busy ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: InaivoColors.inkMuted)), SizedBox(width: 10), Text('Signing in')]) : const Text('Sign in'),
@@ -88,6 +94,7 @@ class _ErrorBanner extends StatelessWidget {
       const SizedBox(width: 10),
       Expanded(child: Text.rich(TextSpan(style: const TextStyle(color: InaivoColors.brick, fontSize: 13.5), children: [
         TextSpan(text: failure.signInMessage),
+        if (failure.isNetwork && developerNetworkHint(base: apiBase, release: kReleaseMode, webOrigin: kIsWeb ? Uri.base.origin : null) != null) TextSpan(text: '\n${developerNetworkHint(base: apiBase, release: kReleaseMode, webOrigin: kIsWeb ? Uri.base.origin : null)}', style: const TextStyle(fontSize: 12)),
         if (onRetry != null) WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(padding: const EdgeInsets.only(left: 8), child: InkWell(onTap: onRetry, child: const Text('Retry', style: TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))),
       ]))),
     ]),

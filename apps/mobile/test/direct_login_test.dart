@@ -17,6 +17,7 @@ class _NewUserAuth implements AuthApi {
   @override Future<AuthUser?> restore() async => null;
   @override Future<AuthUser> signIn(String identifier, String password) async { signIns++; return _fresh; }
   @override Future<void> signOut() async {}
+  @override Future<bool> sessionIsOver() async => true;
 }
 
 class _Server implements HttpClientAdapter {

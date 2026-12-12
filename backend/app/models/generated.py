@@ -881,7 +881,6 @@ class AgencyProfile(Base):
     invoice_prefix: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'INV'::character varying"))
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, server_default=text("'Asia/Kolkata'::character varying"))
     currency_code: Mapped[str] = mapped_column(CHAR(3), nullable=False, server_default=text("'INR'::bpchar"))
-    tax_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('true'))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     gstin: Mapped[Optional[str]] = mapped_column(String(15))

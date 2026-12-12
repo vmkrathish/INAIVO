@@ -40,11 +40,11 @@ void main() {
       expect(totals, findsOneWidget);
       String row(String label) => ((t.widget(find.descendant(of: totals, matching: find.text(label)).first) as Text).data!);
       for (final l in ['Gross Product Amount', 'Discount', 'Current Invoice Amount', 'Previous Outstanding', 'Total Payable', 'Payment Received', 'Remaining Balance']) { expect(row(l), l); }
-      expect(find.descendant(of: totals, matching: find.text('-Rs. 100.00')), findsOneWidget);          // discount
-      expect(find.descendant(of: totals, matching: find.text('Rs. 500.00')), findsOneWidget);           // previous outstanding
-      expect(find.descendant(of: totals, matching: find.text('Rs. 1,600.00')), findsOneWidget);         // total payable
-      expect(find.descendant(of: totals, matching: find.text('-Rs. 300.00')), findsOneWidget);          // payment received
-      expect(find.descendant(of: totals, matching: find.text('Rs. 1,300.00')), findsOneWidget);         // remaining
+      expect(find.descendant(of: totals, matching: find.text('-₹100.00')), findsOneWidget);          // discount
+      expect(find.descendant(of: totals, matching: find.text('₹500.00')), findsOneWidget);           // previous outstanding
+      expect(find.descendant(of: totals, matching: find.text('₹1,600.00')), findsOneWidget);         // total payable
+      expect(find.descendant(of: totals, matching: find.text('-₹300.00')), findsOneWidget);          // payment received
+      expect(find.descendant(of: totals, matching: find.text('₹1,300.00')), findsOneWidget);         // remaining
       expect(find.text('33AAAPL1234C1Z5'), findsOneWidget);                                             // buyer GST under Bill to
     });
     testWidgets('no discount row without a discount; a percentage discount is labelled; the old balance labels are gone', (t) async {
@@ -97,7 +97,7 @@ void main() {
       expect(find.textContaining('cannot be more than 100'), findsWidgets);
       await t.enterText(find.byKey(const Key('discount-value')), '10'); await t.enterText(find.byKey(const Key('discount-reason')), 'Festival'); await t.pumpAndSettle();
       expect(find.byKey(const Key('discount-estimate')), findsOneWidget);
-      expect((t.widget(find.byKey(const Key('discount-estimate'))) as Text).data, contains('discount Rs. 45.00'));
+      expect((t.widget(find.byKey(const Key('discount-estimate'))) as Text).data, contains('discount ₹45.00'));
       final save = find.text('Save draft and preview'); await t.ensureVisible(save); await t.tap(save); await t.pumpAndSettle();
       final put = server.calls.firstWhere((c) => c.method == 'PUT'); expect((put.data as Map)['discount'], {'type': 'PERCENT', 'value': '10', 'reason': 'Festival'});
     });

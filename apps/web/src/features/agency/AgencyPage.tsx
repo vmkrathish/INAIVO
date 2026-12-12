@@ -14,7 +14,7 @@ import { ImagePicker } from "../../components/ImagePicker.tsx";
 import { BankSelect } from "../../components/BankSelect.tsx";
 
 type Values = z.input<typeof AgencyProfileIn>;
-const EMPTY: Values = { legalName: "", displayName: "", ownerName: "", gstin: "", addressLine1: "", addressLine2: "", locality: "", city: "", district: "", state: "", postalCode: "", countryCode: "IN", phone: "", email: "", invoicePrefix: "INV", invoiceFooter: "", timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true };
+const EMPTY: Values = { legalName: "", displayName: "", ownerName: "", gstin: "", addressLine1: "", addressLine2: "", locality: "", city: "", district: "", state: "", postalCode: "", countryCode: "IN", phone: "", email: "", invoicePrefix: "INV", invoiceFooter: "", timezone: "Asia/Kolkata", currencyCode: "INR" };
 
 import { AgencyCardPage } from "./AgencyCardPage.tsx";
 
@@ -52,7 +52,7 @@ function AgencyAdminPage() {
     mutationFn: async () => { const id = await apiUpload(file!, "agency_logo"); return api("/agency/logo", { method: "PUT", body: JSON.stringify({ fileId: id }) }, AgencyProfile); },
     onSuccess: saved => {
       const old = p?.logoFileId;
-      qc.setQueryData(["agency", "profile"], saved);                                      // the header and this page change at once, before the refetch below confirms it
+      qc.setQueryData(["agency", "profile"], saved); qc.setQueryData(["agency", "header"], saved);                                      // the header and this page change at once, before the refetch below confirms it
       if (old && old !== saved.logoFileId) { qc.removeQueries({ queryKey: ["signed-url", old] }); forgetPictureLinks([old]); }   // never show the replaced picture again
       void refreshAgency(qc).catch(() => undefined);
       setFile(null); toast.success("Agency logo updated.");
@@ -109,7 +109,6 @@ function AgencyAdminPage() {
               <div className="x-inv-block"><Field label="UPI payee name" disabled={dis} placeholder="Name shown in the UPI app" help="Optional. The name a customer's UPI app shows when they scan the invoice QR code. If empty, the agency name is used." {...register("upiPayeeName")} error={errors.upiPayeeName?.message} /></div>
               <div className="x-inv-block"><Field label="FSSAI License / Registration Number" disabled={dis} inputMode="numeric" maxLength={14} help="Optional. 14 digits, numbers only. Printed on invoices and documents when set." {...register("fssaiNumber")} error={errors.fssaiNumber?.message} /></div>
               <div className="x-inv-block"><TextareaField label="Invoice declaration" disabled={dis} help="Optional. Printed on invoices exactly as you write it. Nothing is added for you." {...register("invoiceDeclaration")} error={errors.invoiceDeclaration?.message} /></div>
-              <div className="x-inv-block"><label className="x-check"><input type="checkbox" disabled={dis} {...register("taxEnabled")} /><span>Apply tax on invoices <span className="muted small">(tax is only calculated for products with a verified HSN and rate; none is assumed)</span></span></label></div>
             </div></section>
             {admin && <div className="x-form-foot"><Button type="submit" loading={save.isPending} disabled={!isDirty && !notSet}>Save profile</Button></div>}
           </form>
@@ -118,7 +117,7 @@ function AgencyAdminPage() {
           <CardHead title="Agency logo" sub="Shown in the header. Not the INAIVO app logo." />
           <div className="x-card-pad" style={{ display: "grid", gap: 16 }}>
             <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
-              <Viewable fileId={p?.logoFileId} label={`${p?.displayName ?? "Agency"} logo`}><div className="x-thumb lg" style={{ background: "#fff" }}><SignedImage fileId={p?.logoFileId} alt={`${p?.displayName ?? "Agency"} logo`} fallback={<span style={{ fontSize: 34, fontWeight: 700, color: "var(--forest)" }}>{initials(p?.displayName ?? "A")}</span>} /></div></Viewable>
+              <Viewable fileId={p?.logoFileId} label={`${p?.displayName ?? "Agency"} logo`}><div className="x-thumb lg x-logo-thumb" style={{ background: "#fff" }}><SignedImage fileId={p?.logoFileId} alt={`${p?.displayName ?? "Agency"} logo`} fallback={<span style={{ fontSize: 34, fontWeight: 700, color: "var(--forest)" }}>{initials(p?.displayName ?? "A")}</span>} /></div></Viewable>
               <div className="muted small">{p?.logoFileId ? "This is the logo shown to your team." : "No logo uploaded yet. Initials are shown instead."}</div>
             </div>
             {admin ? <>

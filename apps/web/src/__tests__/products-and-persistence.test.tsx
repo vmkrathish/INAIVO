@@ -70,7 +70,7 @@ describe("products screen: every state ends", () => {
 
 describe("agency profile: save, reload, persistence", () => {
   const base = { legalName: "SRS Agency", displayName: "SRS Agency", gstin: "33BBUPK9981Q1ZC", addressLine1: "D.no 101, Vayakkadhu", addressLine2: null, locality: null, city: "Salem", district: "Salem", state: "Tamil Nadu", postalCode: "637301",
-    countryCode: "IN", phone: "9865882977", email: "srsagenciesandco@gmail.com", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true, ownerName: "M Kumar", logoFileId: null, updatedAt: "2026-11-14T00:00:00Z" };
+    countryCode: "IN", phone: "9865882977", email: "srsagenciesandco@gmail.com", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", ownerName: "M Kumar", logoFileId: null, updatedAt: "2026-11-14T00:00:00Z" };
   let stored: Record<string, unknown>;
   beforeEach(() => {
     stored = { ...base }; asAdmin(["agency:read", "agency:write"]);

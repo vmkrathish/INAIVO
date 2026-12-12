@@ -5,8 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
-import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
+import '../common/common.dart' show SimpleTable;
 import 'role_dashboards.dart';
 import 'customer_dashboard.dart';
 import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
@@ -50,52 +50,16 @@ class DashboardScreen extends ConsumerWidget {
   }
 }
 
-/// One colour treatment per metric: a soft tinted tile, a strong accent for the icon and the left edge. Same palette as the web dashboard.
-class DashAccent {
-  final Color fg, bg;
-  const DashAccent(this.fg, this.bg);
-  static const green = DashAccent(Color(0xFF1F7A3D), Color(0xFFE8F4EC));
-  static const teal = DashAccent(Color(0xFF0F766E), Color(0xFFE3F3F1));
-  static const violet = DashAccent(Color(0xFF6D4BC4), Color(0xFFEFEAFB));
-  static const blue = DashAccent(Color(0xFF1F5FBF), Color(0xFFE6EFFB));
-  static const rose = DashAccent(Color(0xFFBE3A5B), Color(0xFFFBE9EE));
-  static const slate = DashAccent(Color(0xFF475569), Color(0xFFEAEFF4));
-  static const amber = DashAccent(Color(0xFFB45309), Color(0xFFFDF1DC));
-}
-
 /// The smaller lines under the godown total: whole cases (each product in its own pack size) and the loose pieces left over.
 List<String> godownSplitLines(Map<String, dynamic> stock) => [
   '${whole((stock['godownCases'] as num?) ?? 0)} Cases (mixed packs)',
   '${whole((stock['godownLoosePieces'] as num?) ?? 0)} Loose Pieces',
 ];
 
-class _Stat extends StatelessWidget {
-  final String label; final Object value; final IconData icon; final String hint; final String? to; final DashAccent accent; final List<String> extraLines;
-  const _Stat(this.label, this.value, this.icon, this.hint, {this.to, this.accent = DashAccent.green, this.extraLines = const []});
-  @override
-  Widget build(BuildContext context) {
-    final compact = Screen.isPhone(MediaQuery.sizeOf(context).width);
-    return Semantics(label: '$label: ${value is num ? whole(value) : value}', child: HoverLift(enabled: to != null, radius: 14, lift: 1, shadow: kHoverShadowStat, child: Material(
-      color: accent.bg, borderRadius: BorderRadius.circular(14), clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: to == null ? null : () => context.go(to!), child: Container(
-        padding: EdgeInsets.fromLTRB(compact ? 12 : 16, compact ? 12 : 14, compact ? 10 : 14, compact ? 12 : 14),
-        decoration: BoxDecoration(border: Border(left: BorderSide(color: accent.fg, width: 4))),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
-            Container(width: 34, height: 34, decoration: BoxDecoration(color: accent.fg, borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: Colors.white, size: 19)),
-            const SizedBox(width: 8),
-            Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: accent.fg, fontSize: compact ? 12 : 13, fontWeight: FontWeight.w600, height: 1.2))),
-          ]),
-          const SizedBox(height: 10),
-          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value is num ? whole(value) : '$value', style: TextStyle(fontSize: compact ? 26 : 30, fontWeight: FontWeight.w700, color: InaivoColors.ink, height: 1.05))),
-          const SizedBox(height: 4),
-          Text(hint, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5, height: 1.25)),
-          for (final l in extraLines) Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11, height: 1.25)),
-        ]),
-      )),
-    )));
-  }
-}
+/// The web stat tile (see [StatTile]); the dashboard passes its hint as the fourth argument.
+// ignore: non_constant_identifier_names
+Widget _Stat(String label, Object value, IconData icon, String hint, {String? to, StatTone accent = StatTone.green, List<String> extraLines = const []}) =>
+  StatTile(label, value, icon, hint: hint, to: to, tone: accent, extraLines: extraLines);
 
 class _Body extends StatelessWidget {
   final Map<String, dynamic> d; final AuthUser user; final int resetCount;
@@ -108,28 +72,27 @@ class _Body extends StatelessWidget {
     final threshold = stock['lowStockThresholdCases'];
     final pendingTotal = approvals['total'] as int;
     final stats = <Widget>[
-      _Stat('Total products', products['total'], Icons.inventory_2_outlined, '${products['pending']} pending · ${products['inactive']} inactive', to: '/products', accent: DashAccent.teal),
-      _Stat('Active products', products['approved'], Icons.check_circle_outline, 'Approved and on sale', to: '/products', accent: DashAccent.green),
-      _Stat('Customers', people['customers'], Icons.storefront_outlined, 'Active shops', to: '/customers', accent: DashAccent.violet),
-      _Stat('Office staff', people['officeStaff'], Icons.badge_outlined, 'Active accounts', to: '/office-staff', accent: DashAccent.blue),
-      _Stat('Salesmen', people['salesmen'], Icons.local_shipping_outlined, 'Active accounts', to: '/salesmen', accent: DashAccent.rose),
-      _Stat('Godown stock', stock['godownPieces'], Icons.warehouse_outlined, 'Pieces on hand', accent: DashAccent.slate, extraLines: godownSplitLines(stock)),
-      _Stat('Low-stock products', stock['lowStockCount'], Icons.warning_amber_outlined, 'Under $threshold cases in the godown', accent: (stock['lowStockCount'] as int) > 0 ? DashAccent.amber : DashAccent.green),
-      _Stat('Pending approvals', pendingTotal, Icons.schedule, '${approvals['products']} products · ${approvals['prices']} prices · ${approvals['changeRequests']} changes', to: '/approvals', accent: pendingTotal > 0 ? DashAccent.amber : DashAccent.green),
+      _Stat('All products', products['total'], Icons.inventory_2_outlined, '${products['approved']} approved · ${products['inactive']} inactive · ${products['pending']} pending · ${products['rejected']} rejected', to: '/products', accent: StatTone.teal),
+      _Stat('Approved products', products['approved'], Icons.check_circle_outline, 'Approved and on sale; inactive ones are not counted', to: '/products', accent: StatTone.green),
+      _Stat('Customers', people['customers'], Icons.storefront_outlined, 'Active shops', to: '/customers', accent: StatTone.violet),
+      _Stat('Office staff', people['officeStaff'], Icons.badge_outlined, 'Active accounts', to: '/office-staff', accent: StatTone.info),
+      _Stat('Salesmen', people['salesmen'], Icons.local_shipping_outlined, 'Active accounts', to: '/salesmen', accent: StatTone.rose),
+      _Stat('Godown stock', stock['godownPieces'], Icons.warehouse_outlined, 'Pieces on hand', accent: StatTone.slate, extraLines: godownSplitLines(stock)),
+      _Stat('Low-stock products', stock['lowStockCount'], Icons.warning_amber_outlined, 'Under $threshold cases in the godown', accent: (stock['lowStockCount'] as int) > 0 ? StatTone.warn : StatTone.amber),
+      _Stat('Pending approvals', pendingTotal, Icons.schedule, '${approvals['products']} products · ${approvals['prices']} prices · ${approvals['changeRequests']} changes', to: '/approvals', accent: pendingTotal > 0 ? StatTone.warn : StatTone.amber),
     ];
     final categoryCard = SectionCard(title: 'Stock by category', subtitle: 'Pieces held in the godown', child: (stock['godownPieces'] as int) == 0
       ? const EmptyState(title: 'No stock recorded yet', body: 'Godown stock appears here once stock inward is approved.', icon: Icons.warehouse_outlined)
       : _Bars([for (final c in cats) (c['name'] as String, (c['pieces'] as num).toDouble())]));
     final lowCard = SectionCard(title: 'Low-stock products', subtitle: 'Below $threshold cases in the godown (default rule)', child: low.isEmpty
       ? EmptyState(title: 'Nothing is running low', body: 'Every approved product has at least $threshold cases.', icon: Icons.check_circle_outline)
-      : Column(children: [for (final p in low) ListTile(dense: true, contentPadding: EdgeInsets.zero, onTap: () => context.go('/products/${p['productId']}'),
-          title: Text(p['name'] as String, style: const TextStyle(fontWeight: FontWeight.w500)), subtitle: Text(p['productCode'] as String),
-          trailing: Text('${whole(p['pieces'])} pcs · ${p['cases'] ?? '—'} cases', style: const TextStyle(fontSize: 13)))]));
+      : SimpleTable(headers: const ['Product', 'In godown', 'Cases'], numeric: const {1, 2}, onRowTap: (i) => context.go('/products/${low[i]['productId']}'),
+          data: [for (final p in low) ['${p['name']}\n${p['productCode']}', '${whole(p['pieces'])} pcs', '${p['cases'] ?? '—'}']]));
     final quick = SectionCard(title: 'Quick actions', child: Column(children: [
       if (user.can('product:write')) _Quick(Icons.add, 'Add product', () => context.go('/products/new')),
       if (user.can('user:create:staff') || user.can('user:create:customer')) _Quick(Icons.group_add_outlined, 'Create user', () => context.go('/users/new')),
       if (user.can('user:create:customer')) _Quick(Icons.storefront_outlined, 'Add customer', () => context.go('/users/new?role=CUSTOMER')),
-      const _Quick(Icons.move_to_inbox_outlined, 'Record stock inward', null, soon: true),
+      if (user.can('inventory:write')) _Quick(Icons.move_to_inbox_outlined, 'Record stock inward', () => context.go('/inventory/inwards/new')),
       _Quick(Icons.inventory_2_outlined, 'View products', () => context.go('/products')),
       _Quick(Icons.apartment_outlined, 'Manage agency profile', () => context.go('/agency')),
     ]));
@@ -138,24 +101,20 @@ class _Body extends StatelessWidget {
       ('Inactive', (products['inactive'] as num).toDouble(), const Color(0xFF9AA59D)), ('Rejected', (products['rejected'] as num).toDouble(), const Color(0xFFB4412B))]));
     final salesCard = SectionCard(title: 'Sales and collections', subtitle: 'From recorded orders and confirmed payments', child: sales['hasData'] != true
       ? const EmptyState(title: 'No sales recorded yet', body: 'Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.', icon: Icons.trending_up)
-      : ResponsiveGrid(maxColumns: 2, phoneColumns: 2, gap: 12, children: [_kv('Orders', '${sales['orders']}'), _kv('Payments received', '${sales['payments']}'), _kv('Invoiced', money(sales['invoicedTotal'])), _kv('Collected', money(sales['collectedTotal']))]));
+      : ResponsiveGrid(maxColumns: 2, phoneColumns: 2, gap: 12, children: [_kv('Orders', '${sales['orders']}'), _kv('Payments received', '${sales['payments']}'), _kv('Invoiced (issued invoices)', money(sales['invoicedTotal'])), if ((sales['draftCount'] as num? ?? 0) > 0) _kv('Drafts, not counted (${sales['draftCount']})', money(sales['draftTotal'])), _kv('Collected', money(sales['collectedTotal']))]));
     final bestCard = SectionCard(title: 'Best-selling products', subtitle: 'By pieces ordered', child: best.isEmpty
       ? const EmptyState(title: 'No sales data yet', body: "The best sellers appear once customers' orders exist.", icon: Icons.emoji_events_outlined)
       : _Bars([for (final b in best) (b['name'] as String, (b['pieces'] as num).toDouble())], unit: ' pcs'));
 
     return LayoutBuilder(builder: (context, c) {
-      final wide = c.maxWidth >= 1000;
+      final wide = MediaQuery.sizeOf(context).width > 1180;   // the web breakpoint (`.x-grid.main-side` stacks at 1180 px and below), measured on the window, not the content
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (resetCount > 0) Padding(padding: const EdgeInsets.only(bottom: 16), child: Container(
-          width: double.infinity, padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)),
-          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text('$resetCount password reset ${resetCount == 1 ? 'request is' : 'requests are'} waiting.', style: const TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w700)),
-            TextButton(onPressed: () => context.go('/password-reset-requests'), child: const Text('Review them now'))]))),
-        if (pendingTotal > 0 && user.can('product:approve')) Padding(padding: const EdgeInsets.only(bottom: 16), child: Container(
-          width: double.infinity, padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)),
-          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text('$pendingTotal ${pendingTotal == 1 ? 'item is' : 'items are'} waiting for approval.', style: const TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w700)),
-            TextButton(onPressed: () => context.go('/approvals'), child: const Text('Review them now'))]))),
+        if (resetCount > 0) InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 16), child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('$resetCount password reset ${resetCount == 1 ? 'request is' : 'requests are'} waiting.', style: const TextStyle(fontWeight: FontWeight.w700)),
+          InkWell(onTap: () => context.go('/password-reset-requests'), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Review them now', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))])),
+        if (pendingTotal > 0 && user.can('product:approve')) InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 16), child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('$pendingTotal ${pendingTotal == 1 ? 'item is' : 'items are'} waiting for approval.', style: const TextStyle(fontWeight: FontWeight.w700)),
+          InkWell(onTap: () => context.go('/approvals'), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Review them now', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))])),
         ResponsiveGrid(maxColumns: 4, tabletColumns: 3, phoneColumns: 2, gap: 12, children: stats),
         const SizedBox(height: 18),
         if (wide) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -178,11 +137,11 @@ class _Body extends StatelessWidget {
 }
 
 class _Quick extends StatelessWidget {
-  final IconData icon; final String label; final VoidCallback? onTap; final bool soon;
-  const _Quick(this.icon, this.label, this.onTap, {this.soon = false});
+  final IconData icon; final String label; final VoidCallback onTap;
+  const _Quick(this.icon, this.label, this.onTap);
   @override
-  Widget build(BuildContext context) => ListTile(dense: true, minTileHeight: 46, contentPadding: const EdgeInsets.symmetric(horizontal: 4), enabled: !soon, onTap: onTap,
-    leading: Icon(icon, color: soon ? InaivoColors.lineStrong : InaivoColors.forest), title: Text(label), trailing: soon ? const StatusChip('Soon') : const Icon(Icons.chevron_right, size: 20));
+  Widget build(BuildContext context) => ListTile(dense: true, minTileHeight: 46, contentPadding: const EdgeInsets.symmetric(horizontal: 4), onTap: onTap,
+    leading: Icon(icon, color: InaivoColors.forest), title: Text(label), trailing: const Icon(Icons.chevron_right, size: 20));
 }
 
 class _Bars extends StatelessWidget {

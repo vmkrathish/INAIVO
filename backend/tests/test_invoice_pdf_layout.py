@@ -138,13 +138,13 @@ def test_prices_inclusive_of_gst_is_printed_with_the_totals_for_issued_and_draft
 def test_bank_details_print_only_what_the_agency_saved_and_never_a_made_up_value():
     c = ctx(2); c["agency"] = {**AG, "bank_name": "Test Bank", "bank_account_number": "100200300400", "bank_ifsc": "TEST0ABC123"}
     t = text(render_invoice_pdf(c), 1)
-    for needle in ("Bank Details", "Test Bank", "100200300400", "TEST0ABC123"):
+    for needle in ("Bank Details", "Bank Name", "Test Bank", "Account Number", "100200300400", "IFSC Code", "TEST0ABC123"):
         assert needle in t, needle
     none = text(render_invoice_pdf(ctx(2)), 1)
-    assert "Bank Details" not in none and "A/c No." not in none and "IFSC" not in none          # no bank saved: no block, no placeholder
+    assert "Bank Details" not in none and "Account Number" not in none and "IFSC" not in none          # no bank saved: no block, no placeholder
     part = ctx(2); part["agency"] = {**AG, "bank_name": "Some Bank"}
     p = text(render_invoice_pdf(part), 1)
-    assert "Some Bank" in p and "A/c No." not in p and "IFSC" not in p
+    assert "Some Bank" in p and "Account Number" not in p and "IFSC" not in p
 
 
 def test_signatures_sit_left_and_lower_middle_and_the_bank_block_does_not_overlap_the_totals():
@@ -243,3 +243,22 @@ def test_a_multi_page_invoice_keeps_totals_and_signatures_on_the_last_page_only(
     assert "Prices Inclusive of GST" in text(pdf, n) and "Recipient's Signature" in text(pdf, n)
     for p in range(1, n):
         assert "Prices Inclusive of GST" not in text(pdf, p)
+
+
+def test_bank_details_read_account_number_then_bank_name_then_ifsc_and_the_account_number_is_never_masked():
+    c = ctx(2); c["agency"] = {**AG, "bank_name": "Test Bank", "bank_account_number": "1684135000009216", "bank_ifsc": "TEST0ABC123"}
+    t = text(render_invoice_pdf(c), 1)
+    assert "1684135000009216" in t                                                              # the whole number, no X / * masking
+    assert t.index("Account Number") < t.index("Bank Name") < t.index("IFSC Code")
+
+
+def test_a_saved_logo_is_drawn_in_the_header_at_the_larger_size_with_its_own_proportions():
+    from io import BytesIO
+    from PIL import Image
+    from app.services import invoice_pdf as ip
+    assert (ip.LOGO_W, ip.LOGO_H) == (120.0, 80.0) and ip.LOGO_W / ip.LOGO_H == 1.5           # moderately larger than the old 96 x 66 box, same 3:2 shape as the real logo
+    assert ip.LOGO_H + 8 <= ip.HEADER_H                                                         # the header grows with the logo: it keeps a margin and is never clipped
+    buf = BytesIO(); Image.new("RGB", (300, 200), (20, 90, 40)).save(buf, "PNG")
+    c = ctx(1); c["logo"] = buf.getvalue()
+    with_logo, without = render_invoice_pdf(c), render_invoice_pdf(ctx(1))
+    assert b"/Subtype /Image" in with_logo and b"/Subtype /Image" not in without                # no logo saved: nothing is drawn, no placeholder

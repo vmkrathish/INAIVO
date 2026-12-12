@@ -52,9 +52,55 @@ class Settings(BaseSettings):
 
 
     cors_origins: str = "http://localhost:5173,http://localhost:5174"  # web app (Vite) and Flutter web (flutter run --web-port 5174)
+    # Per-IP request limits (login, refresh, password reset, scheduler token...). ON unless explicitly set to false; it is read once at start-up (create_app).
     rate_limit_enabled: bool = True
+    # Comma-separated IP addresses / CIDR ranges of the reverse proxies whose X-Forwarded-For header may be believed (Render's edge, for example). Empty (the default)
+    # means no header is ever trusted and the TCP peer address is the client. The header is only read when the TCP peer itself is inside one of these ranges.
+    trusted_proxy_cidrs: str = ""
     login_max_failures: int = 5
     login_lock_minutes: int = 15
+
+    # Shared secret for the scheduled reminder call (POST /api/v1/internal/reminders/run). Unset = the endpoint does not exist (404). Never sent to any app; set it only on the server and in the scheduler.
+    scheduler_secret: SecretStr | None = None
+
+    # Development only: a folder OUTSIDE the repository holding images exported by hand from the authorised Supabase environment, laid out as <bucket>/<object path>. Unset = no local image source. Refused when ENV=production.
+    local_image_dir: str | None = None
+    # Development only: serve the EXISTING Supabase images on localhost through the normal signed-link pipeline, read-only. The Supabase URL and service key must come from the shell
+    # that starts the local API (never from a file). Only signed download links can be created; uploads, deletes and bucket changes are refused. Refused when ENV=production.
+    local_storage_readonly: bool = False
+
+    @field_validator("local_image_dir", mode="before")
+    @classmethod
+    def _local_image_dir(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        from pathlib import Path
+
+        p = Path(str(v).strip()).expanduser()
+        if not p.is_absolute():
+            raise ValueError("LOCAL_IMAGE_DIR must be an absolute path")
+        for parent in [p, *p.parents]:
+            if (parent / ".git").exists():
+                raise ValueError("LOCAL_IMAGE_DIR must be outside any Git repository")
+        return str(p)
+
+    @model_validator(mode="after")
+    def _no_local_images_in_production(self):
+        if self.local_image_dir and self.env.lower() == "production":
+            raise ValueError("LOCAL_IMAGE_DIR is a development-only setting and is refused when ENV=production")
+        if self.local_storage_readonly and self.env.lower() == "production":
+            raise ValueError("LOCAL_STORAGE_READONLY is a development-only setting and is refused when ENV=production")
+        return self
+
+    @field_validator("scheduler_secret", mode="before")
+    @classmethod
+    def _scheduler_secret(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        raw = v.get_secret_value() if isinstance(v, SecretStr) else str(v)
+        if len(raw.strip()) < 32 or raw.lower().startswith(("replace", "change", "secret")):
+            raise ValueError("SCHEDULER_SECRET must be a random string of at least 32 characters (or left empty to disable the scheduled endpoint)")
+        return raw.strip()
 
     @field_validator("database_url", "migration_database_url", mode="before")
     @classmethod

@@ -18,6 +18,8 @@ import { ProductFormPage } from "./features/catalogue/ProductFormPage.tsx";
 import { MastersPage } from "./features/catalogue/MastersPage.tsx";
 import { PricingPage } from "./features/catalogue/PricingPage.tsx";
 import { UsersPage } from "./features/users/UsersPage.tsx";
+import { CustomersPage } from "./features/customers/CustomersPage.tsx";
+import { CustomerDetailPage } from "./features/customers/CustomerDetailPage.tsx";
 import { UserDetailPage } from "./features/users/UserDetailPage.tsx";
 import { UserFormPage } from "./features/users/UserFormPage.tsx";
 import { ApprovalsPage } from "./features/approvals/ApprovalsPage.tsx";
@@ -25,6 +27,12 @@ import { AgencyPage } from "./features/agency/AgencyPage.tsx";
 import { GodownStockPage } from "./features/inventory/GodownStockPage.tsx";
 import { StockInwardPage } from "./features/inventory/StockInwardPage.tsx";
 import { VehiclesPage } from "./features/inventory/VehiclesPage.tsx";
+import { PaymentsPage } from "./features/payments/PaymentsPage.tsx";
+import { PaymentDetailPage } from "./features/payments/PaymentDetailPage.tsx";
+import { PAYMENTS_PAUSED } from "./lib/features.ts";
+import { DeliveriesPage } from "./features/deliveries/DeliveriesPage.tsx";
+import { SettingsPage } from "./features/settings/SettingsPage.tsx";
+import { DeliveryDetailPage } from "./features/deliveries/DeliveryDetailPage.tsx";
 import { DispatchPage } from "./features/dispatch/DispatchPage.tsx";
 import { DispatchesPage } from "./features/dispatch/DispatchesPage.tsx";
 import { DispatchDetailPage } from "./features/dispatch/DispatchDetailPage.tsx";
@@ -111,7 +119,13 @@ function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; mes
 /** Signed in, and not stuck on a temporary password: otherwise the only place to go is the change-password page. */
 function Protected() {
   const user = useAuth(s => s.user), loc = useLocation(), { state, message, retry } = useSessionCheck();
-  if (state === "checking") return <Splash message="Checking your session" />;
+  const [slow, setSlow] = useState(false);   // the hosted server sleeps when idle; say so instead of leaving a silent spinner
+  useEffect(() => {
+    if (state !== "checking") { setSlow(false); return; }
+    const id = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(id);
+  }, [state]);
+  if (state === "checking") return <Splash message={slow ? "Waking the INAIVO server. After a quiet period the first start can take up to a minute" : "Checking your session"} />;
   if (state === "offline") return (
     <div className="x-splash"><div className="x-splash-lockup"><img src="/brand/inaivo-logo-128.png" alt="INAIVO" width={72} height={72} /><div className="x-splash-name">INAIVO</div></div>
       <div className="x-splash-offline" role="alert"><p>{message}</p><Button onClick={retry} icon="refresh">Retry</Button>
@@ -161,13 +175,19 @@ export function App() {
         <Route path="users" element={<Guard anyOf={["user:create:staff"]}><UsersPage /></Guard>} />
         <Route path="office-staff" element={<Guard anyOf={["user:create:staff"]}><UsersPage role="OFFICE_STAFF" /></Guard>} />
         <Route path="salesmen" element={<Guard anyOf={["user:create:staff"]}><UsersPage role="SALESMAN" /></Guard>} />
-        <Route path="customers" element={<Guard anyOf={["user:read:customer"]}><UsersPage role="CUSTOMER" /></Guard>} />
+        <Route path="customers" element={<Guard anyOf={["user:read:customer"]}><CustomersPage /></Guard>} />
+        <Route path="customers/:id" element={<Guard anyOf={["user:read:customer"]}><CustomerDetailPage /></Guard>} />
         <Route path="users/new" element={<Guard anyOf={["user:create:staff", "user:create:customer"]}><UserFormPage /></Guard>} />
         <Route path="users/:id" element={<Guard anyOf={["user:read:customer"]}><UserDetailPage /></Guard>} />
         <Route path="users/:id/edit" element={<Guard anyOf={["user:update", "user:update:customer"]}><UserFormPage /></Guard>} />
         <Route path="inventory/stock" element={<Guard anyOf={["inventory:read"]}><GodownStockPage /></Guard>} />
         <Route path="inventory/inwards" element={<StockInwardPage />} />
         <Route path="inventory/vehicles" element={<VehiclesPage />} />
+        <Route path="payments" element={PAYMENTS_PAUSED ? <Navigate to="/" replace /> : <Guard anyOf={["payment:read"]}><PaymentsPage /></Guard>} />
+        <Route path="payments/:id" element={PAYMENTS_PAUSED ? <Navigate to="/" replace /> : <Guard anyOf={["payment:read"]}><PaymentDetailPage /></Guard>} />
+        <Route path="settings" element={<Guard anyOf={["settings:read"]}><SettingsPage /></Guard>} />
+        <Route path="deliveries" element={<Guard anyOf={["delivery:read"]}><DeliveriesPage /></Guard>} />
+        <Route path="deliveries/:id" element={<Guard anyOf={["delivery:read"]}><DeliveryDetailPage /></Guard>} />
         <Route path="dispatches" element={<Guard anyOf={["dispatch:read"]}><DispatchesPage /></Guard>} />
         <Route path="dispatches/new" element={<Guard anyOf={["dispatch:read"]}><DispatchPage /></Guard>} />
         <Route path="dispatches/:id" element={<Guard anyOf={["dispatch:read"]}><DispatchDetailPage /></Guard>} />

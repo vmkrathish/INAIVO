@@ -49,7 +49,7 @@ void main() {
     await t.enterText(find.byKey(const Key('cases-field')), '0'); await t.pump(); expect(find.textContaining('greater than zero'), findsWidgets);
   });
   testWidgets('the amount follows the corrected quantity', (t) async {
-    await open(t, 12, 600);                                      // stock: 50 cases at Rs.480 a case
+    await open(t, 12, 600);                                      // stock: 50 cases at ₹480 a case
     await t.enterText(find.byKey(const Key('case-rate-field')), '480'); await t.pump();
     await type(t, '500000', '');
     expect(cases(t), '50'); expect(find.textContaining('24,000.00'), findsWidgets);

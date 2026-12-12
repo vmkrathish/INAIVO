@@ -95,7 +95,7 @@ void main() {
     expect(find.textContaining('Cases 30 · Loose 6 · Total 726 pcs'), findsOneWidget); expect(find.textContaining('Complimentary: 1 case (24 pcs)'), findsOneWidget);
     expect(find.textContaining('Including complimentary: 31 cases + 6 pieces · 750 pcs'), findsOneWidget);
     expect(keyed('shop-block'), findsNWidgets(3)); expect(find.textContaining('(not payable)'), findsOneWidget);
-    expect(find.textContaining('Balance due Rs. 1,000.00'), findsOneWidget);
+    expect(find.textContaining('Balance due ₹1,000.00'), findsOneWidget);
   });
 
   testWidgets('confirming needs a vehicle, shows the assigned salesman and a summary, and sends one idempotent request', (t) async {
@@ -124,12 +124,12 @@ void main() {
     size(t, 420, 8000);
     await t.pumpWidget(host(const DispatchDetailScreen(id: 'd1'), admin, server())); await t.pumpAndSettle();
     expect(find.text('Dispatch DSP-20261117-001'), findsOneWidget);
-    for (final l in ['View sheet', 'Print sheet', 'Download PDF', 'Mark delivered', 'Cancel dispatch']) { expect(find.text(l), findsOneWidget, reason: l); }
+    for (final l in ['View sheet', 'Print sheet', 'Download PDF', 'Complete dispatch', 'Cancel dispatch']) { expect(find.text(l), findsOneWidget, reason: l); }
     expect(find.textContaining('have not been sent'), findsOneWidget); expect(find.textContaining('Not sent – no messaging provider configured'), findsOneWidget);
     await t.pumpWidget(host(const DispatchDetailScreen(id: 'd1'), office, server())); await t.pumpAndSettle();
-    expect(find.text('Cancel dispatch'), findsNothing); expect(find.text('Mark delivered'), findsOneWidget);
+    expect(find.text('Cancel dispatch'), findsNothing); expect(find.text('Complete dispatch'), findsOneWidget);
     await t.pumpWidget(host(const DispatchDetailScreen(id: 'd1'), salesman, server())); await t.pumpAndSettle();
-    expect(find.text('Mark delivered'), findsNothing); expect(keyed('notification'), findsNothing);
+    expect(find.text('Complete dispatch'), findsNothing); expect(keyed('notification'), findsNothing);
   });
 
   testWidgets('route menu: several routes, deselecting one, All routes and clearing', (t) async {

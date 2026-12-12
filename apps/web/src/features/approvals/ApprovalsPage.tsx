@@ -45,7 +45,7 @@ export function ApprovalsPage() {
                 {(c.changes ?? []).map(f => <tr key={f.field}><td className="lead" data-label="Field">{f.label}{f.conflict && <div className="small" style={{ color: "#b4412b" }}>Changed since the request</div>}</td><td data-label="Current">{f.current ?? <span className="muted">—</span>}</td><td data-label="Requested" className="strong">{f.requested ?? <span className="muted">cleared</span>}</td></tr>)}
               </tbody></table></div>
             </div>)}</div></Card>}
-          {a.stockInwards > 0 && <Banner tone="info"><b>{a.stockInwards} stock inward {a.stockInwards === 1 ? "record is" : "records are"} waiting.</b> The stock inward screens are under development; approval will appear here when they are ready.</Banner>}
+          {a.stockInwards > 0 && <Banner tone="info"><b>{a.stockInwards} stock inward {a.stockInwards === 1 ? "record is" : "records are"} waiting.</b> Review and approve them on the <Link to="/inventory/inwards">Stock Inward</Link> page.</Banner>}
         </div>)}
       {setPrice && <RetailerPriceModal priceId={setPrice.id} productId={setPrice.productId} productName={setPrice.name} caseMrp={setPrice.caseMrp} onClose={() => setSetPrice(null)} />}
       {confirmApprove && <ConfirmDialog title="Approve this?" confirmLabel="Approve" busy={approve.isPending} onClose={() => setConfirmApprove(null)} onConfirm={() => approve.mutate({ t: confirmApprove })}><span>{confirmApprove.label}. {confirmApprove.kind === "price" ? "The new price becomes the active price from now on; the old price stays in the history." : confirmApprove.kind === "change" ? "Only the requested fields are applied to the product." : "The product becomes available."}</span></ConfirmDialog>}

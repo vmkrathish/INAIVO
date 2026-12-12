@@ -13,6 +13,7 @@ class _Auth implements AuthApi {
   @override Future<AuthUser?> restore() async { restores++; if (gate != null) await gate!.future; if (error != null) throw error!; return user; }
   @override Future<AuthUser> signIn(String i, String p) async => throw UnimplementedError();
   @override Future<void> signOut() async {}
+  @override Future<bool> sessionIsOver() async => true;
 }
 
 const _admin = AuthUser(id: '1', fullName: 'Admin', role: 'ADMIN', phone: '9000000001');

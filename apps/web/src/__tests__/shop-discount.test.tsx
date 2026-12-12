@@ -56,8 +56,8 @@ describe("invoice sheet: the new financial block", () => {
     const t = within(screen.getByTestId("invoice-sheet"));
     for (const label of ["Gross Product Amount", "Discount", "Current Invoice Amount", "Previous Outstanding", "Total Payable", "Payment Received", "Remaining Balance"]) expect(t.getByText(label), label).toBeTruthy();
     const dd = (label: string) => t.getByText(label).parentElement!.querySelector("dd")!.textContent;
-    expect(dd("Previous Outstanding")).toContain("500.00"); expect(dd("Current Invoice Amount")).toContain("1,100.00"); expect(dd("Discount")).toContain("- Rs.100.00");
-    expect(dd("Total Payable")).toContain("1,600.00"); expect(dd("Payment Received")).toContain("- Rs.300.00"); expect(dd("Remaining Balance")).toContain("1,300.00");
+    expect(dd("Previous Outstanding")).toContain("500.00"); expect(dd("Current Invoice Amount")).toContain("1,100.00"); expect(dd("Discount")).toContain("- ₹100.00");
+    expect(dd("Total Payable")).toContain("1,600.00"); expect(dd("Payment Received")).toContain("- ₹300.00"); expect(dd("Remaining Balance")).toContain("1,300.00");
     expect(t.getByTestId("buyer-gstin").textContent).toBe("33AAAPL1234C1Z5");
     expect(t.queryByText("HSN")).toBeNull(); expect(t.queryByText("Product Type")).toBeNull();
     expect(within(t.getByRole("table")).getAllByRole("columnheader").map(h => h.textContent)).toEqual(["Sno.", "Product Description", "Qty", "Piece MRP", "Piece Rate", "Case Rate", "Amount"]);
@@ -94,7 +94,7 @@ describe("invoice editor: discount belongs to order-to-invoice conversion, not C
     fireEvent.change(type, { target: { value: "PERCENT" } });
     const val = screen.getByLabelText("Percentage off (%)") as HTMLInputElement;
     fireEvent.change(val, { target: { value: "10" } });
-    expect(screen.getByTestId("discount-estimate").textContent).toContain("discount Rs.45.00");
+    expect(screen.getByTestId("discount-estimate").textContent).toContain("discount ₹45.00");
     fireEvent.change(val, { target: { value: "101" } });
     expect((await screen.findAllByText(/cannot be more than 100/)).length).toBeGreaterThan(0);
     expect((screen.getByRole("button", { name: /Save draft and preview/ }) as HTMLButtonElement).disabled).toBe(true);
@@ -114,7 +114,7 @@ describe("invoice editor: discount belongs to order-to-invoice conversion, not C
   it("a fixed discount above the bill amount is refused on screen", async () => {
     open(draft());
     fireEvent.change(await screen.findByLabelText("Discount type"), { target: { value: "FIXED" } });
-    fireEvent.change(screen.getByLabelText("Amount off (Rs.)"), { target: { value: "451" } });
+    fireEvent.change(screen.getByLabelText("Amount off (₹)"), { target: { value: "451" } });
     expect((await screen.findAllByText(/cannot be more than the bill amount/)).length).toBeGreaterThan(0);
   });
   it("tells the office when the shop's standing discount was copied onto the bill", async () => {

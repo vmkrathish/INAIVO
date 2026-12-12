@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../invoices/pdf_actions.dart';
+import 'bill_request_pdf.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -62,7 +64,7 @@ class _BillDetailState extends ConsumerState<BillRequestDetailScreen> {
   @override
   Widget build(BuildContext context) => AsyncView<Json>(value: ref.watch(billProvider(widget.id)), onRetry: () => ref.invalidate(billProvider(widget.id)), builder: (r) {
     final reviewer = canDo(ref, 'request:review'), maker = canDo(ref, 'request:bill:create'), st = r['status'] as String, owner = maker && !reviewer;
-    Widget banner(String text, Color bg, Color fg) => Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)), child: Text(text, style: TextStyle(color: fg)));
+    Widget banner(String text, Color bg, Color fg) => InfoBanner(margin: const EdgeInsets.only(bottom: 12), text: text, tone: bg == InaivoColors.amberTint ? Tone.wait : bg == InaivoColors.brickTint ? Tone.bad : bg == InaivoColors.forestTint ? Tone.good : Tone.info);
     return PageScaffold(title: s(r['requestNumber']), subtitle: '${s(r['shopName'], 'Shop')}${reviewer && r['salesmanName'] != null ? ' · ${r['salesmanName']}' : ''}', actions: [TextButton.icon(onPressed: () => context.go('/bill-requests'), icon: const Icon(Icons.arrow_back), label: const Text('Requests'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (st == 'DRAFT') banner('This is a draft. You can still change it. It is not an invoice and no stock has moved.', InaivoColors.slateTint, InaivoColors.slate),
@@ -83,14 +85,20 @@ class _BillDetailState extends ConsumerState<BillRequestDetailScreen> {
             if (reviewer && st == 'SUBMITTED') actionButton('Reject', () async { final why = await reasonDialog(context, title: 'Reject request', label: 'Reason (shown to the salesman)', min: 3, confirm: 'Reject', danger: true); if (why != null) _run('reject', 'Request rejected', body: {'reason': why}); }, icon: Icons.close, danger: true),
             if (reviewer && st == 'APPROVED') actionButton('Bill and deduct stock', () async { if (await confirmDialog(context, title: 'Bill this request?', body: 'An order is created and stock is deducted from the salesman\'s vehicle once.', confirm: 'Bill and deduct stock')) _run('post', 'Billed; stock deducted'); }, icon: Icons.currency_rupee, primary: true, busy: _busy == 'post'),
             if (reviewer && st == 'APPROVED') actionButton('Cancel', () async { final why = await reasonDialog(context, title: 'Cancel this request?', optional: true, confirm: 'Cancel request', danger: true); if (why != null) _run('cancel', 'Request cancelled', body: {'reason': why.isEmpty ? null : why}); }, icon: Icons.block, danger: true),
+            if (st == 'FULFILLED' || st == 'APPROVED') actionButton('Print / save as PDF', () async {
+              final messenger = context; setState(() => _busy = 'print');
+              try { final bytes = await buildBillRequestPdf(r, date: (v) => dateText(v, time: true)); await ref.read(pdfActionsProvider).print(bytes, billRequestFileName(r['requestNumber'] as String?)); }
+              catch (e) { if (messenger.mounted) notify(messenger, failureText(e), error: true); }
+              finally { if (mounted) setState(() => _busy = null); } }, icon: Icons.description_outlined, busy: _busy == 'print'),
             if (st == 'FULFILLED' && r['invoiceNumber'] == null && canDo(ref, 'invoice:manage')) actionButton('Create invoice', () async {
               try { final d = await ref.read(apiProvider).postWith('/invoices/from-bill-request/${widget.id}', null, headers: {'Idempotency-Key': newKey()}) as Json; if (context.mounted) context.go('/invoices/${d['id']}'); }
               catch (e) { if (context.mounted) notify(context, failureText(e), error: true); } }, icon: Icons.description_outlined),
           ]),
         ])),
         const SizedBox(height: 16),
-        SectionCard(title: 'Products', child: SimpleTable(headers: const ['Product', 'Unit', 'Quantity', 'Pieces'], numeric: const {2, 3}, data: [for (final i in rows(r['items'])) [s(i['productName']), s(i['unitName']), '${i['quantity']}', whole(i['pieces'])]])),
+        SectionCard(title: 'Products', child: SimpleTable(headers: const ['Product', 'Unit', 'Quantity', 'Pieces'], numeric: const {2, 3}, data: [for (final i in rows(r['items'])) [s(i['productName']) + (i['productCode'] == null ? '' : ' (${i['productCode']})'), s(i['unitName']), '${i['quantity']}', whole(i['pieces'])]])),
         if (r['notes'] != null && '${r['notes']}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text('Note: ${r['notes']}', style: const TextStyle(color: InaivoColors.inkMuted))),
+        if (r['correctsRequestNumber'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Raised again after ${r['correctsRequestNumber']}.', key: const Key('raised-again'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
         const SizedBox(height: 16),
         SectionCard(title: 'History', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final e in rows(r['events'])) Padding(padding: const EdgeInsets.only(bottom: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_event(e['event'] as String?), style: const TextStyle(fontWeight: FontWeight.w600)), Text('${s(e['actorName'], 'Office')} · ${dateText(e['createdAt'], time: true)}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)), if (e['note'] != null) Text('${e['note']}')]))])),

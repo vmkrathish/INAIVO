@@ -49,10 +49,13 @@ def build(db: Session, principal: Principal) -> dict:
             "change_requests": scalar("select count(*) from product_change_requests where status = 'PENDING'"), "stock_inwards": scalar("select count(*) from stock_inwards where status = 'PENDING'")}
     out["approvals"] = {**pend, "total": sum(pend.values())}
 
-    orders, payments = scalar("select count(*) from orders where status <> 'CANCELLED'"), scalar("select count(*) from payments where status = 'CONFIRMED'")
-    out["sales"] = {"has_data": bool(orders or payments), "orders": orders,
-                    "invoiced_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status <> 'CANCELLED'")),
-                    "collected_total": str(scalar("select coalesce(sum(amount), 0) from payments where status = 'CONFIRMED'")), "payments": payments}
+    orders, payments = scalar("select count(*) from orders where status <> 'CANCELLED'"), scalar("select count(*) from v_confirmed_payments")
+    invoices = scalar("select count(*) from invoices where status <> 'CANCELLED'")   # an invoice (even a draft) is a recorded sale figure: the card must not say "nothing recorded"
+    out["sales"] = {"has_data": bool(orders or payments or invoices), "orders": orders,
+                    "invoiced_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status not in ('DRAFT', 'CANCELLED')")),
+                    "draft_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status = 'DRAFT'")),
+                    "draft_count": scalar("select count(*) from invoices where status = 'DRAFT'"),
+                    "collected_total": str(scalar("select coalesce(sum(amount), 0) from v_confirmed_payments")), "payments": payments}
     out["best_sellers"] = [dict(r) for r in db.execute(text(
         "select p.id as product_id, p.product_code, p.name, sum(oi.quantity_pieces)::bigint as pieces from order_items oi join orders o on o.id = oi.order_id join products p on p.id = oi.product_id "
         "where o.status <> 'CANCELLED' group by p.id order by pieces desc limit 5")).mappings()]
