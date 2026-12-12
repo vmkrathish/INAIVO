@@ -16,7 +16,7 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const U = "00000000-0000-4000-8000-0000000000";
 const id = (n: number) => `${U}${String(n).padStart(2, "0")}`;
 const base = { id: id(1), fullName: "Test Person", email: null, phone: "9000000000", mustChangePassword: false };
-const OFFICE = { ...base, role: "OFFICE_STAFF" as const, permissions: ["user:read:customer", "request:review", "product:write", "inventory:read", "order:read", "agency:read", "catalogue:read"] };
+const OFFICE = { ...base, role: "OFFICE_STAFF" as const, permissions: ["user:read:customer", "request:review", "request:customer:create", "request:bill:create", "product:write", "inventory:read", "order:read", "agency:read", "catalogue:read"] };
 const SALES = { ...base, role: "SALESMAN" as const, permissions: ["user:read:customer", "request:customer:create", "request:bill:create", "agency:read", "catalogue:read", "stock:mine", "order:read", "closing:read", "return:read"] };
 const as = (u: { role: string; permissions: string[] }) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: { ...base, ...u } as never });
 const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -115,16 +115,17 @@ describe("bill request review (office)", () => {
 describe("customer requests", () => {
   const creq = { id: id(60), requestNumber: "CRQ-1", requestType: "NEW_CUSTOMER", status: "PENDING", requestedAt: "2026-11-15T10:00:00Z", requestedBy: id(1), requestedByName: "Ravi", customerId: null, customerShopName: null, shopName: "New Shop", ownerName: "Owner", phone: "9000011111", address: "1 Street", city: "Salem", postalCode: "636001", gstin: null, routeId: null, routeName: null, latitude: null, longitude: null, notes: null, reviewedBy: null, reviewedByName: null, reviewedAt: null, reviewNote: null };
   it("the salesman sees his own status, the reviewer's reason when rejected, and both request buttons", async () => {
-    as(SALES); reply(() => ({ items: [{ ...creq, status: "REJECTED", reviewNote: "Duplicate shop" }], total: 1, pending: 0 }));
+    as(SALES); reply(() => ({ items: [{ ...creq, status: "REJECTED", reviewNote: "Duplicate shop" }], total: 1, pending: 0, approved: 0, rejected: 1, returned: 0 }));
     mount(<CustomerRequestsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "All" }));
-    expect(await screen.findByText("Duplicate shop")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /New customer/ })).toBeTruthy(); expect(screen.getByRole("button", { name: /Update shop location/ })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "CRQ-1" })).toBeTruthy();   // the reviewer's reason is on the request itself, one click away
+    expect(screen.getByRole("link", { name: /New customer request/ })).toBeTruthy(); expect(screen.getByRole("button", { name: /Update shop location/ })).toBeTruthy();
   });
-  it("the office sees the queue with the salesman's name and no create buttons", async () => {
-    as(OFFICE); reply(() => ({ items: [creq], total: 1, pending: 1 }));
+  it("the office sees the queue with the salesman's name and can raise a request", async () => {
+    as(OFFICE); reply(() => ({ items: [creq], total: 1, pending: 1, approved: 0, rejected: 0, returned: 0 }));
     mount(<CustomerRequestsPage />);
-    expect(await screen.findByText("Ravi")).toBeTruthy(); expect(screen.queryByRole("button", { name: /New customer/ })).toBeNull();
+    expect(await screen.findByText("Ravi")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /New customer request/ })).toBeTruthy();   // the office may raise a request too, but is never offered a decision
   });
 });
 

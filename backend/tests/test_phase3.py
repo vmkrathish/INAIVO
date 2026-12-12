@@ -135,15 +135,19 @@ def test_new_customer_request_changes_nothing_until_approved(client, world):
     assert client.post(f"{API}/customer-requests/{req['id']}/approve", headers=sm, json={"temporaryPassword": "Temp#Pass123"}).status_code == 403   # a salesman cannot approve
     assert client.post(f"{API}/customer-requests/{req['id']}/reject", headers=sm, json={"reason": "no"}).status_code == 403
 
-    no_route = client.post(f"{API}/customer-requests/{req['id']}/approve", headers=off, json={"temporaryPassword": "Temp#Pass123"})
+    adm = H(client, world, "admin")
+    assert client.post(f"{API}/customer-requests/{req['id']}/approve", headers=off, json={"temporaryPassword": "Temp#Pass123"}).status_code == 403   # office staff cannot approve: only an administrator
+    assert client.post(f"{API}/customer-requests/{req['id']}/reject", headers=off, json={"reason": "no"}).status_code == 403
+    assert client.post(f"{API}/customer-requests/{req['id']}/return", headers=off, json={"reason": "no"}).status_code == 403
+    no_route = client.post(f"{API}/customer-requests/{req['id']}/approve", headers=adm, json={"temporaryPassword": "Temp#Pass123"})
     assert no_route.status_code == 400 and no_route.json()["code"] == "ROUTE_REQUIRED"
     route = osql("select route_id from salesman_route_assignments where salesman_id = :s", s=world.salesman)[0][0]
-    ok = client.post(f"{API}/customer-requests/{req['id']}/approve", headers=off, json={"temporaryPassword": "Temp#Pass123", "routeId": str(route)})
+    ok = client.post(f"{API}/customer-requests/{req['id']}/approve", headers=adm, json={"temporaryPassword": "Temp#Pass123", "routeId": str(route)})
     assert ok.status_code == 200, ok.text
     done = ok.json()
-    assert done["status"] == "APPROVED" and done["reviewedByName"] == "Office User" and done["customerId"] and [e["event"] for e in done["events"]] == ["SUBMITTED", "APPROVED"]
+    assert done["status"] == "APPROVED" and done["reviewedByName"] and done["customerId"] and [e["event"] for e in done["events"]] == ["SUBMITTED", "APPROVED"]
     assert osql("select count(*) from customers where id = :c", c=done["customerId"])[0][0] == 1
-    assert client.post(f"{API}/customer-requests/{req['id']}/approve", headers=off, json={"temporaryPassword": "Temp#Pass123", "routeId": str(route)}).status_code == 409   # only once
+    assert client.post(f"{API}/customer-requests/{req['id']}/approve", headers=adm, json={"temporaryPassword": "Temp#Pass123", "routeId": str(route)}).status_code == 409   # only once
     mine = client.get(f"{API}/customer-requests", headers=sm).json()                                                               # the salesman sees his own status
     assert [x["status"] for x in mine["items"] if x["id"] == req["id"]] == ["APPROVED"]
 
@@ -153,7 +157,7 @@ def world_phone(world, who):
 
 
 def test_rejected_requests_leave_existing_data_untouched_and_location_updates_are_reviewed(client, world):
-    sm, off = H(client, world, "salesman"), H(client, world, "office")
+    sm, off, adm = H(client, world, "salesman"), H(client, world, "office"), H(client, world, "admin")
     cust = osql("select latitude, longitude from customers where id = :c", c=world.cust1)[0]
     r = client.post(f"{API}/customer-requests", headers=sm, json={"requestType": "LOCATION_UPDATE", "customerId": str(world.cust1), "latitude": "11.664300", "longitude": "78.146000"})
     assert r.status_code == 201, r.text
@@ -162,8 +166,9 @@ def test_rejected_requests_leave_existing_data_untouched_and_location_updates_ar
     assert client.post(f"{API}/customer-requests", headers=sm, json={"requestType": "LOCATION_UPDATE", "customerId": str(world.cust1), "latitude": "11.7", "longitude": "78.2"}).status_code == 409
     other = client.post(f"{API}/customer-requests", headers=sm, json={"requestType": "LOCATION_UPDATE", "customerId": str(world.cust2), "latitude": "11.7", "longitude": "78.2"})
     assert other.status_code in (403, 404)                                                                                              # not his customer
-    assert client.post(f"{API}/customer-requests/{rid}/reject", headers=off, json={"reason": ""}).status_code == 422                     # a reason is required
-    rej = client.post(f"{API}/customer-requests/{rid}/reject", headers=off, json={"reason": "Wrong shop"})
+    assert client.post(f"{API}/customer-requests/{rid}/reject", headers=off, json={"reason": "Wrong shop"}).status_code == 403          # office cannot reject either
+    assert client.post(f"{API}/customer-requests/{rid}/reject", headers=adm, json={"reason": ""}).status_code == 422                     # a reason is required
+    rej = client.post(f"{API}/customer-requests/{rid}/reject", headers=adm, json={"reason": "Wrong shop"})
     assert rej.status_code == 200 and rej.json()["status"] == "REJECTED" and rej.json()["reviewNote"] == "Wrong shop"
     assert osql("select latitude, longitude from customers where id = :c", c=world.cust1)[0] == cust                                  # rejection preserves the record
     r2 = client.post(f"{API}/customer-requests", headers=sm, json={"requestType": "LOCATION_UPDATE", "customerId": str(world.cust1), "latitude": "11.664300", "longitude": "78.146000"})
@@ -197,7 +202,7 @@ def test_bill_request_is_editable_only_while_draft_and_only_by_its_creator(clien
     assert client.post(f"{API}/bill-requests/{rid}/submit", headers=other).status_code == 404
     assert client.post(f"{API}/bill-requests/{rid}/cancel", headers=other, json={}).status_code == 404
     assert rid not in [x["id"] for x in client.get(f"{API}/bill-requests", headers=other).json()["items"]]
-    assert client.put(f"{API}/bill-requests/{rid}", headers=off, json=edit).status_code == 403                                           # office reviews, never edits
+    assert client.put(f"{API}/bill-requests/{rid}", headers=off, json=edit).status_code == 404                                           # office can raise requests but never edits somebody else's draft
     assert rid not in [x["id"] for x in client.get(f"{API}/bill-requests", headers=off).json()["items"]]                                  # a private draft is not in the review queue
 
     assert client.post(f"{API}/bill-requests/{rid}/approve", headers=off, json={}).status_code == 404                                    # nothing to approve before submit

@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
@@ -17,7 +18,10 @@ class CustomerRequestCreate(CamelModel):
     owner_name: str | None = Field(default=None, max_length=150)
     phone: str | None = Field(default=None, max_length=20)
     address: str | None = Field(default=None, max_length=500)
+    alt_phone: str | None = Field(default=None, max_length=20)
     city: str | None = Field(default=None, max_length=100)
+    district: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
     postal_code: str | None = Field(default=None, max_length=15)
     gstin: str | None = None
     route_id: UUID | None = None
@@ -25,7 +29,7 @@ class CustomerRequestCreate(CamelModel):
     longitude: Decimal | None = Field(default=None, ge=-180, le=180, max_digits=12, decimal_places=6)
     notes: str | None = Field(default=None, max_length=500)
 
-    @field_validator("shop_name", "owner_name", "address", "city", "notes", mode="before")
+    @field_validator("shop_name", "owner_name", "address", "city", "district", "state", "notes", mode="before")
     @classmethod
     def _text(cls, v):
         return blank_to_none(v)
@@ -33,6 +37,12 @@ class CustomerRequestCreate(CamelModel):
     @field_validator("phone", mode="before")
     @classmethod
     def _phone(cls, v):
+        v = blank_to_none(v)
+        return None if v is None else phone10(v)
+
+    @field_validator("alt_phone", mode="before")
+    @classmethod
+    def _alt(cls, v):
         v = blank_to_none(v)
         return None if v is None else phone10(v)
 
@@ -72,11 +82,18 @@ class RequestReject(CamelModel):
     reason: str = Field(min_length=3, max_length=300)
 
 
+class CustomerRequestEdit(CustomerRequestCreate):
+    """Editing a pending or returned request replaces the shop details as a whole (the type and the customer of a location update cannot change)."""
+
+
 class BillRequestCreate(CamelModel):
     customer_id: UUID
     items: list[OrderLineIn] = Field(min_length=1, max_length=100)
     notes: str | None = Field(default=None, max_length=500)
+    delivery_notes: str | None = Field(default=None, max_length=500)
+    requested_for: date | None = None
     corrects_request_id: UUID | None = None
+    salesman_id: UUID | None = Field(default=None, description="Office staff only: the salesman whose vehicle supplies the goods. A salesman always raises requests for himself")
 
     @model_validator(mode="after")
     def _u(self):
@@ -89,6 +106,8 @@ class BillRequestUpdate(CamelModel):
     customer_id: UUID
     items: list[OrderLineIn] = Field(min_length=1, max_length=100)
     notes: str | None = Field(default=None, max_length=500)
+    delivery_notes: str | None = Field(default=None, max_length=500)
+    requested_for: date | None = None
 
     @model_validator(mode="after")
     def _u(self):

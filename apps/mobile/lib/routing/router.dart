@@ -32,6 +32,7 @@ import '../features/settings/settings_screen.dart';
 import '../features/dispatch/dispatch_screens.dart';
 import '../features/payments/payment_screens.dart';
 import '../features/payments/payments_pause.dart';
+import '../features/requests/customer_request_form.dart';
 import '../features/requests/requests_screens.dart';
 import '../features/shell/app_shell.dart';
 import '../features/common/coming_soon.dart';
@@ -142,6 +143,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/bill-requests/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:bill:create'], child: BillRequestEditScreen(id: s.pathParameters['id'])))),
           GoRoute(path: '/bill-requests/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:bill:create', 'request:review'], child: BillRequestDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/customer-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:customer:create', 'request:review'], child: CustomerRequestsScreen()))),
+          GoRoute(path: '/customer-requests/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:customer:create'], child: CustomerRequestFormScreen()))),
+          GoRoute(path: '/customer-requests/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:customer:create'], child: CustomerRequestFormScreen(id: s.pathParameters['id'])))),
+          GoRoute(path: '/customer-requests/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:customer:create', 'request:review'], child: CustomerRequestDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/invoices', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:read'], child: InvoicesScreen()))),
           GoRoute(path: '/invoices/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:manage'], child: InvoiceEditorScreen()))),
           GoRoute(path: '/invoices/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:read'], child: InvoiceDetailScreen(id: s.pathParameters['id']!)))),

@@ -24,11 +24,11 @@ export const LOCATION_MESSAGES: Record<LocationProblem, string> = {
 };
 
 /** The device position, requested ONLY when this is called (the Use current location button). Replaceable in tests. */
-export type DeviceLocator = () => Promise<{ latitude: number; longitude: number }>;
+export type DeviceLocator = () => Promise<{ latitude: number; longitude: number; accuracy?: number }>;
 export const browserLocator: DeviceLocator = () => new Promise((resolve, reject) => {
   if (typeof navigator === "undefined" || !navigator.geolocation) { reject(new LocationFailure("unsupported")); return; }
   navigator.geolocation.getCurrentPosition(
-    p => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude }),
+    p => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: Number.isFinite(p.coords.accuracy) ? p.coords.accuracy : undefined }),
     e => reject(new LocationFailure(e.code === 1 ? "denied" : e.code === 3 ? "timeout" : "unavailable")),
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
 });
