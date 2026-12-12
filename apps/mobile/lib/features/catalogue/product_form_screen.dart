@@ -198,12 +198,15 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         field(TextFormField(controller: _name, decoration: deco('Product name'), validator: (v) => req(v, 'Enter the product name'))),
         field(DropdownButtonFormField<String>(key: const ValueKey('brand-field'), initialValue: items(brands, _brand).any((e) => e.value == _brand) ? _brand : null, isExpanded: true, decoration: deco('Brand', help: 'The Brand decides the Manufacturer and suggests the Category.'),
           items: items(brands, _brand), onChanged: _brandChanged, validator: (v) => v == null ? 'Choose a brand' : null)),
+        if (_brand == null) const Padding(key: ValueKey('choose-brand-first'), padding: EdgeInsets.only(bottom: 8), child: Text('Choose a brand first. Its manufacturer and default category are filled in for you.', style: TextStyle(color: InaivoColors.inkMuted)))
+        else ...[
         field(KeyedSubtree(key: ValueKey('category-wrap-${_category ?? 'none'}-${categories.hasValue}'), child: DropdownButtonFormField<String>(key: const ValueKey('category-field'),
           initialValue: items(categories, _category).any((e) => e.value == _category) ? _category : null, isExpanded: true,
           decoration: deco('Category', help: editing ? 'Saved on this product only.' : (chosen?['category'] != null ? 'Suggested from the brand: ${chosen!['category']}. You can choose another.' : "Choose the product's category.")),
           hint: Text(categories.isLoading ? 'Loading categories…' : 'Choose a category'),
           items: items(categories, _category), onChanged: categories.hasValue ? (v) => setState(() { _category = v; _categoryTouched = true; }) : null, validator: (v) => v == null ? 'Choose a category' : null))),
         field(InputDecorator(key: const ValueKey('manufacturer-readonly'), decoration: deco('Manufacturer', help: 'Determined by the Brand.'), child: Text(chosen == null ? 'Set automatically from the brand' : (chosen['manufacturer'] as String? ?? 'Not configured'), style: const TextStyle(color: InaivoColors.inkMuted)))),
+        ],
         field(TextFormField(controller: _barcode, decoration: deco('Barcode (optional)'))),
       ])),
       if (categories.hasError) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [

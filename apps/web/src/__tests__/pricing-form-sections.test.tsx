@@ -191,6 +191,25 @@ describe("a product keeps its own category; the brand only suggests it", () => {
     expect(patchBody(calls)).toEqual({ name: "Renamed" });
   });
 
+  it("on a new product Category and Manufacturer stay hidden until a brand is chosen, then both are filled in", async () => {
+    mountWithMasters(product(), { adding: true });
+    await screen.findByLabelText(/^Brand/);
+    expect(screen.queryByLabelText(/^Category/)).toBeNull(); expect(screen.queryByLabelText("Manufacturer")).toBeNull();
+    expect(screen.getByTestId("choose-brand-first")).toBeTruthy();
+    await pick(uid(10));
+    await waitFor(() => expect(category().value).toBe(uid(30)));
+    expect(manufacturer().value).toBe("Maker 20");
+    expect(manufacturer().readOnly).toBe(true); expect(manufacturer().disabled).toBe(true); expect(category().disabled).toBe(false);
+    expect(screen.queryByTestId("choose-brand-first")).toBeNull();
+  });
+
+  it("when editing, the saved brand shows its manufacturer and the saved category (not the brand default) straight away", async () => {
+    mountWithMasters(product({ categoryId: uid(32), category: "Category 32" }));
+    await waitFor(() => expect(category().value).toBe(uid(32)));
+    expect(manufacturer().value).toBe("Maker 20"); expect(manufacturer().disabled).toBe(true);
+    expect(screen.queryByTestId("choose-brand-first")).toBeNull();
+  });
+
   it("a new product is suggested the brand's category, which can be changed, and the chosen one is what is saved", async () => {
     const calls = mountWithMasters(product(), { adding: true });
     await pick(uid(10));

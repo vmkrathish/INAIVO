@@ -124,11 +124,13 @@ export function ProductFormPage() {
           <section className="x-form-section" data-testid="classification-section"><h3>Classification</h3><div className="sub">The Brand decides the Manufacturer and suggests the Category. The Category is saved on this product only: changing it does not change the brand or any other product.</div>
             <div className="x-form-grid">
               <SelectField label="Brand" required placeholder="Choose a brand" options={opts(brands.data)} {...register("brandId", { onChange: onBrandChange })} error={errors.brandId?.message} />
-              <div />
+              {!v.brandId && <div className="full muted small" data-testid="choose-brand-first">Choose a brand first. Its manufacturer and default category are filled in for you.</div>}
+              {v.brandId && <>
               <SelectField key={cats.isSuccess ? "categories-ready" : "categories-loading"} label="Category" required placeholder={cats.isLoading ? "Loading categories…" : "Choose a category"} options={catOptions} disabled={cats.isLoading || dis}
                 help={editing ? "Saved on this product only." : chosen?.category ? `Suggested from the brand: ${chosen.category}. You can choose another.` : "Choose the product's category."}
                 {...register("categoryId", { onChange: () => { categoryTouched.current = true; } })} error={errors.categoryId?.message} data-testid="category-select" />
               <Field label="Manufacturer" readOnly disabled tabIndex={-1} value={chosen?.manufacturer ?? ""} placeholder="Set automatically from the brand" onChange={() => undefined} help="Determined by the Brand." data-testid="manufacturer-readonly" />
+              </>}
               <input type="hidden" {...register("manufacturerId")} />
             </div>
             {cats.isError && <div style={{ marginTop: 10 }}><Banner tone="danger">The categories could not be loaded, so the category cannot be chosen. <button type="button" className="x-link" onClick={() => cats.refetch()}>Try again</button></Banner></div>}
