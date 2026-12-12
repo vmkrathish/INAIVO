@@ -27,6 +27,8 @@ LEFT, RIGHT = 20.0, W - 20.0
 IST = ZoneInfo("Asia/Kolkata")
 ROW = 22.0
 QR_SIZE = 104.0
+LOGO_W, LOGO_H = 120.0, 80.0   # the logo box in the invoice header (was 96 x 66): wider than tall; the picture is fitted inside it with its own proportions, never stretched
+HEADER_H = 88.0              # the header box grows with the logo so the logo keeps a margin and the agency name stays the larger element
 BOTTOM_BLOCK_TOP = 268.0   # the totals block (signature, totals, words, declaration) occupies everything below this on the last page
 LABELS = {"ORDERED": "Ordered", "COMPLEMENTARY": "Complementary"}
 
@@ -191,41 +193,42 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
         c.drawRightString(RIGHT - 10, top - 31, "(continued)")
         return top - 52
     # header box
-    hb = 78
+    hb = HEADER_H
+    dy = (hb - 78) / 2                                  # the text block was laid out for a 78 pt header; it is centred in the taller one
     c.rect(LEFT, top - hb, RIGHT - LEFT, hb)
     tx = LEFT + 10
     if _logo_ok(ctx.get("logo")):
         try:
-            c.drawImage(ImageReader(BytesIO(ctx["logo"])), LEFT + 6, top - hb + 8, 62, 62, preserveAspectRatio=True, anchor="c", mask="auto")
+            c.drawImage(ImageReader(BytesIO(ctx["logo"])), LEFT + 6, top - hb + (hb - LOGO_H) / 2, LOGO_W, LOGO_H, preserveAspectRatio=True, anchor="c", mask="auto")   # fitted inside the box, never stretched
         except Exception:  # an unreadable logo never blocks an invoice
             logging.getLogger("inaivo.invoice_pdf").warning("the saved agency logo could not be drawn", exc_info=True)
-    tx = LEFT + 78                                   # the logo area stays blank when the profile has no (readable) logo: no picture, initials or placeholder
-    _draw_fitted(c, tx, top - 32, _dash(ag.get("display_name") or ag.get("legal_name")), "Times-Roman", 26, 330 - (tx - LEFT), 12)
+    tx = LEFT + 6 + LOGO_W + 12                      # the logo area stays blank when the profile has no (readable) logo: no picture, initials or placeholder
+    _draw_fitted(c, tx, top - dy - 32, _dash(ag.get("display_name") or ag.get("legal_name")), "Times-Roman", 26, 365 - (tx - LEFT), 12)
     c.setFont("Helvetica", 8)
     addr = _address(ag)
     if addr:
-        c.drawString(tx, top - 44, _fit(c, addr, "Helvetica", 8, 330 - (tx - LEFT)))
+        c.drawString(tx, top - dy - 44, _fit(c, addr, "Helvetica", 8, 365 - (tx - LEFT)))
     # The proprietor's name is deliberately not printed on an invoice (it stays in the Agency Profile).
     if ag.get("postal_code"):
-        c.drawString(tx, top - 58, "PINCODE: " + _t(ag["postal_code"]))
+        c.drawString(tx, top - dy - 58, "PINCODE: " + _t(ag["postal_code"]))
     if ctx.get("vehicle_number"):
-        c.drawString(tx + 120, top - 58, "Vehicle no.: " + _t(ctx["vehicle_number"]))
+        c.drawString(tx + 120, top - dy - 58, "Vehicle no.: " + _t(ctx["vehicle_number"]))
     c.setFont("Helvetica", 9)
-    c.drawString(RIGHT - 170, top - 30, "Invoice ID : " + _t(ctx.get("invoice_number") or "DRAFT (not numbered yet)"))
-    c.drawString(RIGHT - 170, top - 52, "Invoice Date: " + when.strftime("%d/%m/%Y"))
+    c.drawString(RIGHT - 170, top - dy - 30, "Invoice ID : " + _t(ctx.get("invoice_number") or "DRAFT (not numbered yet)"))
+    c.drawString(RIGHT - 170, top - dy - 52, "Invoice Date: " + when.strftime("%d/%m/%Y"))
     if ctx.get("status") in ("DRAFT", "CANCELLED"):
         c.setFillColorRGB(0.75, 0.1, 0.1)
         c.setFont("Helvetica-Bold", 8)
-        c.drawString(RIGHT - 170, top - 68, "STATUS: " + ctx["status"] + (" - NOT A TAX INVOICE" if ctx["status"] == "DRAFT" else ""))
+        c.drawString(RIGHT - 170, top - dy - 68, "STATUS: " + ctx["status"] + (" - NOT A TAX INVOICE" if ctx["status"] == "DRAFT" else ""))
         c.setFillColorRGB(0, 0, 0)
         c.setFont("Helvetica", 9)
     elif ctx.get("tax_enabled"):                                  # an issued invoice with GST is marked as the tax invoice; a draft never is
         c.setFont("Helvetica-Bold", 8)
-        c.drawString(RIGHT - 170, top - 68, "TAX INVOICE")
+        c.drawString(RIGHT - 170, top - dy - 68, "TAX INVOICE")
         c.setFont("Helvetica", 9)
     # contact row
     y2 = top - hb
-    ch = 50
+    ch = 46                                              # 4 pt tighter than before, which (with the 10 pt taller header) keeps twelve rows on one page
     c.rect(LEFT, y2 - ch, 240, ch)
     c.rect(LEFT + 240, y2 - ch, 150, ch)
     c.setFont("Helvetica", 9)
@@ -260,7 +263,7 @@ def _header(c: canvas.Canvas, ctx: dict, first: bool) -> float:
     rows = [("Owner", by.get("owner_name")), ("Retailer ID", by.get("customer_code")), ("Contact", by.get("phone")), ("Route", by.get("route")), ("GSTIN", by.get("gstin"))]
     for i, (k, v) in enumerate(rows):   # the buyer's own GST number (from their profile / the issued snapshot); blank when they have none
         c.drawString(LEFT + 243, y3 - 24 - 13 - i * 12, f"{k:<11} : {_t(v or '')}")
-    return y3 - 24 - bh - 14
+    return y3 - 24 - bh - 8
 
 
 def _columns(tax: bool) -> list[tuple[str, float, str]]:
@@ -339,7 +342,7 @@ def _rows(c: canvas.Canvas, y: float, lines: list[dict], start: int, floor: floa
 
 def _bank_lines(ag: dict) -> list[tuple[str, str]]:
     """(label, value) for each bank detail the agency has saved. Nothing is invented: an unset field is not printed, and the block is omitted when all three are empty."""
-    rows = [("Bank", ag.get("bank_name")), ("A/c No.", ag.get("bank_account_number")), ("IFSC", ag.get("bank_ifsc"))]
+    rows = [("Account Number", ag.get("bank_account_number")), ("Bank Name", ag.get("bank_name")), ("IFSC Code", ag.get("bank_ifsc"))]   # the order a payer reads: account, bank, IFSC
     return [(k, _t(str(v).strip())) for k, v in rows if v is not None and str(v).strip()]
 
 
@@ -380,14 +383,27 @@ def _bottom(c: canvas.Canvas, ctx: dict) -> None:
     # ---- bank details (left, under the notes) ----
     bank = _bank_lines(ag)
     if bank:
-        bx, bw, bh = LEFT + 10, 250, 15 + 12 * len(bank)
-        c.setLineWidth(0.6)
-        c.rect(bx, top + 8 - bh, bw, bh)
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(bx + 6, top - 4, "Bank Details")
-        c.setFont("Helvetica", 9)
+        # A wide, clearly framed box: a grey title band (the same grey as the table header), then one labelled row per saved detail. It starts level with the 'Prices Inclusive of GST'
+        # heading of the totals block and ends well above the signature lines, so it never touches the signing space or the totals.
+        bx, bw, title_h, row_h = LEFT + 10, 300.0, 20.0, 16.0
+        bh = title_h + row_h * len(bank) + 6
+        btop = top + 24
+        c.setLineWidth(0.8)
+        c.setFillColorRGB(0.91, 0.91, 0.91)
+        c.rect(bx, btop - title_h, bw, title_h, stroke=0, fill=1)
+        c.setFillColorRGB(0, 0, 0)
+        c.rect(bx, btop - bh, bw, bh)
+        c.setLineWidth(0.5)
+        c.line(bx, btop - title_h, bx + bw, btop - title_h)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(bx + 10, btop - 14, "Bank Details")
         for i, (k, v) in enumerate(bank):
-            c.drawString(bx + 6, top - 17 - i * 12, f"{k:<8}: " + _fit(c, v, "Helvetica", 9, bw - 70))
+            y = btop - title_h - 14 - i * row_h
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(bx + 10, y, k)
+            c.drawString(bx + 88, y, ":")
+            c.setFont("Helvetica-Bold" if k == "Account Number" else "Helvetica", 10)   # the account number is the detail a payer must copy exactly
+            c.drawString(bx + 98, y, _fit(c, v, "Helvetica-Bold" if k == "Account Number" else "Helvetica", 10, bw - 98 - 10))
     # ---- signatures: each has its own centred line; "For <agency>" and "( Authorized Signatory )" sit centred beneath the authorized line ----
     sig_y, aw, ax, rx = 142, 130, LEFT + 10, LEFT + 175
     c.setLineWidth(0.8)

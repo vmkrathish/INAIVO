@@ -1,3 +1,4 @@
+import '../../widgets/tags.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -74,11 +75,11 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   }
 }
 
+/// The shared banner (kit.dart InfoBanner), spaced for a stack of notices on this page.
 class _Banner extends StatelessWidget {
-  final Color bg, fg; final Widget child;
-  const _Banner(this.bg, this.fg, this.child);
-  @override Widget build(BuildContext context) => Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)), child: DefaultTextStyle.merge(style: TextStyle(color: fg), child: child));
+  final Tone tone; final Widget child;
+  const _Banner(this.tone, this.child);
+  @override Widget build(BuildContext context) => InfoBanner(tone: tone, margin: const EdgeInsets.only(bottom: 14), child: child);
 }
 
 class _Body extends ConsumerWidget {
@@ -92,10 +93,10 @@ class _Body extends ConsumerWidget {
       Text(v, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: accent ? InaivoColors.forest : null)),
       if (hint != null) Text(hint, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5))]));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (status == 'PENDING') const _Banner(InaivoColors.amberTint, InaivoColors.amber, Text('Waiting for approval. Customers and salesmen cannot see this product until an administrator approves it.')),
-      if (status == 'REJECTED') _Banner(InaivoColors.brickTint, InaivoColors.brick, Text('Rejected${p['rejectionReason'] != null ? ': ${p['rejectionReason']}' : '.'}${staff ? ' Edit the product and it goes back for approval.' : ''}')),
-      if (staff && changes > 0) _Banner(InaivoColors.slateTint, InaivoColors.slate, Text('$changes change${changes > 1 ? 's are' : ' is'} waiting for an administrator\'s approval.')),
-      if (staff && pending != null) _Banner(InaivoColors.amberTint, InaivoColors.amber, Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      if (status == 'PENDING') const _Banner(Tone.wait, Text('Waiting for approval. Customers and salesmen cannot see this product until an administrator approves it.')),
+      if (status == 'REJECTED') _Banner(Tone.bad, Text('Rejected${p['rejectionReason'] != null ? ': ${p['rejectionReason']}' : '.'}${staff ? ' Edit the product and it goes back for approval.' : ''}')),
+      if (staff && changes > 0) _Banner(Tone.info, Text('$changes change${changes > 1 ? 's are' : ' is'} waiting for an administrator\'s approval.')),
+      if (staff && pending != null) _Banner(Tone.wait, Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text('A price change is waiting for approval: piece MRP ${pending['pieceMrp'] == null ? '—' : money(pending['pieceMrp'])}, case MRP ${pending['caseMrp'] == null ? '—' : money(pending['caseMrp'])}, retailer price per case ${pending['retailerCasePrice'] == null ? 'not entered yet ($pendingRetailerPrice)' : money(pending['retailerCasePrice'])}'
           '.'),
         if (admin) ...[
@@ -122,7 +123,7 @@ class _Body extends ConsumerWidget {
           if (p['retailerCasePrice'] == null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('No approved price yet${pending != null ? ' (one is waiting for approval)' : ''}.', style: const TextStyle(color: InaivoColors.inkMuted))),
         ])),
         SectionCard(title: 'Details', child: FactList([
-          ('Product code', txt(p['productCode'])), ('Category', txt(p['category'])), ('Brand', txt(p['brand'])), ('Manufacturer', txt(p['manufacturer'])),
+          ('Product code', txt(p['productCode'])), ('Category', _tag(p['category'], category: true)), ('Brand', _tag(p['brand'])), ('Manufacturer', txt(p['manufacturer'])),
           ('Barcode', txt(p['barcode'])), ('HSN code', txt(p['hsnCode'])), ('Tax rate', txt(p['taxRate'] == null ? null : '${p['taxRate']}%')),
         ])),
       ]),
@@ -133,6 +134,8 @@ class _Body extends ConsumerWidget {
     ]);
   }
 }
+
+Widget _tag(Object? v, {bool category = false}) => v == null || '$v'.isEmpty ? txt(null) : Align(alignment: Alignment.centerLeft, child: category ? CategoryTag('$v') : BrandTag('$v'));
 
 class _History extends ConsumerWidget {
   final String id;

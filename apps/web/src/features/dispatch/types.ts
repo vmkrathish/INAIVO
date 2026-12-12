@@ -6,7 +6,7 @@ export const DItem = z.object({ productId: Id, name: z.string(), brand: z.string
 export const DShop = z.object({
   sequence: z.number().int(), invoiceId: Id, invoiceNumber: z.string().nullable(), invoiceDate: z.string(), customerId: Id, shopName: z.string(), ownerName: z.string().nullish(), phone: z.string().nullish(), customerCode: z.string(),
   routeId: Id.nullish(), routeName: z.string().nullish(), routeCode: z.string().nullish(), total: z.string(), paid: z.string(), due: z.string(), paymentStatus: z.enum(["PAID", "PARTIALLY_PAID", "UNPAID"]),
-  items: z.array(DItem), complementaryItems: z.array(DItem), deliveryStatus: z.string().nullish(), paidAtDispatch: z.string().nullish(), balanceAtDispatch: z.string().nullish(),
+  items: z.array(DItem), complementaryItems: z.array(DItem), deliveryStatus: z.string().nullish(), delivery: z.object({ id: Id, deliveryNumber: z.string(), status: z.string(), attemptsUsed: z.number().int(), attemptLimit: z.number().int(), reviewRequired: z.boolean() }).nullish(), paidAtDispatch: z.string().nullish(), balanceAtDispatch: z.string().nullish(),
 });
 export const DProduct = z.object({ productId: Id, name: z.string(), code: z.string().nullish(), brand: z.string().nullish(), imageFileId: z.string().nullish(), piecesPerCase: z.number().int().nullish(), ordered: Q, complementary: Q, total: Q });
 export const DTotals = z.object({ invoiceCount: z.number().int(), shopCount: z.number().int(), invoiceTotal: z.string(), paid: z.string(), due: z.string(), paidCount: z.number().int(), partiallyPaidCount: z.number().int(), unpaidCount: z.number().int(),

@@ -1,3 +1,4 @@
+import '../payments/payments_pause.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,15 +11,19 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
 import '../catalogue/catalogue_api.dart' show StoredImage;
+import '../common/coming_soon.dart';
 import 'back_handler.dart';
 
 enum NavBadge { approvals, billRequests, customerRequests, passwordResets }
 
 class NavItem {
-  final String label; final IconData icon; final String? path, perm; final List<String> anyOf, hideFor; final NavBadge? badge;
-  const NavItem(this.label, this.icon, {this.path, this.perm, this.anyOf = const [], this.hideFor = const [], this.badge});   // no path = under development, shown greyed like the web app
+  final String label; final IconData icon; final String? path, perm; final List<String> anyOf, hideFor, soonFor; final NavBadge? badge; final bool paused;
+  const NavItem(this.label, this.icon, {this.path, this.perm, this.anyOf = const [], this.hideFor = const [], this.soonFor = const [], this.badge, this.paused = false});   // no path = under development, shown greyed like the web app
   /// The same visibility rule as the web sidebar: a permission, any of several, and roles it is hidden from. The server enforces the real rule.
-  bool visibleTo(AuthUser? u) => u != null && (perm == null || u.can(perm!)) && (anyOf.isEmpty || anyOf.any(u.can)) && !hideFor.contains(u.role);
+  bool _allowed(AuthUser u) => (perm == null || u.can(perm!)) && (anyOf.isEmpty || anyOf.any(u.can)) && !hideFor.contains(u.role);
+  /// Roles in [soonFor] always see the entry; when the server does not grant it (or it is paused) the entry is marked SOON and opens a Coming Soon page.
+  bool visibleTo(AuthUser? u) => u != null && (_allowed(u) || soonFor.contains(u.role));
+  bool comingSoon(AuthUser? u) => path == null || paused || (u != null && soonFor.contains(u.role) && !_allowed(u));
 }
 class NavGroup { final String title; final List<NavItem> items; const NavGroup(this.title, this.items); }
 
@@ -30,7 +35,7 @@ const navGroups = <NavGroup>[
     NavItem('Pricing', Icons.currency_rupee, path: '/pricing', perm: 'product:write')]),
   NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:create:staff'),
     // Administrators reach every account type through Users; office staff and salesmen cannot open Users, so they keep the Customers page.
-    NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer', hideFor: ['ADMIN'])]),
+    NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer')]),
   NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined, path: '/inventory/stock', perm: 'inventory:read'), NavItem('Stock Inward', Icons.move_to_inbox_outlined, path: '/inventory/inwards', perm: 'inventory:read'),
     NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Route Dispatches', Icons.alt_route, path: '/dispatches', perm: 'dispatch:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
     NavItem('Damage & Adjustments', Icons.report_problem_outlined, path: '/inventory/adjustments', perm: 'inventory:read'), NavItem('Stock Reports', Icons.trending_up, path: '/inventory/reports', perm: 'inventory:read'),
@@ -40,10 +45,10 @@ const navGroups = <NavGroup>[
     NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests),
     NavItem('Orders', Icons.shopping_cart_outlined, path: '/orders', perm: 'order:read'), NavItem('Create Bill', Icons.add_card_outlined, path: '/invoices/new', perm: 'invoice:manage'), NavItem('Invoices', Icons.description_outlined, path: '/invoices', perm: 'invoice:read'),
     NavItem('Routes', Icons.route_outlined, path: '/routes', anyOf: ['route:read', 'route:manage']),
-    NavItem('Deliveries', Icons.local_shipping_outlined), NavItem('Payments', Icons.account_balance_wallet_outlined), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
+    NavItem('Deliveries', Icons.local_shipping_outlined, path: '/deliveries', perm: 'delivery:read', soonFor: deliveryRoles), NavItem('Payments', Icons.account_balance_wallet_outlined, path: '/payments', perm: 'payment:read', soonFor: paymentRoles, paused: kPaymentsPaused), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
     NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read')]),
   NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Password Reset Requests', Icons.lock_reset, path: '/password-reset-requests', perm: 'user:reset-password', badge: NavBadge.passwordResets), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency', hideFor: ['SALESMAN', 'CUSTOMER']), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
-    NavItem('Settings', Icons.tune)]),
+    NavItem('Settings', Icons.tune, path: '/settings', perm: 'settings:read', soonFor: settingsRoles)]),
 ];
 
 final agencyProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/agency/profile'));
@@ -53,7 +58,7 @@ final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
   '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/password-reset-requests': 'Password reset requests', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
-  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
+  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/deliveries': 'Deliveries', '/settings': 'Settings', '/payments': 'Payments', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
   '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/shop': 'Shop', '/bill-requests': 'Bill requests', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'Create bill', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.
@@ -166,7 +171,7 @@ class _Sidebar extends ConsumerWidget {
           if (items.isEmpty) return <Widget>[];
           return <Widget>[
             Padding(padding: const EdgeInsets.fromLTRB(22, 16, 22, 6), child: Text(g.title.toUpperCase(), style: const TextStyle(color: Color(0xFF78A07E), fontSize: 10.5, fontWeight: FontWeight.w600, letterSpacing: 1.1))),
-            for (final i in items) _NavTile(item: i, active: _active(i), count: badge(i.badge), onTap: i.path == null ? null : () => onNavigate(i.path!)),
+            for (final i in items) _NavTile(item: i, soon: i.comingSoon(user), active: _active(i), count: badge(i.badge), onTap: i.path == null ? null : () => onNavigate(i.path!)),
           ];
         }(),
       ])),
@@ -176,11 +181,10 @@ class _Sidebar extends ConsumerWidget {
 }
 
 class _NavTile extends StatelessWidget {
-  final NavItem item; final bool active; final int count; final VoidCallback? onTap;
-  const _NavTile({required this.item, required this.active, required this.count, this.onTap});
+  final NavItem item; final bool soon, active; final int count; final VoidCallback? onTap;
+  const _NavTile({required this.item, required this.soon, required this.active, required this.count, this.onTap});
   @override
   Widget build(BuildContext context) {
-    final soon = item.path == null;
     return Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1), child: Material(
       color: active ? Brand.lime.withValues(alpha: .17) : Colors.transparent, borderRadius: BorderRadius.circular(8),
       child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, hoverColor: active || soon ? Colors.transparent : Colors.white.withValues(alpha: .07), child: Opacity(opacity: soon ? .5 : 1, child: Container(
@@ -218,7 +222,10 @@ class _Header extends ConsumerWidget {
               ? Container(key: const ValueKey('header-logo'), width: 30, height: 30, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: StoredImage(viewable: false, fileId: '${agency!['logoFileId']}', name: name, size: 30, round: true))
               : CircleAvatar(radius: 15, backgroundColor: InaivoColors.forest, child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
           const SizedBox(width: 8),
-          Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: InaivoColors.forest))),
+          Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: InaivoColors.forest)),
+            if (!phone) Text((agency?['ownerName'] as String?)?.trim().isNotEmpty == true ? 'Owner: ${agency!['ownerName']}' : 'Agency', key: const ValueKey('header-agency-sub'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: InaivoColors.inkMuted)),   // hidden on a phone, as on the web
+          ])),
         ]),
       ),
     );

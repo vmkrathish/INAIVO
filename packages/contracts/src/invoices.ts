@@ -36,7 +36,7 @@ export const InvoiceDetail = z.object({
   paymentStatus: z.enum(["UNPAID", "PARTIALLY_PAID", "PAID"]), paidTotal: Money, outstanding: Money.nullable(),
   discountTotal: Money.nullable().optional(), discountType: z.enum(["FIXED", "PERCENT"]).nullable().optional(), discountValue: Money.nullable().optional(), discountReason: z.string().nullable().optional(),
   discountSource: z.enum(["INVOICE", "CUSTOMER_POLICY"]).nullable().optional(), discountAppliedAt: z.string().nullable().optional(), discountAppliedByName: z.string().nullable().optional(),
-  receivedOnInvoice: Money.nullable().optional(), previousOutstanding: Money.nullable().optional(), totalPayable: Money.nullable().optional(), remainingBalance: Money.nullable().optional(),
+  receivedOnInvoice: Money.nullable().optional(), pendingOnInvoice: Money.nullable().optional(), previousOutstanding: Money.nullable().optional(), totalPayable: Money.nullable().optional(), remainingBalance: Money.nullable().optional(),
   lines: z.array(InvoiceLine), payments: z.array(InvoicePayment), blockers: z.array(z.string()).optional(), canIssue: z.boolean().optional(), billRequestNumber: z.string().nullable().optional(),
   amountInWords: z.string().nullable().optional(), isSnapshot: z.boolean(), agency: InvoiceParty, buyer: InvoiceParty, taxEnabled: z.boolean(),
 });

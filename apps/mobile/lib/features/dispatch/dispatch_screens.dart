@@ -9,7 +9,7 @@ import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../invoices/pdf_actions.dart';
 
-String _rs(Object? v) => money(v).replaceFirst('₹', 'Rs. ');
+String _rs(Object? v) => money(v);
 String _qty(Object? cases, Object? loose, [Object? pieces]) {
   final c = n(cases), l = n(loose);
   final parts = [if (c > 0) '$c ${c == 1 ? 'case' : 'cases'}', if (l > 0) '$l ${l == 1 ? 'piece' : 'pieces'}'].join(' + ');
@@ -140,7 +140,7 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
     final v = _vehicle!, t = (_report!['totals'] as Json?) ?? {};
     final routes = _routeIdsForRequest();
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(title: const Text('Confirm & Prepare Dispatch'), scrollable: true, content: Column(key: const Key('confirm-summary'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('${n(t['invoiceCount'])} invoices · ${n(t['shopCount'])} shops'),
+      Text('${plural(n(t['invoiceCount']), 'invoice')} · ${plural(n(t['shopCount']), 'shop')}'),
       Text('Routes: ${routes.isEmpty ? (_all ? 'All routes' : 'Taken from the invoices') : _routes.where((r) => routes.contains('${r['id']}')).map((r) => s(r['name'])).join(', ')}'),
       Text('Vehicle: ${s(v['registrationNumber'])} · ${s(v['vehicleName'])}'), Text('Salesman: ${s(v['salesmanName'], 'Not assigned')}'),
       const SizedBox(height: 8), const Text('Products', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -166,7 +166,7 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
   @override
   Widget build(BuildContext context) {
     final items = rows(_eligible?['items']);
-    return PageScaffold(title: 'Merge Bills & Prepare Route Dispatch', subtitle: 'Pick routes and dates, choose invoices, merge them and prepare a dispatch',
+    return PageScaffold(title: 'Merge Bills & Prepare Route Dispatch', subtitle: 'Pick issued invoices by route and date, merge them into one route-sales sheet, then confirm the dispatch. Original invoices are never changed; no stock moves.',
       actions: [OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/dispatches'), icon: const Icon(Icons.history), label: const Text('Dispatch history'))],
       refreshable: false,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -239,14 +239,14 @@ class _DispatchesState extends ConsumerState<DispatchesScreen> {
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'dispatch:manage');
-    return PageScaffold(title: 'Route dispatches', subtitle: 'Consolidated route-sales dispatches. Original invoices are never changed.',
+    return PageScaffold(title: 'Route dispatches', subtitle: 'Consolidated route-sales sheets and the invoices they carry.',
       actions: [if (manage) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/dispatches/new'), icon: const Icon(Icons.merge_type), label: const Text('Merge Bills'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SearchField(hint: 'Dispatch number, vehicle, salesman or route', onChanged: (v) => setState(() => _search = v)), const SizedBox(height: 12),
         ChoiceRow(options: const [(null, 'All'), ('OUT_FOR_DELIVERY', 'Out for delivery'), ('COMPLETED', 'Delivered'), ('CANCELLED', 'Cancelled')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 12),
         PagedList(path: '/dispatches', query: {'status': _status, 'search': _search.isEmpty ? null : _search}..removeWhere((_, v) => v == null), emptyTitle: 'No dispatches yet',
           itemBuilder: (c, r) => RecordCard(title: s(r['dispatchNumber']), subtitle: '${dateText(r['dispatchDate'])} · ${s(r['routeNames'], 'No route')}', trailing: StatusChip(_dispatchStatus('${r['status']}'), tone: _dispatchTone('${r['status']}')),
-            lines: ['${s(r['vehicleName'])} (${s(r['registrationNumber'])}) · ${s(r['salesmanName'], 'No salesman')}', '${n(r['invoiceCount'])} invoices · ${_rs(r['invoiceTotal'])}'], onTap: () => context.go('/dispatches/${r['id']}'))),
+            lines: ['${s(r['vehicleName'])} (${s(r['registrationNumber'])}) · ${s(r['salesmanName'], 'No salesman')}', '${plural(n(r['invoiceCount']), 'invoice')} · ${_rs(r['invoiceTotal'])}'], onTap: () => context.go('/dispatches/${r['id']}'))),
       ]));
   }
 }
@@ -278,7 +278,7 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
 
   Future<void> _complete() async {
     setState(() => _busy = 'complete');
-    await runAction(context, () => ref.read(apiProvider).post('/dispatches/${widget.id}/complete'), success: 'Dispatch marked as delivered.', done: _refresh);
+    await runAction(context, () => ref.read(apiProvider).post('/dispatches/${widget.id}/complete'), success: 'Dispatch completed.', done: _refresh);
     if (mounted) setState(() => _busy = null);
   }
   Future<void> _cancel() async {
@@ -303,7 +303,7 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
           ActionRow([
             actionButton('View sheet', () => _sheet(d, 'view'), icon: Icons.visibility_outlined, busy: _busy == 'view'), actionButton('Print sheet', () => _sheet(d, 'print'), icon: Icons.print_outlined, busy: _busy == 'print'),
             actionButton('Download PDF', () => _sheet(d, 'download'), icon: Icons.download_outlined, busy: _busy == 'download'),
-            if (manage && active) actionButton('Mark delivered', _complete, icon: Icons.check_circle_outline, primary: true, busy: _busy == 'complete'),
+            if (manage && active) actionButton('Complete dispatch', _complete, icon: Icons.check_circle_outline, primary: true, busy: _busy == 'complete'),
             if (cancel && active) actionButton('Cancel dispatch', _cancel, icon: Icons.cancel_outlined, danger: true, busy: _busy == 'cancel'),
           ]),
           const SizedBox(height: 12),

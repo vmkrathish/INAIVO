@@ -55,25 +55,25 @@ export function CustomerDashboard() {
       <Card className="x-cust-balance">
         <div className="x-cust-balance-main">
           <div className="x-cust-balance-label">Outstanding Balance</div>
-          <div className={`x-cust-balance-amount${owes ? "" : " clear"}`} aria-live="polite">₹{money(b.outstanding)}</div>
+          <div className={`x-cust-balance-amount${owes ? "" : " clear"}`} aria-live="polite">{money(b.outstanding)}</div>
           <div className="x-cust-balance-sub">{owes ? `${b.openInvoiceCount} unpaid ${b.openInvoiceCount === 1 ? "invoice" : "invoices"}` : "You are all settled. Thank you!"}</div>
         </div>
         <dl className="x-cust-balance-split">
-          <div><dt>Total billed</dt><dd>₹{money(b.totalBilled)}</dd></div>
-          <div><dt>Paid</dt><dd>₹{money(b.paid)}</dd></div>
+          <div><dt>Total billed</dt><dd>{money(b.totalBilled)}</dd></div>
+          <div><dt>Paid</dt><dd>{money(b.paid)}</dd></div>
           <div><dt>Overdue</dt><dd>{b.overdueTracked ? "see invoices" : "No due dates set"}</dd></div>
         </dl>
         {b.openInvoices.length > 0 && (
           <ul className="x-cust-invoices" aria-label="Unpaid invoices">
-            {b.openInvoices.map(i => <li key={i.id}><Link to={`/invoices/${i.id}`}><span>{i.invoiceNumber ?? "Invoice"}<small>{i.invoiceDate.slice(0, 10)}</small></span><span>₹{money(i.balance)}<small>of ₹{money(i.total)}</small></span></Link></li>)}
+            {b.openInvoices.map(i => <li key={i.id}><Link to={`/invoices/${i.id}`}><span>{i.invoiceNumber ?? "Invoice"}<small>{i.invoiceDate.slice(0, 10)}</small></span><span>{money(i.balance)}<small>of {money(i.total)}</small></span></Link></li>)}
           </ul>
         )}
         <div style={{ padding: "0 20px 16px" }}><LinkButton to="/invoices" variant="secondary" icon="file">All invoices &amp; payments</LinkButton></div>
       </Card>
       <div className="x-cust-period"><h2>Your purchases</h2><Segmented value={period} onChange={setPeriod} options={PERIODS} /></div>
       <div className="x-grid stats">
-        <StatCard label="Invoiced sales" value={`₹${money(a.totals.invoicedSales)}`} hint={`${a.totals.invoiceCount} ${a.totals.invoiceCount === 1 ? "invoice" : "invoices"}`} icon="rupee" tone="info" />
-        <StatCard label="Orders placed" value={a.totals.ordersPlaced} hint={`worth ₹${money(a.totals.ordersPlacedValue)}`} icon="cart" tone="teal" />
+        <StatCard label="Invoiced sales" value={`${money(a.totals.invoicedSales)}`} hint={`${a.totals.invoiceCount} ${a.totals.invoiceCount === 1 ? "invoice" : "invoices"}`} icon="rupee" tone="info" />
+        <StatCard label="Orders placed" value={a.totals.ordersPlaced} hint={`worth ${money(a.totals.ordersPlacedValue)}`} icon="cart" tone="teal" />
         <StatCard label="Confirmed" value={a.totals.ordersConfirmed} hint="accepted by the agency" icon="check" tone="violet" />
         <StatCard label="Delivered" value={a.totals.ordersDelivered} hint={a.totals.ordersCancelled ? `${a.totals.ordersCancelled} cancelled (not counted)` : "completed deliveries"} icon="truck" tone="slate" />
       </div>
@@ -83,7 +83,7 @@ export function CustomerDashboard() {
             : <TrendChart points={a.trend.map(t => ({ label: t.label, invoiced: n(t.invoiced), ordered: n(t.ordered) }))} />}</div></Card>
         <Card><CardHead title="By category" sub={a.contributionSource === "INVOICED" ? "Share of invoiced sales" : "Share of orders placed"} />
           <div style={{ padding: 16 }}>{slices.length === 0 ? <EmptyState icon="trend" title="Nothing to show yet">Your category mix appears after your first purchase.</EmptyState> : <Donut parts={slices} />}
-            {a.topProducts.length > 0 && <ol className="x-cust-top" aria-label="Top products">{a.topProducts.map(p => <li key={p.name}><span>{p.name}</span><b>₹{money(p.amount)}</b></li>)}</ol>}</div></Card>
+            {a.topProducts.length > 0 && <ol className="x-cust-top" aria-label="Top products">{a.topProducts.map(p => <li key={p.name}><span>{p.name}</span><b>{money(p.amount)}</b></li>)}</ol>}</div></Card>
       </div>
       <p className="muted small">Placed = requested by you. Confirmed = accepted by the agency. Delivered = handed over. Invoiced = billed. Cancelled and rejected orders are never counted as sales.</p>
     </div>

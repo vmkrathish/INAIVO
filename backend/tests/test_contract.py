@@ -3,7 +3,7 @@ import re
 import uuid
 from pathlib import Path
 
-from tests.conftest import hdr, login
+from tests.conftest import hdr, login, osql
 from tests.test_api_access import PROFILE
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "src"
@@ -29,11 +29,12 @@ def test_agency_profile_matches_the_contract(client, world):
 
 def test_catalogue_matches_the_contract_and_money_is_a_string(client, world):
     tok = login(client, world.users["cust_user1"])["accessToken"]
-    items = client.get("/api/v1/products", headers=hdr(tok)).json()
+    code = osql("select product_code from products where id = :p", p=world.product)[0][0]   # look the product up by its own code: the list is paged and every test product has the same name
+    items = client.get("/api/v1/products", headers=hdr(tok), params={"search": code}).json()
     mine = next(i for i in items if i["id"] == str(world.product))
     assert zod_keys("catalogue.ts", "Product") == set(mine)  # same fields, both ways
     admin_tok = login(client, world.users["admin"])["accessToken"]
-    admin_item = next(i for i in client.get("/api/v1/products", headers=hdr(admin_tok), params={"status": "ALL"}).json() if i["id"] == str(world.product))
+    admin_item = next(i for i in client.get("/api/v1/products", headers=hdr(admin_tok), params={"status": "ALL", "search": code}).json() if i["id"] == str(world.product))
     assert set(admin_item) == zod_keys("catalogue.ts", "Product")
     assert zod_keys("catalogue.ts", "Packaging") == set(mine["packaging"])
     assert isinstance(mine["retailerCasePrice"], str) and isinstance(mine["taxRate"], str)

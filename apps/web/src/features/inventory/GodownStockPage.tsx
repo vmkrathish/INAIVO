@@ -7,7 +7,7 @@ import { api, apiVoid } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Icon } from "../../components/Icon.tsx";
-import { Button, Card, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, SearchBox, Segmented, SkeletonRows, StatCard, useToast } from "../../components/ui.tsx";
+import { Banner, Button, Card, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, SearchBox, Segmented, SkeletonRows, StatCard, useToast } from "../../components/ui.tsx";
 import { describe as describeQty, piecesText, thresholdPieces } from "../../lib/qty.ts";
 import { INV, live, Qty, useApprovedProducts, useDebounced, useInventoryRefresh } from "./shared.tsx";
 import { StockCard } from "./StockCard.tsx";
@@ -46,6 +46,7 @@ export function GodownStockPage() {
   return (
     <>
       <PageHeader title="Godown Stock" subtitle="Godown Stock shows the quantity of products physically stored in your warehouse. Physical Stock is the total quantity present, Reserved Stock is held for confirmed customer orders, and Available Stock (Physical − Reserved) is what can be used for new bills, loading and write-offs. Damaged Stock is written off, shown separately and never sellable." />
+      {s && s.totalPieces === 0 && <Banner tone="warn">Stock is not verified yet. No genuine stock inward has been recorded, so every product shows zero. Counts appear here only after a real stock inward is approved.</Banner>}
       <StockLegend />
       {s && (
         <div className="x-grid stats">

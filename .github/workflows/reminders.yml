@@ -1,0 +1,44 @@
+# Scheduled delivery / order reminder check. INACTIVE until you turn it on (see the three settings below).
+#
+# What it does: calls POST /api/v1/internal/reminders/run on the production API with a shared secret. The server creates any reminder that is due
+# (quiet hours, working days and the agency timezone are applied by the server, not here). The call is idempotent, so a retry, a duplicate or an
+# overlapping run cannot create a second reminder.
+#
+# To activate (nothing here is set yet):
+#   1. On the API host set SCHEDULER_SECRET to a random value of 32+ characters, e.g. python -c "import secrets; print(secrets.token_urlsafe(48))"
+#   2. In GitHub  Settings > Secrets and variables > Actions:  secret REMINDER_SCHEDULER_TOKEN (the same value),  variable REMINDER_API_URL (e.g. https://your-api.example.com, no trailing slash)
+#   3. Set the variable REMINDER_SCHEDULE_ENABLED to true. Until then scheduled runs skip themselves; "Run workflow" (manual) still works once 1 and 2 are done.
+#
+# Cost: GitHub Free gives a private repository 2,000 Actions minutes a month. 28 runs a day (every 30 minutes, 07:30-21:00 IST) at a 1-minute minimum is about 840 minutes.
+# Scheduled runs can start several minutes late, and GitHub may drop one under load; the next run catches up and the "Run reminder check now" button in the app is the fallback.
+name: reminders
+on:
+  schedule:
+    - cron: "0,30 2-15 * * *"        # UTC; agency quiet hours are enforced by the server
+  workflow_dispatch: {}
+concurrency:
+  group: reminders
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  run:
+    if: github.event_name == 'workflow_dispatch' || vars.REMINDER_SCHEDULE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the reminder endpoint
+        env:
+          REMINDER_API_URL: ${{ vars.REMINDER_API_URL }}
+          REMINDER_SCHEDULER_TOKEN: ${{ secrets.REMINDER_SCHEDULER_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REMINDER_API_URL:-}" ] || [ -z "${REMINDER_SCHEDULER_TOKEN:-}" ]; then
+            echo "REMINDER_API_URL or REMINDER_SCHEDULER_TOKEN is not configured; nothing was called." ; exit 1
+          fi
+          case "$REMINDER_API_URL" in https://*) ;; *) echo "REMINDER_API_URL must start with https://" ; exit 1 ;; esac
+          # The token goes to curl on standard input, not on the command line (so it is not in the process list). GitHub also masks it in the log.
+          # --retry covers a cold-starting free web service: it can take about a minute to wake, so wait up to 5 times, 20 s apart. A rerun is safe: the call is idempotent.
+          printf 'header = "X-Scheduler-Token: %s"\n' "$REMINDER_SCHEDULER_TOKEN" | curl --silent --show-error --fail-with-body -K - \
+            --request POST --max-time 90 --retry 5 --retry-delay 20 --retry-all-errors \
+            "${REMINDER_API_URL%/}/api/v1/internal/reminders/run"
+          echo

@@ -49,6 +49,11 @@ def _table_exists(name: str) -> bool:
         return c.execute(text("select to_regclass(:n) is not null"), {"n": "public." + name}).scalar()
 
 
+def _function_exists(name: str) -> bool:
+    with _owner.begin() as c:
+        return c.execute(text("select exists (select 1 from pg_proc where proname = :n)"), {"n": name}).scalar()
+
+
 def _column_exists(table: str, column: str) -> bool:
     with _owner.begin() as c:
         return bool(c.execute(text("select 1 from information_schema.columns where table_schema = 'public' and table_name = :t and column_name = :c"), {"t": table, "c": column}).first())
@@ -65,9 +70,38 @@ def _run_sql(sql: str) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated():
+    if os.environ.get("INAIVO_TEST_NO_MIGRATE") == "1":   # compatibility audits: the database was built to an exact migration level beforehand and must not be touched
+        yield
+        return
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
     if _table_exists("invoice_share_links"):
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.down.sql"), encoding="utf-8").read())   # 0058 / 0057 (invoice tax switch removal) are the newest: rolled back first
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.down.sql"), encoding="utf-8").read())
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0056_delivery_collection.down.sql"), encoding="utf-8").read())   # 0056 (one function) is the newest: rolled back first
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0055_retire_purge_functions.down.sql"), encoding="utf-8").read())   # 0055 (a no-op rollback: the functions stay retired)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0053_restrict_purge_functions.down.sql"), encoding="utf-8").read())   # 0053 first (re-grants EXECUTE on the purge functions; idempotent)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0052_guard_reminder_runners.down.sql"), encoding="utf-8").read())   # 0052 / 0051 / 0050 first (reverse order; each idempotent)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0051_revoke_app_setting_execute.down.sql"), encoding="utf-8").read())   # 0051 / 0050 first (re-grant EXECUTE; idempotent)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0050_revoke_invoice_customer_outstanding_execute.down.sql"), encoding="utf-8").read())   # 0050 first (re-grants EXECUTE; idempotent)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0049_pin_rls_helper_search_path.down.sql"), encoding="utf-8").read())   # 0049 / 0048 sit on top of 0047: rolled back first (both idempotent)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0048_revoke_rls_auto_enable_execute.down.sql"), encoding="utf-8").read())
+        if _table_exists("delivery_attempts"):   # test data only: the 0044 / 0046 / 0047 rollbacks have no override and refuse while any delivery history exists
+            _run_sql("truncate delivery_attempt_items, delivery_attempts, delivery_events, delivery_reminders, delivery_items, deliveries cascade")
+        if _table_exists("order_reminders"):
+            _run_sql("truncate order_reminders")
+        if _column_exists("deliveries", "previous_delivery_id"):   # 0047 (order reminders, re-delivery) sits on top of 0046: rolled back first
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0047_order_reminders_redelivery.down.sql"), encoding="utf-8").read())
+        if _column_exists("deliveries", "closure_kind"):   # 0046 (delivery semantics) sits on top of 0045: rolled back first (its guard has no override; test data was cleared above)
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0046_delivery_semantics.down.sql"), encoding="utf-8").read())
+        if _function_exists("app_settings_validate"):   # 0045 (settings validation) sits on top of 0044: rolled back first
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0045_settings_validation.down.sql"), encoding="utf-8").read())
+        if _table_exists("delivery_attempts"):   # 0044 (delivery workflow) sits on top of 0043: rolled back first (its guard has no override; test data was cleared above)
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0044_delivery_workflow.down.sql"), encoding="utf-8").read())
+        if _table_exists("payment_events"):   # 0043 (payments foundation) sits on top of everything: its rollback runs first (test payment data is cleared first; the rollback itself has no override)
+            _run_sql("truncate payment_events, payment_reversals, payment_allocations, payments cascade")   # test data only: the 0043 rollback has no override and refuses while any payment history exists
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0043_payments_foundation.down.sql"), encoding="utf-8").read())
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0042_master_visibility_admin_availability.down.sql"), encoding="utf-8").read())   # newest of all: 0042 (idempotent rollback, exercised on every run)
         if _column_exists("agency_profile", "bank_name"):
             _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.down.sql"), encoding="utf-8").read())   # newest first: 0041 (issue function without bank keys)
             try:    # then 0040, then 0038 (0039 is a data-only rename). 0040's down refuses (by design) once GST-inclusive invoices exist, e.g. rows left by an earlier test run: then it stays applied
@@ -141,6 +175,22 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0039_rename_main_godown.up.sql"), encoding="utf-8").read())  # guarded rename of the seed godown (no-op where the row is absent)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0040_gst_inclusive_pricing.up.sql"), encoding="utf-8").read())  # prices include GST: tax is backed out of the price, never added
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.up.sql"), encoding="utf-8").read())  # issued invoices freeze the bank details in their snapshot
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0042_master_visibility_admin_availability.up.sql"), encoding="utf-8").read())  # non-staff keep names of inactive masters used by products; only an administrator changes availability
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0043_payments_foundation.up.sql"), encoding="utf-8").read())  # pending collections, verification, reversal, one balance read model
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0044_delivery_workflow.up.sql"), encoding="utf-8").read())  # per-stop deliveries, attempts, review, reminders
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0045_settings_validation.up.sql"), encoding="utf-8").read())  # settings validation + notification preferences
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0046_delivery_semantics.up.sql"), encoding="utf-8").read())  # closure kinds, order-fulfilment gate, order cancel, one time zone
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0047_order_reminders_redelivery.up.sql"), encoding="utf-8").read())  # order reminders, linked re-delivery
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0048_revoke_rls_auto_enable_execute.up.sql"), encoding="utf-8").read())  # rls_auto_enable() closed to PUBLIC, anon, authenticated, inaivo_app (no-op without Supabase)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0049_pin_rls_helper_search_path.up.sql"), encoding="utf-8").read())  # the five RLS helpers get a fixed search_path
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0050_revoke_invoice_customer_outstanding_execute.up.sql"), encoding="utf-8").read())  # invoice_customer_outstanding no longer executable by inaivo_app
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0051_revoke_app_setting_execute.up.sql"), encoding="utf-8").read())  # app_setting no longer executable by inaivo_app
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0052_guard_reminder_runners.up.sql"), encoding="utf-8").read())  # reminder runners: staff or scheduler only, clock bounded
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0053_restrict_purge_functions.up.sql"), encoding="utf-8").read())  # purge_* no longer executable by the runtime role (owner break-glass only)
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0055_retire_purge_functions.up.sql"), encoding="utf-8").read())  # the five purge functions are dropped
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0056_delivery_collection.up.sql"), encoding="utf-8").read())  # delivery + money collected in one transaction
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.up.sql"), encoding="utf-8").read())  # the invoice functions stop reading agency_profile.tax_enabled
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.up.sql"), encoding="utf-8").read())  # the column is dropped (guarded: refuses while a function still uses it)
     if PROPOSED:
         raw = _owner.raw_connection()
         try:
@@ -187,6 +237,20 @@ def app_conn(user_id=None, role=None, auth=False, worker=False, commit=False):
     with app_engine().connect() as c:
         c.exec_driver_sql("select set_config('app.user_id', %s, true), set_config('app.role', %s, true), set_config('app.auth', %s, true),"
                           " set_config('app.worker', %s, true)", (str(user_id or ""), role or "", "on" if auth else "", "on" if worker else ""))
+        try:
+            yield c
+            if commit:
+                c.commit()
+        finally:
+            c.rollback()
+
+
+@contextmanager
+def owner_ctx_conn(user_id=None, role=None, commit=False):
+    """Break-glass connection: the OWNER login (what MIGRATION_DATABASE_URL gives the CLI) with the context of a real administrator set for this transaction.
+    Since 0053 the purge functions are executable by the owner only; the runtime role (app_conn) cannot call them."""
+    with _owner.connect() as c:
+        c.exec_driver_sql("select set_config('app.user_id', %s, true), set_config('app.role', %s, true)", (str(user_id or ""), role or ""))
         try:
             yield c
             if commit:

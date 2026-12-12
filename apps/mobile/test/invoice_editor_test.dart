@@ -21,6 +21,7 @@ Future<void> enterQty(WidgetTester t, String v) async {
 }
 
 void main() {
+  priceRuleTests();
   testWidgets('no shops before a search; hint shown; nothing fetched', (t) async {
     size(t, 420, 2400); final s = server();
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
@@ -85,5 +86,46 @@ void main() {
     await enterQty(t, '50.01');
     expect(t.widget<TextField>(qty).controller!.text, '50'); expect(find.text('50 cases = 600 pieces'), findsOneWidget);       // one loose piece too many is dropped
     expect(t.takeException(), isNull);
+  });
+}
+
+void priceRuleTests() {
+  testWidgets('a new bill needs a rate when the product has no approved price; entering one clears the problem', (t) async {
+    size(t, 420, 3000);
+    final s = Server({'/invoices/lookup/customers': [shop], '/invoices/lookup/products': [{...product, 'ratePerCase': null}], '/routes': <dynamic>[], '/inventory/vehicles': <dynamic>[]});
+    await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'sri'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('shop-c1'))); await t.pumpAndSettle();
+    await t.enterText(find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Add a product')), 'coke'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Save and issue invoice'));
+    await t.tap(find.text('Save and issue invoice'), warnIfMissed: false); await t.pumpAndSettle();
+    expect(find.textContaining('has no approved price, so enter a rate.'), findsWidgets);
+    expect(t.widget<FilledButton>(find.byType(FilledButton).last).onPressed, isNull);
+    final rate = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.labelText == 'Case rate' || w.decoration?.hintText == 'Approved price'));
+    await t.ensureVisible(rate.first); await t.enterText(rate.first, '480'); await t.pumpAndSettle();
+    expect(find.textContaining('has no approved price'), findsNothing);
+  });
+  testWidgets('a UPI payment needs a valid transaction reference before the bill can be issued (the server enforces the same rule)', (t) async {
+    size(t, 420, 3000);
+    final s = Server({'/invoices/lookup/customers': [shop], '/invoices/lookup/products': [product], '/routes': <dynamic>[], '/inventory/vehicles': <dynamic>[]});
+    await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'sri'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('shop-c1'))); await t.pumpAndSettle();
+    await t.enterText(find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Add a product')), 'coke'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
+    final amount = find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Amount received');
+    final ref = find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Payment reference');
+    await t.ensureVisible(amount); await t.enterText(amount, '100'); await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Cash').last); await t.tap(find.text('Cash').last); await t.pumpAndSettle();
+    await t.tap(find.text('UPI').last); await t.pumpAndSettle();
+    await t.ensureVisible(find.byType(FilledButton).last);
+    await t.tap(find.byType(FilledButton).last, warnIfMissed: false); await t.pumpAndSettle();
+    expect(find.textContaining('A UPI payment needs its transaction reference'), findsWidgets);
+    expect(t.widget<FilledButton>(find.byType(FilledButton).last).onPressed, isNull);
+    await t.ensureVisible(ref); await t.enterText(ref, 'ab'); await t.pumpAndSettle();
+    expect(find.textContaining('A UPI payment needs its transaction reference'), findsWidgets);
+    await t.enterText(ref, 'UPI-123456'); await t.pumpAndSettle();
+    expect(find.textContaining('A UPI payment needs its transaction reference'), findsNothing);
   });
 }

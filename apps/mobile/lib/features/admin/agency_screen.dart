@@ -23,10 +23,10 @@ class AgencyScreen extends ConsumerStatefulWidget {
 
 class _AgencyScreenState extends ConsumerState<AgencyScreen> {
   final _form = GlobalKey<FormState>();
-  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'upiId', 'upiPayeeName', 'fssaiNumber', 'bankName', 'bankAccountNumber', 'bankIfsc'];
+  static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'invoiceDeclaration', 'upiId', 'upiPayeeName', 'fssaiNumber', 'bankName', 'bankAccountNumber', 'bankIfsc'];
   final _c = {for (final k in _keys) k: TextEditingController()};
   String _country = 'IN';
-  bool _tax = true, _filled = false, _busy = false, _logoBusy = false, _dirty = false, _refreshing = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
+  bool _filled = false, _busy = false, _logoBusy = false, _dirty = false, _refreshing = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
 
   @override void dispose() { for (final c in _c.values) { c.dispose(); } super.dispose(); }
 
@@ -35,7 +35,6 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
     _filled = true; _profile = p; _dirty = false;
     if (p == null) { _c['invoicePrefix']!.text = 'INV'; return; }
     for (final k in _keys) { _c[k]!.text = '${p[k] ?? ''}'; }
-    _tax = p['taxEnabled'] != false;
     _country = (p['countryCode'] as String?)?.isNotEmpty == true ? p['countryCode'] as String : 'IN';
   }
 
@@ -47,9 +46,9 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
       final sent = <String, dynamic>{
         'legalName': _c['legalName']!.text.trim(), 'displayName': _c['displayName']!.text.trim(), 'ownerName': n('ownerName'), 'gstin': n('gstin')?.toUpperCase(),
         'addressLine1': n('addressLine1'), 'addressLine2': n('addressLine2'), 'district': n('district'), 'state': _c['state']!.text.trim(), 'postalCode': _c['postalCode']!.text.trim(),
-        'countryCode': _country, 'phone': _c['phone']!.text.trim(), 'email': _c['email']!.text.trim(), 'invoicePrefix': _c['invoicePrefix']!.text.trim(), 'invoiceFooter': n('invoiceFooter'), 'upiId': n('upiId'), 'upiPayeeName': n('upiPayeeName'), 'fssaiNumber': n('fssaiNumber'),
+        'countryCode': _country, 'phone': _c['phone']!.text.trim(), 'email': _c['email']!.text.trim(), 'invoicePrefix': _c['invoicePrefix']!.text.trim(), 'invoiceFooter': n('invoiceFooter'), 'invoiceDeclaration': n('invoiceDeclaration'), 'upiId': n('upiId'), 'upiPayeeName': n('upiPayeeName'), 'fssaiNumber': n('fssaiNumber'),
         'bankName': n('bankName')?.replaceAll(RegExp(r'\s+'), ' '), 'bankAccountNumber': n('bankAccountNumber')?.replaceAll(RegExp(r'[ -]'), ''), 'bankIfsc': n('bankIfsc')?.replaceAll(' ', '').toUpperCase(),
-        'timezone': _profile?['timezone'] ?? 'Asia/Kolkata', 'currencyCode': _profile?['currencyCode'] ?? 'INR', 'taxEnabled': _tax,
+        'timezone': _profile?['timezone'] ?? 'Asia/Kolkata', 'currencyCode': _profile?['currencyCode'] ?? 'INR',
       };
       final saved = await ref.read(apiProvider).put('/agency/profile', sent);
       final missing = notStored(sent, Map<String, dynamic>.from(saved as Map));
@@ -120,10 +119,10 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
     return PageScaffold(
       title: 'Agency profile', actions: [TextButton.icon(onPressed: (_refreshing || _logoBusy || q.isLoading) ? null : _refresh, icon: _refreshing ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 18), label: Text(_refreshing ? 'Refreshing…' : 'Refresh'))], subtitle: "Your agency's identity on invoices and in the app. Anything you have not supplied yet stays empty; nothing is filled in for you.",
       child: q.isLoading ? LoadingPanel(label: 'Loading agency profile', onRetry: () => ref.invalidate(agencyProvider)) : (q.hasError && !notSet) ? ErrorPanel(q.error!, onRetry: () => ref.invalidate(agencyProvider)) : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (!admin) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: InaivoColors.slateTint, borderRadius: BorderRadius.circular(8)), child: const Text('Only an administrator can change the agency profile.')),
+        if (!admin) const InfoBanner(margin: EdgeInsets.only(bottom: 14), text: 'Only an administrator can change the agency profile.'),
         if (!admin && '${_profile?['addressBlock'] ?? ''}'.isNotEmpty) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.white, border: Border.all(color: _line), borderRadius: BorderRadius.circular(8)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Address', style: TextStyle(color: _muted, fontSize: 12.5)), const SizedBox(height: 2), Text('${_profile!['addressBlock']}', style: const TextStyle(color: _ink, fontSize: 14.5))])),
-        if (notSet) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(8)), child: const Text('The agency profile has not been set up yet. Enter the agency name to begin.')),
+        if (notSet) const InfoBanner(tone: Tone.wait, margin: EdgeInsets.only(bottom: 14), text: 'The agency profile has not been set up yet. Enter the agency name to begin.'),
         Builder(builder: (context) {
           final logoCard = _Card(children: [
             const _CardHead('Agency logo', 'Shown in the header. Not the INAIVO app logo.'),
@@ -185,13 +184,9 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               _InvoicePreview(prefix: _c['invoicePrefix']!.text),
               _InvBlock(key: const ValueKey('inv-currency'), child: _Lab('Currency', false, TextFormField(key: const ValueKey('af:currency'), initialValue: '${_profile?['currencyCode'] ?? 'INR'}', enabled: false, style: const TextStyle(fontSize: 14.5, color: _muted), decoration: _dec(help: 'Indian rupee (₹)')))),
               _InvBlock(child: f('invoiceFooter', 'Invoice footer', help: 'Optional. Printed at the bottom of every invoice, e.g. payment terms.', lines: 3)),
+              _InvBlock(key: const ValueKey('inv-declaration'), child: f('invoiceDeclaration', 'Invoice declaration', help: 'Optional. Printed on invoices exactly as you write it. Nothing is added for you.', lines: 4)),
               _InvBlock(key: const ValueKey('inv-upi'), child: f('upiId', 'UPI ID', hint: 'name@bank', help: 'Optional. When set, invoices print a UPI QR code. Leave empty to print none.', formatters: [FilteringTextInputFormatter.deny(RegExp(r'\s'))], v: Rules.optionalUpi)),
               _InvBlock(key: const ValueKey('inv-upi-payee'), child: f('upiPayeeName', 'UPI payee name', hint: 'Name shown in the UPI app', help: 'Optional. The name a customer\'s UPI app shows when they scan the invoice QR code. If empty, the agency name is used.', v: Rules.optionalPayee)),
-              _InvBlock(key: const ValueKey('inv-tax'), child: InkWell(onTap: admin ? () => setState(() { _tax = !_tax; _dirty = true; }) : null, child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SizedBox(width: 24, height: 24, child: Checkbox(value: _tax, onChanged: admin ? (v) => setState(() { _tax = v ?? true; _dirty = true; }) : null, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap, visualDensity: VisualDensity.compact)),
-                const SizedBox(width: 10),
-                const Expanded(child: Text.rich(TextSpan(text: 'Apply tax on invoices ', style: TextStyle(fontSize: 14.5, color: _ink), children: [TextSpan(text: '(tax is only calculated for products with a verified HSN and rate; none is assumed)', style: TextStyle(color: _muted, fontSize: 12.5))]))),
-              ]))),
             ])))),
             if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 14), child: Text(_error!, style: const TextStyle(color: _danger))),
             if (admin) Container(

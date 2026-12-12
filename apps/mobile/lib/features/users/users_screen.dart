@@ -6,7 +6,9 @@ import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/tags.dart';
 import '../catalogue/catalogue_api.dart' show StoredImage;
+import '../common/common.dart' show TableCol, TableHead, kTableMinWidth;
 import '../shell/app_shell.dart' show roleLabel;
 
 const _limit = 25;
@@ -79,6 +81,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
             return EmptyState(title: filtered ? 'No one matches' : 'No one here yet', body: filtered ? 'Try a different search or filter.' : 'Accounts you create appear here.', icon: Icons.groups_outlined);
           }
           return Column(children: [
+            Padding(padding: const EdgeInsets.only(top: 8), child: TableHead(columns: _userCols(role == null))),
             for (final u in items) _UserRow(u: u, showRole: role == null, last: u == items.last),
             Padding(padding: const EdgeInsets.all(12), child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, children: [
               Text('${_offset + 1}–${_offset + items.length} of $totalRows', style: const TextStyle(color: InaivoColors.inkMuted)),
@@ -94,6 +97,9 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     );
   }
 }
+
+/// The web users table: Name, Phone, Email, [Role], Route, Status, Last sign-in. A phone keeps its cards (TableHead is empty below kTableMinWidth).
+List<TableCol> _userCols(bool showRole) => [const TableCol('Name', flex: 3), const TableCol('Phone', flex: 2), const TableCol('Email', flex: 3), if (showRole) const TableCol('Role', flex: 2), const TableCol('Route', flex: 2), const TableCol('Status', flex: 2), const TableCol('Last sign-in', flex: 2)];
 
 class _UserRow extends StatelessWidget {
   final Map<String, dynamic> u; final bool showRole, last;
@@ -111,21 +117,26 @@ class _UserRow extends StatelessWidget {
       if (shop != null) Text(u['fullName'] as String, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5), overflow: TextOverflow.ellipsis),
     ]);
     final bits = <Widget>[
-      if (showRole) StatusChip(roleLabel(u['role'] as String), tone: u['role'] == 'ADMIN' ? Tone.info : Tone.neutral),
+      if (showRole) RoleBadge(role: u['role'] as String, label: roleLabel(u['role'] as String)),
       StatusChip.status(u['status'] as String),
       if (u['mustChangePassword'] == true) const StatusChip('Must change password', tone: Tone.wait),
     ];
     return InkWell(onTap: () => context.go('/users/${u['id']}'), child: Container(
       decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: InaivoColors.line))), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: LayoutBuilder(builder: (context, c) {
-        final wide = c.maxWidth >= 760;
+        final wide = c.maxWidth >= kTableMinWidth - 32;   // the row's inner width (the list is 32px wider: its own padding)
         final detail = [u['phone'], if (u['email'] != null) u['email'], if (u['routeName'] != null) 'Route: ${u['routeName']}'].join('  ·  ');
         if (wide) {
+          Widget cell(int flex, Widget child) => Expanded(flex: flex, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: child));
+          const muted = TextStyle(color: InaivoColors.inkMuted, fontSize: 13);
           return Row(children: [
-            avatar, const SizedBox(width: 12), Expanded(flex: 3, child: title),
-            Expanded(flex: 4, child: Text(detail, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13), overflow: TextOverflow.ellipsis)),
-            Expanded(flex: 3, child: Wrap(spacing: 6, runSpacing: 4, children: bits)),
-            SizedBox(width: 130, child: Text(u['lastLoginAt'] == null ? 'Never signed in' : dateText(u['lastLoginAt'], time: true), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12), textAlign: TextAlign.right)),
+            cell(3, Row(children: [avatar, const SizedBox(width: 10), Expanded(child: title)])),
+            cell(2, Text('${u['phone']}', style: const TextStyle(fontSize: 13.5), maxLines: 1, overflow: TextOverflow.ellipsis)),
+            cell(3, Text('${u['email'] ?? '—'}', style: muted, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            if (showRole) cell(2, Align(alignment: Alignment.centerLeft, child: RoleBadge(role: u['role'] as String, label: roleLabel(u['role'] as String)))),
+            cell(2, Text('${u['routeName'] ?? '—'}', style: const TextStyle(fontSize: 13.5), maxLines: 2, overflow: TextOverflow.ellipsis)),
+            cell(2, Wrap(spacing: 6, runSpacing: 4, children: [StatusChip.status(u['status'] as String), if (u['mustChangePassword'] == true) const StatusChip('Must change password', tone: Tone.wait)])),
+            cell(2, Text(u['lastLoginAt'] == null ? 'Never' : dateText(u['lastLoginAt'], time: true), style: muted)),
           ]);
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

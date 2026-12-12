@@ -67,7 +67,7 @@ def test_seed_uses_the_workflows_creates_no_financial_records_and_is_idempotent(
 
         from app.services.catalogue import order_units
 
-        views = {p["product_code"]: p for p in list_products(db, principal_of(world.admin, "ADMIN")) if p["product_code"].startswith("DEMO-")}
+        views = {p["product_code"]: p for p in list_products(db, principal_of(world.admin, "ADMIN"), search="DEMO-") if p["product_code"].startswith("DEMO-")}   # searched: the shared test database holds more than the 200 products one page lists
         amounts = {code: {u["unit_code"]: str(u["amount"]) for u in order_units(db, v["id"])} for code, v in views.items()}
         assert amounts["DEMO-001"] == {"CASE": "300.00", "HALF_CASE": "166.67", "QUARTER_CASE": "100.00", "PIECE": "33.33"}  # the 9 / 5 / 3 / 1 example
         assert amounts["DEMO-003"] == {"CASE": "410.00", "HALF_CASE": "205.00", "QUARTER_CASE": "102.50", "PIECE": "17.08"}  # 410 / 24 is not exact: rounded once, per line
@@ -126,9 +126,10 @@ def test_catalogue_lists_names_and_opens_one_product(client, world):
     b = osql("insert into brands (name, manufacturer_id) values (:n, :m) returning id", n=f"Brand {world.s}", m=m)[0][0]
     osql("update products set brand_id = :b, manufacturer_id = :m where id = :p", b=b, m=m, p=world.product)
     pending = world.new_product(approved=False)
+    code = osql("select product_code from products where id = :p", p=world.product)[0][0]   # the list is paged and ordered by name; every test product is called "Sample product", so look this one up by its own code
     for who in ("cust_user1", "salesman", "office", "admin"):
         token = login(client, world.users[who])["accessToken"]
-        mine = next(i for i in client.get("/api/v1/products", headers=hdr(token)).json() if i["id"] == str(world.product))
+        mine = next(i for i in client.get("/api/v1/products", headers=hdr(token), params={"search": code}).json() if i["id"] == str(world.product))
         one = client.get(f"/api/v1/products/{world.product}", headers=hdr(token))
         assert one.status_code == 200 and one.json() == mine, who
         assert (one.json()["brand"], one.json()["manufacturer"], one.json()["category"]) == (f"Brand {world.s}", f"Maker {world.s}", f"Test Category {world.s}")

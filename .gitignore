@@ -28,3 +28,6 @@ apps/mobile/ios/Pods
 .flutter-plugins
 apps/mobile/.dart_tool
 Claude outputs/
+
+# local development state (pid files, logs)
+.dev/

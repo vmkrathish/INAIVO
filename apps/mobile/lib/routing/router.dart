@@ -27,11 +27,17 @@ import '../features/invoices/invoice_editor_screen.dart';
 import '../features/invoices/invoice_screens.dart';
 import '../features/orders/orders_screens.dart';
 import '../features/orders/returns_closing_screens.dart';
+import '../features/deliveries/delivery_screens.dart';
+import '../features/settings/settings_screen.dart';
 import '../features/dispatch/dispatch_screens.dart';
+import '../features/payments/payment_screens.dart';
+import '../features/payments/payments_pause.dart';
 import '../features/requests/requests_screens.dart';
 import '../features/shell/app_shell.dart';
+import '../features/common/coming_soon.dart';
 import '../features/users/user_detail_screen.dart';
 import '../features/users/user_form_screen.dart';
+import '../features/customers/customers_screen.dart';
 import '../features/users/users_screen.dart';
 
 /// Short fade with a small upward slide; no animation at all under reduced motion. Same timing as the web route transition.
@@ -53,6 +59,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/splash',
     refreshListenable: listenable,
+    onException: (context, state, router) => router.go('/'),   // an unknown address goes to the dashboard, as the web's catch-all route does
     redirect: (context, state) {
       final status = ref.read(sessionProvider).status;
       final at = state.matchedLocation;
@@ -64,6 +71,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         case SessionStatus.signedOut:
           return _public.contains(at) ? null : '/sign-in';
         case SessionStatus.signedIn:
+          const legacy = {'/sales': '/bill-requests', '/sales/new': '/bill-requests/new', '/settings/profile': '/my-profile'};   // old addresses the web still redirects
+          if (!mustChange && legacy.containsKey(at)) return legacy[at];
           if (mustChange) return at == _forced ? null : _forced;
           if (at == _forced) return '/';
           if (at == '/splash') { final from = state.uri.queryParameters['from']; return (from != null && from.startsWith('/') && !_public.contains(from)) ? from : '/'; }
@@ -99,7 +108,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/users', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:create:staff'], child: UsersScreen()))),
           GoRoute(path: '/office-staff', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:create:staff'], child: UsersScreen(role: 'OFFICE_STAFF')))),
           GoRoute(path: '/salesmen', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:create:staff'], child: UsersScreen(role: 'SALESMAN')))),
-          GoRoute(path: '/customers', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:read:customer'], child: UsersScreen(role: 'CUSTOMER')))),
+          GoRoute(path: '/customers', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:read:customer'], hideFor: ['CUSTOMER'], child: CustomersScreen()))),
+          GoRoute(path: '/customers/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['user:read:customer'], hideFor: const ['CUSTOMER'], child: CustomerDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/users/new', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['user:create:staff', 'user:create:customer'], child: UserFormScreen(initialRole: s.uri.queryParameters['role'])))),
           GoRoute(path: '/users/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['user:read:customer'], child: UserDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/users/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['user:update', 'user:update:customer'], child: UserFormScreen(id: s.pathParameters['id'])))),
@@ -108,6 +118,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/inventory/inwards', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: InwardsScreen()))),
           GoRoute(path: '/inventory/inwards/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:write'], child: InwardFormScreen()))),
           GoRoute(path: '/inventory/inwards/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read'], child: InwardDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/payments', pageBuilder: (_, s) => _page(s, const ModuleGate(module: 'Payments', perm: 'payment:read', roles: paymentRoles, paused: kPaymentsPaused, body: 'Payments is paused. Collecting, verifying and reversing payments is switched off for now, so no payment can be recorded here.', child: Gate(anyOf: ['payment:read'], child: PaymentsScreen())))),
+          GoRoute(path: '/payments/:id', redirect: (_, __) => kPaymentsPaused ? '/' : null, pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['payment:read'], child: PaymentDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/settings', pageBuilder: (_, s) => _page(s, const ModuleGate(module: 'Settings', perm: 'settings:read', roles: settingsRoles, body: 'Settings is coming soon. Delivery and reminder settings are not switched on for this INAIVO server yet, so nothing can be changed here.', child: Gate(anyOf: ['settings:read'], child: SettingsScreen())))),
+          GoRoute(path: '/deliveries', pageBuilder: (_, s) => _page(s, const ModuleGate(module: 'Deliveries', perm: 'delivery:read', roles: deliveryRoles, capability: deliveryReady, notReadyBody: 'Deliveries needs a database update on this INAIVO server before it can be used. Ask the administrator to apply it; nothing can be changed here until then.', body: 'Deliveries is coming soon. Recording and reviewing deliveries is not switched on for this INAIVO server yet, so nothing can be changed here.', child: Gate(anyOf: ['delivery:read'], child: DeliveriesScreen())))),
+          GoRoute(path: '/deliveries/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['delivery:read'], child: DeliveryDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/dispatches', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['dispatch:read'], child: DispatchesScreen()))),
           GoRoute(path: '/dispatches/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['dispatch:read'], child: DispatchScreen()))),
           GoRoute(path: '/dispatches/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['dispatch:read'], child: DispatchDetailScreen(id: s.pathParameters['id']!)))),

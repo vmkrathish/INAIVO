@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AgencyProfile, AgencyProfileIn, ChangePasswordRequest, PASSWORD_MIN_LENGTH, PASSWORD_MIN_MESSAGE, Product, ProductForm, UserForm } from "@inaivo/contracts";
 
 const blankProfile = { legalName: "", displayName: "SRS Agency", ownerName: "M Kumar", gstin: null, addressLine1: "", addressLine2: null, city: "", state: "", postalCode: "", countryCode: "IN",
-  phone: "", email: "", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true, logoFileId: null, updatedAt: "2026-11-14T10:00:00Z" };
+  phone: "", email: "", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", logoFileId: null, updatedAt: "2026-11-14T10:00:00Z" };
 
 describe("agency profile contract", () => {
   it("can be READ while unknown fields are blank (nothing is invented)", () => { expect(AgencyProfile.safeParse(blankProfile).success).toBe(true); });

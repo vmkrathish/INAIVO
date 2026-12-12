@@ -63,7 +63,7 @@ ThemeData inaivoTheme() {
     cardTheme: CardThemeData(
       color: InaivoColors.surface,
       elevation: 0,
-      shape: RoundedRectangleBorder(side: const BorderSide(color: InaivoColors.line), borderRadius: BorderRadius.circular(InaivoRadius.radiusMd)),
+      shape: RoundedRectangleBorder(side: const BorderSide(color: InaivoColors.line), borderRadius: BorderRadius.circular(14)),   // web .x-card: --radius-lg 14px
     ),
     dividerColor: InaivoColors.line,
     bottomNavigationBarTheme: const BottomNavigationBarThemeData(

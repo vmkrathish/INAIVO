@@ -31,7 +31,7 @@ beforeEach(() => {
   cleanup(); localStorage.clear(); calls = [];
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: /min-width/.test(q), media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { cleanup(); await new Promise(r => setTimeout(r, 40)); vi.unstubAllGlobals(); vi.restoreAllMocks(); });   // unmount first and let in-flight mocked requests settle, so a late profile refresh from one test cannot overwrite the next test's signed-in user
 
 const names = () => Array.from(document.querySelectorAll("aside .x-nav-item")).map(e => e.textContent ?? "");
 const has = (re: RegExp) => names().some(n => re.test(n));
@@ -167,7 +167,7 @@ describe("customer shop quantities (pack sizes 1, 12, 24, 40)", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /Add/ })[0]!);
     expect(await screen.findByLabelText("Quantity of Pack 24 – 24 Qty / Case")).toBeTruthy();
     expect((screen.getByLabelText("Quantity of Pack 24 – 24 Qty / Case") as HTMLInputElement).value).toBe("20");
-    expect(calls.every(c => c.method === "GET")).toBe(true);   // nothing is posted (or deducted) by adding to the cart
+    expect(calls.filter(c => c.method !== "GET" && !c.url.endsWith("/auth/refresh"))).toEqual([]);   // the session layer may refresh its token in the background (timing-dependent); that is not a business write   // nothing is posted (or deducted) by adding to the cart
   });
 });
 

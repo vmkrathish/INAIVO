@@ -117,7 +117,7 @@ describe("Merge Bills & Prepare Route Dispatch", () => {
     expect(JSON.parse(calls.find(c => c.url.endsWith("/dispatches/preview"))!.body!)).toEqual({ invoiceIds: [id(61), id(62), id(63)] });
     const blocks = screen.getAllByTestId("shop-block"); expect(blocks).toHaveLength(3);
     expect(blocks[0]!.textContent).toContain("Complimentary: Bisleri 200ml – 1 case"); expect(blocks[0]!.textContent).toContain("not payable"); expect(blocks[0]!.textContent).toContain("Partially paid");
-    expect(blocks[2]!.textContent).toContain("Balance due Rs.1,000.00".replace("1,000", "1,000")); expect(screen.getByTestId("report-totals").textContent).toContain("1 / 1 / 1");
+    expect(blocks[2]!.textContent).toContain("Balance due ₹1,000.00".replace("1,000", "1,000")); expect(screen.getByTestId("report-totals").textContent).toContain("1 / 1 / 1");
   });
   it("confirms with a vehicle: shows the assigned salesman, a summary, and sends one idempotent request", async () => {
     mountNew(); await pickRoutes(["All routes"]); fireEvent.click(screen.getByRole("button", { name: /Show invoices/ }));
@@ -148,12 +148,12 @@ describe("Dispatch detail", () => {
     expect(screen.getByRole("button", { name: "Print sheet" })).toBeTruthy(); expect(screen.getByRole("button", { name: "Download PDF" })).toBeTruthy();
     expect(screen.getByText(/have not been sent/)).toBeTruthy(); expect(screen.getByText(/Not sent – no messaging provider configured/)).toBeTruthy();
     expect(screen.getAllByTestId("notification")).toHaveLength(1); expect(screen.getByRole("link", { name: /SRS-01 · Alpha Stores/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Mark delivered" })).toBeTruthy(); expect(screen.getByRole("button", { name: "Cancel dispatch" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Complete dispatch" })).toBeTruthy(); expect(screen.getByRole("button", { name: "Cancel dispatch" })).toBeTruthy();
   });
   it("office staff cannot cancel; a salesman sees neither actions nor customer messages", async () => {
     mountDetail(OFFICE); await screen.findByText("Dispatch DSP-20261117-001");
-    expect(screen.queryByRole("button", { name: "Cancel dispatch" })).toBeNull(); expect(screen.getByRole("button", { name: "Mark delivered" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel dispatch" })).toBeNull(); expect(screen.getByRole("button", { name: "Complete dispatch" })).toBeTruthy();
     cleanup(); mountDetail(SALES); await screen.findByText("Dispatch DSP-20261117-001");
-    expect(screen.queryByRole("button", { name: "Mark delivered" })).toBeNull(); expect(screen.queryAllByTestId("notification")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Complete dispatch" })).toBeNull(); expect(screen.queryAllByTestId("notification")).toHaveLength(0);
   });
 });

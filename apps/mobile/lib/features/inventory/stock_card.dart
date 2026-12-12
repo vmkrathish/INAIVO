@@ -1,3 +1,5 @@
+import '../../design/tag_colors.dart';
+import '../../widgets/tags.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../design/tokens.g.dart';
@@ -85,7 +87,7 @@ class StockProductImage extends ConsumerWidget {
     return Container(
       width: size, height: size, padding: const EdgeInsets.all(pad),
       decoration: BoxDecoration(color: fileId == null ? InaivoColors.sunk : Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: InaivoColors.line)),
-      child: StoredImage(fileId: fileId, name: name, size: size - 2 * pad - 2, fit: BoxFit.contain, neutralPlaceholder: true, viewable: false),
+      child: StoredImage(fileId: fileId, name: name, size: size - 2 * pad - 2, fit: BoxFit.contain, neutralPlaceholder: true),
     );
   }
 }
@@ -139,7 +141,7 @@ class StockProductCard extends StatelessWidget {
     final brand = r['brand'] == null || '${r['brand']}'.isEmpty ? null : '${r['brand']}', category = r['category'] == null || '${r['category']}'.isEmpty ? null : '${r['category']}';
     final damaged = n(r['damagedPieces']), incoming = n(r['pendingInwardPieces']);
     final name = s(r['productName']);
-    return RepaintBoundary(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: InkWell(onTap: onTap, child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return RepaintBoundary(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: InkWell(onTap: onTap, child: Container(key: const ValueKey('stock-card-stripe'), foregroundDecoration: BoxDecoration(border: Border(left: BorderSide(color: brandTint(brand).accent, width: 4))), child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         StockProductImage(productId: '${r['productId']}', name: name, imageFileId: r['imageFileId'] == null ? null : '${r['imageFileId']}'),
         const SizedBox(width: 12),
@@ -152,8 +154,8 @@ class StockProductCard extends StatelessWidget {
           Text(s(r['productCode']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5, letterSpacing: .3)),
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            if (brand != null) _Tag(Icons.sell_outlined, brand, const Color(0xFF5B3E8C), const Color(0xFFEFE9F7)),
-            if (category != null) _Tag(Icons.category_outlined, category, const Color(0xFF3B5B52), const Color(0xFFE6EEEA)),
+            if (brand != null) BrandTag(brand),
+            if (category != null) CategoryTag(category),
             _Tag(Icons.inventory_2_outlined, per == null ? 'Sold in pieces' : '$per pieces per case', InaivoColors.inkMuted, InaivoColors.sunk),
           ]),
         ])),
@@ -177,7 +179,7 @@ class StockProductCard extends StatelessWidget {
         _Note(Icons.notifications_none, 'Alert threshold: ${thresholdText(n(r['lowStockAt']), per)}', InaivoColors.inkMuted),
         if (locationLabel(r['location']).isNotEmpty) _Note(Icons.place_outlined, locationLabel(r['location']), InaivoColors.inkMuted),
       ])),
-    ])))));
+    ]))))));
   }
 }
 

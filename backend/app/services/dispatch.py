@@ -29,13 +29,19 @@ IST = ZoneInfo("Asia/Kolkata")
 MAX_INVOICES = 200
 _Z = Decimal("0.00")
 
-# Issued, not cancelled, not already delivered through its order, and not on a live dispatch.
+# Issued, not cancelled, with something still to hand over (a part-delivered or closed delivery can be dispatched again for what is left; a fully delivered invoice cannot), not already handed over (an order whose released stock has all been delivered), and not on a live dispatch. A fully FULFILLED order is still dispatchable
+# until the delivery module has recorded its goods as delivered: fulfilment releases the stock, the delivery records the hand-over.
 _ELIGIBLE = """i.issued_at is not null and i.status in ('ISSUED','ACKNOWLEDGED')
-  and (o.id is null or o.status not in ('DELIVERED','CANCELLED'))
-  and not exists (select 1 from route_dispatch_invoices di where di.invoice_id = i.id and di.state <> 'RELEASED')"""
+  and (o.id is null or (o.status <> 'CANCELLED' and (o.status <> 'DELIVERED'
+        or (select coalesce(sum(oi.fulfilled_pieces), 0) from order_items oi where oi.order_id = o.id)
+           > (select coalesce(sum(di.delivered_quantity_pieces), 0) from delivery_items di join deliveries dd on dd.id = di.delivery_id where dd.order_id = o.id))))
+  and not exists (select 1 from route_dispatch_invoices di where di.invoice_id = i.id and di.state <> 'RELEASED')
+  and not exists (select 1 from deliveries dl where dl.invoice_id = i.id and dl.review_required)
+  and (select coalesce(sum(ii.quantity_pieces), 0) from invoice_items ii where ii.invoice_version_id = i.current_version_id)
+      > (select coalesce(sum(di.delivered_quantity_pieces), 0) from delivery_items di join deliveries dl on dl.id = di.delivery_id where dl.invoice_id = i.id)"""
 _ROUTE_OF = """coalesce(c.route_id, (select a.route_id from customer_route_assignments a where a.customer_id = c.id
                  and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date) limit 1))"""
-_PAID = "coalesce((select sum(a.allocated_amount) from payment_allocations a where a.invoice_id = i.id), 0)"
+_PAID = "coalesce((select s.paid_total from v_invoice_payment_summary s where s.invoice_id = i.id), 0)"
 _DATE = "(coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date"
 _BASE = f"""from invoices i join customers c on c.id = i.customer_id join invoice_versions v on v.id = i.current_version_id
   left join orders o on o.id = i.order_id left join routes r on r.id = {_ROUTE_OF}"""
@@ -221,6 +227,7 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
             db.execute(text("""insert into route_dispatch_invoices (id, dispatch_id, invoice_id, customer_id, route_id, invoice_number, invoice_total, paid_at_dispatch, balance_at_dispatch, sequence)
                                values (:i, :d, :inv, :c, :r, :n, :t, :p, :b, :s)"""),
                        {"i": di, "d": did, "inv": s["invoice_id"], "c": s["customer_id"], "r": r["route_id"], "n": s["invoice_number"], "t": s["total"], "p": s["paid"], "b": s["due"], "s": seq})
+            db.execute(text("select delivery_assign(:s)"), {"s": di})        # one traceable delivery per invoice stop (or the unfinished one re-attached)
             phone = (s["phone"] or "").strip()
             status = "NO_PHONE" if not phone else ("PENDING" if provider else "NOT_CONFIGURED")
             db.execute(text("""insert into route_dispatch_notifications (dispatch_id, dispatch_invoice_id, customer_id, channel, recipient_phone, message, status)
@@ -288,9 +295,11 @@ def get_dispatch(db: Session, principal: Principal, dispatch_id: UUID) -> dict:
     out = _head(head)
     out["report"] = build_report(db, ids)
     states = {r[0]: (r[1], r[2], r[3]) for r in db.execute(text("select invoice_id, state, paid_at_dispatch, balance_at_dispatch from route_dispatch_invoices where dispatch_id = :d"), {"d": dispatch_id}).all()}
+    deliveries = {r["invoice_id"]: dict(r) for r in db.execute(text("""select d.invoice_id, d.id, d.delivery_number, d.status, d.attempts_used, d.attempt_limit, d.review_required from deliveries d
+            join route_dispatch_invoices di on di.invoice_id = d.invoice_id and di.dispatch_id = :d where d.dispatch_id = :d or d.id in (select id from deliveries where invoice_id = di.invoice_id and closed_at is null)"""), {"d": dispatch_id}).mappings()}
     for s in out["report"]["shops"]:
         st, paid0, bal0 = states[s["invoice_id"]]
-        s["delivery_status"] = st; s["paid_at_dispatch"] = _money(paid0); s["balance_at_dispatch"] = _money(bal0)
+        s["delivery_status"] = st; s["delivery"] = deliveries.get(s["invoice_id"]); s["paid_at_dispatch"] = _money(paid0); s["balance_at_dispatch"] = _money(bal0)
     out["routes"] = [dict(r) for r in db.execute(text("select r.id, r.route_name, r.route_code from route_dispatch_routes dr join routes r on r.id = dr.route_id where dr.dispatch_id = :d order by r.route_name"), {"d": dispatch_id}).mappings()]
     out["events"] = [dict(r) for r in db.execute(text("select e.event, e.note, e.created_at, u.full_name as by_name from route_dispatch_events e left join users u on u.id = e.created_by where e.dispatch_id = :d order by e.created_at"), {"d": dispatch_id}).mappings()]
     out["notifications"] = [dict(r) for r in db.execute(text("""select n.id, n.customer_id, c.shop_name, n.channel, n.recipient_phone, n.message, n.status, n.sent_at from route_dispatch_notifications n
@@ -308,10 +317,10 @@ def _transition(db: Session, principal: Principal, dispatch_id: UUID, *, to: str
             raise conflict("DISPATCH_NOT_ACTIVE", f"This dispatch is already {d['status'].lower().replace('_', ' ')}")
         if to == "COMPLETED":
             db.execute(text("update route_dispatches set status = 'COMPLETED', completed_at = now(), completed_by = :u where id = :i"), {"u": principal.user_id, "i": dispatch_id})
-            db.execute(text("update route_dispatch_invoices set state = 'DELIVERED' where dispatch_id = :i and state = 'OUT_FOR_DELIVERY'"), {"i": dispatch_id})
+            db.execute(text("select delivery_dispatch_close(:i, 'COMPLETE')"), {"i": dispatch_id})     # refuses while a stop has no outcome; the stops are settled from their deliveries
         else:
             db.execute(text("update route_dispatches set status = 'CANCELLED', cancelled_at = now(), cancelled_by = :u, cancel_reason = :r where id = :i"), {"u": principal.user_id, "r": reason, "i": dispatch_id})
-            db.execute(text("update route_dispatch_invoices set state = 'RELEASED' where dispatch_id = :i and state = 'OUT_FOR_DELIVERY'"), {"i": dispatch_id})   # the invoices become selectable again
+            db.execute(text("select delivery_dispatch_close(:i, 'CANCEL')"), {"i": dispatch_id})      # untouched deliveries are cancelled, unfinished ones wait for the next dispatch; the invoices become selectable again
         db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:i, :e, :n, :u)"), {"i": dispatch_id, "e": to, "n": reason, "u": principal.user_id})
         audit(db, actor_id=principal.user_id, action=f"dispatch.{to.lower()}", entity_type="route_dispatch", entity_id=dispatch_id, detail={"reason": reason} if reason else {})
         db.commit()

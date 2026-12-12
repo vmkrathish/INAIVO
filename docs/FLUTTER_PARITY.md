@@ -37,5 +37,4 @@ Legend: ✅ done and checked in a browser against a scratch database · 🟡 bui
 - **Deployment order.** The new backend reads the 0008 columns and function, so apply migration 0008 first, deploy the backend second, and release the clients last. With the new backend and no migration, `/capabilities` reports both features off, but other customer and salesman endpoints that read those columns will fail. The React app has no capability check: it sends `routeMode` and coordinates only when the user chooses them, and an older backend rejects those fields.
 
 ## Running it
-`apps/mobile/tool/run_web.sh [backend-url]` builds a release web app and serves it on http://localhost:5174 with `/api` forwarded to the backend (default http://localhost:8000).
 `apps/mobile/tool/screenshots.mjs` signs in and saves desktop, tablet and phone screenshots to `docs/screenshots/flutter-web`.

@@ -2,7 +2,7 @@
 
 The rules live in the database (migration 0015): this module validates the request, turns "cases + loose pieces" into pieces, defaults a missing rate from the
 APPROVED price (never invents one), calls the SECURITY DEFINER functions, and renders / stores the PDF. An invoice never touches stock; an issued invoice is
-an immutable snapshot; tax is computed only from configured HSN rules and issuing is blocked while they are missing.
+an immutable snapshot. There is no invoice-tax switch: no tax is calculated, and an invoice is never blocked for a missing HSN code or GST rule.
 """
 import hashlib
 import json
@@ -142,23 +142,22 @@ select i.id, i.invoice_number, i.status, {DISPLAY_STATUS} as display_status, i.c
        i.current_version_id as version_id, v.version_number, v.subtotal, v.cgst_total, v.sgst_total, v.igst_total, v.round_off,
        v.grand_total, v.balance_payable, v.credit_available, v.amount_payable, v.payment_status, v.snapshot,
        v.discount_total, v.discount_type, v.discount_value, v.discount_reason, v.discount_source, v.discount_applied_at, du.full_name as discount_applied_by_name,
-       coalesce((select sum(p.amount) from payments p where p.context_invoice_id = i.id and p.status = 'CONFIRMED'), 0) as received_on_invoice,
-       coalesce((select sum(a.allocated_amount) from payment_allocations a where a.invoice_id = i.id), 0) as paid_total
-from invoices i join customers c on c.id = i.customer_id left join orders o on o.id = i.order_id left join invoices rep on rep.id = i.replaces_invoice_id
+       ps.received_on_invoice, ps.paid_total, ps.pending_on_invoice
+from invoices i join v_invoice_payment_summary ps on ps.invoice_id = i.id join customers c on c.id = i.customer_id left join orders o on o.id = i.order_id left join invoices rep on rep.id = i.replaces_invoice_id
 left join invoice_versions v on v.id = i.current_version_id left join users du on du.id = v.discount_applied_by
 """
 
 
-def _parties_live(db: Session, customer_id: UUID) -> tuple[dict, dict, bool]:
+def _parties_live(db: Session, customer_id: UUID) -> tuple[dict, dict]:
     ag = db.execute(text("""select legal_name, display_name, address_line1, address_line2, locality, city, district, state, postal_code, phone, email, gstin, fssai_number, upi_id,
                                    to_jsonb(agency_profile) ->> 'upi_payee_name' as upi_payee_name,   -- null until migration 0017 is applied
                                    to_jsonb(agency_profile) ->> 'bank_name' as bank_name, to_jsonb(agency_profile) ->> 'bank_account_number' as bank_account_number,
                                    to_jsonb(agency_profile) ->> 'bank_ifsc' as bank_ifsc,   -- null until migration 0038 is applied
-                                   invoice_footer, invoice_declaration, logo_file_id, tax_enabled from agency_profile limit 1""")).mappings().first()
+                                   invoice_footer, invoice_declaration, logo_file_id from agency_profile limit 1""")).mappings().first()
     by = db.execute(text("""select c.shop_name, c.owner_name, c.customer_code, c.phone, c.address, c.city, c.postal_code, c.gstin, c.state, r.route_name as route
                             from customers c left join routes r on r.id = c.route_id where c.id = :c"""), {"c": customer_id}).mappings().first()
     ag = dict(ag) if ag else {}
-    return ag, dict(by) if by else {}, bool(ag.get("tax_enabled"))
+    return ag, dict(by) if by else {}
 
 
 def _frozen_agency(snapshot: dict) -> dict:
@@ -167,6 +166,19 @@ def _frozen_agency(snapshot: dict) -> dict:
     migration 0041) stays absent: it is never filled in from the live profile, so the sheet and every PDF print the same thing and the printed document never silently changes.
     The proprietor's name is never part of an invoice, even in older snapshots."""
     return {k: v for k, v in (snapshot.get("agency") or {}).items() if k != "owner_name"}
+
+
+def _blank(v) -> bool:
+    return v is None or not str(v).strip()
+
+
+def _live_blockers(db: Session, invoice_id: UUID) -> list[str]:
+    """What stops this DRAFT being issued, judged the way issuing judges it: the only blocker is a missing invoice prefix in the Agency Profile (invoice_blockers() in the database).
+    There is no tax switch, so a missing HSN code, GST rule or place of supply never blocks an invoice. The HSN code stays on the product and on each invoice line as information."""
+    prefix = db.execute(text("select invoice_prefix from agency_profile limit 1")).scalar()
+    if _blank(prefix):
+        return ["Set the invoice prefix in the Agency Profile first"]
+    return []
 
 
 def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: bool = True) -> dict:
@@ -186,29 +198,31 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: boo
     inv["payments"] = []
     if principal.role == "CUSTOMER":   # a customer sees the payments against their own invoice (row-level security already limits which invoices they can open)
         inv["payments"] = [dict(r) for r in db.execute(text("""select p.id, p.payment_reference, p.payment_method as method, a.allocated_amount as amount, p.transaction_reference as reference, p.received_at
-                  from payment_allocations a join payments p on p.id = a.payment_id where a.invoice_id = :i order by p.received_at"""), {"i": invoice_id}).mappings()]
+                  from payment_allocations a join payments p on p.id = a.payment_id where a.invoice_id = :i and p.status = 'CONFIRMED' order by p.received_at"""), {"i": invoice_id}).mappings()]
     if principal.is_staff:
         inv["payments"] = [dict(r) for r in db.execute(text("""select p.id, p.payment_reference, p.payment_method as method, a.allocated_amount as amount, p.transaction_reference as reference, p.received_at
-                  from payment_allocations a join payments p on p.id = a.payment_id where a.invoice_id = :i order by p.received_at"""), {"i": invoice_id}).mappings()]
+                  from payment_allocations a join payments p on p.id = a.payment_id where a.invoice_id = :i and p.status = 'CONFIRMED' order by p.received_at"""), {"i": invoice_id}).mappings()]
         if inv["status"] == "DRAFT":
-            blockers = db.execute(text("select invoice_blockers(:i)"), {"i": invoice_id}).scalar() or []
-            inv["blockers"], inv["can_issue"] = list(blockers), not blockers
+            blockers = _live_blockers(db, invoice_id)
+            inv["blockers"], inv["can_issue"] = blockers, not blockers
         inv["bill_request_number"] = db.execute(text("select request_number from bill_requests where order_id = :o"), {"o": inv["order_id"]}).scalar() \
             if inv["order_id"] and db.execute(text("select to_regclass('public.bill_requests') is not null")).scalar() else None
     else:
         inv.pop("notes", None)
     if redact and principal.role == "SALESMAN":   # salesmen see the invoice, not the balances behind it (the printed document itself is unchanged)
-        for k in ("previous_outstanding", "total_payable", "remaining_balance", "received_on_invoice"):
+        for k in ("previous_outstanding", "total_payable", "remaining_balance", "received_on_invoice", "pending_on_invoice"):
             inv[k] = None
     inv["is_snapshot"] = inv["status"] != "DRAFT" and bool(inv["snapshot"])
     if inv["status"] == "DRAFT" or not inv["snapshot"]:
-        ag, by, tax = _parties_live(db, inv["customer_id"])
-        inv["agency"], inv["buyer"], inv["tax_enabled"] = ag, by, tax
+        ag, by = _parties_live(db, inv["customer_id"])
+        inv["agency"], inv["buyer"], inv["tax_enabled"] = ag, by, False   # a draft never carries tax: there is no tax switch any more
     else:
         inv["agency"], inv["buyer"], inv["tax_enabled"] = _frozen_agency(inv["snapshot"]), inv["snapshot"]["buyer"], bool(inv["snapshot"].get("tax_enabled"))
     inv.pop("snapshot", None)
     inv["amount_in_words"] = amount_in_words(inv["grand_total"]) if inv["grand_total"] is not None else None
     inv["agency"] = {k: v for k, v in inv["agency"].items() if k != "owner_name"}   # older snapshots carry the proprietor: it is never part of an invoice
+    if redact and principal.role == "SALESMAN":   # a salesman collects against the invoice; the agency's bank account is not his to see
+        inv["agency"] = {k: v for k, v in inv["agency"].items() if k not in ("bank_name", "bank_account_number", "bank_ifsc")}
     return inv
 
 
@@ -338,8 +352,8 @@ def reissue_invoice(db: Session, principal: Principal, invoice_id: UUID, key: st
     return get_invoice(db, principal, new_id)
 
 
-def record_payment(db: Session, principal: Principal, invoice_id: UUID, req) -> dict:
-    _run(db, principal, "select invoice_record_payment(:i, :a, :m, :r)", {"i": invoice_id, "a": req.amount, "m": req.method, "r": req.reference},
+def record_payment(db: Session, principal: Principal, invoice_id: UUID, req, key: str | None = None) -> dict:
+    _run(db, principal, "select payment_record(:i, :a, :m, :r, :k, false)", {"i": invoice_id, "a": req.amount, "m": req.method, "r": req.reference, "k": key},
          action="invoice.payment_recorded", invoice_id=invoice_id, detail={"amount": str(req.amount), "method": req.method})
     return get_invoice(db, principal, invoice_id)
 

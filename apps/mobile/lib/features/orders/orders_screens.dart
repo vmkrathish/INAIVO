@@ -15,6 +15,7 @@ const _orderTabs = <(String?, String)>[(null, 'All'), ('SUBMITTED', 'Submitted')
 
 final orderProvider = FutureProvider.autoDispose.family<Json, String>((ref, id) => ref.watch(apiProvider).map('/orders/$id'));
 
+const _orderCols = [TableCol('Order', flex: 2), TableCol('Shop', flex: 3), TableCol('Date', flex: 2), TableCol('Progress', flex: 3), TableCol('Total', flex: 2, right: true), TableCol('Status', flex: 2)];
 class OrdersScreen extends ConsumerStatefulWidget {
   const OrdersScreen({super.key});
   @override ConsumerState<OrdersScreen> createState() => _OrdersState();
@@ -24,17 +25,25 @@ class _OrdersState extends ConsumerState<OrdersScreen> {
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'order:manage'), place = canDo(ref, 'order:place');
-    return PageScaffold(title: manage ? 'Orders' : 'My orders', subtitle: manage ? 'Customer orders, deliveries and kept stock' : 'Orders you have placed',
+    return PageScaffold(title: manage ? 'Orders' : 'My orders', subtitle: manage ? 'Confirm orders to keep stock for them, then deliver. Stock leaves the godown only when you record the delivery.' : 'Your orders and their progress.',
       actions: [if (!manage && place) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/shop'), icon: const Icon(Icons.shopping_cart_outlined), label: const Text('New order'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (manage) ...[ChoiceRow(options: const [('orders', 'Orders'), ('reservations', 'Reservations')], value: _view, onChanged: (v) => setState(() => _view = v ?? 'orders')), const SizedBox(height: 12)],
         if (_view == 'orders') ...[
           SearchField(hint: 'Order number or shop', onChanged: (v) => setState(() => _search = v)), const SizedBox(height: 10),
           ChoiceRow(options: _orderTabs, value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
+          const TableHead(columns: _orderCols),
           PagedList(path: '/orders', query: {'status': _status, 'search': _search}..removeWhere((_, v) => v == null || v == ''), emptyTitle: 'No orders yet', emptyBody: !manage && place ? 'Place your first order from the shop.' : null,
-            itemBuilder: (c, r) => RecordCard(title: s(r['orderNumber']), subtitle: '${s(r['shopName'])} · ${_typeLabel[r['orderType']] ?? ''}', trailing: Text(money(r['grandTotal']), style: const TextStyle(fontWeight: FontWeight.w700)),
-              lines: ['${dateText(r['orderDate'])} · ${n(r['lineCount'])} lines · ${whole(r['fulfilledPieces'])}/${whole(r['pieces'])} pieces delivered${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}'],
-              chips: [chip(r['status'] as String?)], onTap: () => context.go('/orders/${r['id']}'))),
+            itemBuilder: (c, r) {
+              final who = [s(r['shopName']), _typeLabel[r['orderType']]].whereType<String>().where((x) => x.isNotEmpty).join(' · ');
+              final progress = '${plural(n(r['lineCount']), 'line')} · ${whole(r['fulfilledPieces'])}/${whole(r['pieces'])} pieces delivered${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}';
+              void open() => context.go('/orders/${r['id']}');
+              return AdaptiveRow(columns: _orderCols, onTap: open,
+                cells: [Text(s(r['orderNumber']), style: const TextStyle(fontWeight: FontWeight.w700)), Text(who, overflow: TextOverflow.ellipsis), Text(dateText(r['orderDate'])), Text(progress, overflow: TextOverflow.ellipsis),
+                  Text(money(r['grandTotal']), style: const TextStyle(fontWeight: FontWeight.w700)), chip(r['status'] as String?)],
+                narrow: RecordCard(title: s(r['orderNumber']), subtitle: who, trailing: Text(money(r['grandTotal']), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  lines: ['${dateText(r['orderDate'])} · $progress'], chips: [chip(r['status'] as String?)], onTap: open));
+            }),
         ] else ...[
           ChoiceRow(options: const [('ACTIVE', 'Active'), ('CONSUMED', 'Delivered'), ('RELEASED', 'Released'), (null, 'All')], value: _resStatus, onChanged: (v) => setState(() => _resStatus = v)), const SizedBox(height: 14),
           PagedList(key: ValueKey(_resStatus), path: '/orders/reservations', query: {'status': _resStatus}..removeWhere((_, v) => v == null), emptyTitle: 'No reservations',
@@ -78,7 +87,7 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
   Widget build(BuildContext context) => AsyncView<Json>(value: ref.watch(orderProvider(widget.id)), onRetry: _refresh, builder: (o) {
     final manage = canDo(ref, 'order:manage'), items = rows(o['items']), st = o['status'] as String, open = const ['CONFIRMED', 'INVOICED', 'PARTIALLY_DELIVERED'].contains(st);
     final canCancel = manage ? const ['SUBMITTED', 'CONFIRMED'].contains(st) : st == 'SUBMITTED' && o['orderType'] == 'CUSTOMER_ORDER', delivered = n(o['fulfilledPieces']) > 0, inv = (o['invoice'] as Map?)?.cast<String, dynamic>();
-    return PageScaffold(title: s(o['orderNumber']), subtitle: '${s(o['shopName'])} · ${_typeLabel[o['orderType']] ?? ''} · ${dateText(o['orderDate'], time: true)}',
+    return PageScaffold(title: s(o['orderNumber']), subtitle: [s(o['shopName']), _typeLabel[o['orderType']], dateText(o['orderDate'], time: true)].whereType<String>().where((x) => x.isNotEmpty).join(' · '),
       actions: [TextButton.icon(onPressed: () => context.go('/orders'), icon: const Icon(Icons.arrow_back), label: const Text('Orders'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -192,7 +201,7 @@ class _ShopState extends ConsumerState<ShopScreen> {
   @override
   Widget build(BuildContext context) {
     final cart = ref.watch(cartProvider), pending = cart.any((l) => l.unitPrice == null), over = _overLimit(cart);
-    return PageScaffold(title: 'Shop', subtitle: "Prices are the agency's approved prices.", child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return PageScaffold(title: 'Shop', subtitle: 'Choose products and quantities. The agency confirms your order and keeps the stock for you.', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (cart.isNotEmpty) SectionCard(title: 'Your order', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (var i = 0; i < cart.length; i++) ListTile(contentPadding: EdgeInsets.zero, title: Text(cart[i].name), subtitle: Text('${cart[i].qty} × ${cart[i].unitName} (${cart[i].qty * cart[i].pieces} pcs) · ${cart[i].unitPrice == null ? 'price to be confirmed' : money(cart[i].unitPrice)}'),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [

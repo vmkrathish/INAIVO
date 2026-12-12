@@ -4,8 +4,8 @@ from fastapi import HTTPException
 class AppError(HTTPException):
     """Error with a stable machine code. Messages never contain secrets or internals."""
 
-    def __init__(self, status: int, code: str, message: str):
-        super().__init__(status_code=status, detail={"code": code, "message": message})
+    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None):
+        super().__init__(status_code=status, detail={"code": code, "message": message}, headers=headers)
 
 
 def unauthorized(msg: str = "Authentication required") -> AppError:

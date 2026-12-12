@@ -37,7 +37,7 @@ def fake():
 @pytest.fixture
 def agency(client, world):
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json=PROFILE).status_code == 200
-    osql("update agency_profile set tax_enabled = false, upi_id = 'kumarsrs2977@oksbi', upi_payee_name = 'Kumar', fssai_number = null, logo_file_id = null, invoice_declaration = :d where id = 1", d=DECL)
+    osql("update agency_profile set upi_id = 'kumarsrs2977@oksbi', upi_payee_name = 'Kumar', fssai_number = null, logo_file_id = null, invoice_declaration = :d where id = 1", d=DECL)
     osql("update products set hsn_code = null where hsn_code like 'TEST%'")
     osql("delete from hsn_tax_codes where hsn_code like 'TEST%'")
     return PROFILE
@@ -187,10 +187,10 @@ def test_invoice_numbers_are_per_day_sequential_and_gap_free(client, world, agen
         nums.append(issue(client, world, d["id"]).json()["invoiceNumber"])
     assert nums == [f"INV-{today}-{base + i:03d}" for i in (1, 2, 3)]
     # a refused issue gives its number back
-    osql("update agency_profile set tax_enabled = true where id = 1")
+    osql("update agency_profile set invoice_prefix = ' ' where id = 1")      # the one thing that can still refuse an issue: no invoice prefix
     blocked = draft(client, world, [L(drinks["coca"], cases=1)])
     assert issue(client, world, blocked["id"]).status_code == 409
-    osql("update agency_profile set tax_enabled = false where id = 1")
+    osql("update agency_profile set invoice_prefix = 'INV' where id = 1")
     assert issue(client, world, blocked["id"]).json()["invoiceNumber"] == f"INV-{today}-{base + 4:03d}"
     assert osql("select last_no from invoice_day_counters where day = (now() at time zone 'Asia/Kolkata')::date")[0][0] == base + 4
     osql("update agency_profile set invoice_prefix = 'SRS' where id = 1")
@@ -258,41 +258,35 @@ def test_issued_invoice_is_an_immutable_snapshot(client, world, agency, drinks):
 
 # ======================================= 3. tax readiness =================================================================================================
 
-def test_issue_is_blocked_until_tax_setup_is_complete_and_nothing_is_invented(client, world, agency, drinks):
-    osql("update agency_profile set tax_enabled = true where id = 1")
+def test_issue_is_never_blocked_by_tax_data_and_no_tax_is_invented(client, world, agency, drinks):
+    # no HSN code on the product, no state on the customer, no GST rule anywhere: the invoice still issues, with no tax, at exactly the price
+    osql("update products set hsn_code = null where id = :p", p=drinks["coca"])
+    osql("update customers set state = null where id = :c", c=world.cust1)
     d = draft(client, world, [L(drinks["coca"], cases=2)])
-    assert d["canIssue"] is False and len(d["blockers"]) >= 2 and d["cgstTotal"] == "0.00" and d["grandTotal"] == "1820.00"   # drafts still work, with no tax invented
-    r = issue(client, world, d["id"])
-    assert r.status_code == 409 and "tax" in r.json()["message"].lower() and "HSN" in r.json()["message"]
-    assert osql("select count(*) from invoices where id = :i and invoice_number is not null", i=d["id"])[0][0] == 0
-    # state known, product still without an HSN code
-    osql("update customers set state = 'Tamil Nadu' where id = :c", c=world.cust1)
-    again = get(client, world, d["id"]).json()
-    assert len(again["blockers"]) == 1 and "no HSN code" in again["blockers"][0]
-    # an HSN code that has no active rule is also refused
-    osql("insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate, active) values ('22021010', 'test', 5, 2.5, 2.5, 5, false) on conflict do nothing")
-    osql("update products set hsn_code = '22021010' where id = :p", p=drinks["coca"])
-    assert "no active GST rule" in client.post(f"{API}/invoices/{d['id']}/issue", headers=H(client, world, "office")).json()["message"]
-    # no real rates are shipped: these are test-only rates in a scratch database
-    osql("update hsn_tax_codes set active = true where hsn_code = '22021010'")
+    assert d["canIssue"] is True and d["blockers"] == [] and d["cgstTotal"] == "0.00" and d["grandTotal"] == "1820.00" and d["taxEnabled"] is False
     done = issue(client, world, d["id"])
     assert done.status_code == 200, done.text
     j = done.json()
-    # prices include GST: 1820.00 inclusive at 5% -> GST 86.67 (CGST 43.34 + SGST 43.33), taxable 1733.33, and the total stays 1820.00 (tax is never added again)
-    assert j["cgstTotal"] == "43.34" and j["sgstTotal"] == "43.33" and j["igstTotal"] == "0.00" and j["grandTotal"] == "1820.00" and j["roundOff"] == "0.00"
-    assert D(j["cgstTotal"]) + D(j["sgstTotal"]) == D("86.67") and D(j["subtotal"]) - D(j["cgstTotal"]) - D(j["sgstTotal"]) == D("1733.33")
-    assert j["lines"][0]["taxRate"] == "5.00" and j["lines"][0]["cgstAmount"] == "43.34" and j["lines"][0]["hsnCode"] == "22021010"
-    # inter-state supply uses IGST only
-    osql("update customers set state = 'Kerala' where id = :c", c=world.cust1)
-    inter = draft(client, world, [L(drinks["coca"], cases=1, pieces=5)])
-    assert issue(client, world, inter["id"]).status_code == 200
-    k = get(client, world, inter["id"]).json()
-    assert k["cgstTotal"] == "0.00" and k["sgstTotal"] == "0.00" and k["igstTotal"] == D(k["lines"][0]["igstAmount"]).__str__() and D(k["igstTotal"]) > 0
-    assert D(k["subtotal"]) + D(k["roundOff"]) == D(k["grandTotal"])      # GST is inside the price: IGST is shown, not added
-    assert D(k["igstTotal"]) == (D(k["subtotal"]) * 5 / 105).quantize(D("0.01"), rounding="ROUND_HALF_UP")
-    osql("update products set hsn_code = null where id = :p", p=drinks["coca"])
-    osql("delete from hsn_tax_codes where hsn_code = '22021010'")
-    osql("update customers set state = null where id = :c", c=world.cust1)
+    assert j["invoiceNumber"] and j["taxEnabled"] is False
+    assert j["cgstTotal"] == "0.00" and j["sgstTotal"] == "0.00" and j["igstTotal"] == "0.00" and j["subtotal"] == "1820.00" and j["grandTotal"] == "1820.00" and j["roundOff"] == "0.00"
+    assert j["lines"][0]["taxRate"] == "0.00" and j["lines"][0]["cgstAmount"] == "0.00"
+    # the frozen snapshot carries no tax flag any more
+    assert osql("select snapshot ? 'tax_enabled' from invoice_versions where id = (select current_version_id from invoices where id = :i)", i=d["id"])[0][0] is False
+    # a product WITH an HSN code and an active GST rule keeps its HSN on the invoice as information, and still no tax is worked out
+    osql("insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate, active) values ('22021010', 'test only', 5, 2.5, 2.5, 5, true) on conflict (hsn_code) do update set active = true")
+    osql("update products set hsn_code = '22021010' where id = :p", p=drinks["coca"])
+    osql("update customers set state = 'Tamil Nadu' where id = :c", c=world.cust1)
+    try:
+        e = draft(client, world, [L(drinks["coca"], cases=2)])
+        k = issue(client, world, e["id"])
+        assert k.status_code == 200, k.text
+        k = k.json()
+        assert k["grandTotal"] == "1820.00" and k["cgstTotal"] == "0.00" and k["sgstTotal"] == "0.00" and k["igstTotal"] == "0.00"
+        assert k["lines"][0]["hsnCode"] == "22021010" and k["lines"][0]["taxRate"] == "0.00"
+    finally:
+        osql("update products set hsn_code = null where id = :p", p=drinks["coca"])
+        osql("delete from hsn_tax_codes where hsn_code = '22021010'")
+        osql("update customers set state = null where id = :c", c=world.cust1)
 
 
 def test_complementary_lines_never_carry_a_price_or_tax(client, world, agency, drinks):
@@ -338,7 +332,7 @@ def test_payments_move_an_invoice_to_partially_paid_then_paid(client, world, age
     d = draft(client, world, [L(drinks["coca"], cases=1)])
     assert client.post(f"{API}/invoices/{d['id']}/payments", headers=H(client, world, "office"), json={"amount": "10", "method": "CASH"}).status_code == 409   # not issued yet
     issue(client, world, d["id"])
-    pay = lambda amt, who="office", m="CASH": client.post(f"{API}/invoices/{d['id']}/payments", headers=H(client, world, who), json={"amount": amt, "method": m, "reference": "ref-1"})  # noqa: E731
+    pay = lambda amt, who="office", m="CASH": client.post(f"{API}/invoices/{d['id']}/payments", headers=H(client, world, who), json={"amount": amt, "method": m, "reference": "REF-0001"})  # noqa: E731
     assert pay("100.00", "salesman").status_code == 403 and pay("100.00", "cust_user1").status_code == 403
     p1 = pay("400.00", m="UPI")
     assert p1.status_code == 201 and p1.json()["displayStatus"] == "PARTIALLY_PAID" and p1.json()["outstanding"] == "510.00" and p1.json()["paidTotal"] == "400.00"
@@ -667,7 +661,7 @@ def test_only_the_administrator_can_change_the_upi_id_and_it_persists_without_di
     admin = H(client, world, "admin")
     before = client.get(f"{API}/agency/profile", headers=admin).json()
     assert before["upiId"] == UPI
-    new = {**PROFILE, "taxEnabled": False, "upiId": "newname@okicici"}
+    new = {**PROFILE, "upiId": "newname@okicici"}
     for who in ("office", "salesman", "cust_user1"):
         assert client.put(f"{API}/agency/profile", headers=H(client, world, who), json=new).status_code == 403, who
     assert client.get(f"{API}/agency/profile", headers=admin).json()["upiId"] == UPI                       # the refused writes changed nothing
@@ -676,7 +670,7 @@ def test_only_the_administrator_can_change_the_upi_id_and_it_persists_without_di
     assert after["upiId"] == "newname@okicici" and agency_row()["upi_id"] == "newname@okicici"
     assert {k: v for k, v in before.items() if k not in ("upiId", "updatedAt")} == {k: v for k, v in after.items() if k not in ("upiId", "updatedAt")}
     # saving the other fields without mentioning the UPI id must keep it
-    omitted = {k: v for k, v in {**PROFILE, "taxEnabled": False, "phone": "9865882978"}.items() if k != "upiId"}
+    omitted = {k: v for k, v in {**PROFILE, "phone": "9865882978"}.items() if k != "upiId"}
     assert client.put(f"{API}/agency/profile", headers=admin, json=omitted).status_code == 200
     kept = client.get(f"{API}/agency/profile", headers=admin).json()
     assert kept["upiId"] == "newname@okicici" and kept["phone"] == "9865882978"
@@ -708,7 +702,7 @@ def test_pdf_shows_and_encodes_the_saved_upi_id_and_issued_invoices_keep_their_o
         assert q.startswith("upi://pay?") and f"pa={UPI}" in q and "&pn=Kumar&" in q and "cu=INR" in q and "am=" not in q and "tr=" not in q
         assert f"tn={inv_no}" in q
     # the administrator changes the UPI id
-    assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "taxEnabled": False, "upiId": "newname@okicici"}).status_code == 200
+    assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "upiId": "newname@okicici"}).status_code == 200
     again = client.get(f"{API}/invoices/{d1['id']}/pdf", headers=H(client, world, "office")).content
     assert UPI in pdf_text(again) and "newname@okicici" not in pdf_text(again)                              # an ISSUED invoice's PDF keeps the UPI id frozen in its snapshot
     assert get(client, world, d1["id"]).json()["agency"]["upiId"] == UPI                                     # the saved invoice record itself is never touched
@@ -760,7 +754,7 @@ def test_payee_name_migration_is_additive_idempotent_and_never_overwrites_an_edi
 
 def test_payee_name_is_admin_only_visible_to_all_validated_and_kept_when_other_fields_change(client, world, agency):
     admin = H(client, world, "admin")
-    base = {**PROFILE, "taxEnabled": False}
+    base = dict(PROFILE)
     for who in ("admin", "office", "salesman", "cust_user1"):
         got = client.get(f"{API}/agency/profile", headers=H(client, world, who)).json()
         assert got["upiPayeeName"] == PAYEE and got["upiId"] == UPI, who
@@ -783,7 +777,7 @@ def test_qr_carries_the_saved_payee_name_new_invoices_follow_edits_and_issued_on
     assert len(draft_codes) == 1 and f"pa={UPI}" in draft_codes[0] and "&pn=Kumar&" in draft_codes[0]
     issue(client, world, d1["id"])
     assert get(client, world, d1["id"]).json()["agency"]["upiPayeeName"] == PAYEE
-    assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "taxEnabled": False, "upiId": "other@okaxis", "upiPayeeName": "Someone Else"}).status_code == 200
+    assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json={**PROFILE, "upiId": "other@okaxis", "upiPayeeName": "Someone Else"}).status_code == 200
     old = qr_payloads(client.get(f"{API}/invoices/{d1['id']}/pdf", headers=H(client, world, "office")).content)
     assert len(old) == 1 and f"pa={UPI}" in old[0] and "&pn=Kumar&" in old[0] and "other@okaxis" not in old[0] and "Someone" not in old[0]   # an issued invoice's PDF keeps its frozen UPI id and payee name
     assert get(client, world, d1["id"]).json()["agency"]["upiPayeeName"] == PAYEE
@@ -809,7 +803,7 @@ def _has_image(pdf: bytes) -> bool:
 
 
 def _save_profile(client, world, **over):
-    body = {**PROFILE, "taxEnabled": False, "upiId": UPI, "upiPayeeName": PAYEE, **over}
+    body = {**PROFILE, "upiId": UPI, "upiPayeeName": PAYEE, **over}
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json=body).status_code == 200, body
     return body
 
@@ -1056,11 +1050,13 @@ def test_an_invoice_issued_before_the_bank_details_were_frozen_never_gets_them_f
     import os
     _save_profile(client, world, **BANK)
     d = draft(client, world, [L(drinks["coca"], cases=1)])
-    _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.down.sql"), encoding="utf-8").read())      # the issue function as it was before 0041: no bank_* keys in the snapshot
+    # the issue function as it was before 0041: no bank_* keys in the snapshot (the current function with those three keys cut out; the old 0041 down script can no longer be used: it still reads the dropped tax switch)
+    _run_sql(r"""do $x$ declare d text := pg_get_functiondef('public.invoice_issue_draft(uuid)'::regprocedure);
+      begin execute regexp_replace(d, ',\s*''bank_name'', ap\.bank_name, ''bank_account_number'', ap\.bank_account_number, ''bank_ifsc'', ap\.bank_ifsc', ''); end $x$;""")
     try:
         issue(client, world, d["id"])
     finally:
-        _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.up.sql"), encoding="utf-8").read())
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.up.sql"), encoding="utf-8").read())   # puts the current function back
     link = client.post(f"{API}/invoices/{d['id']}/share", headers=H(client, world, "office"), json={}).json()["url"]
     sheet, preview, download, shared = _views(client, world, d["id"], link)
     assert not any(sheet["agency"].get(k) for k in BANK)                                                 # documented rule: a key the snapshot never had stays absent

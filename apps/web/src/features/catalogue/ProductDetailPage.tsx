@@ -45,9 +45,9 @@ export function ProductDetailPage() {
       {staff && p.pendingPrice && <Banner tone="warn"><div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}><div style={{ flex: 1 }}><b>A price change is waiting for approval:</b> piece MRP {p.pendingPrice.pieceMrp ? money(p.pendingPrice.pieceMrp) : "—"}, case MRP {p.pendingPrice.caseMrp ? money(p.pendingPrice.caseMrp) : "—"}, retailer price per case {p.pendingPrice.retailerCasePrice ? <b>{money(p.pendingPrice.retailerCasePrice)}</b> : <b>not entered yet (Price not yet approved)</b>}.</div>
         {admin && <><Button sm variant="danger-outline" onClick={() => setModal("rejectPrice")}>Reject</Button>{!p.pendingPrice.retailerCasePrice && <Button sm onClick={() => setModal("retailer")}>Set retailer price</Button>}<Button sm disabled={!p.pendingPrice.retailerCasePrice} loading={act.isPending} onClick={() => act.mutate({ run: post(`/prices/${p.pendingPrice!.id}/approve`), ok: "Price approved and now in effect." })}>Approve price</Button></>}</div></Banner>}
       <Card>
-        <div className="x-hero">
+        <div className="x-product-hero">
           <Thumb fileId={p.imageFileId} name={p.name} size="lg" />
-          <div className="x-hero-body">
+          <div className="x-product-hero-body">
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}><StatusBadge status={p.status} /><span className="muted">{p.productCode}</span></div>
             {p.description && <p style={{ margin: "10px 0 0", color: "var(--ink-2)" }}>{p.description}</p>}
             <div className="x-price-grid" aria-label="Pricing">

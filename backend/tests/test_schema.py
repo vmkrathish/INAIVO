@@ -3,7 +3,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tests.conftest import app_conn, osql, run
 
-EXPECTED_TABLES = 87  # + password_reset_requests and password_reset_codes (proposed 0035); + 6 route-dispatch tables (proposed 0022); route_stops (proposed 0021) + 62 application tables + status_transitions + stock_adjustments (proposed 0012) + invoice_day_counters and invoice_share_links (proposed 0015), applied by the test setup
+EXPECTED_TABLES = 93  # + order_reminders (proposed 0047); + delivery_attempts, delivery_attempt_items, delivery_events (proposed 0044); + password_reset_requests and password_reset_codes (proposed 0035); + 6 route-dispatch tables (proposed 0022); route_stops (proposed 0021) + 62 application tables + status_transitions + stock_adjustments (proposed 0012) + invoice_day_counters and invoice_share_links (proposed 0015), applied by the test setup
 
 
 def test_schema_is_installed_and_single_agency():

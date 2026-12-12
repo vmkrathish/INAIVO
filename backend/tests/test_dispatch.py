@@ -55,7 +55,7 @@ def setup(client, world, agency):
     inv_b = bill(client, world, b, [L(p24, cases=3, pieces=4), L(p12, cases=2)])
     inv_b = bill(client, world, b, [L(p12, pieces=6)], pay=None) if False else inv_b
     inv_c = bill(client, world, c, [L(p12, pieces=30)])
-    client.post(f"{API}/invoices/{inv_b['id']}/payments", headers=H(client, world, "office"), json={"amount": inv_b["grandTotal"], "method": "UPI"})
+    client.post(f"{API}/invoices/{inv_b['id']}/payments", headers=H(client, world, "office"), json={"amount": inv_b["grandTotal"], "method": "UPI", "reference": "UPI4821907365"})
     return dict(r1=r1, r2=r2, a=a, b=b, c=c, p24=p24, p12=p12, A=inv_a, B=inv_b, C=inv_c)
 
 
@@ -220,6 +220,9 @@ def test_selected_routes_must_match_the_shops_and_the_salesman_must_match_the_ve
 def test_completing_marks_delivered_and_cancelling_releases_the_invoices_with_an_audit_trail(client, world, setup):
     s = setup; v1, v2 = vehicle("Done"), vehicle("Undo")
     done = create(client, world, ids(s, "A"), v1).json()
+    assert client.post(f"{API}/dispatches/{done['id']}/complete", headers=H(client, world, "office")).status_code == 409        # a stop with no delivery outcome blocks completion (0044)
+    dl = osql("select id from deliveries where invoice_id = :i", i=s["A"]["id"])[0][0]
+    assert client.post(f"{API}/deliveries/{dl}/attempts", headers={**H(client, world, "office"), "Idempotency-Key": "outcome-key-1"}, json={"outcome": "DELIVERED"}).status_code == 201
     c = client.post(f"{API}/dispatches/{done['id']}/complete", headers=H(client, world, "office"))
     assert c.status_code == 200 and c.json()["status"] == "COMPLETED" and c.json()["report"]["shops"][0]["deliveryStatus"] == "DELIVERED"
     assert str(s["A"]["id"]) not in {x["invoiceId"] for x in eligible(client, world, allRoutes="true").json()["items"]}          # delivered: never offered again

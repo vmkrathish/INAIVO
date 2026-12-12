@@ -28,6 +28,8 @@ function mount(p: Record<string, unknown>) {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={["/products/1/edit"]}><Routes><Route path="/products/:id/edit" element={<ProductFormPage />} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
   return calls;
 }
+/** The form is filled from the product in an effect. An edit made before that happens can be overwritten by it, so tests edit only once the product code (never in the defaults) is on screen. */
+const filled = () => waitFor(() => expect((screen.getByLabelText(/^Product code/) as HTMLInputElement).value).not.toBe(""));
 beforeEach(() => { cleanup(); asRole("ADMIN", ["product:write", "product:approve", "product:read"]); });
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -48,14 +50,14 @@ describe("admin pricing form", () => {
 
   it("calculates the piece selling price from the retailer price", async () => {
     mount(product());
-    const retail = await screen.findByTestId("price-retail");
+    const retail = await screen.findByTestId("price-retail"); await filled();
     fireEvent.change(within(retail).getByLabelText("Retailer selling price per case"), { target: { value: "220" } });
     await waitFor(() => expect((within(retail).getByLabelText("Selling price per piece (calculated)") as HTMLInputElement).value).toBe("24.44"));
   });
 
   it("saving a price first asks the administrator to confirm it, and sends nothing until they do", async () => {
     const calls = mount(product());
-    const retail = await screen.findByTestId("price-retail");
+    const retail = await screen.findByTestId("price-retail"); await filled();
     fireEvent.change(within(retail).getByLabelText("Retailer selling price per case"), { target: { value: "220" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Confirm the price")).toBeTruthy();
@@ -78,7 +80,7 @@ describe("admin pricing form", () => {
 describe("HSN code on the product form", () => {
   it("is a clearly labelled optional field that is saved with the product and sent as typed digits", async () => {
     const calls = mount(product({ hsnCode: "2202" }));
-    const input = (await screen.findByLabelText("HSN code")) as HTMLInputElement;
+    const input = (await screen.findByLabelText("HSN code")) as HTMLInputElement; await filled();
     expect(screen.getByTestId("hsn-section")).toBeTruthy(); expect(input.value).toBe("2202");
     fireEvent.change(input, { target: { value: "22021090" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -88,7 +90,7 @@ describe("HSN code on the product form", () => {
 
   it("rejects a malformed HSN with a clear message and sends nothing", async () => {
     const calls = mount(product());
-    const input = await screen.findByLabelText("HSN code");
+    const input = await screen.findByLabelText("HSN code"); await filled();
     fireEvent.change(input, { target: { value: "22A" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText(/HSN code must be 4, 6 or 8 digits/)).toBeTruthy();
@@ -97,7 +99,8 @@ describe("HSN code on the product form", () => {
 
   it("clearing it sends clearHsn, and leaving it untouched sends nothing about it", async () => {
     const calls = mount(product({ hsnCode: "2202" }));
-    fireEvent.change(await screen.findByLabelText("HSN code"), { target: { value: "" } });
+    await screen.findByLabelText("HSN code"); await filled();
+    fireEvent.change(screen.getByLabelText("HSN code"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));
     expect(JSON.parse(calls.find(c => c.method === "PATCH")!.body!).clearHsn).toBe(true);

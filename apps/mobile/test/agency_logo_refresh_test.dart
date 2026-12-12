@@ -15,9 +15,9 @@ const idA = '11111111-1111-4111-8111-111111111111', idB = '22222222-2222-4222-82
 
 /// A stand-in server that keeps its own saved logo, so what the screen shows can be compared with what is really saved.
 class Server implements HttpClientAdapter {
-  String? logo = idA; bool storageDown = false; final calls = <String>[]; bool profileDown = false;
+  String? logo = idA; bool storageDown = false, readOnly = false; final calls = <String>[]; bool profileDown = false;
   Map<String, dynamic> profile() => {'legalName': 'SRS Agency', 'displayName': 'SRS Agency', 'ownerName': 'M Kumar', 'gstin': '33BBUPK9981Q1ZC', 'addressLine1': 'Vayakkadhu', 'addressLine2': null, 'locality': null, 'district': 'Salem',
-    'city': 'Salem', 'state': 'Tamil Nadu', 'postalCode': '637301', 'countryCode': 'IN', 'phone': '9865882977', 'email': 'a@b.in', 'invoicePrefix': 'INV', 'invoiceFooter': null, 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'taxEnabled': true, 'logoFileId': logo};
+    'city': 'Salem', 'state': 'Tamil Nadu', 'postalCode': '637301', 'countryCode': 'IN', 'phone': '9865882977', 'email': 'a@b.in', 'invoicePrefix': 'INV', 'invoiceFooter': null, 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'logoFileId': logo};
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? body, Future<void>? cancel) async {
     ResponseBody json(Object d, [int s = 200]) => ResponseBody.fromString(jsonEncode(d), s, headers: {Headers.contentTypeHeader: ['application/json']});
@@ -26,6 +26,7 @@ class Server implements HttpClientAdapter {
     if (o.path.endsWith('/agency/profile')) return profileDown ? json({'code': 'X', 'message': 'down'}, 500) : json(profile());
     if (o.path.endsWith('/agency/logo')) { logo = idB; return json(profile()); }
     if (o.path.endsWith('/files/upload-url')) {
+      if (readOnly) return json({'code': 'LOCAL_STORAGE_READ_ONLY', 'message': 'This local development server only reads the real storage and never writes to it, so pictures cannot be uploaded or changed here. Use the live INAIVO app for that.'}, 503);
       return storageDown ? json({'code': 'STORAGE_NOT_CONFIGURED', 'message': 'File storage is not set up on the INAIVO server yet.'}, 503)
           : json({'fileId': idB, 'bucket': 'agency-assets', 'path': 'logo/b.png', 'uploadUrl': 'http://storage.fake/put', 'token': 't', 'method': 'PUT', 'headers': {'Content-Type': 'image/png'}}, 201);
     }
@@ -78,6 +79,17 @@ void main() {
     await tapText(t, 'Upload and use this logo');
     expect(s.logo, idA); expect(stored(idA), findsOneWidget);
     expect(find.textContaining('The logo was not changed. File storage is not set up'), findsOneWidget);
+  });
+
+  testWidgets('the read-only local server refuses the upload and the screen says exactly that, not "the server had a problem"', (t) async {
+    final s = await open(t); s.readOnly = true;
+    await tapText(t, 'Choose image');
+    await tapText(t, 'Upload and use this logo');
+    expect(s.logo, idA); expect(stored(idA), findsOneWidget);                              // nothing was saved and the old logo is still shown
+    expect(find.textContaining('The logo was not changed. This local development server only reads the real storage'), findsOneWidget);
+    expect(find.textContaining('had a problem'), findsNothing);
+    expect(find.text('Agency logo updated.'), findsNothing);                               // no false success
+    expect(s.calls.contains('PUT /agency/logo'), isFalse);                                 // the profile was never pointed at a file that was not stored
   });
 
   testWidgets('Refresh fetches the latest saved profile and logo from the server', (t) async {

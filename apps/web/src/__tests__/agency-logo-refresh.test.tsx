@@ -10,7 +10,7 @@ import { useAuth } from "../lib/auth-store.ts";
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const A = "11111111-1111-4111-8111-111111111111", B = "22222222-2222-4222-8222-222222222222";
 const PROFILE = { legalName: "", displayName: "SRS Agency", gstin: "33BBUPK9981Q1ZC", addressLine1: "Vayakkadhu", addressLine2: null, locality: null, city: "Sankari", district: "Salem", state: "Tamil Nadu", postalCode: "637301",
-  countryCode: "IN", phone: "9865882977", email: "a@b.in", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true, ownerName: "M Kumar", logoFileId: A, updatedAt: "2026-11-16T00:00:00Z" };
+  countryCode: "IN", phone: "9865882977", email: "a@b.in", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", ownerName: "M Kumar", logoFileId: A, updatedAt: "2026-11-16T00:00:00Z" };
 let server: { logo: string | null }; let calls: string[]; let storageFails: boolean;
 const urlFor = (id: string) => `https://files.example/${id}.png`;
 const asAdmin = () => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: { id: "00000000-0000-4000-8000-000000000001", fullName: "M Kumar", email: null, phone: "9865882977", role: "ADMIN", permissions: ["agency:read", "agency:write", "file:upload:agency"], mustChangePassword: false } } as never);

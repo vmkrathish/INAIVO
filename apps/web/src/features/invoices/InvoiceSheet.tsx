@@ -31,7 +31,7 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
     if (Number(inv.igstTotal) > 0) rows.push(["IGST (incl.)", rs(inv.igstTotal)]);
     else rows.push(["CGST (incl.)", rs(inv.cgstTotal)], ["SGST (incl.)", rs(inv.sgstTotal)]);
   }
-  const bank = ([["Bank", s(ag.bankName)], ["A/c No.", s(ag.bankAccountNumber)], ["IFSC", s(ag.bankIfsc)]] as [string, string][]).filter(([, v]) => v);
+  const bank = ([["Account Number", s(ag.bankAccountNumber)], ["Bank Name", s(ag.bankName)], ["IFSC Code", s(ag.bankIfsc)]] as [string, string][]).filter(([, v]) => v);
   const received = inv.receivedOnInvoice ?? "0.00", payable = inv.totalPayable ?? inv.amountPayable;
   rows.push(["Round Off", `(${roundOff < 0 ? "-" : "+"} ${Math.abs(roundOff).toFixed(2)})`], ["Current Invoice Amount", rs(inv.grandTotal)], ["Previous Outstanding", rs(inv.previousOutstanding ?? inv.balancePayable)],
     ["Total Payable", rs(payable)], ["Payment Received", `- ${rs(received)}`], ["Remaining Balance", rs(inv.remainingBalance ?? (Number(payable) - Number(received)).toFixed(2))]);
@@ -83,7 +83,7 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
       </div>
       <section className="x-sheet-foot">
         <div className="x-sheet-left">
-          {bank.length > 0 && <div className="x-sheet-bank" data-testid="invoice-bank"><b>Bank Details</b>{bank.map(([k, v]) => <div key={k}>{k}: {v}</div>)}</div>}
+          {bank.length > 0 && <div className="x-sheet-bank" data-testid="invoice-bank"><b>Bank Details</b><dl>{bank.map(([k, v]) => <div key={k}><dt>{k}</dt><dd className={k === "Account Number" ? "acct" : undefined}>{v}</dd></div>)}</dl></div>}
           <div className="x-sheet-sigblock" data-testid="sign-authorized"><div className="x-sheet-rule" /><div className="x-sheet-for">For <b>{name}</b></div><div>( Authorized Signatory )</div></div>
         </div>
         <div className="x-sheet-mid"><div className="x-sheet-sigblock" data-testid="sign-recipient"><div className="x-sheet-rule" /><div>Recipient&apos;s Signature</div></div></div>

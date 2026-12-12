@@ -29,6 +29,10 @@ abstract class AuthApi {
   /// Verifies a saved session. Returns null only when the server says the session is no longer valid. Throws [ApiFailure] when the server cannot be reached.
   Future<AuthUser?> restore();
   Future<void> signOut();
+  /// Asked after a screen's request came back 401 even though the client already tried one shared refresh. True only when no saved session is left
+  /// (the server refused the refresh and the tokens were cleared); false while a refresh token is still saved, so one rejected screen request is
+  /// shown as that screen's error with Try again and never signs a working session out.
+  Future<bool> sessionIsOver() async => true;
 }
 
 final authRepoProvider = Provider<AuthApi>((ref) => AuthRepository(ref));
@@ -58,19 +62,20 @@ class AuthRepository implements AuthApi {
     } on ApiFailure catch (f) {
       if (f.kind != FailureKind.unauthorized) rethrow;   // network/server trouble: keep the saved session
     }
-    if (refresh == null) { await _store.clear(); return null; }
+    // The request interceptor made one shared refresh attempt for this 401. Ask the same shared refresh again (it joins one in flight, or uses the token
+    // saved NOW, never one held from before): a new access token means try once more; none means the server rejected the session, or could not be reached.
+    final fresh = await refreshSession(_dio, _store, rejected: access);
+    if (fresh == null) {
+      if (await _store.readRefreshToken() != null) throw const ApiFailure.network();   // no verdict from the server (network or 5xx): keep the saved session
+      return null;                                                                      // rejected or nothing to refresh with: the session is over
+    }
     try {
-      // A separate client: the refresh call must not carry the expired access token, and must not loop through the interceptor.
-      final plain = Dio(_dio.options.copyWith());
-      final res = await plain.post<Map<String, dynamic>>('/auth/refresh', data: {'refreshToken': refresh});
-      await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
-    } catch (e) {
-      final f = ApiFailure.from(e);
-      if (f.kind == FailureKind.network || f.kind == FailureKind.server || f.kind == FailureKind.rateLimited) throw f;
-      await _store.clear();   // the server rejected the refresh token: the session really is over
+      return await _me();
+    } on ApiFailure catch (f) {
+      if (f.kind != FailureKind.unauthorized) rethrow;
+      await _store.clear();   // a freshly issued token was refused as well: the session really is over
       return null;
     }
-    return _me();
   }
 
   Future<AuthUser> _me() async {
@@ -82,6 +87,9 @@ class AuthRepository implements AuthApi {
 
   @override
   Future<void> signOut() async { await _store.clear(); }
+
+  @override
+  Future<bool> sessionIsOver() async => await _store.readRefreshToken() == null;
 }
 
 enum SessionStatus { checking, signedIn, signedOut, offline }
@@ -144,6 +152,9 @@ class SessionNotifier extends StateNotifier<SessionState> {
   void updateUser(AuthUser u) { if (mounted && state.status == SessionStatus.signedIn) state = SessionState(SessionStatus.signedIn, u); }
 
   Future<void> signOut() async { await _repo.signOut(); if (mounted) state = const SessionState(SessionStatus.signedOut); }
+
+  /// A screen request was refused with 401 after the shared refresh. Signs out only when the session is really gone (see [AuthApi.sessionIsOver]).
+  Future<void> unauthorizedSeen() async { if (await _repo.sessionIsOver()) expired(); }
 
   /// The server rejected the session (and a refresh could not rescue it).
   void expired() { if (state.status == SessionStatus.signedIn) state = const SessionState(SessionStatus.signedOut); }

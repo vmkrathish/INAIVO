@@ -20,6 +20,8 @@ const routeBody = (v: string, editing: boolean) => v === ALL_ROUTES ? { routeMod
 
 export function UserFormPage() {
   const { id } = useParams(), editing = !!id, can = useCan(), nav = useNavigate(), qc = useQueryClient(), toast = useToast(), [sp] = useSearchParams();
+  /** Where Save and Cancel return to when the form was opened from another screen (the customer profile). Only an in-app path is honoured, never an address that could leave the app. */
+  const back = ((r) => (r && /^\/(?!\/)[\w\-/]*$/.test(r) ? r : null))(sp.get("returnTo"));
   const allowed: R[] = [...(can("user:create:staff") ? (["ADMIN", "OFFICE_STAFF", "SALESMAN"] as R[]) : []), ...(can("user:create:customer") ? (["CUSTOMER"] as R[]) : [])];
   const wanted = sp.get("role") as R | null;
   const [role, setRole] = useState<R>(wanted && allowed.includes(wanted) ? wanted : allowed[0] ?? "CUSTOMER");
@@ -62,8 +64,8 @@ export function UserFormPage() {
         ...(role === "SALESMAN" ? { ...routeBody(f.routeId, false), vehicleId: f.vehicleId || null } : {}) };
       return api("/users", { method: "POST", body: JSON.stringify(body) }, UserOut);
     },
-    onSuccess: (out) => { for (const k of ["users", "user", "dashboard"]) qc.invalidateQueries({ queryKey: [k] });
-      if (editing) { toast.success("Changes saved."); nav(`/users/${id}`); } else setCreated({ name: f.fullName, phone: f.phone, password: f.password, id: out!.id }); },
+    onSuccess: (out) => { for (const k of ["users", "user", "dashboard", "customers", "customer"]) qc.invalidateQueries({ queryKey: [k] });
+      if (editing) { toast.success("Changes saved."); nav(back ?? `/users/${id}`); } else setCreated({ name: f.fullName, phone: f.phone, password: f.password, id: out!.id }); },
     onError: e => toast.error(errorText(e)),
   });
 
@@ -84,7 +86,7 @@ export function UserFormPage() {
   const rLook = (routes.data ?? []).map(r => ({ value: r.id, label: r.name })), salesmanRoutes = [{ value: ALL_ROUTES, label: "All Routes (every active route, including new ones)" }, ...rLook], vLook = (vehicles.data ?? []).map(v => ({ value: v.id, label: `${v.name}${v.detail ? ` · ${v.detail}` : ""}` }));
   return (
     <>
-      <PageHeader crumbs={[{ to: "/users", label: "Users" }, { label: editing ? u!.fullName : "Create user" }]} title={editing ? `Edit ${u!.fullName}` : "Create user"} subtitle={editing ? `${ROLE_LABEL[role]}. A role cannot be changed once the account exists.` : undefined} />
+      <PageHeader crumbs={[back?.startsWith("/customers") ? { to: "/customers", label: "Customers" } : { to: "/users", label: "Users" }, ...(back?.startsWith("/customers/") ? [{ to: back, label: u?.customer?.shopName ?? u?.fullName ?? "Customer" }] : []), { label: editing ? u!.fullName : "Create user" }]} title={editing ? `Edit ${u!.fullName}` : "Create user"} subtitle={editing ? `${ROLE_LABEL[role]}. A role cannot be changed once the account exists.` : undefined} />
       <Card>
         <form onSubmit={e => { e.preventDefault(); if (validate()) save.mutate(); }} noValidate>
           {!editing && <section className="x-form-section"><h3>Role</h3><div className="sub">{ROLE_HINT[role]}</div><Segmented value={role} onChange={r => { setRole(r); setErrs({}); }} options={allowed.map(r => ({ value: r, label: ROLE_LABEL[r] }))} /></section>}
@@ -107,7 +109,7 @@ export function UserFormPage() {
           {role === "SALESMAN" && <section className="x-form-section"><h3>Assignments</h3><div className="sub">Optional now; you can change them any time. A vehicle can have one salesman at a time.</div>
             <div className="x-form-grid"><SelectField label="Route" placeholder="No route yet" options={salesmanRoutes} value={f.routeId} onChange={set("routeId")} help={f.routeId === ALL_ROUTES ? "Can work every active route, including routes added later." : f.routeId ? "Limited to this route only." : "Nothing assigned: this salesman cannot work any route yet."} /><SelectField label="Vehicle" placeholder="No vehicle yet" options={vLook} value={f.vehicleId} onChange={set("vehicleId")} /></div></section>}
           {role === "ADMIN" && !editing && <section className="x-form-section"><Banner tone="warn">An administrator can approve products and prices, create and deactivate users and change the agency profile. Create one only for someone you fully trust.</Banner></section>}
-          <div className="x-form-foot"><Link to={editing ? `/users/${id}` : "/users"} className="x-btn secondary">Cancel</Link><Button type="submit" loading={save.isPending}>{editing ? "Save changes" : `Create ${ROLE_LABEL[role].toLowerCase()}`}</Button></div>
+          <div className="x-form-foot"><Link to={back ?? (editing ? `/users/${id}` : "/users")} className="x-btn secondary">Cancel</Link><Button type="submit" loading={save.isPending}>{editing ? "Save changes" : `Create ${ROLE_LABEL[role].toLowerCase()}`}</Button></div>
         </form>
       </Card>
     </>

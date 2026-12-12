@@ -5,8 +5,8 @@ import { DEFAULT_TEMPORARY_PASSWORD, DiscountPolicy, PASSWORD_MIN_LENGTH, UserDe
 import { api, apiVoid, ApiError } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
-import { formatDate, formatDateTime, generatePassword, initials, money, ROLE_LABEL } from "../../lib/format.ts";
-import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, LinkButton, Modal, PageHeader, PageLoader, SelectField, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
+import { formatDate, formatDateTime, generatePassword, money, ROLE_LABEL } from "../../lib/format.ts";
+import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, Avatar, LinkButton, Modal, PageHeader, PageLoader, SelectField, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
 
 const ShopLocationMap = lazy(() => import("../../components/map/ShopLocationMap.tsx"));
 
@@ -23,15 +23,15 @@ export function UserDetailPage() {
   const canEdit = can("user:update") || (u.role === "CUSTOMER" && can("user:update:customer"));
   return (
     <>
-      <PageHeader crumbs={[{ to: "/users", label: "Users" }, { label: u.fullName }]} title={<span style={{ display: "inline-flex", gap: 14, alignItems: "center" }}><span className="x-avatar" style={{ width: 46, height: 46, fontSize: 16 }}>{initials(u.shopName ?? u.fullName)}</span>{u.shopName ?? u.fullName}</span>}
-        subtitle={<span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}><Badge tone={u.role === "ADMIN" ? "info" : ""}>{ROLE_LABEL[u.role]}</Badge><StatusBadge status={u.status} />{self && <Badge tone="info">This is you</Badge>}</span>}
+      <PageHeader crumbs={[{ to: "/users", label: "Users" }, { label: u.fullName }]} title={<span style={{ display: "inline-flex", gap: 14, alignItems: "center" }}><Avatar fileId={u.avatarFileId} name={u.shopName ?? u.fullName} size={56} />{u.shopName ?? u.fullName}</span>}
+        subtitle={<span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}><span className={`x-role x-role--${u.role.toLowerCase()}`}>{ROLE_LABEL[u.role]}</span><StatusBadge status={u.status} />{self && <Badge tone="info">This is you</Badge>}</span>}
         actions={<>{canEdit && <LinkButton to={`/users/${u.id}/edit`} variant="secondary" icon="edit">Edit</LinkButton>}
           {can("user:reset-password") && !self && <Button variant="secondary" icon="key" onClick={() => { setPw(DEFAULT_TEMPORARY_PASSWORD); setShown(null); setModal("reset"); }}>Reset password</Button>}
           {canEdit && !self && (u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setModal("deactivate")}>Deactivate</Button> : <Button loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>)}</>} />
       {u.status !== "ACTIVE" && <Banner tone="warn">This account is {u.status.toLowerCase()}. The person cannot sign in.</Banner>}
       <div className="x-grid cols-2">
         <Card><CardHead title="Account" /><div className="x-card-pad"><dl className="x-dl">
-          <dt>Full name</dt><dd>{u.fullName}</dd><dt>Phone (sign-in)</dt><dd>{u.phone}</dd><dt>Email</dt><dd>{u.email ?? "—"}</dd><dt>Role</dt><dd>{ROLE_LABEL[u.role]}</dd><dt>Created</dt><dd>{formatDate(u.createdAt)}</dd>
+          <dt>User ID</dt><dd><code className="small">{u.id}</code></dd><dt>Full name</dt><dd>{u.fullName}</dd><dt>Phone (sign-in)</dt><dd>{u.phone}</dd><dt>Email</dt><dd>{u.email ?? "—"}</dd><dt>Role</dt><dd>{ROLE_LABEL[u.role]}</dd><dt>Created</dt><dd>{formatDate(u.createdAt)}</dd>
           <dt>Last sign-in</dt><dd>{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Never"}</dd><dt>Password</dt><dd>{u.mustChangePassword ? <Badge tone="warn">Temporary: must be changed at next sign-in</Badge> : u.passwordChangedAt ? `Changed ${formatDate(u.passwordChangedAt)}` : "Set"}</dd>
         </dl></div></Card>
         {u.customer && <Card><CardHead title="Shop" /><div className="x-card-pad"><dl className="x-dl">
@@ -75,8 +75,8 @@ function DiscountPolicyCard({ userId }: { userId: string }) {
     <Card data-testid="discount-policy">
       <CardHead title="Discount policy" sub="A standing discount for this shop. It is copied onto each new invoice; you can still change or remove it on any bill, and a discount set on a bill is never overridden." />
       <div className="x-card-pad x-form-grid">
-        <SelectField label="Discount type" value={t} onChange={e => setType(e.target.value as "NONE" | "FIXED" | "PERCENT")} options={[{ value: "NONE", label: "No standing discount" }, { value: "FIXED", label: "Fixed amount (Rs.)" }, { value: "PERCENT", label: "Percentage (%)" }]} />
-        {t !== "NONE" && <Field label={t === "PERCENT" ? "Percentage off (%)" : "Amount off (Rs.)"} inputMode="decimal" value={v} error={err ?? undefined} onChange={e => setValue(e.target.value.replace(/[^\d.]/g, ""))} />}
+        <SelectField label="Discount type" value={t} onChange={e => setType(e.target.value as "NONE" | "FIXED" | "PERCENT")} options={[{ value: "NONE", label: "No standing discount" }, { value: "FIXED", label: "Fixed amount (₹)" }, { value: "PERCENT", label: "Percentage (%)" }]} />
+        {t !== "NONE" && <Field label={t === "PERCENT" ? "Percentage off (%)" : "Amount off (₹)"} inputMode="decimal" value={v} error={err ?? undefined} onChange={e => setValue(e.target.value.replace(/[^\d.]/g, ""))} />}
         <div className="full"><Button loading={save.isPending} disabled={!dirty || !!err} onClick={() => save.mutate()}>Save discount policy</Button></div>
       </div>
     </Card>

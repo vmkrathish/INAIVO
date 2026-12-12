@@ -2,6 +2,7 @@ import { createContext, forwardRef, useCallback, useContext, useEffect, useId, u
 import { Link, type LinkProps } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ImageViewer } from "./ImageViewer.tsx";
+import { initials } from "../lib/format.ts";
 import { DownloadUrlsResponse } from "@inaivo/contracts";
 import { api, ApiError } from "../lib/api.ts";
 import { PageLoader } from "./BrandLoader.tsx";
@@ -207,7 +208,7 @@ export function SignedImage({ fileId, alt, fallback }: { fileId: string | null |
   useEffect(() => setBad(false), [fileId, q.data?.url]);
   if (!fileId || q.isError || bad || !q.data) return <>{fallback}</>;
   return <img src={q.data.url} alt={alt} decoding="async" loading="lazy"
-    onError={() => { if (retried.current === q.data.url) return setBad(true); retried.current = q.data.url; forgetPictureLinks([fileId]); void q.refetch(); }} />;   // an expired link is replaced once before giving up
+    onError={() => { const was = q.data.url; if (retried.current === was) return setBad(true); retried.current = was; forgetPictureLinks([fileId]); q.refetch().then(r => { if (!r.data?.url || r.data.url === was) setBad(true); }, () => setBad(true)); }} />;   // an expired link is replaced once before giving up
 }
 /** Wraps a picture so that tapping it opens the full-screen viewer. With no picture (or no link yet) it renders the children untouched, so there is never an empty viewer. */
 export function Viewable({ fileId, label, children }: { fileId?: string | null; label: string; children: ReactNode }) {
@@ -222,6 +223,24 @@ export function Viewable({ fileId, label, children }: { fileId?: string | null; 
 export function Thumb({ fileId, name, size = "", viewable = true }: { fileId?: string | null; name: string; size?: "" | "lg"; viewable?: boolean }) {
   const box = <div className={`x-thumb ${size}`}><SignedImage fileId={fileId} alt={name} fallback={<Icon name="image" />} /></div>;
   return viewable ? <Viewable fileId={fileId} label={name}>{box}</Viewable> : box;
+}
+/** A person's round profile photo. One component for the Users list, the user's detail page and anywhere else, so they always show the SAME stored picture (avatarFileId) through the same
+ *  signed-link mechanism. Initials are shown only when there is no picture or it cannot be loaded; a picture that loads can be clicked to open the page-level preview. */
+export function Avatar({ fileId, name, size = 34, preview = true, className = "" }: { fileId?: string | null; name: string; size?: number; preview?: boolean; className?: string }) {
+  const q = useSignedUrl(fileId), [bad, setBad] = useState(false), [open, setOpen] = useState(false), retried = useRef("");
+  useEffect(() => setBad(false), [fileId, q.data?.url]);
+  const url = !fileId || q.isError || bad ? null : q.data?.url ?? null;
+  const renew = async () => { forgetPictureLinks([fileId!]); return (await q.refetch()).data?.url; };
+  const face = url
+    ? <img src={url} alt={`Photo of ${name}`} decoding="async" onError={() => { if (retried.current === url) return setBad(true); retried.current = url; forgetPictureLinks([fileId!]); q.refetch().then(r => { if (!r.data?.url || r.data.url === url) setBad(true); }, () => setBad(true)); }} />   // an expired link is replaced once; if no different link comes back there is nothing more to try
+    : <span aria-hidden="true">{initials(name)}</span>;
+  const style = { width: size, height: size, fontSize: Math.max(11, Math.round(size * .38)) };
+  const cls = ["x-avatar", className].filter(Boolean).join(" ");
+  // the circle element stays the same while the picture loads; only its content changes
+  return <span className={cls} data-testid="user-avatar" data-photo={url ? "yes" : "no"} style={style}>
+    {url && preview ? <button type="button" className="x-avatar-btn" aria-label={`View photo of ${name}`} onClick={e => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}>{face}</button> : face}
+    {open && url && <ImageViewer url={q.data?.url ?? null} loading={q.isFetching && !q.isError} alt={name} onClose={() => setOpen(false)} onRetry={renew} />}
+  </span>;
 }
 /* ---- charts (inline SVG / CSS: no chart library, no invented data) ---- */
 export function Bars({ rows, unit = "" }: { rows: { label: string; value: number }[]; unit?: string }) {

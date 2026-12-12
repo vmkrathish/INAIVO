@@ -9,6 +9,9 @@ import { Banner, Button, Card, CardHead, ConfirmDialog, ErrorState, errorText, F
 import { fetchPdf, fileName, INV, InvoiceBadge, live, printPdfBlob, rs, saveBlob, useInvoicesRefresh } from "./shared.tsx";
 import { FitSheet, InvoiceSheet } from "./InvoiceSheet.tsx";
 import { newKey } from "../orders/shared.tsx";
+import { CollectionDialog } from "../payments/shared.tsx";
+import { validUpiRef } from "../payments/types.ts";
+import { PAYMENTS_PAUSED } from "../../lib/features.ts";
 import { PdfPreviewDialog } from "./PdfPreviewDialog.tsx";
 
 const METHOD_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
@@ -17,7 +20,7 @@ export function InvoiceDetailPage() {
   const [preview, setPreview] = useState<Blob | null>(null);
   const { id = "" } = useParams(), nav = useNavigate(), can = useCan(), toast = useToast(), refresh = useInvoicesRefresh();
   const manage = can("invoice:manage"), cancelAny = can("invoice:cancel"), shareOk = can("invoice:share");
-  const [dlg, setDlg] = useState<"cancel" | "pay" | "share" | null>(null), [busy, setBusy] = useState<"pdf" | "download" | "print" | null>(null);
+  const [dlg, setDlg] = useState<"cancel" | "pay" | "collect" | "share" | null>(null), [busy, setBusy] = useState<"pdf" | "download" | "print" | null>(null);
   const q = useQuery({ queryKey: [INV, "detail", id], queryFn: () => api(`/invoices/${id}`, {}, InvoiceDetail), ...live });
   const post = (path: string, body?: unknown) => api(`/invoices/${id}/${path}`, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) }, InvoiceDetail);
   const issue = useMutation({ mutationFn: () => post("issue"), onSuccess: d => { refresh(); toast.success(`Invoice ${d.invoiceNumber} issued.`); }, onError: e => { refresh(); toast.error(errorText(e)); } });
@@ -51,6 +54,7 @@ export function InvoiceDetailPage() {
           {manage && draft && <Button variant="secondary" icon="edit" onClick={() => nav(`/invoices/${id}/edit`)}>Edit draft</Button>}
           {manage && draft && <Button icon="check" loading={issue.isPending} disabled={!inv.canIssue} onClick={() => issue.mutate()}>Issue invoice</Button>}
           {manage && live_ && st !== "PAID" && <Button icon="rupee" onClick={() => setDlg("pay")}>Record payment</Button>}
+          {!PAYMENTS_PAUSED && can("payment:collect") && live_ && st !== "PAID" && <Button icon="rupee" onClick={() => setDlg("collect")}>Record collection</Button>}
           <Button variant="secondary" icon="printer" loading={busy === "print"} onClick={print}>Print</Button>
           <Button variant="secondary" icon="download" loading={busy === "download"} onClick={() => pdf("download")}>Download PDF</Button>
           <Button variant="secondary" icon="eye" loading={busy === "pdf"} onClick={() => pdf("view")}>{draft ? "Preview PDF" : "Open PDF"}</Button>
@@ -67,6 +71,7 @@ export function InvoiceDetailPage() {
           {draft && !inv.canIssue && blockers.length > 0 && manage && <div className="x-card-pad"><Banner tone="warn"><b>This draft cannot be issued yet.</b><ul className="x-inv-blockers">{blockers.map(b => <li key={b}>{b}</li>)}</ul></Banner></div>}
           {draft && <div className="x-card-pad"><Banner tone="info">This is a draft preview. It has no invoice number and is not a tax invoice until it is issued. Issuing freezes it and does not change stock.</Banner></div>}
           {cancelled && <div className="x-card-pad"><Banner tone="danger">Cancelled{inv.cancelledAt ? ` on ${formatDateTime(inv.cancelledAt)}` : ""}{inv.cancelReason ? `: ${inv.cancelReason}` : ""}.{inv.replacedById && <> Replaced by <Link to={`/invoices/${inv.replacedById}`}>a newer invoice</Link>.</>}</Banner></div>}
+          {manage && Number(inv.pendingOnInvoice ?? 0) > 0 && <div className="x-card-pad"><Banner tone="info">{rs(inv.pendingOnInvoice)} collected by a salesman is waiting for verification and is not taken off the balance yet.{!PAYMENTS_PAUSED && <> <Link to="/payments">Review collections</Link></>}</Banner></div>}
           {inv.replacesInvoiceId && <div className="x-card-pad"><Banner tone="info">This replaces <Link to={`/invoices/${inv.replacesInvoiceId}`}>{inv.replacesNumber ?? "an earlier invoice"}</Link>.</Banner></div>}
           {manage && inv.notes && <div className="x-card-pad muted">Note: {inv.notes}</div>}
         </Card>
@@ -80,6 +85,7 @@ export function InvoiceDetailPage() {
       {dlg === "cancel" && <ConfirmDialog title={draft ? "Discard this draft?" : "Cancel this invoice?"} confirmLabel={draft ? "Discard draft" : "Cancel invoice"} danger busy={cancel.isPending} onClose={() => setDlg(null)}
         onConfirm={r => cancel.mutate(r)} reason={draft ? undefined : { label: "Reason for cancelling", min: 5 }}>
         {draft ? "The draft is cancelled and never receives an invoice number." : "The invoice stays on record as cancelled, its number is not reused, and nothing changes in stock. You can re-issue it as a new draft. An invoice with payments cannot be cancelled."}</ConfirmDialog>}
+      {dlg === "collect" && <CollectionDialog invoiceId={id} outstanding={inv.outstanding} onClose={() => setDlg(null)} onDone={() => { setDlg(null); refresh(); }} />}
       {dlg === "pay" && <PaymentDialog id={id} outstanding={inv.outstanding} onClose={() => setDlg(null)} onDone={() => { setDlg(null); refresh(); }} />}
       {dlg === "share" && <ShareDialog id={id} number={inv.invoiceNumber ?? ""} manage={manage} onClose={() => setDlg(null)} />}
     </>
@@ -88,18 +94,18 @@ export function InvoiceDetailPage() {
 
 function PaymentDialog({ id, outstanding, onClose, onDone }: { id: string; outstanding: string | null; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
-  const [amount, setAmount] = useState(outstanding ?? ""), [method, setMethod] = useState<string>("CASH"), [ref, setRef] = useState("");
-  const valid = /^\d+(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0;
+  const [amount, setAmount] = useState(outstanding ?? ""), [method, setMethod] = useState<string>("CASH"), [ref, setRef] = useState(""), [key] = useState(newKey);
+  const amountOk = /^\d+(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0, valid = amountOk && (method !== "UPI" || validUpiRef(ref));
   const pay = useMutation({
-    mutationFn: () => api(`/invoices/${id}/payments`, { method: "POST", body: JSON.stringify({ amount: amount.trim(), method, reference: ref.trim() || undefined }) }, InvoiceDetail),
+    mutationFn: () => api(`/invoices/${id}/payments`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ amount: amount.trim(), method, reference: ref.trim() || undefined }) }, InvoiceDetail),
     onSuccess: () => { toast.success("Payment recorded."); onDone(); }, onError: e => toast.error(errorText(e)),
   });
   return (
     <Modal title="Record payment" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button loading={pay.isPending} disabled={!valid} onClick={() => pay.mutate()}>Record payment</Button></>}>
       <div style={{ display: "grid", gap: 14 }}>
-        <Field label="Amount received" prefix="₹" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} error={amount && !valid ? "Enter an amount with at most 2 decimals" : undefined} help={outstanding ? `This invoice still due: ${rs(outstanding)}. Anything more settles the shop\u2019s older unpaid invoices, oldest first.` : undefined} />
+        <Field label="Amount received" prefix="₹" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} error={amount && !amountOk ? "Enter an amount with at most 2 decimals" : undefined} help={outstanding ? `This invoice still due: ${rs(outstanding)}. Anything more settles the shop\u2019s older unpaid invoices, oldest first.` : undefined} />
         <SelectField label="Method" value={method} onChange={e => setMethod(e.target.value)} options={PAYMENT_METHODS.map(m => ({ value: m, label: METHOD_LABEL[m]! }))} />
-        <Field label="Reference" value={ref} onChange={e => setRef(e.target.value)} help="Optional: UPI transaction id, cheque number, and so on." maxLength={150} />
+        <Field label="Reference" value={ref} onChange={e => setRef(e.target.value)} help={method === "UPI" ? "Required for UPI: 6-40 letters or digits (. _ @ / - allowed)." : "Optional: cheque number, bank reference, and so on."} error={method === "UPI" && ref && !validUpiRef(ref) ? "Not a valid UPI reference" : undefined} maxLength={150} />
       </div>
     </Modal>
   );

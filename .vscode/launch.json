@@ -2,28 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Web \u2192 Render backend",
-      "type": "node-terminal",
-      "request": "launch",
-      "command": "pnpm --filter @inaivo/web dev:render",
-      "cwd": "${workspaceFolder}"
-    },
-    {
-      "name": "Web \u2192 local backend (:8000)",
-      "type": "node-terminal",
-      "request": "launch",
-      "command": "pnpm --filter @inaivo/web dev",
-      "cwd": "${workspaceFolder}"
-    },
-    {
-      "name": "Backend (local FastAPI)",
-      "type": "node-terminal",
-      "request": "launch",
-      "command": "cd backend && source .venv/bin/activate && uvicorn app.main:app --reload --port 8000",
-      "cwd": "${workspaceFolder}"
-    },
-    {
-      "name": "Flutter web \u2192 Render backend",
+      "name": "Flutter (Chrome) → production API on Render",
       "type": "dart",
       "request": "launch",
       "cwd": "${workspaceFolder}/apps/mobile",
@@ -31,10 +10,25 @@
       "deviceId": "chrome",
       "args": [
         "--web-port",
-        "5174",
-        "--dart-define=API_BASE=https://inaivo.onrender.com"
+        "5180"
       ]
+    },
+    {
+      "name": "Web (React) → production API on Render",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "command": "pnpm --filter @inaivo/web dev"
     }
   ],
-  "compounds": []
+  "compounds": [
+    {
+      "name": "INAIVO: Flutter Chrome + React (both on the Render API)",
+      "configurations": [
+        "Flutter (Chrome) → production API on Render",
+        "Web (React) → production API on Render"
+      ],
+      "stopAll": true
+    }
+  ]
 }

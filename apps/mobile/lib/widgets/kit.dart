@@ -2,11 +2,14 @@ import '../data/live_providers.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../data/api_failure.dart';
 import '../data/auth_repository.dart';
 import '../design/tokens.g.dart';
+import '../design/brand.dart';
 import 'brand_loader.dart';
+import 'hover.dart';
 
 /// Screen-width classes. Desktop keeps the sidebar on screen; tablet and phone use a drawer behind a hamburger.
 class Screen {
@@ -119,6 +122,28 @@ class ResponsiveGrid extends StatelessWidget {
 
 enum Tone { neutral, good, wait, bad, info }
 
+/// The one banner: web `Banner` / `.x-banner` (tinted ground, 1px border, 10px radius, leading icon). Replaces the hand-rolled boxes screens used to draw.
+/// `bad` is announced as an alert, as on the web. Pass [child] for rich text; otherwise [text].
+class InfoBanner extends StatelessWidget {
+  final Tone tone; final String? text; final Widget? child; final EdgeInsetsGeometry margin;
+  const InfoBanner({super.key, this.tone = Tone.info, this.text, this.child, this.margin = EdgeInsets.zero});
+  @override
+  Widget build(BuildContext context) {
+    final (bg, border, fg, icon) = switch (tone) {
+      Tone.wait => (const Color(0xFFFBF1DC), const Color(0xFFECD9A8), const Color(0xFF6B4A0C), Icons.error_outline),
+      Tone.bad => (const Color(0xFFFBECE8), const Color(0xFFEFC7BE), const Color(0xFF8A2F1E), Icons.error_outline),
+      Tone.good => (const Color(0xFFEAF4E8), const Color(0xFFC5DEB9), const Color(0xFF0B4D10), Icons.check_circle_outline),
+      _ => (const Color(0xFFE6F0F7), const Color(0xFFC6DCEC), const Color(0xFF174A6B), Icons.info_outline) };
+    return Semantics(liveRegion: tone == Tone.bad, container: true, child: Container(
+      width: double.infinity, margin: margin, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(10)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(padding: const EdgeInsets.only(top: 1), child: Icon(icon, size: 18, color: fg)), const SizedBox(width: 12),
+        Expanded(child: DefaultTextStyle.merge(style: TextStyle(color: fg, fontSize: 13.5, height: 1.35), child: child ?? Text(text ?? ''))),
+      ])));
+  }
+}
+
 class StatusChip extends StatelessWidget {
   final String text; final Tone tone;
   const StatusChip(this.text, {super.key, this.tone = Tone.neutral});
@@ -168,11 +193,12 @@ class ErrorPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ApiFailure.from(error);
     if (f.kind == FailureKind.unauthorized) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(sessionProvider.notifier).expired());   // the session is over: back to sign-in
+      // One screen's 401 is not proof the session is over: sign out only when the saved session is gone, otherwise keep it and offer Try again.
+      WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(sessionProvider.notifier).unauthorizedSeen());
     }
     return Padding(padding: const EdgeInsets.all(28), child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
       Icon(f.isNetwork ? Icons.cloud_off_outlined : Icons.error_outline, size: 38, color: InaivoColors.brick), const SizedBox(height: 10),
-      Text(f.message, textAlign: TextAlign.center), const SizedBox(height: 14),
+      Text(f.kind == FailureKind.unauthorized ? 'This screen could not be loaded just now. Please try again.' : f.message, textAlign: TextAlign.center), const SizedBox(height: 14),
       if (onRetry != null) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: onRetry, icon: const Icon(Icons.refresh), label: const Text('Try again')),
     ])));
   }
@@ -227,5 +253,97 @@ class _LoadingPanelState extends State<LoadingPanel> {
       BrandLoader(key: const ValueKey('loading-text'), size: 52, label: text),
       if (_stuck && widget.onRetry != null) Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton.icon(onPressed: widget.onRetry, icon: const Icon(Icons.refresh), label: const Text('Try again'))),
     ])));
+  }
+}
+
+/// The soft-track segmented control used for tabs and filters (web `Segmented`): a sunk track, a raised white selected segment, optional count. Wraps on a narrow screen.
+/// Selection is announced to screen readers; the animation is skipped when the system asks for reduced motion.
+class SegmentedTabs<T> extends StatelessWidget {
+  final List<(T, String)> options; final T value; final ValueChanged<T> onChanged; final Map<T, int> counts;
+  const SegmentedTabs({super.key, required this.options, required this.value, required this.onChanged, this.counts = const {}});
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(3), decoration: BoxDecoration(color: InaivoColors.sunk, borderRadius: BorderRadius.circular(11), border: Border.all(color: InaivoColors.line)),
+    child: Wrap(spacing: 2, runSpacing: 2, children: [for (final (v, l) in options) Semantics(selected: value == v, button: true, label: l, excludeSemantics: true, child: InkWell(
+      borderRadius: BorderRadius.circular(8), onTap: () => onChanged(v),
+      child: AnimatedContainer(duration: Motion.reduced(context) ? Duration.zero : Motion.fast, constraints: const BoxConstraints(minHeight: 40, minWidth: 64), padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(color: value == v ? Colors.white : Colors.transparent, borderRadius: BorderRadius.circular(8), boxShadow: value == v ? const [BoxShadow(color: Color(0x14000000), blurRadius: 3, offset: Offset(0, 1))] : null),
+        child: Center(widthFactor: 1, child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(l, style: TextStyle(fontSize: 13.5, fontWeight: value == v ? FontWeight.w600 : FontWeight.w500, color: value == v ? InaivoColors.ink : InaivoColors.inkMuted)),
+          if ((counts[v] ?? 0) > 0) Container(margin: const EdgeInsets.only(left: 6), padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(99)),
+            child: Text('${counts[v]}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: InaivoColors.amber))),
+        ]))),
+    ))]),
+  );
+}
+
+
+/// One colour treatment for a [StatTile]: the accent (left edge and icon glyph) and the soft tint of the whole tile. The same values as the web `.x-stat.t-*` tiles.
+class StatTone {
+  final Color fg, bg;
+  const StatTone(this.fg, this.bg);
+  static const green = StatTone(Color(0xFF0B6812), Color(0xFFF1F8EE));
+  static const teal = StatTone(Color(0xFF0F766E), Color(0xFFEEF8F6));
+  static const info = StatTone(Color(0xFF1F5F8B), Color(0xFFEEF5FA));
+  static const violet = StatTone(Color(0xFF6D4AA8), Color(0xFFF4F0FA));
+  static const rose = StatTone(Color(0xFFB0445F), Color(0xFFFBEFF2));
+  static const amber = StatTone(Color(0xFFB7791F), Color(0xFFFDF6E7));
+  static const warn = StatTone(Color(0xFFC2410C), Color(0xFFFDF0E8));
+  static const slate = StatTone(Color(0xFF4B5D6B), Color(0xFFF0F3F5));
+  static const danger = StatTone(Color(0xFFB4412B), Color(0xFFFBECE8));
+  // The customers page uses its own, slightly stronger blue, cyan, violet and slate (web `.x-cust .x-stat.t-*`).
+  static const custInfo = StatTone(Color(0xFF1D4ED8), Color(0xFFEFF6FF));
+  static const custTeal = StatTone(Color(0xFF0E7490), Color(0xFFECFEFF));
+}
+
+/// The web `StatCard`: a tinted tile with a 4 px accent edge, a white icon chip, the label, a large tabular value and a hint. Side by side (icon left) on a wide screen, stacked
+/// (icon above) on a phone. Tappable when [to] is given.
+class StatTile extends StatelessWidget {
+  final String label; final Object value; final IconData icon; final String? hint; final String? to; final StatTone tone; final List<String> extraLines; final void Function(BuildContext)? onTap; final Color? valueColor;
+  /// Opt-in: the tile fades in and a numeric value ("88", "₹639.00") counts up to its figure. Off by default, so every other screen is unchanged. Skipped when the device asks for reduced motion.
+  final bool animate;
+  const StatTile(this.label, this.value, this.icon, {super.key, this.hint, this.to, this.tone = StatTone.green, this.extraLines = const [], this.onTap, this.valueColor, this.animate = false});
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 760;
+    final valueText = value is num ? NumberFormat.decimalPattern('en_IN').format(value) : '$value';
+    final chip = Container(width: compact ? 36 : 42, height: compact ? 36 : 42, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(compact ? 10 : 11),
+      boxShadow: const [BoxShadow(color: Color(0x0D000000), spreadRadius: 1), BoxShadow(color: Color(0x0F142018), blurRadius: 2, offset: Offset(0, 1))]), child: Icon(icon, color: tone.fg, size: compact ? 18 : 21));
+    final text = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(label, style: TextStyle(fontSize: compact ? 12 : 12.5, fontWeight: FontWeight.w500, color: const Color(0xFF3A4A40))),
+      Padding(padding: const EdgeInsets.only(top: 2), child: _CountUp(valueText, animate: animate, style: TextStyle(fontSize: compact ? 23 : 28, fontWeight: FontWeight.w600, height: 1.15, letterSpacing: -.01 * (compact ? 23 : 28), color: valueColor ?? const Color(0xFF17231C), fontFeatures: const [FontFeature.tabularFigures()]))),
+      if (hint != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(hint!, style: TextStyle(fontSize: compact ? 11 : 12, color: const Color(0xFF6A776E)))),
+      for (final l in extraLines) Text(l, style: TextStyle(fontSize: compact ? 11 : 12, color: const Color(0xFF6A776E))),
+    ]);
+    final body = compact
+      ? Padding(padding: const EdgeInsets.fromLTRB(16, 14, 14, 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [chip, const SizedBox(height: 10), text]))
+      : Padding(padding: const EdgeInsets.fromLTRB(20, 18, 20, 18), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [chip, const SizedBox(width: 14), Expanded(child: text)]));
+    final tappable = to != null || onTap != null;
+    final tile = Semantics(label: '$label: $valueText', child: HoverLift(enabled: tappable, radius: 14, lift: 1, shadow: kHoverShadowStat, child: Material(
+      color: tone.bg, clipBehavior: Clip.antiAlias, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE4E1D6))),
+      child: InkWell(onTap: !tappable ? null : () => onTap != null ? onTap!(context) : GoRouter.of(context).go(to!), child: Container(
+        decoration: BoxDecoration(border: Border(left: BorderSide(color: tone.fg, width: 4))), child: body)))));
+    if (!animate || Motion.reduced(context)) return tile;
+    return TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: 1), duration: const Duration(milliseconds: 360), curve: Motion.ease, child: tile,
+      builder: (_, t, child) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, 8 * (1 - t)), child: child)));
+  }
+}
+
+/// A stat value. When [animate] is on and the text is a plain figure ("88", "1,234", "₹639.00"), it counts up from 0 (and from the old figure when the value changes, e.g. after a filter)
+/// with the same Indian digit grouping and ₹ / decimals the text already had. Anything else ("—", "…") is shown as is.
+class _CountUp extends StatelessWidget {
+  final String text; final TextStyle style; final bool animate;
+  const _CountUp(this.text, {required this.style, required this.animate});
+  static final _figure = RegExp(r'^(₹)?([\d,]+)(\.(\d+))?$');
+  @override
+  Widget build(BuildContext context) {
+    final m = _figure.firstMatch(text);
+    if (!animate || m == null || Motion.reduced(context)) return Text(text, style: style);
+    final target = double.parse(m.group(2)!.replaceAll(',', ''));
+    final decimals = m.group(4)?.length ?? 0;
+    final prefix = m.group(1) ?? '';
+    final fmt = NumberFormat.currency(locale: 'en_IN', symbol: '', decimalDigits: decimals);
+    return TweenAnimationBuilder<double>(tween: Tween(begin: 0.0, end: target + (m.group(4) == null ? 0 : double.parse('0.${m.group(4)}'))), duration: const Duration(milliseconds: 700), curve: Motion.ease,
+      builder: (_, v, __) => Text('$prefix${decimals == 0 ? NumberFormat.decimalPattern('en_IN').format(v.round()) : fmt.format(v).trim()}', style: style));
   }
 }

@@ -1,10 +1,12 @@
-import { memo } from "react";
+import { memo, type CSSProperties } from "react";
 import { StockRow } from "@inaivo/contracts";
 import { Icon } from "../../components/Icon.tsx";
 import { Button, Thumb } from "../../components/ui.tsx";
 import { casesText, describe as describeQty, piecesText, split } from "../../lib/qty.ts";
 import { locationLabel } from "../../lib/locationName.ts";
 import { StockBadge } from "./shared.tsx";
+import { brandTint } from "../../lib/tag-colors.ts";
+import { BrandTag, CategoryTag } from "../../components/Tags.tsx";
 
 /** How a quantity reads in a tile: the big line (cases, or pieces when there is no case size), an optional "+ loose pieces" line and the total in pieces.
  *  Same arithmetic as describe() (split); only the layout differs. 3,610 at 12 per case -> "300 cases", "+ 10 pieces", "3,610 pieces". */
@@ -30,16 +32,17 @@ function Tile({ tone, icon, label, hint, v }: { tone: Tone; icon: string; label:
 /** One godown stock row as a card. `r` is the row exactly as the server sent it; nothing is recalculated here. */
 export const StockCard = memo(function StockCard({ r, imageFileId, canEdit, onOpen, onAlert }: { r: StockRow; imageFileId: string | null | undefined; canEdit: boolean; onOpen: () => void; onAlert: () => void }) {
   const per = r.piecesPerCase && r.piecesPerCase >= 1 ? r.piecesPerCase : null, loc = locationLabel(r.location);
+  const bt = brandTint(r.brand);
   return (
-    <article className="x-sc" data-status={r.status} aria-label={r.productName}>
+    <article className="x-sc" data-status={r.status} aria-label={r.productName} style={{ "--brand-accent": bt.accent, "--brand-bg": bt.bg } as CSSProperties}>
       <div className="x-sc-top">
-        <div className="x-sc-img"><Thumb fileId={imageFileId} name={r.productName} viewable={false} /></div>
+        <div className="x-sc-img"><Thumb fileId={imageFileId} name={r.productName} /></div>
         <div className="x-sc-id">
           <div className="x-sc-head"><button type="button" className="x-sc-name x-linkbtn" onClick={onOpen}>{r.productName}</button><StockBadge status={r.status} /></div>
           <div className="x-sc-code">{r.productCode}</div>
           <div className="x-sc-tags">
-            {r.brand && <span className="x-sc-tag brand"><Icon name="tag" />{r.brand}</span>}
-            {r.category && <span className="x-sc-tag cat"><Icon name="package" />{r.category}</span>}
+            {r.brand && <BrandTag name={r.brand} />}
+            {r.category && <CategoryTag name={r.category} />}
             <span className="x-sc-tag pack">{per ? `${per} pieces per case` : "Sold in pieces"}</span>
           </div>
         </div>
@@ -56,7 +59,7 @@ export const StockCard = memo(function StockCard({ r, imageFileId, canEdit, onOp
           {r.pendingOutPieces > 0 && <span className="x-sc-note"><Icon name="truck" />{piecesText(r.pendingOutPieces)} reserved for loading</span>}
         </div>)}
       <div className="x-sc-foot">
-        <span className="x-sc-info"><Icon name="alert" />Alert threshold: {describeQty(r.lowStockAt, per)}</span>
+        <span className="x-sc-threshold" data-testid="alert-threshold"><Icon name="alert" /><span className="x-sc-threshold-k">Alert threshold:</span>{" "}<b>{describeQty(r.lowStockAt, per)}</b></span>
         {loc && <span className="x-sc-info"><Icon name="map" />{loc}</span>}
         {canEdit && <Button sm variant="ghost" onClick={onAlert}>Alert level</Button>}
       </div>

@@ -82,17 +82,21 @@ def test_only_admin_and_office_can_discount_or_give_free_goods(client, world, ag
     assert client.post(f"{API}/invoices", headers=H(client, world, "admin"), json={**body, "discount": dsc("FIXED", "10")}).status_code == 201
 
 
-def test_discount_is_shared_across_lines_so_gst_is_charged_on_the_discounted_amount(client, world, agency, drinks):
-    osql("update agency_profile set tax_enabled = true where id = 1")
+def test_discount_is_shared_across_lines_and_no_tax_is_worked_out(client, world, agency, drinks):
     osql("insert into hsn_tax_codes (hsn_code, description, tax_rate, cgst_rate, sgst_rate, igst_rate) values ('22029999', 'test', 12, 6, 6, 12) on conflict do nothing")
     osql("update products set hsn_code = '22029999' where id in (:a, :b)", a=drinks["coca"], b=drinks["fanta"])
     osql("update customers set state = 'Tamil Nadu' where id = :c", c=world.cust1)
-    d = draft(client, world, [L(drinks["coca"], cases=1), L(drinks["fanta"], cases=1)], discount=dsc("FIXED", "182.00"))   # 1820 - 182 = 1638 taxable, 6% + 6%
-    j = get(client, world, d["id"]).json()
-    assert D(str(j["subtotal"])) == D("1820.00") and D(str(j["discountTotal"])) == D("182.00")
-    assert D(str(j["cgstTotal"])) + D(str(j["sgstTotal"])) == D("175.50") and abs(D(str(j["cgstTotal"])) - D(str(j["sgstTotal"]))) <= D("0.02")   # GST inside the discounted price: 1638 x 12 / 112 = 175.50 (an odd paisa per line goes to SGST)
-    assert D(str(j["grandTotal"])) == D("1638") and D(str(j["roundOff"])) == D("0.00")
-    osql("update agency_profile set tax_enabled = false where id = 1")
+    try:
+        d = draft(client, world, [L(drinks["coca"], cases=1), L(drinks["fanta"], cases=1)], discount=dsc("FIXED", "182.00"))   # 1820 - 182 = 1638
+        j = get(client, world, d["id"]).json()
+        assert D(str(j["subtotal"])) == D("1820.00") and D(str(j["discountTotal"])) == D("182.00")
+        assert D(str(j["cgstTotal"])) == 0 and D(str(j["sgstTotal"])) == 0 and D(str(j["igstTotal"])) == 0     # even with an HSN code and an active rule: there is no tax switch, so no tax
+        assert D(str(j["grandTotal"])) == D("1638") and D(str(j["roundOff"])) == D("0.00")
+        assert sum(D(str(x["discountShare"])) for x in j["lines"]) == D("182.00")                                 # the discount is still shared across the lines, nothing lost
+    finally:
+        osql("update products set hsn_code = null where id in (:a, :b)", a=drinks["coca"], b=drinks["fanta"])
+        osql("delete from hsn_tax_codes where hsn_code = '22029999'")
+        osql("update customers set state = null where id = :c", c=world.cust1)
 
 
 # ------------------------------------------------------------ customer policy ----------------------------------------------------------------------------------
