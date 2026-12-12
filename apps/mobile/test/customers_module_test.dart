@@ -29,9 +29,26 @@ class CustServer extends Server {
     if (o.method == 'GET' && o.path == '/customers') {
       calls.add(o);
       final q = o.queryParameters, search = '${q['search'] ?? ''}'.toLowerCase(), status = '${q['status'] ?? ''}', bal = '${q['balance'] ?? ''}';
+      final rid = '${q['routeId'] ?? ''}', routeOfId = rid == 'r1' ? 'North' : rid == 'r2' ? 'South' : null;
       final rows = people.where((c) => (status.isEmpty || c['status'] == status) && (search.isEmpty || '${c['shopName']} ${c['ownerName']} ${c['phone']} ${c['customerCode']}'.toLowerCase().contains(search)) &&
-        (bal != 'outstanding' || double.parse('${c['outstanding']}') > 0)).toList();
+        (bal != 'outstanding' || double.parse('${c['outstanding']}') > 0) &&
+        (rid.isEmpty || (rid == 'none' ? c['routeName'] == null : c['routeName'] == routeOfId))).toList();
       return j({'items': rows, 'total': rows.length, 'limit': 25, 'offset': 0, 'summary': summary});
+    }
+    return super.fetch(o, body, cancel);
+  }
+}
+
+/// CustServer whose GET /routes is scripted: the routes it returns, and an optional first-call failure (to prove the dropdown says so and can retry).
+class RouteServer extends CustServer {
+  RouteServer({this.routeRows = const [{'id': 'r1', 'name': 'North', 'active': true}, {'id': 'r2', 'name': 'South', 'active': true}], this.failFirst = false});
+  final List<Map<String, Object>> routeRows; final bool failFirst; int routeCalls = 0;
+  @override
+  Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? body, Future<void>? cancel) async {
+    if (o.method == 'GET' && o.path == '/routes') {
+      routeCalls++;
+      final h = {Headers.contentTypeHeader: ['application/json']};
+      return failFirst && routeCalls == 1 ? ResponseBody.fromString(jsonEncode({'code': 'BOOM', 'message': 'boom'}), 500, headers: h) : ResponseBody.fromString(jsonEncode(routeRows), 200, headers: h);
     }
     return super.fetch(o, body, cancel);
   }
@@ -199,5 +216,65 @@ void main() {
     expect(find.text('88'), findsOneWidget);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: StatTile('Active', '—', Icons.storefront_outlined, animate: true)))); await t.pumpAndSettle();
     expect(find.text('—'), findsOneWidget);                           // non-figures are shown as they are
+  });
+
+  // ---- the Route filter ---------------------------------------------------------------------------------------------------------------------------------------
+  Future<void> openRoute(WidgetTester t) async { await t.tap(find.byType(DropdownButtonFormField<String>).first); await t.pumpAndSettle(); }
+  Future<void> pick(WidgetTester t, String label) async { await openRoute(t); await t.tap(find.text(label).last); await t.pumpAndSettle(); }
+  String? routeParam(CustServer s) => s.calls.where((c) => c.path == '/customers').last.queryParameters['routeId'] as String?;
+
+  testWidgets('route filter: offers All routes, No route assigned and the real ACTIVE route names, never an inactive route', (t) async {
+    final s = RouteServer(routeRows: const [{'id': 'r1', 'name': 'North', 'active': true}, {'id': 'r2', 'name': 'South', 'active': true}, {'id': 'r3', 'name': 'Closed Route', 'active': false}]);
+    await openList(t, adminUser, s);
+    await openRoute(t);
+    for (final x in ['All routes', 'No route assigned', 'North', 'South']) { expect(find.text(x), findsWidgets, reason: x); }
+    expect(find.text('Closed Route'), findsNothing);
+    expect(find.textContaining("Couldn't load routes"), findsNothing);
+  });
+
+  testWidgets('route filter: choosing a route shows only its customers; All routes restores the full list; No route assigned asks for none', (t) async {
+    final s = RouteServer();
+    await openList(t, adminUser, s);
+    expect(find.text('Alpha Stores'), findsOneWidget); expect(find.text('Beta Mart'), findsOneWidget);
+    await pick(t, 'South');
+    expect(routeParam(s), 'r2');
+    expect(find.text('Beta Mart'), findsOneWidget); expect(find.text('Alpha Stores'), findsNothing);
+    await pick(t, 'North');
+    expect(routeParam(s), 'r1'); expect(find.text('Alpha Stores'), findsOneWidget); expect(find.text('Beta Mart'), findsNothing);
+    await pick(t, 'No route assigned');
+    expect(routeParam(s), 'none'); expect(find.text('Gamma Traders'), findsNothing);       // Gamma is INACTIVE: the default Active status still applies together with the route
+    await pick(t, 'All routes');
+    expect(routeParam(s), isNull); expect(find.text('Alpha Stores'), findsOneWidget); expect(find.text('Beta Mart'), findsOneWidget);
+  });
+
+  testWidgets('route filter: the route combines with search, status and balance in one request', (t) async {
+    final s = RouteServer();
+    await openList(t, adminUser, s);
+    await pick(t, 'North');
+    await t.enterText(find.byType(TextField).first, 'alpha'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    await t.tap(find.text('Outstanding dues')); await t.pumpAndSettle();
+    final q = s.calls.where((c) => c.path == '/customers').last.queryParameters;
+    expect(q['routeId'], 'r1'); expect(q['search'], 'alpha'); expect(q['status'], 'ACTIVE'); expect(q['balance'], 'outstanding');
+    expect(find.text('Alpha Stores'), findsOneWidget);
+  });
+
+  testWidgets('route filter: a failed routes request says so and can be retried; the note is never a filter', (t) async {
+    final s = RouteServer(failFirst: true);
+    await openList(t, adminUser, s);
+    await openRoute(t);
+    expect(find.text("Couldn't load routes — tap to retry"), findsOneWidget);
+    await t.tap(find.text("Couldn't load routes — tap to retry")); await t.pumpAndSettle();
+    expect(s.routeCalls, 2); expect(routeParam(s), isNull);
+    await openRoute(t);
+    expect(find.text('North'), findsWidgets); expect(find.text('South'), findsWidgets); expect(find.textContaining("Couldn't load routes"), findsNothing);
+  });
+
+  testWidgets('route filter: no routes at all reads "No routes available"; a salesman is not offered "No route assigned"', (t) async {
+    await openList(t, adminUser, RouteServer(routeRows: const []));
+    await openRoute(t);
+    expect(find.text('No routes available'), findsOneWidget);
+    await openList(t, salesUser, RouteServer());
+    await openRoute(t);
+    expect(find.text('North'), findsWidgets); expect(find.text('No route assigned'), findsNothing);
   });
 }

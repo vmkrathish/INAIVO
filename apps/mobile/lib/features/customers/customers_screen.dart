@@ -47,6 +47,22 @@ final _routesProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   return rows(r);
 });
 
+const _kRouteRetry = '__retry-routes', _kRouteInfo = '__routes-info';   // notes inside the Route list; choosing one never becomes a filter
+
+/// What the Route dropdown offers: All routes, "No route assigned" (staff only: a salesman never sees unrouted customers) and the real ACTIVE routes by id.
+/// A failed or slow routes request says so (and can be retried) instead of silently leaving only the first two choices.
+List<(String, String)> _routeOptions(AsyncValue<List<Json>> async, bool staff) {
+  final routes = (async.valueOrNull ?? const <Json>[]).where((r) => r['active'] != false).toList();
+  return [
+    ('', 'All routes'),
+    if (staff) ('none', 'No route assigned'),
+    for (final r in routes) ('${r['id']}', '${r['name']}'),
+    if (async.hasError && !async.hasValue) (_kRouteRetry, "Couldn't load routes — tap to retry")
+    else if (async.isLoading && !async.hasValue) (_kRouteInfo, 'Loading routes…')
+    else if (routes.isEmpty) (_kRouteInfo, 'No routes available'),
+  ];
+}
+
 const _balanceOptions = <(String, String)>[('', 'All balances'), ('outstanding', 'Outstanding dues'), ('zero', 'Zero balance'), ('credit', 'Credit balance')];
 
 bool _isStaff(WidgetRef ref) => ref.watch(authUserProvider)?.role != 'SALESMAN';
@@ -95,7 +111,7 @@ class CustomersScreen extends ConsumerStatefulWidget {
 
 class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   String _search = '', _route = '', _status = 'ACTIVE', _balance = '';
-  int _offset = 0;
+  int _offset = 0, _routeNonce = 0;
   Timer? _t;
   final _box = TextEditingController();
   @override void dispose() { _t?.cancel(); _box.dispose(); super.dispose(); }
@@ -110,7 +126,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     final key = _key('/customers', {'limit': _limit, 'offset': _offset, 'search': _search, 'routeId': _route, 'status': _status, 'balance': staff ? _balance : ''});
     final data = ref.watch(_customerData(key));
     if (data.valueOrNull != null) _last = data.valueOrNull;
-    final routes = ref.watch(_routesProvider).valueOrNull ?? const <Json>[];
+    final routesAsync = ref.watch(_routesProvider);
     final summary = data.valueOrNull?['summary'] as Map?;
     String stat(String k, {bool moneyValue = false}) => data.hasError ? '—' : summary == null ? '…' : (moneyValue ? money(summary[k]) : whole(summary[k] ?? 0));
     return PageScaffold(
@@ -129,7 +145,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             onChanged: (v) { _t?.cancel(); _t = Timer(const Duration(milliseconds: 300), () { if (mounted) setState(() { _search = v.trim(); _offset = 0; }); }); }),
           const SizedBox(height: 10),
           Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            _drop('Route', _route, [('', 'All routes'), ('none', 'No route assigned'), for (final r in routes) ('${r['id']}', '${r['name']}')], (v) => setState(() { _route = v; _offset = 0; })),
+            _drop('Route', _route, _routeOptions(routesAsync, staff), (v) {
+              if (v == _kRouteRetry) { ref.invalidate(_routesProvider); setState(() => _routeNonce++); return; }
+              if (v == _kRouteInfo) { setState(() => _routeNonce++); return; }   // a note in the list, never a filter: the field shows the real choice again
+              setState(() { _route = v; _offset = 0; });
+            }, nonce: _routeNonce),
             _drop('Status', _status, const [('', 'All statuses'), ('ACTIVE', 'Active'), ('INACTIVE', 'Inactive'), ('SUSPENDED', 'Suspended')], (v) => setState(() { _status = v; _offset = 0; })),
             if (_filtered) TextButton(onPressed: _clear, child: const Text('Clear filters')),
           ]),
@@ -164,9 +184,9 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     );
   }
 
-  Widget _drop(String label, String value, List<(String, String)> options, ValueChanged<String> on) => ConstrainedBox(
+  Widget _drop(String label, String value, List<(String, String)> options, ValueChanged<String> on, {int nonce = 0}) => ConstrainedBox(
     constraints: const BoxConstraints(minWidth: 150, maxWidth: 260),
-    child: DropdownButtonFormField<String>(key: ValueKey('$label|$value'), isExpanded: true, initialValue: options.any((o) => o.$1 == value) ? value : '', decoration: InputDecoration(labelText: label),
+    child: DropdownButtonFormField<String>(key: ValueKey('$label|$value|$nonce'), isExpanded: true, initialValue: options.any((o) => o.$1 == value) ? value : '', decoration: InputDecoration(labelText: label),
       items: [for (final (v, l) in options) DropdownMenuItem(value: v, child: Text(l, overflow: TextOverflow.ellipsis))], onChanged: (v) => on(v ?? '')));
 }
 

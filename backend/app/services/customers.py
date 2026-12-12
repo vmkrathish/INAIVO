@@ -127,18 +127,26 @@ def list_customers(db: Session, principal: Principal, *, search: str | None, rou
               "route_id": r["route_id"], "route_name": r["route_name"], "status": r["status"], "last_invoice_date": r["last_invoice"],
               "outstanding": _money(r["outstanding"] or 0) if staff else None, "credit_balance": _money(r["credit_balance"]) if staff else None,   # no wallet row -> null ("unavailable"), never an invented 0
               "open_invoice_count": int(r["open_count"] or 0) if staff else None} for r in rows]
-    return {"items": items, "total": total, "limit": limit, "offset": offset, "summary": summary(db, principal)}
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "summary": summary(db, principal, route_id=route_id)}
 
 
-def summary(db: Session, principal: Principal) -> dict:
-    """Cards above the list: every customer this role may see, whatever filter the list has. Balances are staff-only (null for a salesman)."""
+def summary(db: Session, principal: Principal, route_id: str | None = None) -> dict:
+    """Cards above the list: every customer this role may see, whatever search, status or balance filter the list has. The ROUTE filter does scope them (a route id,
+    or "none" for customers with no route), so the cards and the list always describe the same route. Balances are staff-only (null for a salesman)."""
     staff = is_staff(principal)
+    rid = None
+    if route_id and route_id != "none":
+        try:
+            rid = UUID(route_id)
+        except ValueError:
+            raise bad_request("BAD_ROUTE", "That is not a route id") from None
     row = db.execute(text(f"""with {_FIN_CTE if staff else _LAST_ONLY_CTE}
         select count(*) filter (where c.status = 'ACTIVE') as active_customers, count(*) as all_customers,
                coalesce(sum(fin.outstanding), 0) as outstanding, coalesce(sum(w.balance), 0) as credit,
                count(*) filter (where coalesce(fin.outstanding, 0) > 0) as with_dues
-        from customers c left join users u on u.id = c.user_id left join fin on fin.customer_id = c.id left join wallet_accounts w on w.customer_id = c.id"""),
-                     {"issued": list(ISSUED)}).mappings().one()
+        from customers c left join users u on u.id = c.user_id left join fin on fin.customer_id = c.id left join wallet_accounts w on w.customer_id = c.id
+        where (cast(:rid as uuid) is null or c.route_id = :rid) and (cast(:nor as boolean) is not true or c.route_id is null)"""),
+                     {"issued": list(ISSUED), "rid": rid, "nor": route_id == "none"}).mappings().one()
     return {"active_customers": int(row["active_customers"]), "all_customers": int(row["all_customers"]),
             "total_outstanding": _money(row["outstanding"]) if staff else None, "total_credit": _money(row["credit"]) if staff else None,
             "customers_with_dues": int(row["with_dues"]) if staff else None}
