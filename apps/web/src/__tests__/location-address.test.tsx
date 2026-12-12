@@ -13,6 +13,20 @@ function setup(over: { geo?: Partial<GeoLookup>; locate?: () => Promise<{ latitu
 }
 
 describe("Use current location", () => {
+  it("shows the GPS accuracy after a fix", async () => {
+    const { onChange } = setup({ locate: () => Promise.resolve({ latitude: 11.74, longitude: 78.96, accuracy: 12.4 }) });
+    fireEvent.click(screen.getByTestId("use-current-location"));
+    await waitFor(() => expect(screen.getByTestId("gps-accuracy").textContent).toContain("±12 m"));
+    expect(onChange).toHaveBeenCalledWith("11.740000", "78.960000");
+  });
+
+  it("shows no accuracy when the device does not report one", async () => {
+    setup();
+    fireEvent.click(screen.getByTestId("use-current-location"));
+    await waitFor(() => expect(screen.getByText(/Pin placed at your current location/)).toBeTruthy());
+    expect(screen.queryByTestId("gps-accuracy")).toBeNull();
+  });
+
   it("asks for nothing until the button is clicked", () => {
     const { locate, geo, onChange } = setup();
     expect(locate).not.toHaveBeenCalled(); expect(geo.search).not.toHaveBeenCalled(); expect(onChange).not.toHaveBeenCalled();

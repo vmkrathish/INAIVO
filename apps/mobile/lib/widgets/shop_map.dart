@@ -92,7 +92,7 @@ class ShopLocationPicker extends StatefulWidget {
 class _ShopLocationPickerState extends State<ShopLocationPicker> {
   final _map = MapController();
   late final _lat = TextEditingController(text: widget.latitude), _lng = TextEditingController(text: widget.longitude), _query = TextEditingController();
-  List<GeoHit>? _hits; String? _message; bool _busy = false, _locating = false;
+  List<GeoHit>? _hits; String? _message; bool _busy = false, _locating = false; int? _accuracy;   // metres, only after a GPS fix; cleared when the pin is moved by hand
   LatLng? _dragging;   // where the pin is while a finger is moving it; saved when the finger lifts
 
   @override
@@ -113,20 +113,23 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
     final cam = _map.camera, at = cam.latLngToScreenPoint(p);
     setState(() => _dragging = cam.pointToLatLng(Point<double>(at.x + d.dx, at.y + d.dy)));
   }
-  void _dragEnd() { final d = _dragging; if (d == null) return; setState(() => _dragging = null); _set(d.latitude, d.longitude); }
+  void _dragEnd() { final d = _dragging; if (d == null) return; setState(() { _dragging = null; _accuracy = null; }); _set(d.latitude, d.longitude); }
 
   void _set(double lat, double lng, {bool move = false}) {
+    _accuracy = null;
     widget.onChanged(lat.toStringAsFixed(6), lng.toStringAsFixed(6));
     if (move) _map.move(LatLng(lat, lng), 16);
   }
 
   Future<void> _useCurrentLocation() async {
-    setState(() { _locating = true; _message = null; _hits = null; });
+    setState(() { _locating = true; _message = null; _hits = null; _accuracy = null; });
     try {
+      if (widget.locator is GeolocatorDeviceLocator) GeolocatorDeviceLocator.lastAccuracyMeters = null;
       final p = await widget.locator.current();   // the permission prompt appears here, on the tap, and nowhere else
       if (!mounted) return;
       _set(p.latitude, p.longitude, move: true);
-      setState(() => _message = 'Pin placed at your current location. Drag it to adjust.');
+      final acc = widget.locator is GeolocatorDeviceLocator ? GeolocatorDeviceLocator.lastAccuracyMeters : null;
+      setState(() { _message = 'Pin placed at your current location. Drag it to adjust.'; _accuracy = acc?.round(); });
     } catch (e) {
       if (mounted) setState(() => _message = geoErrorMessage(e));
     } finally { if (mounted) setState(() => _locating = false); }
@@ -162,6 +165,7 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
           icon: _locating ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.my_location), label: Text(_locating ? 'Getting location…' : 'Use current location')),
       ]),
       if (_message != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(_message!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
+      if (_accuracy != null) Padding(key: const ValueKey('gps-accuracy'), padding: const EdgeInsets.only(top: 4), child: Text('GPS accuracy: about ±$_accuracy m${_accuracy! > 100 ? '. That is rough; move the pin onto the shop door if you can.' : '.'}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       if (_hits != null && _hits!.isNotEmpty) Container(margin: const EdgeInsets.only(top: 8), constraints: const BoxConstraints(maxHeight: 200), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias,
         child: Material(color: Colors.white, child: ListView(shrinkWrap: true, children: [for (final h in _hits!) ListTile(dense: true, title: Text(h.label, maxLines: 2, overflow: TextOverflow.ellipsis),
           onTap: () { _set(h.latitude, h.longitude, move: true); setState(() => _hits = null); })]))),
@@ -177,7 +181,7 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
         final lng = TextField(controller: _lng, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Longitude', hintText: 'e.g. 80.270700', errorText: err != null && err.startsWith('Longitude') ? err : null), onChanged: (v) => widget.onChanged(_lat.text.trim(), v.trim()));
         return c.maxWidth < 420 ? Column(children: [lat, const SizedBox(height: 12), lng]) : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: lat), const SizedBox(width: 12), Expanded(child: lng)]);
       }),
-      Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.latitude.isEmpty && widget.longitude.isEmpty ? null : () { setState(() { _hits = null; _message = null; }); widget.onChanged('', ''); }, icon: const Icon(Icons.location_off_outlined), label: const Text('Clear location'))),
+      Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.latitude.isEmpty && widget.longitude.isEmpty ? null : () { setState(() { _hits = null; _message = null; _accuracy = null; }); widget.onChanged('', ''); }, icon: const Icon(Icons.location_off_outlined), label: const Text('Clear location'))),
     ]);
   }
 }

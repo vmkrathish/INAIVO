@@ -45,6 +45,8 @@ abstract class DeviceLocator {
 
 class GeolocatorDeviceLocator implements DeviceLocator {
   const GeolocatorDeviceLocator();
+  /// Horizontal accuracy (metres) of the most recent GPS fix, or null when unknown. Static so the locator can stay const and other DeviceLocator implementations need not change.
+  static double? lastAccuracyMeters;
   @override
   Future<LatLng> current() async {
     try {
@@ -54,6 +56,7 @@ class GeolocatorDeviceLocator implements DeviceLocator {
       if (perm == LocationPermission.deniedForever) throw const LocationFailure(LocationProblem.deniedForever);
       if (perm == LocationPermission.denied || perm == LocationPermission.unableToDetermine) throw const LocationFailure(LocationProblem.denied);
       final p = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)));
+      GeolocatorDeviceLocator.lastAccuracyMeters = p.accuracy.isFinite ? p.accuracy : null;
       return LatLng(p.latitude, p.longitude);
     } on LocationFailure {
       rethrow;
