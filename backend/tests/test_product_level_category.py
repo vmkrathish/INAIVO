@@ -116,3 +116,32 @@ def test_an_inactive_or_unknown_category_is_refused_and_the_products_own_categor
     r = client.post("/api/v1/products", headers=a, json=body(world, brandId=brand, approveNow=True, name=f"Refused {tag}", categoryId=closed))
     assert r.status_code in (400, 404, 409, 422), r.text
     assert osql("select count(*) from products where name = :n", n=f"Refused {tag}")[0][0] == 0
+
+
+def test_moving_club_soda_changes_no_other_bisleri_or_bisberi_product_row(client, world):
+    """The production correction in miniature: one Club Soda product among sibling Bisleri-like and BisBeri-like products in the same category."""
+    a = H(client, world, "admin")
+    water, soda = _cat("Water " + uuid.uuid4().hex[:5]), _cat("Soda and Club Soda " + uuid.uuid4().hex[:5])
+    bisleri, bisberi = _brand_with(water), _brand_with(water)
+    tag = uuid.uuid4().hex[:5]
+    siblings = [_product(client, world, bisleri, name=f"Bisleri {n} {tag}")["id"] for n in ("500ml", "1L", "2L", "20L")]
+    siblings += [_product(client, world, bisberi, name=f"BisBeri {n} {tag}")["id"] for n in ("300ml", "500ml", "1L", "2L")]
+    club = _product(client, world, bisleri, name=f"Bisleri Club Soda 300ml {tag}")["id"]
+    ids = tuple(siblings)
+
+    def snapshot():
+        # every column of every sibling row, plus its packaging, prices, stock and the two brand rows: nothing may differ after the move
+        return (osql("select id::text, to_jsonb(p)::text from products p where id::text = any(:i) order by id", i=list(ids)),
+                osql("select product_id::text, to_jsonb(o)::text from product_packaging_options o where product_id::text = any(:i) order by id", i=list(ids)),
+                osql("select product_id::text, to_jsonb(x)::text from product_prices x where product_id::text = any(:i) order by id", i=list(ids)),
+                osql("select product_id::text, to_jsonb(s)::text from stock_balances s where product_id::text = any(:i) order by 1, 2", i=list(ids)),
+                osql("select id::text, to_jsonb(b)::text from brands b where id::text = any(:i) order by id", i=[bisleri, bisberi]),
+                osql("select count(*) from audit_logs where entity_id::text = any(:i)", i=list(ids))[0][0])
+
+    before = snapshot()
+    assert len(before[0]) == 8
+    r = client.patch(f"/api/v1/products/{club}", headers=a, json={"categoryId": soda})
+    assert r.status_code == 200 and r.json()["categoryId"] == soda
+    assert snapshot() == before                                   # no sibling product, price, packaging, stock, brand or audit row moved
+    assert {_cat_of(i) for i in ids} == {water} and _cat_of(club) == soda
+    assert str(osql("select brand_id from products where id = :p", p=club)[0][0]) == bisleri   # the product stays under its brand
