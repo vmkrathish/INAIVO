@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./Icon.tsx";
 
 /** A centred picture preview card over a dimmed page (never a blank full-screen black view): centred, never stretched, zoom with the wheel / pinch / buttons / double tap, drag to move, close with Esc, Back, the X or a tap outside the picture. */
@@ -48,7 +49,7 @@ export function ImageViewer({ url, alt, onClose, loading = false, onRetry }: { u
   const up = (e: RPointerEvent) => { pts.current.delete(e.pointerId); if (pts.current.size < 2) last.current = null; drag.current = null; };
   const wheel = (e: WheelEvent) => zoomTo(s * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
 
-  return (
+  return createPortal(   // rendered on <body>: a card with content-visibility / transform would otherwise trap this fixed overlay inside itself
     <div className="x-viewer" role="dialog" aria-modal="true" aria-label={`Picture: ${alt}`} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="x-viewer-card">
         <div className="x-viewer-head"><span className="x-viewer-title">{alt}</span>
@@ -70,6 +71,5 @@ export function ImageViewer({ url, alt, onClose, loading = false, onRetry }: { u
           <button aria-label="Zoom in" disabled={s >= MAX} onClick={() => zoomTo(s + .5)}><Icon name="plus" size={20} /></button>
         </div>}
       </div>
-    </div>
-  );
+    </div>, document.body);
 }

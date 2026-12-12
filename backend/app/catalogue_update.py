@@ -183,20 +183,6 @@ def add_skus(db: Session, admin_id: UUID) -> dict:
     return r
 
 
-def purge_product(db: Session, admin_id: UUID, code: str, name: str) -> dict:
-    """Permanently removes one INACTIVE product that no business record references (migration 0020's purge_inactive_product)."""
-    row = db.execute(text("select id, name, status::text from products where product_code = :c"), {"c": code}).first()
-    if row is None:
-        return {"removed": 0, "already_absent": 1}
-    if row[1] != name:
-        raise RuntimeError(f"{code}: name is '{row[1]}', expected '{name}'; not removed")
-    found = {"packaging_options": db.execute(text("select count(*) from product_packaging_options where product_id = :p"), {"p": row[0]}).scalar_one(),
-             "price_rows": db.execute(text("select count(*) from product_prices where product_id = :p"), {"p": row[0]}).scalar_one()}
-    db.execute(text("select purge_inactive_product(:p, :u)"), {"p": row[0], "u": admin_id})
-    audit(db, actor_id=admin_id, action="catalogue.product_removed", entity_type="product", entity_id=row[0], detail={"product_code": code, "name": name, **found})
-    return {"removed": 1, **found}
-
-
 def set_maaza_135_price(db: Session, admin_id: UUID) -> dict:
     """Owner-confirmed Case MRP Rs 280 / 40 pieces = Piece MRP Rs 7.00. Creates ONE PENDING price row (piece_mrp, pieces_per_case only);
     full_case_price (retailer), and piece_price stay NULL; the product stays PENDING. Idempotent."""

@@ -100,7 +100,7 @@ void main() {
       await t.pumpWidget(ProviderScope(
         overrides: [
           authUserProvider.overrideWithValue(admin), dioProvider.overrideWithValue(dio),
-          agencyProvider.overrideWith((ref) async => profile ?? {'displayName': 'SRS Agency', 'legalName': 'SRS Agency', 'invoicePrefix': 'INV', 'countryCode': 'IN', 'taxEnabled': true, 'addressLine1': '1 Main Road', 'city': 'Chennai', 'state': 'Tamil Nadu'}),
+          agencyProvider.overrideWith((ref) async => profile ?? {'displayName': 'SRS Agency', 'legalName': 'SRS Agency', 'invoicePrefix': 'INV', 'countryCode': 'IN', 'addressLine1': '1 Main Road', 'city': 'Chennai', 'state': 'Tamil Nadu'}),
           capabilitiesProvider.overrideWith((ref) async => Capabilities(agencyAddressDetail: detail)),
         ],
         child: const MaterialApp(home: Scaffold(body: AgencyScreen())),

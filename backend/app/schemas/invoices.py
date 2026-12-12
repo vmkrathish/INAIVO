@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import CamelModel
+from app.schemas.payments import normalize_reference
 
 
 class InvoiceLineIn(CamelModel):
@@ -109,6 +110,11 @@ class InvoicePaymentIn(CamelModel):
         if v != v.quantize(Decimal("0.01")):
             raise ValueError("The amount can have at most 2 decimal places")
         return v
+
+    @field_validator("reference")
+    @classmethod
+    def _trim_reference(cls, v):
+        return normalize_reference(v)
 
 
 class InvoiceShareIn(CamelModel):

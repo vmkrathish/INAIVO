@@ -21,7 +21,7 @@ class DataFlowServer implements HttpClientAdapter {
   Map<String, dynamic> stored = {
     'legalName': '', 'displayName': 'SRS Agency', 'ownerName': 'M Kumar', 'gstin': '33BBUPK9981Q1ZC', 'addressLine1': 'Vayakkadhu, Mavelipalayam, Sankagiri', 'addressLine2': null, 'locality': null, 'district': 'Salem',
     'city': 'Sankari', 'state': 'Tamil Nadu', 'postalCode': '637301', 'countryCode': 'IN', 'phone': '9865882977', 'email': 'srsagenciesandco@gmail.com',
-    'invoicePrefix': 'INV', 'invoiceFooter': null, 'upiId': 'kumarsrs2977@oksbi', 'upiPayeeName': 'Kumar', 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'taxEnabled': true, 'logoFileId': null,
+    'invoicePrefix': 'INV', 'invoiceFooter': null, 'upiId': 'kumarsrs2977@oksbi', 'upiPayeeName': 'Kumar', 'timezone': 'Asia/Kolkata', 'currencyCode': 'INR', 'logoFileId': null,
   };
   List<RequestOptions> get puts => requests.where((r) => r.method == 'PUT' && r.path.endsWith('/agency/profile')).toList();
   Map<String, dynamic> body(RequestOptions r) => (r.data as Map).cast<String, dynamic>();
@@ -77,7 +77,6 @@ void main() {
     await t.ensureVisible(find.byKey(const ValueKey('invoice-preview-value')));
     expect(t.widget<Text>(find.byKey(const ValueKey('invoice-preview-value'))).data, 'INV-000123');
     await t.ensureVisible(find.byKey(const ValueKey('inv-currency'))); expect(find.descendant(of: find.byKey(const ValueKey('inv-currency')), matching: find.text('INR')), findsOneWidget);
-    await t.ensureVisible(find.byKey(const ValueKey('inv-tax'))); expect(t.widget<Checkbox>(find.descendant(of: find.byKey(const ValueKey('inv-tax')), matching: find.byType(Checkbox))).value, isTrue);
   });
 
   testWidgets('still shows the saved District when the capabilities check is unavailable', (t) async {
@@ -108,18 +107,16 @@ void main() {
     await type(t, 'Invoice number prefix *', 'srs'); await type(t, 'Invoice footer', 'Payment within 7 days');
     await t.ensureVisible(find.byKey(const ValueKey('invoice-preview-value')));
     expect(t.widget<Text>(find.byKey(const ValueKey('invoice-preview-value'))).data, 'SRS-000123');   // live while typing
-    await t.ensureVisible(find.byKey(const ValueKey('inv-tax'))); await t.tap(find.descendant(of: find.byKey(const ValueKey('inv-tax')), matching: find.byType(Checkbox))); await t.pump();
     await save(t);
     expect(find.text('Agency profile saved.'), findsOneWidget);
     final sent = s.body(s.puts.single);
     expect(sent, containsPair('displayName', 'SRS Agencies')); expect(sent, containsPair('ownerName', 'M Kumar Sr')); expect(sent, containsPair('gstin', '33ABCDE1234F1Z5'));
     expect(sent, containsPair('phone', '9000000002')); expect(sent, containsPair('email', 'new@example.com')); expect(sent, containsPair('addressLine1', 'D.No. 101, Vayakkadhu'));
     expect(sent, containsPair('addressLine2', 'Aiveli Village')); expect(sent, containsPair('postalCode', '637302')); expect(sent, containsPair('invoicePrefix', 'SRS'));
-    expect(sent, containsPair('invoiceFooter', 'Payment within 7 days')); expect(sent, containsPair('taxEnabled', false)); expect(sent, containsPair('currencyCode', 'INR')); expect(sent, containsPair('countryCode', 'IN'));
+    expect(sent, containsPair('invoiceFooter', 'Payment within 7 days')); expect(sent.containsKey('taxEnabled'), isFalse); expect(sent, containsPair('currencyCode', 'INR')); expect(sent, containsPair('countryCode', 'IN'));
     await open(t, s);
     expect(text(t, 'Agency name *'), 'SRS Agencies'); expect(text(t, 'GSTIN *'), '33ABCDE1234F1Z5'); expect(text(t, 'Phone *'), '9000000002'); expect(text(t, 'Address line 2'), 'Aiveli Village');
     expect(text(t, 'Invoice number prefix *'), 'SRS'); expect(text(t, 'Invoice footer'), 'Payment within 7 days');
-    await t.ensureVisible(find.byKey(const ValueKey('inv-tax'))); expect(t.widget<Checkbox>(find.descendant(of: find.byKey(const ValueKey('inv-tax')), matching: find.byType(Checkbox))).value, isFalse);
   });
 
   testWidgets('UPI ID: loaded from the saved profile, edited and saved on its own, kept when other fields change, and shown again after reopening', (t) async {

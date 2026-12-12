@@ -53,10 +53,10 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("invoice helpers", () => {
-  it("prints quantities the SRS way and money with Rs. and Indian grouping", () => {
+  it("prints quantities the SRS way and money with ₹and Indian grouping", () => {
     expect(qtyText(72, 24)).toBe("3"); expect(qtyText(54, 24)).toBe("2.06"); expect(qtyText(18, 24)).toBe("0.18");
     expect(qtyText(48, 24, true)).toBe("2"); expect(qtyText(30, 24)).toBe("1.06");
-    expect(rs("1250000.5")).toBe("Rs.12,50,000.50"); expect(rs(null)).toBe("—");
+    expect(rs("1250000.5")).toBe("₹12,50,000.50"); expect(rs(null)).toBe("—");
   });
 });
 
@@ -80,7 +80,7 @@ describe("invoice list", () => {
     mount(<Routes><Route path="/invoices" element={<InvoicesPage />} /></Routes>, "/invoices");
     expect(await screen.findByText("INV-05-07-2025-001")).toBeTruthy();
     expect(screen.getByText("Draft (not numbered)")).toBeTruthy();
-    expect(screen.getByTestId("invoice-issued-total").textContent).toContain("Rs.2,048.00");
+    expect(screen.getByTestId("invoice-issued-total").textContent).toContain("₹2,048.00");
     fireEvent.click(screen.getByRole("button", { name: "Paid" }));
     fireEvent.change(screen.getByLabelText("Source"), { target: { value: "ORDER" } });
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2025-07-01" } });
@@ -106,7 +106,7 @@ describe("invoice detail", () => {
     const sheet = await screen.findByTestId("invoice-sheet");
     const t = sheet.textContent ?? "";
     expect(t).not.toMatch(/proprietor/i); expect(t).not.toContain("M Kumar");   // the proprietor is never part of an invoice (the buyer's "Owner" row is the customer)
-    for (const s of ["INV-05-07-2025-001", "ANBU STORES", "CUS-100000000001", "2.06", "Sno.", "Piece MRP", "Piece Rate", "Case Rate", "24qty", "Complementary", "Rs.910.00", "Rs.2,048.00", "(+ 0.50)", "Amount in words:", "Two Thousand And Forty Eight Rupees Only", "kumarsrs2977@oksbi", "We certify the goods are as described.", "FSSAI NO: None"]) expect(t, s).toContain(s);
+    for (const s of ["INV-05-07-2025-001", "ANBU STORES", "CUS-100000000001", "2.06", "Sno.", "Piece MRP", "Piece Rate", "Case Rate", "24qty", "Complementary", "₹910.00", "₹2,048.00", "(+ 0.50)", "Amount in words:", "Two Thousand And Forty Eight Rupees Only", "kumarsrs2977@oksbi", "We certify the goods are as described.", "FSSAI NO: None"]) expect(t, s).toContain(s);
     expect(t).not.toContain("HSN");
     expect(within(sheet).queryByText(/STATUS:/)).toBeNull();
   });
@@ -114,6 +114,24 @@ describe("invoice detail", () => {
     as(OFFICE); open(detail()); await screen.findByTestId("invoice-sheet");
     for (const n of ["Record payment", "Print", "Download PDF", "Open PDF", "Share"]) expect(screen.getByRole("button", { name: new RegExp(`^${n}`) }), n).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Cancel invoice/ })).toBeNull();      // only the administrator may cancel an issued invoice
+  });
+  it("Record payment: a UPI payment needs a 6-40 character reference (trimmed), other methods keep it optional", async () => {
+    as(OFFICE); open(detail()); await screen.findByTestId("invoice-sheet");
+    fireEvent.click(screen.getByRole("button", { name: /^Record payment/ }));
+    const dialog = await screen.findByRole("dialog");
+    const record = () => within(dialog).getAllByRole("button", { name: /^Record payment/ }).pop() as HTMLButtonElement;
+    expect(record().disabled).toBe(false);                                                         // cash needs no reference
+    expect(within(dialog).getByText(/Optional: cheque number/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Method"), { target: { value: "UPI" } });
+    expect(within(dialog).getByText(/Required for UPI: 6-40/)).toBeTruthy();
+    expect(record().disabled).toBe(true);                                                          // empty
+    const ref = within(dialog).getByLabelText("Reference");
+    fireEvent.change(ref, { target: { value: "  abc12  " } });                                     // 5 characters once trimmed
+    expect(record().disabled).toBe(true);
+    fireEvent.change(ref, { target: { value: "x".repeat(41) } });                                  // 41
+    expect(record().disabled).toBe(true);
+    fireEvent.change(ref, { target: { value: "  UTR123456  " } });
+    expect(record().disabled).toBe(false);
   });
   it("Print prints the same server-rendered PDF as Preview and Download through a hidden frame, never the HTML page", async () => {
     as(OFFICE);
@@ -195,15 +213,15 @@ describe("invoice editor", () => {
     const save = () => screen.getByRole("button", { name: /Save and issue invoice|Save draft and preview/ }) as HTMLButtonElement;
     expect(save().disabled).toBe(true);
     await fillBill();
-    fireEvent.click(screen.getByLabelText(/Issue the invoice now/));   // keep it as a draft
+    fireEvent.click(screen.getByLabelText(/Save as draft/));   // keep it as a draft
     const NAME = "Coca-Cola 600ml";
     expect(screen.getByTestId("line-description").textContent).toBe("Coca-Cola 600ml 24qty");
     putQty(NAME, "1.30");                                                                            // 30 loose pieces at 24 per case become 2 cases + 6 pieces at once
     expect(getQty(NAME)).toBe("2.06"); expect(screen.getByTestId("qty-hint").textContent).toBe("2 cases + 6 pieces = 54 pieces");
     putQty(NAME, "2.06");
     expect(screen.getByTestId("qty-hint").textContent).toBe("2 cases + 6 pieces = 54 pieces");
-    expect(screen.getByTestId("piece-rate").textContent).toBe("Rs.37.92");
-    expect(screen.getByTestId("line-total").textContent).toBe("Rs.2,047.52");                           // 2 x 910 + 6 x 37.92, never 2.06 x 910
+    expect(screen.getByTestId("piece-rate").textContent).toBe("₹37.92");
+    expect(screen.getByTestId("line-total").textContent).toBe("₹2,047.52");                           // 2 x 910 + 6 x 37.92, never 2.06 x 910
     await waitFor(() => expect(save().disabled).toBe(false));
     fireEvent.click(save());
     expect(await screen.findByText("detail page")).toBeTruthy();
@@ -227,6 +245,73 @@ describe("invoice editor", () => {
     expect(order.slice(-3)).toEqual(["/invoices", `/invoices/${id(52)}/issue`, `/invoices/${id(52)}/payments`]);
     expect(JSON.parse(calls.find(c => c.url.endsWith("/payments"))!.body!)).toEqual({ amount: "500", method: "CASH" });
   });
+  const serveBill = () => serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT]
+    : m === "POST" && u.endsWith("/invoices") ? detail({ id: id(52), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null })
+    : m === "POST" && u.endsWith(`/invoices/${id(52)}/issue`) ? detail({ id: id(52) }) : null);
+  it("Create Bill starts with a compact empty state and a summary that waits for products", async () => {
+    as(OFFICE); serveBill(); mountNew();
+    expect(screen.getByText("No products yet")).toBeTruthy();
+    expect(screen.getByLabelText("Bill summary").textContent).toContain("Add products to see the amounts");
+    expect(screen.queryByTestId("bill-summary")).toBeNull();
+    expect((screen.getByRole("button", { name: /Save and issue invoice/ }) as HTMLButtonElement).disabled).toBe(true);   // no shop and no product yet
+  });
+  it("Create Bill shows the summary from the on-screen line amounts, plus payment received and the balance", async () => {
+    as(OFFICE); serveBill(); mountNew(); await fillBill();
+    putQty("Coca-Cola 600ml", "2.06");                                       // 2 x 910 + 6 x 37.92 = 2,047.52
+    const sum = () => screen.getByTestId("bill-summary").textContent ?? "";
+    expect(sum()).toContain("Gross amount"); expect(sum()).toContain("₹2,047.52"); expect(sum()).toContain("Balance due (estimate)");
+    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "500" } });
+    expect(sum()).toContain("₹500.00"); expect(sum()).toContain("₹1,547.52");
+    expect(screen.getByLabelText("Bill summary").textContent).toMatch(/GST-inclusive/);   // the note that the server calculates the final invoice
+    expect(screen.getByTestId("line-total").textContent).toBe("₹2,047.52");
+  });
+  it("Create Bill: the Issue now / Save as draft choice changes the primary action and the explanation", async () => {
+    as(OFFICE); serveBill(); mountNew(); await fillBill();
+    const issue = screen.getByLabelText(/Issue invoice now/) as HTMLInputElement, draft = screen.getByLabelText(/Save as draft/) as HTMLInputElement;
+    expect(issue.checked).toBe(true); expect(draft.checked).toBe(false);
+    expect(screen.getByRole("button", { name: "Save and issue invoice" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "100" } });
+    expect(screen.getByRole("button", { name: "Save, issue and record payment" })).toBeTruthy();
+    fireEvent.click(draft);
+    expect(draft.checked).toBe(true); expect(screen.getByRole("button", { name: "Save draft and preview" })).toBeTruthy();
+    expect(screen.getByText(/A payment can only be recorded on an issued invoice/)).toBeTruthy();   // the existing rule, shown as the reason Save is disabled
+    expect((screen.getByRole("button", { name: "Save draft and preview" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "" } });
+    expect((screen.getByRole("button", { name: "Save draft and preview" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("Create Bill validates the payment amount and names the field as optional", async () => {
+    as(OFFICE); serveBill(); mountNew(); await fillBill();
+    expect(screen.getByText(/Optional\. Leave empty if nothing was paid/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "5.555" } });
+    expect(screen.getByText(/Enter an amount such as 500/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/Payment method/), { target: { value: "UPI" } });
+    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "250.50" } });
+    fireEvent.change(screen.getByLabelText(/Payment reference/), { target: { value: "UPI-123" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Save, issue and record payment/ }));
+    expect(await screen.findByText("detail page")).toBeTruthy();
+    expect(JSON.parse(calls.find(c => c.url.endsWith("/payments"))!.body!)).toEqual({ amount: "250.50", method: "UPI", reference: "UPI-123" });
+  });
+  it("Create Bill: a UPI payment without a valid transaction reference cannot be issued (matches the server rule)", async () => {
+    as(OFFICE); serveBill(); mountNew(); await fillBill();
+    fireEvent.change(screen.getByLabelText(/Payment method/), { target: { value: "UPI" } });
+    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "250.50" } });
+    expect(screen.getByText(/Enter the UPI transaction reference/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/Payment reference/), { target: { value: "ab" } });
+    expect((screen.getByRole("button", { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/Payment reference/), { target: { value: "UPI-123" } });
+    expect(screen.queryByText(/Enter the UPI transaction reference/)).toBeNull();
+  });
+  it("Create Bill: each product is a card with quantity boxes, rates and a line total; removing it brings the empty state back", async () => {
+    as(OFFICE); serveBill(); mountNew(); await fillBill();
+    const line = screen.getByTestId("invoice-line");
+    expect(within(line).getByText("Cases")).toBeTruthy(); expect(within(line).getByText("Loose Pieces")).toBeTruthy();
+    for (const l of ["Piece MRP", "Piece rate", "Case rate", "Line total"]) expect(within(line).getByText(l)).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove line 1" }));
+    expect(screen.getByText("No products yet")).toBeTruthy();
+  });
   it("reopening a draft rebuilds the exact Qty notation and saves the same cases and loose pieces back", async () => {
     as(OFFICE);
     const L = (n: number, productId: string, name: string, pieces: number, ppc: number, rate: string) => ({ lineNo: n, productId, productCode: `P${n}`, productName: name, hsnCode: null, quantityPieces: pieces, piecesPerCase: ppc, ratePerCase: rate, unitPrice: "0", pieceMrp: null, pieceRate: null, lineTotal: "0", taxRate: "0", cgstAmount: "0", sgstAmount: "0", igstAmount: "0", lineType: "ORDERED", orderItemId: null });
@@ -238,7 +323,7 @@ describe("invoice editor", () => {
     expect((await qty("Bisleri 1L")).value).toBe("5.02"); expect((await qty("Coca-Cola Original 2.25L")).value).toBe("0.03");
     expect((await qty("Tilo Citrus Lemon 200ml")).value).toBe("10.11"); expect((await qty("Bisleri Club Soda 300ml")).value).toBe("2");
     expect(screen.getAllByTestId("line-description").map(e => e.textContent)).toEqual(["Bisleri 1L 12qty", "Coca-Cola Original 2.25L 9qty", "Tilo Citrus Lemon 200ml 12qty", "Bisleri Club Soda 300ml 24qty"]);
-    expect(screen.getAllByTestId("line-total").map(e => e.textContent)).toEqual(["Rs.775.00", "Rs.270.00", "Rs.1,637.50", "Rs.960.00"]);
+    expect(screen.getAllByTestId("line-total").map(e => e.textContent)).toEqual(["₹775.00", "₹270.00", "₹1,637.50", "₹960.00"]);
     fireEvent.click(screen.getByRole("button", { name: /Save draft and preview/ }));
     expect(await screen.findByText("detail page")).toBeTruthy();
     const put = JSON.parse(calls.find(c => c.method === "PUT")!.body!);

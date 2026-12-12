@@ -11,7 +11,7 @@ export const Dashboard = z.object({
     byCategory: z.array(z.object({ name: z.string(), pieces: n })),
   }),
   approvals: z.object({ products: n, prices: n, changeRequests: n, stockInwards: n, total: n }),
-  sales: z.object({ hasData: z.boolean(), orders: n, payments: n, invoicedTotal: MoneySchema, collectedTotal: MoneySchema }),
+  sales: z.object({ hasData: z.boolean(), orders: n, payments: n, invoicedTotal: MoneySchema, draftTotal: MoneySchema.optional(), draftCount: n.optional(), collectedTotal: MoneySchema }),
   bestSellers: z.array(z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), pieces: n })),
   recentActivity: z.array(z.object({ at: z.string(), actor: z.string(), text: z.string() })).nullable(),
 });

@@ -23,8 +23,8 @@ export function qtyText(pieces: number, perCase: number | null | undefined, _com
   return formatQty(pieces, perCase);
 }
 
-/** "Rs." with Indian digit grouping, as printed on the invoice. */
-export const rs = (v: string | null | undefined) => (v == null ? "—" : money(v).replace("₹", "Rs."));
+/** ₹ with Indian digit grouping: the same presentation as every other amount in the app. */
+export const rs = (v: string | null | undefined) => (v == null ? "—" : money(v));
 
 export function fileName(number: string | null | undefined) { return `${(number ?? "invoice-draft").replace(/[^A-Za-z0-9._-]+/g, "_")}.pdf`; }
 

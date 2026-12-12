@@ -1,86 +1,74 @@
 # INAIVO
 
-*Trade Smarter. Grow Together.* Distribution • Retail • Billing • Business.
-A **single-agency** application for SRS Agency (Sri Amma Agency). Agency name, logo, GSTIN, address, products, prices and customers are data entered in the running app; none of it is in the code. Four roles only: `ADMIN`, `OFFICE_STAFF`, `SALESMAN`, `CUSTOMER`.
+Distribution management for agencies: catalogue, customers, inventory, orders, invoices, route dispatch, deliveries, collections, returns and approvals. Clients: **Flutter Android app** and **React web app**.
 
-## Stack
-Flutter (mobile) · React + TypeScript + Vite (web) · FastAPI + Python 3.12 · Supabase PostgreSQL (SQLAlchemy 2, Alembic, Pydantic v2) · Supabase Storage (private buckets, signed URLs) · JWT + rotating refresh tokens + Argon2id, managed by FastAPI (not Supabase Auth) · pytest, Vitest, Playwright.
+## Architecture (the only supported one)
 
-## Layout
-`backend/` API, migrations (`alembic/sql/*.sql`), scripts · `apps/web/` React · `apps/mobile/` Flutter · `packages/domain` TypeScript packaging rules · `packages/contracts` Zod schemas · `packages/ui-tokens` design tokens · `docs/`.
-
-## Prerequisites
-Python 3.12 · Node 22.18+ and pnpm 9 (`npm i -g pnpm`) · Flutter 3.22+ (mobile) · a Supabase project (or Docker for a local database).
-
-## Connecting to Supabase (exact steps: `docs/CONNECTION_SETUP.md`)
-The schema, security rules and six private buckets (migrations 0001-0005) are already applied to the INAIVO project. You configure three credentials in `backend/.env` (never committed): the owner connection for migrations, the restricted `inaivo_app` connection for the running API, and the Storage secret key. Then, from `backend/`:
-```bash
-alembic current                                  # expect: 0005 (head)
-python -m app.cli check-connection --full        # PostgreSQL, runtime role, RLS per role, Storage signed URLs, health/readiness
-python -m app.cli create-admin                   # the first Administrator (one-time, prompts for a password)
 ```
-For a fresh (non-Supabase) database run `alembic upgrade head` instead. Do **not** apply anything in `backend/alembic/proposed/` (migration 0006 awaits approval).
-
-## Backend (VS Code terminal)
-```bash
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env                 # then edit .env
-alembic upgrade head
-uvicorn app.main:app --reload        # http://localhost:8000
-```
-API docs: http://localhost:8000/api/docs · health: http://localhost:8000/api/v1/health · readiness: http://localhost:8000/api/v1/health/ready
-
-Local database instead of Supabase: `docker compose up -d` (in `backend/`; creates the owner and app roles) and point both URLs at `localhost:5432` (`inaivo_owner` / `inaivo_app`).
-
-## Web
-```bash
-pnpm install                         # from the project root
-pnpm dev:web                         # http://localhost:5173 (proxies /api to :8000)
-```
-Sign in with the administrator's phone (or email) and password. Accounts for staff, salesmen and customers are created by the administrator (customers can also be created by office staff).
-
-## Mobile (Flutter)
-```bash
-cd apps/mobile
-flutter create . --platforms=android,ios    # once: generates android/ and ios/
-rm -f test/widget_test.dart
-flutter pub get
-flutter run                                  # Android emulator reaches the API at http://10.0.2.2:8000
-flutter run --dart-define=API_BASE=http://localhost:8000          # iOS simulator
-flutter run --dart-define=API_BASE=http://<your-Mac-LAN-IP>:8000  # physical device
+Flutter Android APK ─┐
+                     ├──▶  Render (FastAPI, the only backend)  ──▶  Supabase PostgreSQL  (authoritative data)
+React web app ───────┘                                      └──▶  Supabase Storage     (authoritative files, private buckets)
 ```
 
-## Environment variables (names only; see `backend/.env.example`)
-`DATABASE_URL` · `MIGRATION_DATABASE_URL` · `SUPABASE_URL` · `SUPABASE_SERVICE_ROLE_KEY` · `JWT_SECRET` · `CORS_ORIGINS` · `ENV` · `DB_POOL_SIZE` · `DB_MAX_OVERFLOW` · `DB_STATEMENT_TIMEOUT_MS`. The service-role key and database passwords stay in the backend environment only.
+- **Render** runs the FastAPI service in `backend/` (authentication, authorization, business rules, signed file links). It is the only thing that holds database credentials and the Supabase service-role key.
+- **Supabase PostgreSQL** is the single source of truth: agency, users, customers and outstanding balances, suppliers, products, inventory, orders, invoices, route dispatch, deliveries, payment collections, returns, notifications, settings, file references.
+- **Supabase Storage** holds every uploaded file in private buckets (`agency-assets`, `product-images`, `invoice-pdfs`, `return-evidence`, `user-avatars`, `announcement-assets`). A file row in `file_assets` records bucket, path, owner, type and size.
+- The apps never talk to Supabase directly and never hold a Supabase key. Every protected read and write goes through Render.
+- Nothing needs a developer computer to be switched on. This repository is for source code, tests and building the apps.
 
-## Migrations
-`alembic upgrade head` · `alembic downgrade -1` (reverses the last step; the bucket step and the function-privilege step are deliberate no-ops: Supabase forbids deleting buckets with SQL, and restoring PUBLIC execute would weaken security) · `alembic current`. Take a backup before any production migration. Details: `docs/DATABASE.md`.
+### Files and photos
+Upload: app → `POST /api/v1/files/upload-url` (Render checks role, purpose, type, size) → app uploads to the short-lived signed URL in Supabase Storage → `POST /api/v1/files/{id}/confirm` (Render verifies the object exists and records it).
+Download: app → Render (authorizes the user for that file) → short-lived signed URL → file. Buckets are never public.
 
-## Storage buckets (all private; access only through signed URLs from the API)
-`agency-assets` logo · `product-images` catalogue photos · `invoice-pdfs` generated invoices · `return-evidence` return photos · `user-avatars` profile images · `announcement-assets` announcement attachments. Create them with the migration, or with `python -m app.cli ensure-buckets`.
+## Repository layout
+`backend/` FastAPI, Alembic and SQL migrations (`backend/alembic/proposed/*.sql`), tests · `apps/web/` React (Vite) · `apps/mobile/` Flutter · `packages/` shared domain rules, contracts, UI tokens · `docs/` documentation · `scripts/` operations helpers.
 
-## Tests
+## API address of each client
+| Client | Production default | Override (only for another https API) |
+|---|---|---|
+| Flutter APK / any Flutter build | `https://inaivo.onrender.com` (`apps/mobile/lib/data/api_client.dart`) | `--dart-define=API_BASE=https://…` (a release build ignores anything that is not https) |
+| React production build | `https://inaivo.onrender.com` (`apps/web/src/lib/api.ts`) | `VITE_API_BASE_URL` at build time |
+| React dev server (`pnpm dev:web`) | proxies `/api` to Render (`apps/web/vite.config.ts`) | `API_PROXY` |
+
+## Environment variables (names only; values live in Render and are never committed)
+Render service: `DATABASE_URL` (runtime role `inaivo_app`, subject to row-level security) · `SUPABASE_URL` · `SUPABASE_SERVICE_ROLE_KEY` · `JWT_SECRET` · `CORS_ORIGINS` · `ENV=production` · `RATE_LIMIT_ENABLED` · `PYTHON_VERSION`. `MIGRATION_DATABASE_URL` (owner) is used only when a person runs migrations from their own terminal. See `backend/.env.example`. `backend/.env` is git-ignored; never paste it anywhere.
+The web and mobile apps hold no secret. Development-only settings (`LOCAL_IMAGE_DIR`, `LOCAL_STORAGE_READONLY`) are refused when `ENV=production`.
+
+## Run Flutter Web in development
+
+    scripts/flutter_web.sh
+
+Always `http://localhost:5180` (the only dev origin Render allows), always the production API on Render. In a VS Code terminal of this workspace a plain `flutter run -d chrome` is routed through the same launcher. Details: `docs/CONNECTION_SETUP.md`.
+
+## Accounts and sign-in
+Sign-in is by phone number or email and a password (Argon2id), with short-lived JWT access tokens and rotating refresh tokens. The first Administrator is created once with `python -m app.cli create-admin` (prompts for the password). Administrators create Office, Salesman and Customer accounts in the app; forgotten passwords go through *Request Password Reset* and an Administrator's approval (`docs/PASSWORD_RESET.md`). No account, phone number or password is stored in this repository.
+
+## Production migrations
+SQL migrations are in `backend/alembic/proposed/NNNN_name.up.sql` and `.down.sql`; the production ledger is Supabase's migration list. Procedure:
+1. Back up (below) and keep the file. The Supabase **Free** plan has no automatic backup or point-in-time recovery.
+2. Read the migration; confirm its dependencies are applied (ledger) and that it only adds or changes what it says. Financial and stock history is never deleted.
+3. Run it on a disposable local copy first (the test suite applies every migration to a fresh database).
+4. Apply to production (Supabase SQL / `apply_migration`), then confirm with `backend/scripts/verify_schema.sql`.
+5. Only then deploy the Render code that needs it. Code and schema must never be out of order: new code first would call missing objects, a destructive migration first would break running code.
+
+## Backup and recovery
+`scripts/backup_restore_verify.sh` (run in your own terminal; asks for the production connection string with hidden input) makes a custom-format `pg_dump` into `build/backups/<timestamp>/`, records size and SHA-256, restores it into a scratch local database and compares row counts. It never writes to production. Storage files are copied separately by the same script when given the service key. Upgrading Supabase to a plan with daily backups or point-in-time recovery is recommended for a business that depends on this data.
+
+## Deployment and release
+- **Backend:** Render deploys automatically from `main` (`rootDir backend/`, `pip install -r requirements.txt`, `uvicorn app.main:app`). Health: `/api/v1/health` (process) and `/api/v1/health/ready` (database, schema, storage).
+- **Web:** `pnpm build:web` → `apps/web/dist`, hosted on Vercel (`vercel.json`).
+- **Android APK:** `cd apps/mobile && flutter build apk --release --no-tree-shake-icons`; signing in `docs/ANDROID_BUILD.md`. The APK talks to Render only.
+- CI (`.github/workflows/ci.yml`) only tests; it deploys nothing.
+
+## Build and test commands
 ```bash
-cd backend && source .venv/bin/activate
-# a disposable local PostgreSQL with owner + app roles (see backend/docker/init-db.sh); this database is wiped on every run
-export TEST_DATABASE_URL=postgresql+psycopg://inaivo_app:<app password>@localhost:5432/inaivo_test
-export TEST_MIGRATION_DATABASE_URL=postgresql+psycopg://inaivo_owner:<owner password>@localhost:5432/inaivo_test
-pytest                                       # 90 tests (INAIVO_TEST_PROPOSED=1 pytest also applies proposed 0006)
-cd .. && pnpm test                           # domain rules (TypeScript, 23 tests)
-pnpm test:web                                # web unit tests (8)
-# browser test: backend running, an administrator created, then
-cd apps/web && npx playwright install chromium && E2E_PHONE=<admin phone> E2E_PASSWORD=<admin password> pnpm e2e
-cd ../mobile && flutter test                 # not yet run
+pnpm install && pnpm build:web              # React production build
+cd apps/mobile && flutter pub get && flutter analyze && flutter test
+cd apps/web && pnpm exec vitest run          # web unit tests
+cd backend && pytest                         # backend tests, see below
 ```
-Supabase verification that stores nothing (SQL editor): `backend/scripts/verify_schema.sql` (read-only; every row PASS), `verify_rollback.sql` (stock, wallet, packaging rules; expect an error starting `VERIFY_OK`) and `verify_rls_rollback.sql` (the four roles, `anon` and `authenticated`; expect an error starting `RLS_OK`).
+Backend tests need a **disposable local PostgreSQL** with an owner role and an app role (`backend/docker/init-db.sh`); the suite wipes and rebuilds that database on every run, which is why it is pinned to localhost and can never reach Render or Supabase. It exists only for automated testing.
+`backend/scripts/verify_schema.sql`, `verify_rollback.sql` and `verify_rls_rollback.sql` are read-only checks for a Supabase database.
 
-## Build
-`pnpm build:web` → `apps/web/dist` · `cd apps/mobile && flutter build apk`.
-
-## Status (13 Nov 2026) — see `docs/IMPLEMENTATION_STATUS.md`
-Done and tested: the database (63 tables, constraints, triggers, approval functions, row-level security), authentication, agency profile, user creation, approved-catalogue read with proportional prices, signed-URL file handling, web sign-in/profile/products/logo screens. **Not built yet:** the API for orders, invoices, stock, delivery, collections, returns/wallet, notifications, reports; most web and all real mobile screens.
-
-## Known limitations
-The database objects and buckets are verified on the live Supabase project, but the **FastAPI-to-Supabase connection and Storage signed-URL calls are not verified live** (the authoring environment has no database password or service-role key): run `python -m app.cli check-connection` after configuring `backend/.env`. Flutter code has never been compiled. Push (FCM) and the outbox worker were removed with the old design and are not yet re-built on the new tables.
+## Documentation
+`docs/ARCHITECTURE.md` · `DATABASE.md` · `SECURITY.md` · `CONNECTION_SETUP.md` (Supabase and Render configuration) · `ANDROID_BUILD.md` · `PASSWORD_RESET.md` · `IMPLEMENTATION_STATUS.md` · `user-manual/`.

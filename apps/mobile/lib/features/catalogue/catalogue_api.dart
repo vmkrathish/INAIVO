@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
@@ -20,6 +21,17 @@ final productsProvider = FutureProvider.autoDispose.family<List<Map<String, dyna
     ref.watch(apiProvider).list('/products', query: {'status': q.$1, 'search': q.$2, 'categoryId': q.$3}));
 final productProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/products/$id'));
 final pricesProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, id) => ref.watch(apiProvider).list('/products/$id/prices'));
+
+/// Development builds only, once per run: when picture links cannot be made, say why in the console. The screens keep showing their fallbacks.
+bool _warnedNoPictures = false;
+void _explainOnce(Object e) {
+  if (!kDebugMode || _warnedNoPictures) return;
+  _warnedNoPictures = true;
+  final code = ApiFailure.from(e).code;
+  debugPrint(code == 'STORAGE_NOT_CONFIGURED'
+    ? 'Pictures: the backend has no file-storage key (SUPABASE_SERVICE_ROLE_KEY in backend/.env), so it cannot make picture links. Run ./scripts/set_storage_key.sh, restart the backend, then reload this page.'
+    : 'Pictures: the backend could not make picture links ($code). The initials / placeholder are shown instead.');
+}
 
 /// Picture links: every picture asked for in the same moment is fetched with ONE request (GET /files/download-urls), and a link is kept
 /// until shortly before it expires, so the same picture is never downloaded again while moving between screens.
@@ -54,7 +66,8 @@ class PictureLinks {
           for (final c in batch[id] ?? const <Completer<String?>>[]) { c.complete(url); }
         }
         for (final id in part.where((x) => !seen.contains(x))) { for (final c in batch[id] ?? const <Completer<String?>>[]) { c.complete(null); } }
-      } on Object {
+      } on Object catch (e) {
+        _explainOnce(e);
         for (final id in part) { for (final c in batch[id] ?? const <Completer<String?>>[]) { if (!c.isCompleted) c.complete(null); } }
       }
     }
@@ -63,7 +76,14 @@ class PictureLinks {
 final pictureLinksProvider = Provider<PictureLinks>((ref) => PictureLinks(ref.watch(apiProvider)));
 
 /// A signed URL for a stored file (product image, agency logo). Kept alive, so going back to a screen shows its pictures at once.
-final fileUrlProvider = FutureProvider.family<String?, String>((ref, fileId) => ref.watch(pictureLinksProvider).get(fileId));
+/// A link that was made is kept alive; a lookup that failed or found nothing is NOT remembered, so the next screen that shows the picture asks again
+/// (a backend that was missing its storage key, or storage that was briefly down, no longer leaves every picture blank until the app is reloaded).
+final fileUrlProvider = FutureProvider.autoDispose.family<String?, String>((ref, fileId) async {
+  final keep = ref.keepAlive();
+  final url = await ref.watch(pictureLinksProvider).get(fileId);
+  if (url == null) keep.close();
+  return url;
+});
 
 void refreshCatalogue(WidgetRef ref, {String? productId}) {
   ref.invalidate(productsProvider); ref.invalidate(mastersProvider); ref.invalidate(approvalsProvider);

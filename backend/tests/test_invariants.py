@@ -410,17 +410,16 @@ def test_payment_allocations_cannot_exceed_the_payment(world):
 
 
 def test_delivery_reminders_stop_only_when_the_delivery_ends(world):
+    # deliveries are written only by the SECURITY DEFINER workflow functions since 0044, so the invariant is exercised as the table owner
     with app_conn(**admin(world), commit=True) as c:
         o = new_order(c, world)
-        d = run(c, "insert into deliveries (order_id, delivery_number, assigned_salesman_id) values (:o, :n, :s) returning id", o=o, n="DLV-" + uuid.uuid4().hex[:8], s=world.salesman)[0][0]
-        run(c, "insert into delivery_reminders (delivery_id, reminder_type, scheduled_at) values (:d, 'FIRST_DAY', now())", d=d)
-        run(c, "update delivery_reminders set status = 'ACKNOWLEDGED', acknowledged_by = :u, acknowledged_at = now() where delivery_id = :d", d=d, u=world.admin)
+    d = osql("insert into deliveries (order_id, delivery_number, assigned_salesman_id) values (:o, :n, :s) returning id", o=o, n="DLV-" + uuid.uuid4().hex[:8], s=world.salesman)[0][0]
+    osql("insert into delivery_reminders (delivery_id, reminder_type, scheduled_at) values (:d, 'FIRST_DAY', now())", d=d)
+    osql("update delivery_reminders set status = 'ACKNOWLEDGED', acknowledged_by = :u, acknowledged_at = now() where delivery_id = :d", d=d, u=world.admin)
     assert osql("select status from deliveries where id = :d", d=d)[0][0] == "PENDING"  # acknowledging is not delivering
-    with app_conn(**admin(world), commit=True) as c:
-        run(c, "update deliveries set status = 'OUT_FOR_DELIVERY' where id = :d", d=d)
+    osql("update deliveries set status = 'OUT_FOR_DELIVERY' where id = :d", d=d)
     assert osql("select status from delivery_reminders where delivery_id = :d", d=d)[0][0] == "ACKNOWLEDGED"
-    with app_conn(**admin(world), commit=True) as c:
-        run(c, "update deliveries set status = 'DELIVERED', delivered_at = now() where id = :d", d=d)
+    osql("update deliveries set status = 'DELIVERED', delivered_at = now() where id = :d", d=d)
     assert osql("select status from delivery_reminders where delivery_id = :d", d=d)[0][0] == "STOPPED"
 
 

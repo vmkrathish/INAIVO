@@ -87,16 +87,27 @@ def _check_prices(piece_mrp: Decimal, retailer_case: Decimal | None, ppc: int) -
         raise bad_request("PRICE_ABOVE_MRP", f"The retailer price per case cannot be higher than the case MRP ({piece_mrp * ppc})")
 
 
-def _brand_classification(db: Session, brand_id) -> tuple[UUID, UUID]:
-    """(category_id, manufacturer_id) a brand defines. Brand is the single source of truth: a product never chooses these itself."""
+def _brand_classification(db: Session, brand_id, *, new_assignment: bool = True) -> tuple[UUID, UUID]:
+    """(category_id, manufacturer_id) a brand defines. Brand is the single source of truth: a product never chooses these itself.
+
+    new_assignment: the product is being given this brand now (created, or switched to it). Then the brand, and the category and manufacturer it carries,
+    must all be active. A product that keeps the brand it already has is never blocked: deactivating a master record leaves existing products as they are."""
     if brand_id is None:
         raise bad_request("BRAND_REQUIRED", "Select a Brand. The Category and Manufacturer are set automatically from the Brand.")
-    row = db.execute(text("select b.name, b.category_id, b.manufacturer_id from brands b where b.id = :b"), {"b": brand_id}).first()
+    row = db.execute(text("select b.name, b.category_id, b.manufacturer_id, b.active, c.name, c.active, m.name, m.active "
+                          "from brands b left join categories c on c.id = b.category_id left join manufacturers m on m.id = b.manufacturer_id where b.id = :b"), {"b": brand_id}).first()
     if row is None:
         raise bad_request("REFERENCE_NOT_FOUND", "That brand does not exist")
     missing = [label for label, v in (("Category", row[1]), ("Manufacturer", row[2])) if v is None]
     if missing:
         raise bad_request("BRAND_MAPPING_INCOMPLETE", f"The brand '{row[0]}' has no {' or '.join(missing)} configured. Ask an Admin to set it under Masters > Brands, then try again.")
+    if new_assignment:
+        if not row[3]:
+            raise bad_request("BRAND_INACTIVE", f"The brand '{row[0]}' is inactive and cannot be given to a product. Choose an active brand, or ask an Admin to activate it under Masters > Brands.")
+        if not row[5]:
+            raise bad_request("CATEGORY_INACTIVE", f"The brand '{row[0]}' belongs to the inactive category '{row[4]}', so it cannot be given to a product now. Ask an Admin to activate the category or move the brand to another category.")
+        if not row[7]:
+            raise bad_request("MANUFACTURER_INACTIVE", f"The brand '{row[0]}' belongs to the inactive manufacturer '{row[6]}', so it cannot be given to a product now. Ask an Admin to activate the manufacturer or move the brand to another manufacturer.")
     return row[1], row[2]
 
 
@@ -439,7 +450,7 @@ def decide_change_request(db: Session, principal: Principal, cr_id: UUID, approv
             raise conflict("STALE_REQUEST", f"The approved {_names(stale)} changed after this request was made. Compare the current values, then approve again to apply the request anyway.")
         changes = {k: (UUID(v) if k.endswith("_id") and isinstance(v, str) else v) for k, v in data.items() if k in FIELDS}
         if changes.get("brand_id") is not None:
-            changes["category_id"], changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"])   # a brand request brings its category and manufacturer
+            changes["category_id"], changes["manufacturer_id"] = _brand_classification(db, changes["brand_id"], new_assignment=changes["brand_id"] != p.brand_id)   # a brand request brings its category and manufacturer
         before = {k: _jsonable(getattr(p, k)) for k in changes}
         try:
             _apply(db, p, changes, principal.user_id)

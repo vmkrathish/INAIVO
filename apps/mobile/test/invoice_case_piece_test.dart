@@ -91,9 +91,9 @@ void main() {
     await t.pumpWidget(MaterialApp(home: Scaffold(body: InvoiceLinesTable(lines: lines))));
     for (final h in InvoiceLinesTable.headers) { expect(find.text(h), findsOneWidget); }
     expect(InvoiceLinesTable.headers, ['Sno.', 'Product Description', 'Qty', 'Piece MRP', 'Piece Rate', 'Case Rate', 'Amount']);
-    expect(InvoiceLinesTable.cells(lines[0], 0), ['1', 'Bisleri 1L 12qty', '5.02', 'Rs. 20.00', 'Rs. 12.50', 'Rs. 150.00', 'Rs. 775.00']);
-    expect(InvoiceLinesTable.cells(lines[1], 1), ['2', 'Coca-Cola Original 2.25L 9qty', '0.03', 'Rs. 100.00', 'Rs. 90.00', 'Rs. 810.00', 'Rs. 270.00']);
-    expect(InvoiceLinesTable.cells(lines[2], 2), ['3', 'Old line 24qty', '2.06', '—', 'Rs. 37.92', 'Rs. 910.00', 'Rs. 2,047.50']);   // an older issued line keeps its stored amount
+    expect(InvoiceLinesTable.cells(lines[0], 0), ['1', 'Bisleri 1L 12qty', '5.02', '₹20.00', '₹12.50', '₹150.00', '₹775.00']);
+    expect(InvoiceLinesTable.cells(lines[1], 1), ['2', 'Coca-Cola Original 2.25L 9qty', '0.03', '₹100.00', '₹90.00', '₹810.00', '₹270.00']);
+    expect(InvoiceLinesTable.cells(lines[2], 2), ['3', 'Old line 24qty', '2.06', '—', '₹37.92', '₹910.00', '₹2,047.50']);   // an older issued line keeps its stored amount
     expect(find.byKey(const Key('invoice-lines-scroll')), findsOneWidget);   // narrow screens scroll sideways; columns stay aligned
     expect(t.takeException(), isNull);
   });
@@ -108,12 +108,12 @@ void main() {
     final qty = find.byKey(const Key('cases-field')); await t.ensureVisible(qty);
     expect(find.text('Bisleri 1L 12qty'), findsWidgets);
     String total() => t.widget<Text>(find.byKey(const Key('line-total'))).data!;
-    await enterQty(t, '3'); expect(total(), 'Rs. 450.00');
-    await enterQty(t, '0.03'); expect(total(), 'Rs. 37.50');
-    await enterQty(t, '5.02'); expect(total(), 'Rs. 775.00'); expect(find.text('5 cases + 2 pieces = 62 pieces'), findsOneWidget);
-    expect(t.widget<Text>(find.byKey(const Key('piece-rate'))).data, 'Rs. 12.50');
-    await enterQty(t, '10.11'); expect(total(), 'Rs. 1,637.50');
-    await enterQty(t, '1.12'); expect(total(), 'Rs. 300.00'); expect(find.text('2 cases = 24 pieces'), findsOneWidget);       // 12 loose pieces became a case
+    await enterQty(t, '3'); expect(total(), '₹450.00');
+    await enterQty(t, '0.03'); expect(total(), '₹37.50');
+    await enterQty(t, '5.02'); expect(total(), '₹775.00'); expect(find.text('5 cases + 2 pieces = 62 pieces'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('piece-rate'))).data, '₹12.50');
+    await enterQty(t, '10.11'); expect(total(), '₹1,637.50');
+    await enterQty(t, '1.12'); expect(total(), '₹300.00'); expect(find.text('2 cases = 24 pieces'), findsOneWidget);       // 12 loose pieces became a case
     await enterQty(t, '0'); expect(find.textContaining('greater than zero'), findsWidgets);
     expect(t.takeException(), isNull);
   });

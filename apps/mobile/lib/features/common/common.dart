@@ -23,6 +23,9 @@ List<Json> rows(Object? v) => ((v as List?) ?? const []).cast<Json>();
 /// Quantity in the combined notation the invoice prints: "3" = 3 cases, "5.02" = 5 cases + 2 pieces, "0.03" = 3 loose pieces.
 String qtyText(int pieces, int? perCase, {bool complementary = false}) => formatQty(pieces, perCase);
 
+/// "1 case", "2 cases": the count with its noun in the right number.
+String plural(num n, String one, [String? many]) => '${whole(n)} ${n == 1 ? one : (many ?? '${one}s')}';
+
 /// "3 cases + 6 pcs" for stock screens.
 String casesText(int pieces, int? perCase) {
   final per = perCase ?? 0;
@@ -46,10 +49,9 @@ Widget chip(String? status) => StatusChip(titleCase(status), tone: toneFor(statu
 class ChoiceRow extends StatelessWidget {
   final List<(String?, String)> options; final String? value; final ValueChanged<String?> onChanged;
   const ChoiceRow({super.key, required this.options, required this.value, required this.onChanged});
+  /// The segmented control the web uses for tabs and filters (kit.dart SegmentedTabs); keeps the old call sites unchanged.
   @override
-  Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
-    for (final (v, label) in options) ChoiceChip(label: Text(label), selected: value == v, onSelected: (_) => onChanged(v), materialTapTargetSize: MaterialTapTargetSize.padded),
-  ]);
+  Widget build(BuildContext context) => Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String?>(options: options, value: value, onChanged: onChanged));
 }
 
 /// A search field that waits for a pause in typing before it reports.
@@ -186,24 +188,36 @@ Widget actionButton(String label, VoidCallback? onTap, {IconData? icon, bool pri
 
 /// A small table that never overflows: on a phone each row becomes a stacked block.
 class SimpleTable extends StatelessWidget {
-  final List<String> headers; final List<List<String>> data; final Set<int> numeric;
-  const SimpleTable({super.key, required this.headers, required this.data, this.numeric = const {}});
+  final List<String> headers; final List<List<String>> data; final Set<int> numeric; final void Function(int row)? onRowTap;
+  const SimpleTable({super.key, required this.headers, required this.data, this.numeric = const {}, this.onRowTap});
+
+  /// A first cell written "Name\nCODE" shows the code beneath the name in small muted type, as the web table's lead cell does.
+  static Widget _lead(String v, {bool strong = true}) {
+    final i = v.indexOf('\n');
+    if (i < 0) return Text(v, style: TextStyle(fontWeight: strong ? FontWeight.w600 : FontWeight.w400));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(v.substring(0, i), style: TextStyle(fontWeight: strong ? FontWeight.w600 : FontWeight.w400)), Text(v.substring(i + 1), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12))]);
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
     if (data.isEmpty) return const Padding(padding: EdgeInsets.all(8), child: Text('No rows', style: TextStyle(color: InaivoColors.inkMuted)));
     if (c.maxWidth < 560) {
-      return Column(children: [for (final r in data) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(10),
+      return Column(children: [for (var ri = 0; ri < data.length; ri++) InkWell(onTap: onRowTap == null ? null : () => onRowTap!(ri), borderRadius: BorderRadius.circular(10), child: Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(r.first, style: const TextStyle(fontWeight: FontWeight.w600)),
-          for (var i = 1; i < r.length; i++) Padding(padding: const EdgeInsets.only(top: 2), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Flexible(child: Text(headers[i], style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))), const SizedBox(width: 8), Flexible(child: Text(r[i], textAlign: TextAlign.end))])),
-        ]))]);
+          _lead(data[ri].first),
+          for (var i = 1; i < data[ri].length; i++) Padding(padding: const EdgeInsets.only(top: 2), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Flexible(child: Text(headers[i], style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))), const SizedBox(width: 8), Flexible(child: Text(data[ri][i], textAlign: TextAlign.end))])),
+        ])))]);
     }
-    return Table(columnWidths: {0: const FlexColumnWidth(2.4), for (var i = 1; i < headers.length; i++) i: const FlexColumnWidth(1)}, border: const TableBorder(horizontalInside: BorderSide(color: InaivoColors.line)), children: [
-      TableRow(children: [for (var i = 0; i < headers.length; i++) Padding(padding: const EdgeInsets.all(8), child: Text(headers[i], textAlign: numeric.contains(i) ? TextAlign.end : TextAlign.start, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, color: InaivoColors.inkMuted)))]),
-      for (final r in data) TableRow(children: [for (var i = 0; i < r.length; i++) Padding(padding: const EdgeInsets.all(8), child: Text(r[i], textAlign: numeric.contains(i) ? TextAlign.end : TextAlign.start))]),
-    ]);
+    // The web table: a pale header row in small upper-case type, 16 px cell padding, a hairline between rows.
+    TextAlign al(int i) => numeric.contains(i) ? TextAlign.end : TextAlign.start;
+    return ClipRRect(borderRadius: BorderRadius.circular(10), child: Table(columnWidths: {0: const FlexColumnWidth(2.4), for (var i = 1; i < headers.length; i++) i: const FlexColumnWidth(1)}, border: const TableBorder(horizontalInside: BorderSide(color: InaivoColors.line), bottom: BorderSide(color: InaivoColors.line)), children: [
+      TableRow(decoration: const BoxDecoration(color: Color(0xFFFAF9F5)), children: [for (var i = 0; i < headers.length; i++) Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        child: Text(headers[i].toUpperCase(), textAlign: al(i), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12, letterSpacing: .6, color: Color(0xFF6A776E))))]),
+      for (var ri = 0; ri < data.length; ri++) TableRow(children: [for (var i = 0; i < data[ri].length; i++) InkWell(onTap: onRowTap == null ? null : () => onRowTap!(ri), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: i == 0 ? _lead(data[ri][i]) : Align(alignment: numeric.contains(i) ? Alignment.centerRight : Alignment.centerLeft, child: Text(data[ri][i], textAlign: al(i)))))]),
+    ]));
   });
 }
 
@@ -226,4 +240,47 @@ class Gate extends ConsumerWidget {
     final ok = u != null && (anyOf.isEmpty || anyOf.any(u.can)) && !hideFor.contains(u.role);
     return ok ? child : const PageScaffold(title: 'Not available', child: EmptyState(title: 'This page is not available for your role', body: 'Ask the administrator if you need access.', icon: Icons.lock_outline));
   }
+}
+
+/// "From date" / "To date" pickers. Inline pills (not full-width bars) so a date range stays one compact row on a tablet.
+class DateRangeRow extends StatelessWidget {
+  final String? from, to; final ValueChanged<String> onFrom, onTo; final VoidCallback onClear;
+  const DateRangeRow({super.key, required this.from, required this.to, required this.onFrom, required this.onTo, required this.onClear});
+  @override
+  Widget build(BuildContext context) {
+    final style = OutlinedButton.styleFrom(minimumSize: const Size(0, 44));
+    Widget pick(String label, String? v, ValueChanged<String> set) => OutlinedButton.icon(style: style, icon: const Icon(Icons.event, size: 18), label: Text(v == null ? label : '${label.split(' ').first} $v'),
+      onPressed: () async { final d = await pickIsoDate(context, initial: v); if (d != null) set(d); });
+    return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      pick('From date', from, onFrom), pick('To date', to, onTo),
+      if (from != null || to != null) TextButton(onPressed: onClear, child: const Text('Clear dates')),
+    ]);
+  }
+}
+
+/// Tablet width and above: lists that are cards on a phone become aligned rows under a column header (the web table).
+const double kTableMinWidth = 640;   // the width of the list itself (a 768 px tablet gives it about 700)
+class TableCol {
+  final String label; final int flex; final bool right;
+  const TableCol(this.label, {this.flex = 2, this.right = false});
+}
+/// Column header; empty below [kTableMinWidth] so a phone keeps its cards.
+class TableHead extends StatelessWidget {
+  final List<TableCol> columns; final double minWidth;   // minWidth: a list with many columns can switch to cards earlier than the default
+  const TableHead({super.key, required this.columns, this.minWidth = kTableMinWidth});
+  /// The web's rich table header: a light-green band, small uppercase labels in deep green, columns in the same flex as the rows below.
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (c, k) => k.maxWidth < minWidth ? const SizedBox.shrink() : Container(
+    margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), decoration: BoxDecoration(color: const Color(0xFFEEF5EF), borderRadius: BorderRadius.circular(10)),
+    child: Row(children: [for (final col in columns) Expanded(flex: col.flex, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text(col.label, textAlign: col.right ? TextAlign.right : TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1C3D2B), letterSpacing: .3))))])));
+}
+/// One record: the phone card ([narrow]) below [kTableMinWidth], one aligned row of [cells] (same order as the [TableHead] columns) above it.
+class AdaptiveRow extends StatelessWidget {
+  final List<TableCol> columns; final List<Widget> cells; final Widget narrow; final VoidCallback? onTap; final double minWidth;
+  const AdaptiveRow({super.key, required this.columns, required this.cells, required this.narrow, this.onTap, this.minWidth = kTableMinWidth});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (c, k) => k.maxWidth < minWidth ? narrow : Card(margin: EdgeInsets.zero, child: InkWell(borderRadius: BorderRadius.circular(14), onTap: onTap,
+    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14), child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      for (var i = 0; i < cells.length; i++) Expanded(flex: columns[i].flex, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Align(alignment: columns[i].right ? Alignment.centerRight : Alignment.centerLeft, child: cells[i]))),
+    ])))));
 }

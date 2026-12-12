@@ -32,10 +32,12 @@ def test_errors_are_stable_and_never_echo_secrets(client):
 
 
 def test_health_and_readiness_report_without_leaking_connection_details(client):
-    assert client.get("/api/v1/health").json() == {"status": "ok"}
+    h = client.get("/api/v1/health").json()
+    assert h["status"] == "ok" and set(h["environment"]) == {"env", "database"} and h["environment"]["database"] in ("local", "remote")   # a label only: no host, user or URL
     ready = client.get("/api/v1/health/ready")
     assert ready.status_code == 200 and ready.json()["checks"] == {"database": "ok", "schema": "ok"} and ready.json()["storage"] in ("configured", "not_configured")
-    assert "postgresql" not in ready.text and "password" not in ready.text.lower()
+    assert ready.json()["environment"] == h["environment"]
+    assert "postgresql" not in ready.text and "password" not in ready.text.lower() and "localhost" not in ready.text
 
 
 def test_logs_redact_secrets_and_the_service_key_is_not_in_openapi(client):

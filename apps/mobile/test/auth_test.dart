@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ class FakeAuth implements AuthApi {
   @override Future<AuthUser> signIn(String i, String p) async { signInCalls++; if (signInError != null) throw signInError!; return const AuthUser(id: '1', fullName: 'M Kumar', role: 'ADMIN', phone: '9865882977'); }
   @override Future<AuthUser?> restore() async { if (restoreError != null) throw restoreError!; return restored; }
   @override Future<void> signOut() async {}
+  @override Future<bool> sessionIsOver() async => true;
 }
 
 Widget host(FakeAuth fake, Widget screen) {
@@ -110,6 +112,36 @@ void main() {
     await t.tap(find.text('Retry')); await t.pumpAndSettle();
     expect(find.textContaining('not correct'), findsOneWidget);
     expect(fake.signInCalls, 2);
+  });
+
+  DioException http(int status, [Object? data]) => DioException(requestOptions: RequestOptions(path: '/auth/login'), response: Response(requestOptions: RequestOptions(path: '/auth/login'), statusCode: status, data: data));
+
+  test('sign-in failures are told apart: not reached, server error, storage setup, wrong password', () {
+    final refused = ApiFailure.from(DioException(requestOptions: RequestOptions(path: '/auth/login'), type: DioExceptionType.connectionError));
+    expect(refused.kind, FailureKind.network);                                                                        // connection refused: nothing answered
+    expect(refused.signInMessage, startsWith('Unable to connect to the INAIVO server'));
+    final server = ApiFailure.from(http(500, {'code': 'INTERNAL', 'message': 'boom'}));
+    expect(server.kind, FailureKind.server);                                                                           // the server answered with an error
+    expect(server.signInMessage, 'The INAIVO server had a problem. Please try again in a moment.');
+    final storage = ApiFailure.from(http(503, {'code': 'STORAGE_NOT_CONFIGURED', 'message': 'File storage is not set up on the INAIVO server yet.'}));
+    expect(storage.kind, FailureKind.server);
+    expect(storage.signInMessage, contains('File storage is not set up'));                                             // storage setup: the actionable message passes through
+    final wrong = ApiFailure.from(http(401, {'code': 'INVALID_CREDENTIALS', 'message': 'Invalid'}));
+    expect(wrong.kind, FailureKind.unauthorized);
+    expect(wrong.signInMessage, contains('not correct'));                                                              // only a 401 is called a credentials problem
+    for (final f in [refused, server, storage]) { expect(f.signInMessage, isNot(contains('not correct'))); }
+  });
+
+  testWidgets('sign-in: a server error is not described as a wrong password or as an unreachable server', (t) async {
+    t.view.physicalSize = const Size(1200, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    final fake = FakeAuth()..signInError = const ApiFailure(FailureKind.server, 'The INAIVO server had a problem. Please try again in a moment.');
+    await t.pumpWidget(host(fake, const SignInScreen())); await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Phone number or email'), '9865882977');
+    await t.enterText(find.widgetWithText(TextField, 'Password'), 'secret-x');
+    await t.tap(find.widgetWithText(FilledButton, 'Sign in')); await t.pumpAndSettle();
+    expect(find.textContaining('had a problem'), findsOneWidget);
+    expect(find.textContaining('not correct'), findsNothing);
+    expect(find.textContaining('Unable to connect'), findsNothing);
   });
 
   testWidgets('sign-in has no Google option anywhere and offers Request Password Reset instead of Forgot password', (t) async {

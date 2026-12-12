@@ -46,8 +46,8 @@ def _period(period: str, today: date) -> tuple[date, list[tuple[date, date, str]
 def balance(db: Session, customer_id) -> dict:
     rows = db.execute(text("""
         select i.id, i.invoice_number, i.invoice_date, i.status, v.grand_total,
-               coalesce((select sum(a.allocated_amount) from payment_allocations a where a.invoice_id = i.id), 0) as paid
-        from invoices i join invoice_versions v on v.id = i.current_version_id
+               s.paid_total as paid
+        from invoices i join invoice_versions v on v.id = i.current_version_id join v_invoice_payment_summary s on s.invoice_id = i.id
         where i.customer_id = :c and i.status = any(:st) order by i.invoice_date desc"""), {"c": customer_id, "st": list(ISSUED)}).mappings().all()
     billed = paid = out = Decimal("0")
     open_rows = []

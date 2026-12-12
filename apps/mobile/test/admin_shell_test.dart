@@ -72,13 +72,30 @@ void main() {
     expect(find.text('Users'), findsNothing);
   });
 
-  testWidgets('modules that do not exist yet are shown as Soon, like the web app', (t) async {
+  testWidgets('a server that does not grant Settings, Deliveries or Payments: the three entries stay, each marked SOON (see coming_soon_nav_test.dart)', (t) async {
     t.view.physicalSize = const Size(1280, 2600); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     await t.pumpWidget(app(() => const Text('page'), user: admin));
     await t.pumpAndSettle();
-    expect(find.text('SOON'), findsWidgets);
-    expect(find.text('Deliveries'), findsOneWidget);      // still unfinished on the web too
-    expect(find.text('Godown Stock'), findsOneWidget);    // finished: a real, tappable item now
+    expect(find.text('SOON'), findsNWidgets(3));          // Deliveries, Payments, Settings: shown, never a dead or vanished entry
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Deliveries'), findsOneWidget);
+    expect(find.text('Godown Stock'), findsOneWidget);    // finished: a real, tappable item
+  });
+
+  testWidgets('Deliveries is a real menu item for anyone with delivery:read (not marked SOON)', (t) async {
+    t.view.physicalSize = const Size(1280, 2600); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    await t.pumpWidget(app(() => const Text('page'), user: AuthUser(id: admin.id, fullName: admin.fullName, role: admin.role, phone: admin.phone, permissions: [...admin.permissions, 'delivery:read'])));
+    await t.pumpAndSettle();
+    expect(find.text('Deliveries'), findsOneWidget);
+    expect(find.ancestor(of: find.text('Deliveries'), matching: find.byType(InkWell)), findsWidgets);
+  });
+
+  testWidgets('Payments stays in the menu, marked SOON (paused), even when the server grants payment:read', (t) async {
+    t.view.physicalSize = const Size(1280, 2600); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    await t.pumpWidget(app(() => const Text('page'), user: AuthUser(id: admin.id, fullName: admin.fullName, role: admin.role, phone: admin.phone, permissions: [...admin.permissions, 'payment:read'])));
+    await t.pumpAndSettle();
+    expect(find.text('Payments'), findsOneWidget); expect(find.text('PAUSED'), findsNothing);
+    expect(find.descendant(of: find.ancestor(of: find.text('Payments'), matching: find.byType(InkWell)).first, matching: find.text('SOON')), findsOneWidget);
   });
 
   testWidgets('products list shows case prices only, never a per-piece retailer price', (t) async {

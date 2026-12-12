@@ -1,0 +1,16 @@
+{
+  // Terminals opened in this workspace get scripts/bin first on PATH: a plain `flutter run -d chrome` is then routed through
+  // scripts/flutter_web.sh and always serves on http://localhost:5180 (the only dev origin Render allows). Open a NEW terminal after changing this.
+  "terminal.integrated.env.osx": {
+    "PATH": "${workspaceFolder}/scripts/bin:${env:PATH}"
+  },
+  // The Dart/Flutter extension otherwise prepends the real flutter/bin to every terminal's PATH, AHEAD of scripts/bin, so the shim above was
+  // never reached and `flutter run -d chrome` picked a random port (e.g. 51446) that Render's CORS refuses. Flutter is still on PATH via ~/.zshrc.
+  "dart.addSdkToTerminalPath": false,
+  // Run/Debug started without a launch.json entry (editor Run button, "Run Without Debugging", auto-generated config) gets the same fixed
+  // port. Harmless for non-web devices. launch.json passes the same value, so a duplicate is just the same setting twice.
+  "dart.flutterRunAdditionalArgs": ["--web-port=5180"],
+  // "Gradle: Build Error" fix: the Gradle for Java extension otherwise runs Gradle 8.14 on the Red Hat extension's bundled Java 25,
+  // which Gradle 8.14's Groovy cannot read ("Unsupported class file major version 69"). The Android build itself uses JDK 17.
+  "java.import.gradle.java.home": "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home"
+}

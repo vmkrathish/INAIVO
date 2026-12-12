@@ -1,7 +1,9 @@
 """Database access. Every transaction starts by setting transaction-local settings that PostgreSQL row-level security
 policies read (app.user_id, app.role, ...). They come from the verified server-side identity, never from client input."""
+import os
 import time
 from collections.abc import Iterator
+from urllib.parse import urlsplit
 
 from sqlalchemy import create_engine, event, exc
 from sqlalchemy.orm import Session, sessionmaker
@@ -13,10 +15,23 @@ _engine = None
 _factory: sessionmaker[Session] | None = None
 
 
+def refuse_unintended_remote_database(env: str, database_url: str) -> None:
+    """A development or test process must never open the hosted database by accident (for example a bare `uvicorn` in backend/ that reads a .env holding the
+    production URL). Allowed: ENV=production, any process on Render (Render always sets RENDER), a local database, or an explicit INAIVO_ALLOW_REMOTE_DB=1.
+    The message names the host only; it never contains the user, password or full URL."""
+    if env == "production" or os.environ.get("RENDER") or os.environ.get("INAIVO_ALLOW_REMOTE_DB") == "1":
+        return
+    host = (urlsplit(database_url.replace("postgresql+psycopg://", "postgresql://")).hostname or "").lower()
+    if host in ("", "localhost", "127.0.0.1", "::1") or host.endswith(".localhost"):
+        return
+    raise RuntimeError(f"refused: ENV={env} would connect to a remote database ({host}). Use a disposable local database for development and tests, or set INAIVO_ALLOW_REMOTE_DB=1 on purpose.")
+
+
 def engine():
     global _engine
     if _engine is None:
         s = get_settings()
+        refuse_unintended_remote_database(s.env, s.database_url)
         _engine = create_engine(
             s.database_url, pool_size=s.db_pool_size, max_overflow=s.db_max_overflow, pool_timeout=s.db_pool_timeout,
             pool_pre_ping=False, pool_recycle=1800,   # a connection is checked with 'select 1' only after it sat idle (see _ping_when_idle): that check cost one 170 ms round trip on every request

@@ -47,7 +47,7 @@ for (const n of SCENARIOS) {
       for (const t of both) { expect(screen, `sheet lacks "${t}"`).toContain(t); expect(pdf, `PDF lacks "${t}"`).toContain(t); }
       if (draft) { for (const v of [screen, pdf]) { expect(v).toContain("NOT A TAX INVOICE"); expect(v).not.toMatch(/(^|[^T] )TAX INVOICE(?! )/); } }
       else for (const v of [screen, pdf]) { expect(v).toContain("TAX INVOICE"); expect(v).not.toContain("NOT A TAX INVOICE"); }
-      for (const [label, value] of [["Bank", ag.bankName], ["A/c No.", ag.bankAccountNumber], ["IFSC", ag.bankIfsc]] as const) {
+      for (const [label, value] of [["Bank Name", ag.bankName], ["Account Number", ag.bankAccountNumber], ["IFSC Code", ag.bankIfsc]] as const) {
         if (value) for (const v of [screen, pdf]) { expect(v).toContain(value); expect(v).toContain(label); } else for (const v of [screen, pdf]) expect(v, `${label} must not print when empty`).not.toContain(`${label} :`);
       }
       if (!ag.bankName && !ag.bankAccountNumber && !ag.bankIfsc) for (const v of [screen, pdf]) expect(v).not.toContain("Bank Details");

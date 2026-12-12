@@ -35,8 +35,8 @@ DATABASE_URL=postgresql://inaivo_app.kkelgkxcabujmqmqhxta:<INAIVO_APP_PASSWORD>@
 SUPABASE_URL=https://kkelgkxcabujmqmqhxta.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=<sb_secret_... or the legacy service_role key>
 JWT_SECRET=<python3 -c "import secrets;print(secrets.token_urlsafe(64))">
-CORS_ORIGINS=http://localhost:5173
-ENV=development
+CORS_ORIGINS=<the https origin(s) of the hosted web app, comma separated>
+ENV=production
 ```
 New-format keys (`sb_secret_...`) are sent only in the `apikey` header, as Supabase requires; legacy JWT keys are sent in both headers. The six buckets already exist (migration 0004).
 
@@ -47,13 +47,12 @@ git check-ignore -v backend/.env           # must print the .gitignore rule that
 git ls-files | grep -i '\.env' ; true      # must list only backend/.env.example
 ```
 
-## 5. Verify, in this order (from `backend/`, venv active)
+## 5. Verify (from `backend/`, with the environment of the service you are checking)
 ```bash
-alembic current                          # expect:  0005 (head)      (uses MIGRATION_DATABASE_URL, the owner)
+alembic current                          # the ledger of the database MIGRATION_DATABASE_URL points at
 python -m app.cli check-connection       # database, runtime role, DDL refusal, RLS structure, write path (rolled back), Storage, health/readiness
 python -m app.cli check-connection --full
-uvicorn app.main:app --port 8000         # then, in a second terminal:
-python -m app.cli check-connection --url http://localhost:8000
+python -m app.cli check-connection --url https://inaivo.onrender.com     # the deployed API
 ```
 | Check | What it proves |
 |---|---|
@@ -80,3 +79,17 @@ Nothing is left behind: the write and security tests are rolled back, and `--ful
 | Storage `401` / `Invalid JWT` | wrong key, or a new-format key sent as Bearer (the backend already avoids this) |
 | `MIGRATION_DATABASE_URL must be the owner role` | you pasted the `inaivo_app` string into the migration variable |
 This table is general guidance, not verified against your project.
+
+## Flutter Web in development: one launcher, port 5180
+
+Render only accepts browser calls from its allowed origins (`CORS_ORIGINS`: the Vercel web app and `http://localhost:5180`). Flutter Web must therefore always run on that exact port, otherwise the browser blocks the call and sign-in shows "Unable to connect". The one supported command, from the repository root:
+
+    scripts/flutter_web.sh
+
+It serves on `http://localhost:5180`, calls the production API on Render, refuses a different `--web-port` or an `API_BASE` override, and stops with a message if port 5180 is already in use (it never falls back to a random port). The VS Code Run and Debug entry "Flutter (Chrome) -> production API on Render" uses the same port.
+
+In a terminal opened inside VS Code for this workspace, a plain `flutter run -d chrome` is routed through the launcher by `scripts/bin/flutter` (put first on PATH by `.vscode/settings.json`; open a new terminal after pulling this change). Outside such a terminal the Flutter command has no way to know the port, so use `scripts/flutter_web.sh`. `apps/mobile/test/web_launch_config_test.dart` keeps the script, the VS Code files and the app's own constant on the same port. The Android app is not a browser and is not affected by CORS.
+
+## VS Code "Gradle: Build Error"
+
+The Gradle for Java extension ran Gradle 8.14 on the Red Hat Java extension's bundled Java 25, which Gradle 8.14 cannot read ("Unsupported class file major version 69"). `.vscode/settings.json` points `java.import.gradle.java.home` at JDK 17, the Java the Android build uses. This only affects the editor; `flutter build apk` was never broken.

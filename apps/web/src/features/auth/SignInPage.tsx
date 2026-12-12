@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { LoginResponse } from "@inaivo/contracts";
@@ -15,11 +15,16 @@ export function signInMessage(err: unknown): string {
     if (err.isNetwork) return NETWORK_MESSAGE;
     if (err.status === 401) return "That phone number, email or password is not correct.";
     if (err.status === 429) return err.message;
-    if (err.status >= 500) return "The INAIVO server had a problem. Please try again in a moment.";
+    if (err.status === 502 || err.status === 503 || err.status === 504) return "The INAIVO server is starting up or temporarily unavailable. Please wait about a minute and try again.";
+    if (err.status >= 500) return "The INAIVO server ran into a problem and could not sign you in. Your details were not the cause. Please try again in a minute; if it keeps happening, tell your administrator.";
     return err.message;
   }
   return "Something went wrong. Please try again.";
 }
+
+/** How long a sign-in may wait before the person is told the free-plan server is probably waking up. */
+export const SLOW_SIGN_IN_MS = 5_000;
+export const WAKING_MESSAGE = "Server is waking up. This may take up to a minute.";
 
 export function SignInPage() {
   const [identifier, setIdentifier] = useState(""), [password, setPassword] = useState("");
@@ -30,6 +35,12 @@ export function SignInPage() {
     mutationFn: () => api("/auth/login", { method: "POST", body: JSON.stringify({ identifier: identifier.trim(), password }) }, LoginResponse),
     onSuccess: (data) => { setPassword(""); markSessionVerified(); setSession(data); navigate(data.user.mustChangePassword ? "/change-password" : "/", { replace: true }); },
   });
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!mut.isPending) { setSlow(false); return; }
+    const t = setTimeout(() => setSlow(true), SLOW_SIGN_IN_MS);
+    return () => clearTimeout(t);
+  }, [mut.isPending]);
   if (token && useAuth.getState().user) return <Navigate to="/" replace />;
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,6 +62,9 @@ export function SignInPage() {
             onChange={e => { setPassword(e.target.value); if (errors.password) setErrors(s => ({ ...s, password: undefined })); }} error={errors.password} />
           <div className="x-auth-row"><Link to="/request-password-reset">Request Password Reset</Link></div>
         </div>
+        {mut.isPending && slow && (
+          <div className="x-banner info x-auth-banner" role="status"><Icon name="refresh" /><div>{WAKING_MESSAGE}</div></div>
+        )}
         {mut.isError && (
           <div className="x-banner danger x-auth-banner" role="alert"><Icon name={offline ? "refresh" : "alert"} /><div>{signInMessage(mut.error)}{offline && <> <button type="button" className="x-linkbtn" onClick={() => mut.mutate()}>Retry</button></>}</div></div>
         )}

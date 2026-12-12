@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { SignInPage, signInMessage } from "../SignInPage.tsx";
+import { SignInPage, signInMessage, WAKING_MESSAGE, SLOW_SIGN_IN_MS } from "../SignInPage.tsx";
 import { PasswordResetRequestPage, validateResetRequest } from "../PasswordResetRequestPage.tsx";
 import { ResetPasswordPage } from "../ResetPasswordPage.tsx";
 import { PasswordResetRequestsPage } from "../PasswordResetRequestsPage.tsx";
@@ -35,7 +35,47 @@ describe("sign-in messages", () => {
   it("distinguishes wrong password from an unreachable server", () => {
     expect(signInMessage(new ApiError(401, "x"))).toMatch(/not correct/);
     expect(signInMessage(networkError())).toBe(NETWORK_MESSAGE);
-    expect(signInMessage(new ApiError(503, "x"))).toMatch(/server had a problem/);
+    expect(signInMessage(new ApiError(503, "x"))).toMatch(/starting up or temporarily unavailable/);
+    expect(signInMessage(new ApiError(502, "x"))).toMatch(/starting up/);
+    expect(signInMessage(new ApiError(504, "x"))).toMatch(/starting up/);
+    expect(signInMessage(new ApiError(500, "x"))).toMatch(/ran into a problem and could not sign you in/);
+  });
+});
+
+describe("SignInPage cold start", () => {
+  const fill = () => {
+    fireEvent.change(screen.getByLabelText("Phone number or email"), { target: { value: "9865882977" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "pw-not-real" } });
+  };
+  it("tells a waiting person the server is waking up after ~5 s, never before, and submits only once", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      let resolve!: (r: Response) => void;
+      const f = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(r => { resolve = r; }));
+      wrap(<SignInPage />);
+      fill();
+      fireEvent.submit(document.querySelector("form")!);
+      fireEvent.submit(document.querySelector("form")!);          // a second submit while waiting is ignored
+      await vi.advanceTimersByTimeAsync(SLOW_SIGN_IN_MS - 100);
+      expect(screen.queryByText(WAKING_MESSAGE)).toBeNull();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(screen.getByText(WAKING_MESSAGE)).toBeTruthy();
+      expect(f).toHaveBeenCalledTimes(1);
+      resolve(new Response(JSON.stringify({ code: "UNAUTHORIZED", message: "Invalid" }), { status: 401, headers: { "Content-Type": "application/json" } }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(screen.queryByText(WAKING_MESSAGE)).toBeNull();      // gone once the answer is in
+      expect(screen.getByText(/not correct/)).toBeTruthy();
+      expect(f).toHaveBeenCalledTimes(1);                         // no automatic retry
+    } finally { vi.useRealTimers(); }
+  });
+  it("shows the clearer message for a 500 and does not retry the login by itself", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code: "INTERNAL", message: "boom" }), { status: 500, headers: { "Content-Type": "application/json" } }));
+    wrap(<SignInPage />);
+    fill();
+    fireEvent.submit(document.querySelector("form")!);
+    expect(await screen.findByText(/ran into a problem and could not sign you in/)).toBeTruthy();
+    await new Promise(r => setTimeout(r, 50));
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });
 

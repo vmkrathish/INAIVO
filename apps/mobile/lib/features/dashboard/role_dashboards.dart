@@ -7,6 +7,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../shell/notifications.dart';
 import 'dashboard_screen.dart' show godownSplitLines;
 
 String _greeting() { final h = DateTime.now().hour; return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
@@ -53,7 +54,13 @@ class OfficeDashboard extends ConsumerWidget {
     final user = ref.watch(authUserProvider)!, counts = ref.watch(_countsProvider), c = counts.valueOrNull ?? const <String, dynamic>{}, stock = ref.watch(_stockSummaryProvider).valueOrNull, inwards = ref.watch(_pendingInwardsProvider).valueOrNull;
     final sum = (stock?['summary'] as Map?)?.cast<String, dynamic>(), todo = n(c['billRequestsAwaiting']) + n(c['billRequestsToPost']) + n(c['customerRequestsPending']);
     String v(Object? x) => x == null ? '–' : '$x';
-    return PageScaffold(title: '${_greeting()}, ${user.fullName.split(' ').first}', subtitle: counts.isLoading ? 'Checking what is waiting…' : todo == 0 ? 'Nothing is waiting for you right now.' : '$todo ${todo == 1 ? 'item is' : 'items are'} waiting for the office.', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return PageScaffold(title: '${_greeting()}, ${user.fullName.split(' ').first}', subtitle: counts.isLoading ? 'Checking what is waiting…' : todo == 0 ? 'Nothing is waiting for you right now.' : '$todo ${todo == 1 ? 'item is' : 'items are'} waiting for the office.',
+      actions: [   // the web office hero actions
+        FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/inventory/inwards'), icon: const Icon(Icons.move_to_inbox_outlined), label: const Text('Record stock inward')),
+        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.local_shipping_outlined), label: const Text('Load a vehicle')),
+      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const NotificationsCard(),   // the web office dashboard shows the person's notifications first
       if (counts.hasError) ErrorPanel(counts.error!, onRetry: () => ref.invalidate(_countsProvider)),
       ResponsiveGrid(maxColumns: 3, tabletColumns: 2, children: [
         _Tile(to: '/bill-requests', icon: Icons.receipt_long_outlined, label: 'Bill requests to review', value: v(c['billRequestsAwaiting']), hot: n(c['billRequestsAwaiting']) > 0),
@@ -85,11 +92,14 @@ class SalesmanDashboard extends ConsumerWidget {
     final d = stock.valueOrNull, flow = rows(d?['flow']), vehicle = (d?['vehicle'] as Map?)?.cast<String, dynamic>();
     final free = flow.fold<int>(0, (t, f) => t + n(f['availablePieces'])), sold = flow.fold<int>(0, (t, f) => t + n(f['sold']));
     String v(Object? x) => x == null ? '–' : '$x';
-    return PageScaffold(title: '${_greeting()}, ${user.fullName.split(' ').first}', subtitle: vehicle != null ? '${whole(free)} pieces are free on your vehicle.' : stock.isLoading ? 'Loading your day…' : 'No vehicle is assigned to you yet. Ask the office.', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (stock.hasError) ErrorPanel(stock.error!, onRetry: () => ref.invalidate(_myStockProvider)),
-      if (vehicle != null) _hero('${s(vehicle['vehicleName'])} · ${s(vehicle['registrationNumber'])}', 'My day', '${whole(free)} free · ${whole(sold)} sold so far', [
+    return PageScaffold(title: '${_greeting()}, ${user.fullName.split(' ').first}', subtitle: vehicle != null ? '${whole(free)} pieces are free on your vehicle.' : stock.isLoading ? 'Loading your day…' : 'No vehicle is assigned to you yet. Ask the office.',
+      actions: [   // the web "My day" hero actions: shown with or without a vehicle
         FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/bill-requests/new'), icon: const Icon(Icons.add), label: const Text('New bill request')),
-        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/customer-requests'), icon: const Icon(Icons.storefront_outlined), label: const Text('Customer requests'))]),
+        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/customer-requests'), icon: const Icon(Icons.storefront_outlined), label: const Text('Customer requests')),
+      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (stock.hasError) ErrorPanel(stock.error!, onRetry: () => ref.invalidate(_myStockProvider)),
+      if (vehicle != null) _hero('${s(vehicle['vehicleName'])} · ${s(vehicle['registrationNumber'])}', 'My day', '${whole(free)} free · ${whole(sold)} sold so far', []),
       ResponsiveGrid(maxColumns: 3, tabletColumns: 2, children: [
         _Tile(to: '/my-stock', icon: Icons.local_shipping_outlined, label: 'Free on my vehicle (pieces)', value: stock.isLoading ? '–' : whole(free)),
         _Tile(to: '/my-stock', icon: Icons.shopping_cart_outlined, label: 'Sold so far (pieces)', value: stock.isLoading ? '–' : whole(sold)),

@@ -61,7 +61,7 @@ Map<String, dynamic> invoice({String status = 'ISSUED', bool canIssue = true}) =
   'lines': <dynamic>[], 'payments': <dynamic>[], 'seller': {}, 'buyer': {'shopName': 'Corner Store'}, 'totals': {},
 };
 
-Widget host(Widget page, AuthUser user, Server server, {FakePdf? pdf, Map<String, dynamic>? approvals}) {
+Widget host(Widget page, AuthUser user, Server server, {FakePdf? pdf, Map<String, dynamic>? approvals, ThemeData? theme}) {
   final router = GoRouter(routes: [ShellRoute(builder: (c, s, child) => AppShell(location: s.uri.path, child: child),
     routes: [GoRoute(path: '/', builder: (_, __) => page)])]);
   return ProviderScope(
@@ -73,7 +73,7 @@ Widget host(Widget page, AuthUser user, Server server, {FakePdf? pdf, Map<String
       requestCountsProvider.overrideWith((ref) async => <String, dynamic>{}),
       pdfActionsProvider.overrideWithValue(pdf ?? FakePdf()),
     ],
-    child: MaterialApp.router(routerConfig: router, theme: ThemeData(useMaterial3: true)),
+    child: MaterialApp.router(routerConfig: router, theme: theme ?? ThemeData(useMaterial3: true)),
   );
 }
 
@@ -82,7 +82,7 @@ void size(WidgetTester t, double w, [double h = 1800]) { t.view.physicalSize = S
 void main() {
   group('navigation per role mirrors the web nav', () {
     for (final (user, shown, hidden) in [
-      (adminUser, ['Godown Stock', 'Users', 'Agency Profile', 'Create Bill', 'Routes', 'My Profile'], ['Office Staff', 'Salesmen', 'Customers']),   // one Users entry; the types are its filters
+      (adminUser, ['Godown Stock', 'Users', 'Customers', 'Agency Profile', 'Create Bill', 'Routes', 'My Profile'], ['Office Staff', 'Salesmen']),   // one Users entry; the types are its filters
       (officeUser, ['Godown Stock', 'Customers', 'Categories', 'Brands', 'Manufacturers', 'Agency Profile', 'Create Bill', 'Routes'], ['Users']),
       (salesUser, ['Orders', 'My Profile', 'Routes', 'Bill Requests'], ['Godown Stock', 'Users', 'Pricing', 'Agency Profile', 'Create Bill']),
       (customerUser, ['Orders', 'Products', 'My Profile'], ['Godown Stock', 'Users', 'Pricing', 'Categories', 'Brands', 'Manufacturers', 'Agency Profile', 'Create Bill', 'Routes']),
@@ -137,8 +137,8 @@ void main() {
       for (final shown in ['Test Bank', '100200300400', 'TEST0ABC123']) { expect(find.text(shown), findsOneWidget, reason: shown); }
       await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': {...invoice(), 'agency': {'displayName': 'SRS Agencies'}}}), pdf: FakePdf()));
       await t.pumpAndSettle();
-      expect(find.text('A/c No.'), findsNothing);
-      expect(find.text('IFSC'), findsNothing);
+      expect(find.text('Account Number'), findsNothing);
+      expect(find.text('IFSC Code'), findsNothing);
       expect(t.takeException(), isNull);
     });
 

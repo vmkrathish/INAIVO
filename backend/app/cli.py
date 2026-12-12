@@ -22,16 +22,6 @@
                                                   corrects Maaza 135ml to Tetra Pak, 40 per case, in place (no price touched)
   python -m app.cli price-maaza-135 --admin-phone P [--dry-run]
                                                   one PENDING price row for Maaza 135ml Tetra Pak: piece MRP 7.00 x 40 (case MRP 280); retailer price unset
-  python -m app.cli purge-product --admin-phone P --code C --name N [--dry-run]
-                                                  permanently removes an INACTIVE product nothing references (needs migration 0020)
-  python -m app.cli purge-catalogue-products --admin-phone P [--dry-run]
-                                                  permanently removes BIS-LIMONATA-160ML, BIS-CLUBSODA-600ML, TILO-LIME-200ML (+ the Tilo opening-stock rows); needs migration 0024
-  python -m app.cli purge-demo-invoice-audit --admin-phone P [--dry-run]
-                                                  removes the 4 audit rows of one deleted demo draft invoice (needs migration 0026)
-  python -m app.cli purge-demo-account --admin-phone P [--dry-run]
-                                                  permanently removes the leftover demo login 0000000101 and its audit rows (needs migration 0025)
-  python -m app.cli purge-demo-customers --admin-phone P [--dry-run]
-                                                  permanently removes the [DEMO] customers (needs migration 0023); prints the plan first; --dry-run rolls back
   python -m app.cli apply-proposed NAME [--dry-run]
                                                   runs alembic/proposed/NAME.up.sql through the backend's owner connection (MIGRATION_DATABASE_URL) in ONE
                                                   transaction and records it in supabase_migrations.schema_migrations; --dry-run rolls everything back
@@ -39,6 +29,9 @@
   python -m app.cli import-catalogue --admin-phone P [--dry-run]
                                                   the 43 SRS Agency products as PENDING (idempotent); the [DEMO] products become INACTIVE.
                                                   --dry-run does everything in a transaction and rolls it back
+  python -m app.cli export-local-images --manifest FILE [--dry-run] [--force]
+                                                  development only: read-only download of the manifest's image objects into LOCAL_IMAGE_DIR, using SUPABASE_URL and
+                                                  SUPABASE_SERVICE_ROLE_KEY from YOUR shell (never printed or stored)
   python -m app.cli reset-password --phone P      owner connection: sets a new password (prompted), unlocks the account, ends its sessions
 """
 import getpass
@@ -56,8 +49,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import session_factory, set_context
 from app.catalogue_import import import_catalogue
-from app.catalogue_update import add_skus, correct_maaza_135, purge_product, set_maaza_135_price, update_catalogue
-from app.data_corrections import plan_demo_purge, plan_product_purge, purge_catalogue_products, purge_demo_account, purge_demo_invoice_audit, purge_demo_customers
+from app.catalogue_update import add_skus, correct_maaza_135, set_maaza_135_price, update_catalogue
 from app.demo_seed import PENDING_HASH, seed_demo, setup_agency
 from app.models import Users
 from app.security.passwords import MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE, hash_password
@@ -316,105 +308,6 @@ def _cmd_add_skus(argv: list[str]) -> int:
     return 0
 
 
-def _cmd_purge_product(argv: list[str]) -> int:
-    code, name = _arg(argv, "--code"), _arg(argv, "--name")
-    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
-    try:
-        report = purge_product(db, admin, code, name)
-        if "--dry-run" in argv:
-            db.rollback()
-        else:
-            db.commit()
-    finally:
-        db.close()
-    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
-    for k, v in report.items():
-        print(f"{k:28s} {v}")
-    return 0
-
-
-def _print_report(report: dict, indent: int = 0) -> None:
-    pad = " " * indent
-    for k, v in report.items():
-        if isinstance(v, dict):
-            print(f"{pad}{k}:")
-            _print_report(v, indent + 2)
-        elif isinstance(v, list):
-            print(f"{pad}{k}:")
-            for item in v:
-                if isinstance(item, dict):
-                    _print_report(item, indent + 2)
-                    print()
-                else:
-                    print(f"{pad}  - {item}")
-        else:
-            print(f"{pad}{k:28s} {v}")
-
-
-def _cmd_purge_demo_customers(argv: list[str]) -> int:
-    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
-    try:
-        print("PLAN (read-only)")
-        _print_report(plan_demo_purge(db))
-        report = purge_demo_customers(db, admin)
-        if "--dry-run" in argv:
-            db.rollback()
-        else:
-            db.commit()
-    finally:
-        db.close()
-    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
-    _print_report(report)
-    return 0
-
-
-def _cmd_purge_catalogue_products(argv: list[str]) -> int:
-    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
-    try:
-        print("PLAN (read-only)")
-        _print_report({"products": plan_product_purge(db)})
-        report = purge_catalogue_products(db, admin)
-        if "--dry-run" in argv:
-            db.rollback()
-        else:
-            db.commit()
-    finally:
-        db.close()
-    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
-    _print_report(report)
-    return 0
-
-
-def _cmd_purge_demo_account(argv: list[str]) -> int:
-    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
-    try:
-        report = purge_demo_account(db, admin)
-        if "--dry-run" in argv:
-            db.rollback()
-        else:
-            db.commit()
-    finally:
-        db.close()
-    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
-    _print_report(report)
-    return 0
-
-
-def _cmd_purge_demo_invoice_audit(argv: list[str]) -> int:
-    db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
-    try:
-        report = purge_demo_invoice_audit(db, admin)
-        if "--dry-run" in argv:
-            db.rollback()
-        else:
-            db.commit()
-    finally:
-        db.close()
-    print("DRY RUN (rolled back)" if "--dry-run" in argv else "COMMITTED")
-    _print_report(report)
-    return 0
-
-
 def _cmd_update_catalogue(argv: list[str]) -> int:
     db, admin = _admin_session(_phone(_arg(argv, "--admin-phone")))
     try:
@@ -627,6 +520,103 @@ def check_connection(full: bool = False, storage: SupabaseStorage | None = None,
     return out
 
 
+def _cmd_link_local_images(argv: list[str]) -> int:
+    """Development only: link images exported by hand into LOCAL_IMAGE_DIR (outside the repo) to local products, users and the agency logo."""
+    try:
+        from app.local_images import link_images, load_manifest
+    except ModuleNotFoundError:   # development-only module: not shipped with the deployed application
+        print("link-local-images needs the development-only module app.local_images, which is not part of this build. Nothing was done.")
+        return 2
+    from app.storage.local_files import enabled
+
+    if not enabled():
+        print("LOCAL_IMAGE_DIR is not set (or ENV is production). This command is for localhost development only.")
+        return 2
+    phone, manifest = _phone(_arg(argv, "--admin-phone")), Path(_arg(argv, "--manifest")).expanduser()
+    avatar_map = {}
+    for i, a in enumerate(argv):
+        if a == "--avatar-map":
+            prod, _, local = argv[i + 1].partition("=")
+            avatar_map[prod.strip()] = _phone(local)
+    db, admin_id = _admin_session(phone)
+    try:
+        rep = link_images(db, admin_id, load_manifest(manifest), avatar_map)
+        if "--dry-run" in argv:
+            db.rollback()
+        else:
+            db.commit()
+    finally:
+        db.close()
+    print(f"{'Would link' if '--dry-run' in argv else 'Linked'} {len(rep.linked)} image(s); skipped {len(rep.skipped)}.")
+    for label, why in rep.skipped:
+        print(f"  skipped {label}: {why}")
+    return 0
+
+
+def _cmd_export_local_images(argv: list[str]) -> int:
+    """Development only: download exactly the objects listed in the manifest from the authorised Supabase project into LOCAL_IMAGE_DIR (outside the repo).
+    READ-ONLY: one authenticated GET per listed object, nothing is written to Supabase. The service key is read from YOUR shell (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY),
+    is never printed, logged or stored, and is not read from backend/.env. Only the three image buckets in the manifest are touched; every file must really be a PNG/JPEG/WebP."""
+    import httpx
+
+    try:
+        from app.local_images import ENTITY_BUCKET, load_manifest
+    except ModuleNotFoundError:   # development-only module: not shipped with the deployed application
+        print("export-local-images needs the development-only module app.local_images, which is not part of this build. Nothing was done.")
+        return 2
+    from app.storage.local_files import enabled
+    from app.storage.supabase import sniff_image
+
+    if not enabled():
+        print("LOCAL_IMAGE_DIR is not set (or ENV is production). This command is for localhost development only.")
+        return 2
+    url, key = (os.environ.get("SUPABASE_URL") or "").rstrip("/"), os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or ""
+    if not url.startswith("https://") or not key:
+        print("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in this terminal first (export them; do not put them in a file). Nothing was downloaded.")
+        return 2
+    from urllib.parse import quote, urlsplit
+    host = urlsplit(url).hostname or ""
+    if not host.endswith(".supabase.co") or urlsplit(url).path not in ("", "/"):   # the key is only ever sent to a Supabase project host, never to any other address
+        print("SUPABASE_URL must be the project URL https://<project-ref>.supabase.co. Nothing was downloaded.")
+        return 2
+    root, manifest = Path(get_settings().local_image_dir or "").resolve(), Path(_arg(argv, "--manifest")).expanduser()
+    done = skipped = failed = 0
+    with httpx.Client(timeout=30.0, follow_redirects=False, headers={"Authorization": f"Bearer {key}", "apikey": key}) as client:
+        for it in load_manifest(manifest):
+            bucket, path = it.get("bucket"), it.get("path")
+            if bucket not in set(ENTITY_BUCKET.values()) or not path or ".." in str(path).split("/") or str(path).startswith("/"):
+                print(f"  skipped {bucket}/{path}: not an allowed image object")
+                skipped += 1
+                continue
+            target = (root / bucket / path).resolve()
+            if root not in target.parents:
+                print(f"  skipped {bucket}/{path}: outside the image folder")
+                skipped += 1
+                continue
+            if target.exists() and "--force" not in argv:
+                skipped += 1
+                continue
+            if "--dry-run" in argv:
+                print(f"  would download {bucket}/{path}")
+                continue
+            try:
+                r = client.get(f"{url}/storage/v1/object/authenticated/{quote(str(bucket))}/{quote(str(path), safe='/')}")
+            except httpx.HTTPError:
+                print(f"  failed {bucket}/{path}: storage not reachable")
+                failed += 1
+                continue
+            data = r.content
+            if r.status_code != 200 or not data or len(data) > 5_000_000 or sniff_image(data) is None:
+                print(f"  failed {bucket}/{path}: HTTP {r.status_code}, or not a real image")
+                failed += 1
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            done += 1
+    print(f"Downloaded {done}; already present or skipped {skipped}; failed {failed}.")
+    return 0 if not failed else 1
+
+
 def main(argv: list[str]) -> int:
     cmd = argv[1] if len(argv) > 1 else ""
     if cmd == "create-admin":
@@ -647,16 +637,6 @@ def main(argv: list[str]) -> int:
         return _cmd_setup_agency(argv)
     if cmd == "apply-proposed":
         return _cmd_apply_proposed(argv)
-    if cmd == "purge-product":
-        return _cmd_purge_product(argv)
-    if cmd == "purge-catalogue-products":
-        return _cmd_purge_catalogue_products(argv)
-    if cmd == "purge-demo-invoice-audit":
-        return _cmd_purge_demo_invoice_audit(argv)
-    if cmd == "purge-demo-account":
-        return _cmd_purge_demo_account(argv)
-    if cmd == "purge-demo-customers":
-        return _cmd_purge_demo_customers(argv)
     if cmd == "price-maaza-135":
         return _cmd_price_maaza_135(argv)
     if cmd == "fix-maaza-135":
@@ -669,6 +649,10 @@ def main(argv: list[str]) -> int:
         return _cmd_import_catalogue(argv)
     if cmd == "seed-demo":
         return _cmd_seed_demo(argv)
+    if cmd == "link-local-images":
+        return _cmd_link_local_images(argv)
+    if cmd == "export-local-images":
+        return _cmd_export_local_images(argv)
     if cmd == "ensure-buckets":
         st = SupabaseStorage()
         for rule in {r.bucket: r for r in PURPOSES.values()}.values():

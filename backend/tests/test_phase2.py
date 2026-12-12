@@ -236,18 +236,13 @@ def test_d_fulfilment_converts_the_reservation_into_one_deduction(client, world)
     assert fulfil(client, world, o["id"], who="cust_user1").status_code == 403
 
 
-def test_d_invoice_never_moves_stock_and_refuses_without_tax_setup(client, world):
+def test_d_invoice_never_moves_stock_and_needs_no_tax_setup(client, world):
     profile = {"legalName": "Test Legal Name", "displayName": "Test Agency", "gstin": "33ABCDE1234F1Z5", "addressLine1": "1 Test Street", "city": "Test City", "state": "Tamil Nadu",
                "postalCode": "600001", "phone": "9000000000", "email": "agency@example.com", "invoicePrefix": "SRS", "ownerName": "Test Owner", "district": "Salem"}
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json=profile).status_code == 200
     stock_godown(client, world, 30)
     o = order(client, world, cases=1).json()
     confirm(client, world, o["id"])
-    osql("update agency_profile set tax_enabled = true where id = 1")
-    blocked = client.post(f"{API}/orders/{o['id']}/invoice", headers=H(client, world, "office"))
-    assert blocked.status_code == 409 and "tax" in blocked.json()["message"].lower()                     # no GST/HSN is invented
-    assert osql("select count(*) from invoices where order_id = :o", o=o["id"])[0][0] == 0
-    osql("update agency_profile set tax_enabled = false where id = 1")
     before = bal(world.godown, world.product)
     inv = client.post(f"{API}/orders/{o['id']}/invoice", headers=H(client, world, "office"))
     assert inv.status_code == 200 and inv.json()["status"] == "INVOICED" and inv.json()["invoice"]["invoiceNumber"].startswith("SRS-")
@@ -255,7 +250,6 @@ def test_d_invoice_never_moves_stock_and_refuses_without_tax_setup(client, world
     assert client.post(f"{API}/orders/{o['id']}/invoice", headers=H(client, world, "office")).status_code == 409
     assert osql("select grand_total from invoice_versions v join invoices i on i.id = v.invoice_id where i.order_id = :o", o=o["id"])[0][0] == 300
     assert fulfil(client, world, o["id"]).json()["status"] == "DELIVERED" and bal(world.godown, world.product) == before - 9
-    osql("update agency_profile set tax_enabled = true where id = 1")
 
 
 # ---- Scenario E: partial fulfilment ------------------------------------------------------------------------------------------------------------------------------------

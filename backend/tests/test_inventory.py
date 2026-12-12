@@ -49,7 +49,8 @@ def test_inward_is_pending_until_an_administrator_approves_once(client, world):
     assert again.status_code == 409 and bal(world.godown, world.product) == 21  # never double-posted
     assert osql("select count(*) from stock_movements where reference_id = :i and movement_type = 'INWARD_APPROVED'", i=d["id"])[0][0] == 1
 
-    row = next(x for x in client.get(f"{API}/stock", params={"limit": 500}, headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
+    code = osql("select product_code from products where id = :p", p=world.product)[0][0]   # the stock list is paged: find this product by its own code, not by its position
+    row = next(x for x in client.get(f"{API}/stock", params={"search": code}, headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
     assert (row["cases"], row["loosePieces"], row["totalPieces"], row["status"]) == (2, 3, 21, "IN_STOCK")
     assert row["lastMovementAt"] is not None
     assert "imageFileId" in row            # the stock row carries the product's existing picture reference (no second upload, no new bucket); null when it has none

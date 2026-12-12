@@ -5,11 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
+import '../../data/api_failure.dart';
+import '../../design/brand.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
+import '../payments/payment_screens.dart' show validUpiRef;
 import 'invoice_screens.dart';
 
 /// Distinct from the green "Add": the complementary (free) action.
@@ -73,7 +76,7 @@ class InvoiceEditorScreen extends ConsumerStatefulWidget {
 }
 class _EditorState extends ConsumerState<InvoiceEditorScreen> {
   final _key = newKey();   // one idempotency key per screen: a retry can never create a second bill
-  final List<_Line> _lines = []; Json? _customer, _loaded; Object? _error; bool _loading = false, _saving = false, _touched = false;
+  final List<_Line> _lines = []; Json? _customer, _loaded; Object? _error; bool _loading = false, _saving = false, _touched = false, _notDraft = false;
   final _vehicle = TextEditingController(), _notes = TextEditingController(), _payAmount = TextEditingController(), _payRef = TextEditingController(); String _payMethod = 'CASH'; bool _issueNow = true;
   /// Pieces the godown can still sell per product (a bill made from an order draws on stock the order already reserved, so only manual bills are limited).
   final Map<String, int> _stock = {}; Timer? _stockTimer;
@@ -121,7 +124,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       final d = await ref.read(apiProvider).map('/invoices/${widget.id}');
       if (!mounted) return;
       setState(() {
-        _loaded = d; _vehicle.text = s(d['vehicleNumber'], ''); _notes.text = s(d['notes'], '');
+        _loaded = d; _notDraft = d['status'] != 'DRAFT'; _lines.clear(); _vehicle.text = s(d['vehicleNumber'], ''); _notes.text = s(d['notes'], '');
         if (d['discountType'] == 'FIXED' || d['discountType'] == 'PERCENT') { _discType = '${d['discountType']}'; _discValue.text = '${d['discountValue'] ?? ''}'; _discReason.text = s(d['discountReason'], ''); }
         for (final l in rows(d['lines'])) {
           final per = l['piecesPerCase'] == null ? 1 : n(l['piecesPerCase']), q = n(l['quantityPieces']), free = l['lineType'] == 'COMPLEMENTARY';
@@ -142,12 +145,34 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       if (!q.ok) out.add('${l.name}: ${q.message}.');
       else { final av = _avail(l); if (av != null && q.total > av) out.add('${l.name}: only ${describeQty(av, l.perCase)} available in the godown.'); }
       final r = l.rate.text.trim(); if (!l.complementary && r.isNotEmpty && !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(r)) out.add('${l.name}: rate with at most 2 decimals.');
+      if (!l.complementary && r.isEmpty && l.defaultRate == null && widget.id == null) out.add('${l.name} has no approved price, so enter a rate.');   // same rule as the web editor: a new bill needs a price for every ordered line
     }
     if (_discountAllowed && _discDirty) { final e = _discountError; if (e != null) out.add(e); }
     final pay = _payAmount.text.trim();
     if (widget.id == null && pay.isNotEmpty && (_paise(pay) == null || _paise(pay) == 0)) out.add('Enter the payment received as a number with at most 2 decimals.');
-    if (widget.id == null && pay.isNotEmpty && !_issueNow) out.add('A payment can only be recorded on an issued invoice. Turn on “Issue the invoice now”.');
+    if (widget.id == null && pay.isNotEmpty && _payMethod == 'UPI' && !validUpiRef(_payRef.text)) out.add('A UPI payment needs its transaction reference: 6-40 letters, digits or . _ @ / -');   // the server rejects a UPI payment without one (payment_reference_ok)
+    if (widget.id == null && pay.isNotEmpty && !_issueNow) out.add('A payment can only be recorded on an issued invoice. Choose “Issue invoice now”.');
     return out;
+  }
+
+  /// Payment typed in the form, as whole paise: only counted on a new bill and only when it is a valid amount (the same rule the problems list uses).
+  int get _receivedPaise { if (widget.id != null) return 0; return _paise(_payAmount.text.trim()) ?? 0; }
+
+  /// Bill summary: the on-screen estimate (the server calculates the real invoice). Gross, discount (only when one applies), payable, received and balance due.
+  Widget _summaryCard() {
+    final gross = _estSubtotalPaise, disc = _estDiscountPaise, payable = gross - disc, recv = _receivedPaise, balance = payable > recv ? payable - recv : 0;
+    Widget row(String k, String v, {Key? key, bool strong = false, Color? color}) => Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [
+      Expanded(child: Text(k, style: TextStyle(color: InaivoColors.inkMuted, fontSize: strong ? 14 : 13.5, fontWeight: strong ? FontWeight.w600 : FontWeight.w400))),
+      Text(v, key: key, style: TextStyle(fontSize: strong ? 20 : 14, fontWeight: strong ? FontWeight.w700 : FontWeight.w600, color: color ?? InaivoColors.ink))]));
+    return SectionCard(key: const Key('bill-summary'), title: 'Bill summary', subtitle: '${_lines.length} product ${_lines.length == 1 ? 'line' : 'lines'}', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      row('Gross amount', rs(paiseText(gross)), key: const Key('sum-gross')),
+      if (disc > 0) row('Discount applied', '− ${rs(paiseText(disc))}', key: const Key('sum-discount')),
+      row('Payable (estimate)', rs(paiseText(payable)), key: const Key('sum-payable'), strong: true, color: InaivoColors.forest),
+      if (widget.id == null) row('Amount received', rs(paiseText(recv)), key: const Key('sum-received')),
+      if (widget.id == null) Container(margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFECD9A8))),
+        child: Row(children: [const Expanded(child: Text('Balance due (estimate)', style: TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w700, fontSize: 13.5))), Text(rs(paiseText(balance)), key: const Key('sum-balance'), style: const TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w800, fontSize: 18))])),
+      const Padding(padding: EdgeInsets.only(top: 10), child: Text('Prices are GST-inclusive. These figures add up the lines on screen; the server calculates the final invoice (tax split, round-off, credit) when you save.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5, height: 1.35))),
+    ]));
   }
 
   Future<void> _save() async {
@@ -175,7 +200,11 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
         notify(context, msg, error: step.endsWith('failed'));
         context.go('/invoices/${d['id']}');
       }
-    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+    } catch (e) {
+      if (mounted) notify(context, failureText(e), error: true);
+      // Someone else changed this draft since it was opened: load the current version (the web editor does the same) so the next save is not refused again.
+      if (mounted && widget.id != null && ApiFailure.from(e).code == 'STALE_DRAFT') { _touched = false; await _load(); }
+    }
     finally { if (mounted) setState(() => _saving = false); }
   }
 
@@ -202,6 +231,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
     final title = widget.id == null ? 'Create bill' : 'Edit draft';
     if (_loading) return PageScaffold(refreshable: false, title: title, child: const LoadingPanel());
     if (_error != null) return PageScaffold(refreshable: false, title: title, child: ErrorPanel(_error!, onRetry: _load));
+    if (_notDraft) return PageScaffold(refreshable: false, title: title, child: Column(children: [const EmptyState(icon: Icons.description_outlined, title: 'This invoice is no longer a draft', body: 'An issued invoice is never edited. Cancel it and re-issue it as a new draft if something is wrong.'), FilledButton(onPressed: () => context.go('/invoices/${widget.id}'), child: const Text('View invoice'))]));
     if (!canDo(ref, 'invoice:manage')) return PageScaffold(refreshable: false, title: title, child: const EmptyState(title: 'Not allowed', body: 'Your role cannot create or edit invoices.', icon: Icons.lock_outline));
     final problems = _problems;
     return PageScaffold(refreshable: false, title: title, subtitle: widget.id == null ? 'Record a customer’s purchase: pick the shop, add the products, note any payment received. The server calculates every amount.' : 'Amounts are calculated by the server when you save.', actions: [TextButton.icon(onPressed: () => context.go(widget.id == null ? '/invoices' : '/invoices/${widget.id}'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
@@ -228,19 +258,20 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
           SectionCard(title: 'Payment received (optional)', subtitle: 'Leave the amount empty if nothing was paid yet. It is recorded against the invoice number once issued.', child: Column(children: [
             DropdownButtonFormField<String>(initialValue: _payMethod, decoration: deco('Payment method'), items: const [DropdownMenuItem(value: 'CASH', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI')), DropdownMenuItem(value: 'BANK_TRANSFER', child: Text('Bank transfer')), DropdownMenuItem(value: 'OTHER', child: Text('Other'))], onChanged: (v) => setState(() => _payMethod = v ?? 'CASH')),
             const SizedBox(height: 8), TextField(controller: _payAmount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(() => _touched = true), decoration: deco('Amount received', prefix: '₹ ')),
-            const SizedBox(height: 8), TextField(controller: _payRef, maxLength: 150, decoration: deco('Payment reference', help: 'Optional: UPI transaction ID, cheque number…')),
-            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Issue the invoice now'), subtitle: const Text('Turn off to keep it as a draft.'), value: _issueNow, onChanged: (v) => setState(() => _issueNow = v)),
+            const SizedBox(height: 8), TextField(controller: _payRef, maxLength: 150, onChanged: (_) => setState(() {}), decoration: deco('Payment reference', help: _payMethod == 'UPI' ? 'Required for UPI when an amount is entered.' : 'Optional: cheque number, bank reference…')),
+            const SizedBox(height: 12),
+            _ModeChoice(issueNow: _issueNow, onChanged: (v) => setState(() => _issueNow = v)),
           ])),
           const SizedBox(height: 12),
-          Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(10)), child: const Text('A bill recorded here creates an invoice and its payment. It does not change godown or vehicle stock; stock moves only through loading, sales and approved stock operations.')),
+          const InfoBanner(text: 'A bill recorded here creates an invoice and its payment. It does not change godown or vehicle stock; stock moves only through loading, sales and approved stock operations.'),
           const SizedBox(height: 16),
         ],
+        if (_lines.isNotEmpty) ...[_summaryCard(), const SizedBox(height: 16)],
         SectionCard(title: 'Details', child: Column(children: [
           _VehiclePicker(controller: _vehicle, onChanged: () => setState(() => _touched = true)), const SizedBox(height: 12),
           TextField(controller: _notes, maxLength: 500, maxLines: 3, decoration: deco('Note or reference', help: 'Optional. Only staff see this; it is not printed.')),
         ])),
-        if (_touched && problems.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(10)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final p in problems) Text('• $p', style: const TextStyle(color: InaivoColors.amber))]))),
+        if (_touched && problems.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: InfoBanner(tone: Tone.wait, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final p in problems) Text('• $p')]))),
         const SizedBox(height: 16),
         Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(200, 48)), onPressed: problems.isEmpty && !_saving && (widget.id != null || _customer != null) ? _save : null, icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'Saving…' : (widget.id == null && _issueNow ? (_payAmount.text.trim().isNotEmpty ? 'Save, issue and record payment' : 'Save and issue invoice') : 'Save draft and preview')))),
       ]));
@@ -453,5 +484,29 @@ class _ProductCard extends StatelessWidget {
         LayoutBuilder(builder: (c, box) => box.maxWidth >= 360 ? Row(children: [Expanded(child: add), const SizedBox(width: 10), Expanded(flex: 2, child: comp)])
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [add, const SizedBox(height: 10), comp])),
       ])));
+  }
+}
+
+/// "Issue invoice now" / "Save as draft": two explicit choices with what each one does, in place of a bare switch (web: the Issue / Draft radio pair).
+class _ModeChoice extends StatelessWidget {
+  final bool issueNow; final ValueChanged<bool> onChanged;
+  const _ModeChoice({required this.issueNow, required this.onChanged});
+  @override
+  Widget build(BuildContext context) {
+    Widget opt(Key k, bool value, String title, String body) {
+      final on = issueNow == value;
+      return Semantics(inMutuallyExclusiveGroup: true, selected: on, button: true, label: '$title. $body', excludeSemantics: true, child: InkWell(key: k, borderRadius: BorderRadius.circular(12), onTap: () => onChanged(value), child: AnimatedContainer(
+        duration: Motion.reduced(context) ? Duration.zero : Motion.fast, constraints: const BoxConstraints(minHeight: 56), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(color: on ? InaivoColors.forestTint : Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: on ? InaivoColors.forest : InaivoColors.line, width: 1.5)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(padding: const EdgeInsets.only(top: 2), child: Icon(on ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 20, color: on ? InaivoColors.forest : InaivoColors.inkMuted)), const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)), const SizedBox(height: 2), Text(body, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5, height: 1.3))])),
+        ]))));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('What happens when you save?', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+      opt(const Key('mode-issue'), true, 'Issue invoice now', 'Creates the numbered invoice and records any payment.'), const SizedBox(height: 8),
+      opt(const Key('mode-draft'), false, 'Save as draft', 'Keeps an unnumbered draft to check and issue later. No payment can be recorded yet.'),
+    ]);
   }
 }

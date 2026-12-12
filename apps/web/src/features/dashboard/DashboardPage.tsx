@@ -39,8 +39,8 @@ function AdminDashboard() {
       <div style={{ marginBottom: 18 }}><NotificationsCard /></div>
       <div className="x-grid stats" style={{ marginBottom: 18 }}>
         {!d ? Array.from({ length: 8 }, (_, i) => <div key={i} className="x-card x-card-pad"><Skeleton h={14} w="50%" /><div style={{ height: 10 }} /><Skeleton h={28} w="35%" /></div>) : <>
-          <StatCard label="Total products" value={d.products.total} icon="package" tone="teal" to="/products" hint={`${d.products.pending} pending · ${d.products.inactive} inactive`} />
-          <StatCard label="Active products" value={d.products.approved} icon="check" to="/products" hint="Approved and on sale" />
+          <StatCard label="All products" value={d.products.total} icon="package" tone="teal" to="/products" hint={`${d.products.approved} approved · ${d.products.inactive} inactive · ${d.products.pending} pending · ${d.products.rejected} rejected`} />
+          <StatCard label="Approved products" value={d.products.approved} icon="check" to="/products" hint="Approved and on sale; inactive ones are not counted" />
           <StatCard label="Customers" value={d.people.customers} icon="store" tone="violet" to="/customers" hint="Active shops" />
           <StatCard label="Office staff" value={d.people.officeStaff} icon="briefcase" tone="info" to="/office-staff" hint="Active accounts" />
           <StatCard label="Salesmen" value={d.people.salesmen} icon="truck" tone="rose" to="/salesmen" hint="Active accounts" />
@@ -68,7 +68,7 @@ function AdminDashboard() {
             {can("product:write") && <Link to="/products/new"><Icon name="plus" />Add product</Link>}
             {can("user:create:staff") && <Link to="/users/new"><Icon name="users" />Create user</Link>}
             {can("user:create:customer") && <Link to="/users/new?role=CUSTOMER"><Icon name="store" />Add customer</Link>}
-            <button disabled title="Stock inward is under development"><Icon name="inbox" />Record stock inward <span className="x-pill" style={{ marginLeft: "auto", background: "#eceae0", color: "#6a776e" }}>Soon</span></button>
+            {can("inventory:write") && <Link to="/inventory/inwards/new"><Icon name="inbox" />Record stock inward</Link>}
             <Link to="/products"><Icon name="package" />View products</Link>
             <Link to="/agency"><Icon name="building" />Manage agency profile</Link>
           </div></Card>
@@ -78,7 +78,7 @@ function AdminDashboard() {
       <div className="x-grid cols-2" style={{ marginTop: 18 }}>
         <Card><CardHead title="Sales and collections" sub="From recorded orders and confirmed payments" /><div className="x-card-pad">
           {!d ? <Skeleton h={80} /> : !d.sales.hasData ? <EmptyState icon="trend" title="No sales recorded yet">Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.</EmptyState> : (
-            <div className="x-grid cols-2"><div><div className="muted small">Orders</div><div className="x-stat-value">{d.sales.orders}</div></div><div><div className="muted small">Payments received</div><div className="x-stat-value">{d.sales.payments}</div></div><div><div className="muted small">Invoiced</div><div className="x-stat-value">{money(d.sales.invoicedTotal)}</div></div><div><div className="muted small">Collected</div><div className="x-stat-value">{money(d.sales.collectedTotal)}</div></div></div>)}
+            <div className="x-grid cols-2"><div><div className="muted small">Orders</div><div className="x-stat-value">{d.sales.orders}</div></div><div><div className="muted small">Payments received</div><div className="x-stat-value">{d.sales.payments}</div></div><div><div className="muted small">Invoiced (issued invoices)</div><div className="x-stat-value">{money(d.sales.invoicedTotal)}</div>{!!d.sales.draftCount && <div className="muted small" data-testid="draft-note">Not counted: {d.sales.draftCount} draft {d.sales.draftCount === 1 ? "invoice" : "invoices"}, {money(d.sales.draftTotal ?? "0")}</div>}</div><div><div className="muted small">Collected</div><div className="x-stat-value">{money(d.sales.collectedTotal)}</div></div></div>)}
         </div></Card>
         <Card><CardHead title="Best-selling products" sub="By pieces ordered" /><div className="x-card-pad">
           {!d ? <Skeleton h={80} /> : d.bestSellers.length === 0 ? <EmptyState icon="award" title="No sales data yet">The best sellers appear once customers' orders exist.</EmptyState> : <Bars rows={d.bestSellers.map(b => ({ label: b.name, value: b.pieces }))} unit=" pcs" />}

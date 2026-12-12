@@ -2,15 +2,17 @@ import type { ZodSchema } from "zod";
 import { FileOut, LoginResponse, UploadUrlResponse } from "@inaivo/contracts";
 import { useAuth } from "./auth-store.ts";
 
-// Empty = same origin (Vite dev proxy to a local backend). Set VITE_API_BASE_URL to use a hosted backend.
-const BASE = `${String(import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "")}/api/v1`;
+// The production API on Render is the default for a production build. VITE_API_BASE_URL aims a build at another https API. In `vite dev` an empty value means "same origin":
+// the dev server proxies /api to Render (see vite.config.ts), so there is no local backend anywhere.
+const PRODUCTION_API = "https://inaivo.onrender.com";
+const BASE = `${String(import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.PROD ? PRODUCTION_API : "")).replace(/\/+$/, "")}/api/v1`;
 
 export const NETWORK_MESSAGE = "Unable to connect to the INAIVO server. Please check your connection and try again.";
 
 export const TIMEOUT_MESSAGE = "The INAIVO server is taking too long to respond. Please try again.";
 
 /** Every request is bounded: a server that never answers must never leave a screen waiting for ever. (Tests shorten these.) Render's free plan can take ~12 s to wake. */
-export const timeouts = { request: 60_000, session: 45_000, upload: 180_000 };   // a sleeping free-plan server measured ~33 s to wake: shorter limits aborted the first request and restarted the wait
+export const timeouts = { request: 60_000, session: 90_000, upload: 180_000 };   // a sleeping free-plan server measured ~33-40 s to wake (39.7 s on 2026-12-03): shorter limits aborted the first request and restarted the wait
 
 /** Wakes a sleeping server in the background as soon as the app opens, so the first real request does not pay the whole cold start. Never throws, never blocks. */
 export function wakeServer(): void {
@@ -58,8 +60,20 @@ async function refreshSession(): Promise<boolean> {
 /** A 401 on these means "wrong credentials / no session", not "access token expired": refreshing would only loop. /auth/me and /auth/change-password do use a token and may refresh. */
 const refreshable = (path: string) => !path.startsWith("/auth/") || path === "/auth/me" || path === "/auth/change-password";
 
+/** Review mode (VITE_REVIEW_MODE=1, set only on a command line for an owner's inspection of real data): every request that is not a read is refused HERE, before it leaves the browser, so
+ *  looking around a live system cannot change it. Signing in, refreshing and signing out are the only exceptions. The server's own checks are untouched and still decide everything else. */
+export const REVIEW_MODE = String(import.meta.env.VITE_REVIEW_MODE ?? "") === "1";
+/** VITE_REVIEW_SOURCE=replica: the preview reads a sanitized LOCAL copy of production data, and the banner says so instead of claiming real production data. */
+export const REVIEW_REPLICA = REVIEW_MODE && String(import.meta.env.VITE_REVIEW_SOURCE ?? "") === "replica";
+const REVIEW_ALLOWED = new Set(["/auth/login", "/auth/refresh", "/auth/logout"]);
+/** What the refusal says depends on what is being reviewed; outside review mode nothing is ever refused, so there is no review wording at all. */
+export const REVIEW_MESSAGE = !REVIEW_MODE ? ""
+  : REVIEW_REPLICA ? "Disabled for review: this action would change the sanitized local copy of production data, so it was not sent."
+  : "Disabled for review: this action would change real production data, so it was not sent.";
+
 async function send(path: string, opts: Opts, retry: boolean): Promise<Response> {
   const { timeoutMs, ...init } = opts;
+  if (REVIEW_MODE) { const m = (init.method ?? "GET").toUpperCase(); if (m !== "GET" && m !== "HEAD" && !REVIEW_ALLOWED.has(path)) throw new ApiError(0, REVIEW_MESSAGE, "REVIEW_READ_ONLY"); }
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const token = useAuth.getState().accessToken;

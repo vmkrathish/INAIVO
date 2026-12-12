@@ -7,7 +7,7 @@ import { Card, ErrorState, PageHeader, PageLoader, SignedImage, Viewable } from 
 
 /** Office staff, salesmen and customers: a static identity card for the agency. Nothing here can be edited, and a row with no value is not shown. */
 export function AgencyCardPage() {
-  const q = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyCard), retry: false });
+  const q = useQuery({ queryKey: ["agency", "card"], queryFn: () => api("/agency/profile", {}, AgencyCard), retry: false });
   if (q.isLoading) return <PageLoader label="Loading agency profile" />;
   if (q.isError || !q.data) return <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
   const a = q.data;

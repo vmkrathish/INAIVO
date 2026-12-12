@@ -19,8 +19,36 @@ def strip_hidden(value, hidden: frozenset[str] = SALESMAN_HIDDEN_KEYS):
     return value
 
 
-def redact_body(body: bytes) -> bytes:
+# Two places where a salesman legitimately sees a figure the global list hides, each released by path and by exact key, never wholesale:
+#   * his own collections ("amount": the cash or UPI he took, not a price), on the payment endpoints;
+#   * the invoice he is collecting against (GET /invoices, /invoices/{id}): the document's own totals and tax lines, which the invoice screen and the printed bill
+#     show to everybody who holds the bill. Retailer-price rules, credit limits, MRPs, pending prices and customer balances stay hidden here too.
+_PAYMENT_AMOUNT_OK = frozenset(SALESMAN_HIDDEN_KEYS - {"amount"})
+INVOICE_DOCUMENT_KEYS = frozenset({"subtotal", "grandTotal", "lineTotal", "taxRate", "hsnCode"})
+_INVOICE_DOCUMENT_OK = frozenset(SALESMAN_HIDDEN_KEYS - INVOICE_DOCUMENT_KEYS)
+
+
+# The delivery screens show the salesman his own collections ("amount") and the bill's line totals he is delivering against: exactly these two keys, on /deliveries only.
+# Prices, MRPs, tax, credit limits and every other hidden key stay stripped there too.
+_DELIVERY_OK = frozenset(SALESMAN_HIDDEN_KEYS - {"amount", "lineTotal"})
+
+
+def _is_delivery_path(path: str) -> bool:
+    return path == "/api/v1/deliveries" or path.startswith("/api/v1/deliveries/")
+
+
+def _is_payment_path(path: str) -> bool:
+    return path.startswith("/api/v1/payments") or (path.startswith("/api/v1/invoices/") and path.endswith("/collections"))
+
+
+def _is_invoice_document_path(path: str) -> bool:
+    parts = [x for x in path.split("/") if x]          # ["api", "v1", "invoices"] (list) or [..., "invoices", "<id>"] (detail); nothing deeper
+    return len(parts) in (3, 4) and parts[:3] == ["api", "v1", "invoices"]
+
+
+def redact_body(body: bytes, path: str = "") -> bytes:
+    hidden = _PAYMENT_AMOUNT_OK if _is_payment_path(path) else _INVOICE_DOCUMENT_OK if _is_invoice_document_path(path) else _DELIVERY_OK if _is_delivery_path(path) else SALESMAN_HIDDEN_KEYS
     try:
-        return json.dumps(strip_hidden(json.loads(body)), separators=(",", ":")).encode()
+        return json.dumps(strip_hidden(json.loads(body), hidden), separators=(",", ":")).encode()
     except ValueError:
         return body

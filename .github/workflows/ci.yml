@@ -1,4 +1,5 @@
-# Not yet run on GitHub: written to mirror the commands verified locally.
+# Runs on every push and pull request. CI only tests: nothing here deploys (Render deploys by itself from `main`).
+# Toolchains are pinned: pnpm 9.12.0 (package.json packageManager), Node 22.23.5, Flutter 3.44.4, Python 3.12, Postgres 16.
 name: ci
 on: [push, pull_request]
 jobs:
@@ -19,12 +20,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
+      # anon / authenticated / service_role exist on every Supabase database; the 0053 and 0055 migration tests grant to and revoke from them, so the CI database needs the same three roles (no login, no password), and the owner is a member of them as Supabase's postgres role is (the RLS check switches into anon and authenticated).
       - name: Create database roles
         run: |
           psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "create role inaivo_owner login password 'ci-owner' createdb" \
             -c "create role inaivo_app login password 'ci-app' nosuperuser nobypassrls" \
             -c "create database inaivo_test owner inaivo_owner" \
-            -c "grant inaivo_app to inaivo_owner with admin option, inherit false, set false"
+            -c "grant inaivo_app to inaivo_owner with admin option, inherit false, set false" \
+            -c "create role anon nologin" -c "create role authenticated nologin" -c "create role service_role nologin" \
+            -c "grant anon, authenticated, service_role to inaivo_owner"
           psql -h localhost -U postgres -d inaivo_test -v ON_ERROR_STOP=1 -c "alter schema public owner to inaivo_owner" -c "grant usage on schema public to inaivo_app"
       - run: pip install -r backend/requirements-dev.txt
       - run: pip-audit -r backend/requirements.txt
@@ -34,10 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # pnpm: no `version:` here. The root package.json `packageManager` (pnpm@9.12.0) is the single source; the action reads it. Naming a version in both places makes the action fail.
       - uses: pnpm/action-setup@v4
-        with: { version: 9 }
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: "22.23.5", cache: pnpm }   # root package.json engines: node >=22.18; exact so a run on a later day uses the same Node
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm test:web
@@ -46,8 +50,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Pinned to the Flutter the project is developed and tested with. `stable` floats: it moved to 3.50, which reports 90 deprecation notices for package:flutter/material.dart
+      # (the 3.47+ move to material_ui) and failed `flutter analyze`. Move this pin on purpose, together with that migration.
       - uses: subosito/flutter-action@v2
-        with: { channel: stable }
+        with: { flutter-version: "3.44.4", channel: stable, cache: true }
       - run: flutter create . --platforms=android,ios
         working-directory: apps/mobile
       - run: rm -f test/widget_test.dart && flutter pub get && flutter analyze && flutter test

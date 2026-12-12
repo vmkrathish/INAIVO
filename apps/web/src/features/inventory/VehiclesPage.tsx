@@ -7,6 +7,7 @@ import { api, apiVoid } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
+import { Icon } from "../../components/Icon.tsx";
 import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, StatusBadge, TextareaField, useToast } from "../../components/ui.tsx";
 import { Availability, emptyLine, INV, Line, LinesEditor, linesInvalid, linesToItems, live, pieces, Qty, StockBadge, useApprovedProducts, useInventoryRefresh } from "./shared.tsx";
 
@@ -29,18 +30,18 @@ export function VehiclesPage() {
           {vq.isLoading ? <SkeletonRows onRetry={() => vq.refetch()} /> : vq.isError ? <ErrorState error={vq.error} onRetry={() => vq.refetch()} /> : (vq.data ?? []).length === 0 ? (
             <EmptyState icon="truck" title="No vehicles yet" action={manage ? <Button icon="plus" onClick={() => setAdding(true)}>Add the first vehicle</Button> : undefined}>Add a vehicle, assign a salesman, then load stock onto it.</EmptyState>
           ) : (
-            <div className="x-table-wrap"><table className="x-table cards" aria-label="Vehicles"><thead><tr><th>Vehicle</th><th>Registration</th><th>Salesman</th><th className="num">Products</th><th className="num">Pieces on board</th><th>Status</th><th /></tr></thead><tbody>
+            <div className="x-table-wrap"><table className="x-table cards x-table--rich" aria-label="Vehicles"><thead><tr><th>Vehicle</th><th>Registration</th><th>Salesman</th><th className="num">Products</th><th className="num">Pieces on board</th><th>Status</th><th /></tr></thead><tbody>
               {vq.data!.map(v => (
                 <tr key={v.id}>
-                  <td className="lead"><span className="name">{v.vehicleName}</span></td><td data-label="Registration">{v.registrationNumber}</td>
-                  <td data-label="Salesman">{v.salesmanName ?? <Badge tone="warn">Not assigned</Badge>}</td>
+                  <td className="lead"><div className="x-veh"><span className="x-veh-ic" aria-hidden="true"><Icon name="truck" /></span><span className="name">{v.vehicleName}</span></div></td><td data-label="Registration"><span className="x-plate">{v.registrationNumber}</span></td>
+                  <td data-label="Salesman">{v.salesmanName ? <span className="x-person"><Icon name="user" />{v.salesmanName}</span> : <Badge tone="warn">Not assigned</Badge>}</td>
                   <td className="num" data-label="Products">{v.productCount}</td><td className="num strong" data-label="Pieces on board">{v.totalPieces.toLocaleString("en-IN")}</td>
                   <td data-label="Status">{v.active ? <Badge tone="success">Active</Badge> : <Badge>Inactive</Badge>}</td>
                   <td className="num"><span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                     <Button sm variant="secondary" onClick={() => setStock(v)}>Stock</Button>
                     {write && v.active && v.salesmanId && <Button sm variant="secondary" onClick={() => setLoading({ v, direction: "LOAD" })}>Load</Button>}
                     {write && v.active && v.salesmanId && v.totalPieces > 0 && <Button sm variant="secondary" onClick={() => setLoading({ v, direction: "UNLOAD" })}>Unload</Button>}
-                    {manage && <Button sm variant="ghost" onClick={() => setAssign(v)}>{v.salesmanId ? "Change salesman" : "Assign salesman"}</Button>}
+                    {manage && <Button sm variant="secondary" icon="user" onClick={() => setAssign(v)}>{v.salesmanId ? "Change salesman" : "Assign salesman"}</Button>}
                   </span></td>
                 </tr>))}
             </tbody></table></div>)}

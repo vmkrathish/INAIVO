@@ -9,10 +9,15 @@ import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
 import 'pdf_actions.dart';
+import '../payments/payment_screens.dart';
+import '../payments/payments_pause.dart';
 
-const _statusOptions = <(String?, String)>[(null, 'All'), ('DRAFT', 'Draft'), ('ISSUED', 'Issued'), ('PARTIALLY_PAID', 'Part paid'), ('PAID', 'Paid'), ('CANCELLED', 'Cancelled')];
+// Same labels as the web list: the ISSUED filter reads "Unpaid"; drafts are staff-only.
+const _statusOptions = <(String?, String)>[(null, 'All'), ('DRAFT', 'Drafts'), ('ISSUED', 'Unpaid'), ('PARTIALLY_PAID', 'Part paid'), ('PAID', 'Paid'), ('CANCELLED', 'Cancelled')];
 const _methodLabel = {'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
-String rs(Object? v) => money(v).replaceFirst('₹', 'Rs. ');
+const _invCols = [TableCol('Invoice', flex: 3), TableCol('Shop', flex: 3), TableCol('Date', flex: 2), TableCol('Order', flex: 2), TableCol('Gross', flex: 2, right: true), TableCol('Payable', flex: 2, right: true), TableCol('Status', flex: 2)];
+const _invColsCustomer = [TableCol('Invoice', flex: 3), TableCol('Date', flex: 2), TableCol('Order', flex: 2), TableCol('Gross', flex: 2, right: true), TableCol('Payable', flex: 2, right: true), TableCol('Status', flex: 2)];
+String rs(Object? v) => money(v);   // one rupee presentation (₹) across the app; amounts are untouched
 
 final invoiceProvider = FutureProvider.autoDispose.family<Json, String>((ref, id) => ref.watch(apiProvider).map('/invoices/$id'));
 
@@ -26,29 +31,34 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'invoice:manage');
-    return PageScaffold(title: 'Invoices', subtitle: 'Drafts, issued invoices and payments',
+    final customer = !canDo(ref, 'order:manage') && !manage && !canDo(ref, 'request:bill:create'), cols = customer ? _invColsCustomer : _invCols;
+    return PageScaffold(title: customer ? 'My invoices' : 'Invoices',
+      subtitle: manage ? 'Create a draft from an order or by hand, check it, then issue it. An issued invoice is never edited: cancel and re-issue instead. Invoices never change stock.' : 'Invoices issued to your shops. Open one to view, print, download or share it.',
       actions: [if (manage) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/invoices/new'), icon: const Icon(Icons.add), label: const Text('New invoice'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SearchField(hint: 'Invoice number, shop or order', onChanged: (v) => setState(() => _search = v)),
+        SearchField(hint: customer ? 'Search invoice number' : 'Search invoice number, shop or order', onChanged: (v) => setState(() => _search = v)),
         const SizedBox(height: 10),
-        ChoiceRow(options: _statusOptions, value: _status, onChanged: (v) => setState(() => _status = v)),
+        ChoiceRow(options: [for (final o in _statusOptions) if (o.$1 != 'DRAFT' || manage) o], value: _status, onChanged: (v) => setState(() => _status = v)),
         const SizedBox(height: 8),
-        ChoiceRow(options: const [(null, 'Any source'), ('ORDER', 'From order'), ('MANUAL', 'Manual')], value: _source, onChanged: (v) => setState(() => _source = v)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          OutlinedButton.icon(onPressed: () async { final d = await pickIsoDate(context, initial: _from); if (d != null) setState(() => _from = d); }, icon: const Icon(Icons.event, size: 18), label: Text(_from == null ? 'From date' : 'From $_from')),
-          OutlinedButton.icon(onPressed: () async { final d = await pickIsoDate(context, initial: _to); if (d != null) setState(() => _to = d); }, icon: const Icon(Icons.event, size: 18), label: Text(_to == null ? 'To date' : 'To $_to')),
-          if (_from != null || _to != null) TextButton(onPressed: () => setState(() { _from = null; _to = null; }), child: const Text('Clear dates')),
-        ]),
+        if (!customer) ...[ChoiceRow(options: const [(null, 'Any source'), ('ORDER', 'From an order'), ('MANUAL', 'Manual')], value: _source, onChanged: (v) => setState(() => _source = v)),
+          const SizedBox(height: 8)],
+        DateRangeRow(from: _from, to: _to, onFrom: (d) => setState(() => _from = d), onTo: (d) => setState(() => _to = d), onClear: () => setState(() { _from = null; _to = null; })),
         const SizedBox(height: 14),
         PagedList(path: '/invoices', query: {'status': _status, 'source': _source, 'search': _search, 'dateFrom': _from, 'dateTo': _to}..removeWhere((_, v) => v == null || v == ''),
           emptyTitle: 'No invoices match', emptyBody: manage ? 'Create a draft from an order or start a manual invoice.' : 'Nothing to show for these filters.',
-          header: (raw) => Text('${raw['total'] ?? 0} invoices · issued total ${rs(raw['issuedTotal'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-          itemBuilder: (c, r) => RecordCard(
-            title: s(r['invoiceNumber'], 'Draft invoice'), subtitle: s(r['shopName']),
-            trailing: Text(r['amountPayable'] == null ? '—' : rs(r['amountPayable']), style: const TextStyle(fontWeight: FontWeight.w700)),
-            lines: ['${dateText(r['invoiceDate'])} · ${r['sourceType'] == 'ORDER' ? 'Order ${s(r['orderNumber'])}' : r['sourceType'] == 'MANUAL' ? 'Manual' : '—'}'],
-            chips: [chip(r['displayStatus'] as String?)], onTap: () => context.go('/invoices/${r['id']}'))),
+          header: (raw) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text.rich(TextSpan(children: [const TextSpan(text: 'Issued in this view: '), TextSpan(text: rs(raw['issuedTotal']), style: const TextStyle(fontWeight: FontWeight.w700)), TextSpan(text: ' · ${plural(n(raw['total']), 'invoice')}')]), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)), const SizedBox(height: 10), TableHead(columns: cols)]),
+          itemBuilder: (c, r) {
+            final order = r['orderNumber'] == null ? 'Manual' : s(r['orderNumber']);
+            final payable = r['amountPayable'] == null ? '—' : rs(r['amountPayable']), gross = r['grandTotal'] == null ? '—' : rs(r['grandTotal']);
+            void open() => context.go('/invoices/${r['id']}');
+            final number = s(r['invoiceNumber'], 'Draft (not numbered)');
+            final shop = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(s(r['shopName']), overflow: TextOverflow.ellipsis), if (r['customerCode'] != null) Text('${r['customerCode']}', style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted), overflow: TextOverflow.ellipsis)]);
+            return AdaptiveRow(columns: cols, onTap: open,
+              cells: [Text(number, style: const TextStyle(fontWeight: FontWeight.w700, color: InaivoColors.forest)), if (!customer) shop, Text(dateText(r['invoiceDate'])), Text(order, overflow: TextOverflow.ellipsis, style: r['orderNumber'] == null ? const TextStyle(color: InaivoColors.inkMuted) : null),
+                Text(gross), Text(payable, style: const TextStyle(fontWeight: FontWeight.w700)), chip(r['displayStatus'] as String?)],
+              narrow: RecordCard(title: number, subtitle: customer ? null : s(r['shopName']), trailing: Text(payable, style: const TextStyle(fontWeight: FontWeight.w700)),
+                lines: ['${dateText(r['invoiceDate'])} · $order · Gross $gross'], chips: [chip(r['displayStatus'] as String?)], onTap: open));
+          }),
       ]));
   }
 }
@@ -94,20 +104,28 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              chip(st), Text('Invoice ${rs(inv['grandTotal'])}'), if (inv['previousOutstanding'] != null) Text('Previous ${rs(inv['previousOutstanding'])}'),
+              chip(st), Text('Current invoice ${rs(inv['grandTotal'])}'), if (inv['previousOutstanding'] != null) Text('Previous outstanding ${rs(inv['previousOutstanding'])}'),
               Text('Total payable ${rs(inv['totalPayable'] ?? inv['amountPayable'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
-              if (live) Text('Paid on this invoice ${rs(inv['paidTotal'])}'), if (live && inv['remainingBalance'] != null) Text('Remaining ${rs(inv['remainingBalance'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (live) Text('Paid ${rs(inv['paidTotal'])}'), if (live && inv['outstanding'] != null) Text('This invoice still due ${rs(inv['outstanding'])}'),
+              if (live && inv['remainingBalance'] != null) Text('Remaining balance ${rs(inv['remainingBalance'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (inv['orderId'] != null) TextButton(key: const Key('invoice-order-link'), style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 24)), onPressed: () => context.go('/orders/${inv['orderId']}'), child: Text('Order ${s(inv['orderNumber'], '')}')),
             ]),
+            if (manage && live && n(inv['pendingOnInvoice']) > 0) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.info, title: '${rs(inv['pendingOnInvoice'])} collected by a salesman is waiting for verification. It does not reduce the balance yet.')),
             if (draft && inv['canIssue'] != true && blockers.isNotEmpty && manage) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.wait, title: 'This draft cannot be issued yet.', lines: blockers)),
             if (draft) const Padding(padding: EdgeInsets.only(top: 12), child: _Banner(tone: Tone.info, title: 'This is a draft preview. It has no invoice number and is not a tax invoice until it is issued. Issuing freezes it and does not change stock.')),
-            if (cancelled) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.bad, title: 'Cancelled${inv['cancelledAt'] != null ? ' on ${dateText(inv['cancelledAt'], time: true)}' : ''}${inv['cancelReason'] != null ? ': ${inv['cancelReason']}' : ''}.')),
-            if (inv['replacesInvoiceId'] != null) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.info, title: 'This replaces ${s(inv['replacesNumber'], 'an earlier invoice')}.')),
+            if (cancelled) Padding(padding: const EdgeInsets.only(top: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _Banner(tone: Tone.bad, title: 'Cancelled${inv['cancelledAt'] != null ? ' on ${dateText(inv['cancelledAt'], time: true)}' : ''}${inv['cancelReason'] != null ? ': ${inv['cancelReason']}' : ''}.${inv['replacedById'] != null ? ' Replaced by a newer invoice.' : ''}'),
+              if (inv['replacedById'] != null) TextButton(key: const Key('invoice-replaced-link'), onPressed: () => context.go('/invoices/${inv['replacedById']}'), child: const Text('Open the newer invoice'))])),
+            if (inv['replacesInvoiceId'] != null) Padding(padding: const EdgeInsets.only(top: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _Banner(tone: Tone.info, title: 'This replaces ${s(inv['replacesNumber'], 'an earlier invoice')}.'),
+              TextButton(key: const Key('invoice-replaces-link'), onPressed: () => context.go('/invoices/${inv['replacesInvoiceId']}'), child: Text('Open ${s(inv['replacesNumber'], 'the earlier invoice')}'))])),
             if (manage && inv['notes'] != null && '${inv['notes']}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text('Note: ${inv['notes']}', style: const TextStyle(color: InaivoColors.inkMuted))),
             const SizedBox(height: 14),
             ActionRow([
               if (manage && draft) actionButton('Edit draft', () => context.go('/invoices/${widget.id}/edit'), icon: Icons.edit_outlined),
               if (manage && draft) actionButton('Issue invoice', inv['canIssue'] == true ? () => _post('issue', 'Invoice issued.') : null, icon: Icons.check, primary: true, busy: _busy == 'issue'),
               if (manage && live && st != 'PAID') actionButton('Record payment', () => _payment(inv), icon: Icons.currency_rupee, primary: true),
+              if (!kPaymentsPaused && !manage && canDo(ref, 'payment:collect') && live && st != 'PAID') actionButton('Record collection', () => _collect(inv), icon: Icons.currency_rupee, primary: true),
               actionButton('Print', () => _pdf(inv, 'print'), icon: Icons.print_outlined, busy: _busy == 'print'),
               actionButton('Download PDF', () => _pdf(inv, 'download'), icon: Icons.download_outlined, busy: _busy == 'download'),
               actionButton(draft ? 'Preview PDF' : 'Open PDF', () => _pdf(inv, 'view'), icon: Icons.visibility_outlined, busy: _busy == 'view'),
@@ -146,6 +164,10 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
     finally { if (mounted) setState(() => _busy = null); }
   }
 
+  Future<void> _collect(Json inv) async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => CollectionDialog(invoiceId: widget.id, outstanding: inv['outstanding'] as String?));
+    if (ok == true) _refresh();
+  }
   Future<void> _payment(Json inv) async {
     final ok = await showDialog<bool>(context: context, builder: (_) => _PaymentDialog(id: widget.id, outstanding: inv['outstanding'] as String?));
     if (ok == true) _refresh();
@@ -156,11 +178,8 @@ class _Banner extends StatelessWidget {
   final Tone tone; final String title; final List<String> lines;
   const _Banner({required this.tone, required this.title, this.lines = const []});
   @override
-  Widget build(BuildContext context) {
-    final (bg, fg) = switch (tone) { Tone.wait => (InaivoColors.amberTint, InaivoColors.amber), Tone.bad => (InaivoColors.brickTint, InaivoColors.brick), _ => (InaivoColors.slateTint, InaivoColors.slate) };
-    return Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: TextStyle(color: fg, fontWeight: FontWeight.w600)), for (final l in lines) Padding(padding: const EdgeInsets.only(top: 3), child: Text('• $l', style: TextStyle(color: fg)))]));
-  }
+  Widget build(BuildContext context) => InfoBanner(tone: tone, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text(title, style: const TextStyle(fontWeight: FontWeight.w600)), for (final l in lines) Padding(padding: const EdgeInsets.only(top: 3), child: Text('• $l'))]));
 }
 
 /// Seller and buyer exactly as the API resolves them (the same data the web sheet and every PDF print): a DRAFT shows the current Agency Profile, an ISSUED invoice its frozen snapshot, so bank details never differ between views. A missing value shows as a dash, never as made-up text.
@@ -175,7 +194,7 @@ class _Parties extends StatelessWidget {
       SectionCard(title: 'Seller', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (a['logoFileId'] != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: _Logo(fileId: '${a['logoFileId']}')),   // no logo saved: nothing is drawn
         FactList([('Agency', txt(a['displayName'] ?? a['legalName'])), ('Address', txt(addr)), ('Phone', txt(a['phone'])), ('Email', txt(a['email'])), ('GSTIN', txt(a['gstin'])), ('FSSAI', txt(a['fssaiNumber'])), ('UPI', txt(a['upiId'])),
-          for (final (k, v) in [('Bank', a['bankName']), ('A/c No.', a['bankAccountNumber']), ('IFSC', a['bankIfsc'])]) if (v != null && '$v'.trim().isNotEmpty) (k, txt(v))]),   // bank rows only for what the saved profile / snapshot has
+          for (final (k, v) in [('Account Number', a['bankAccountNumber']), ('Bank Name', a['bankName']), ('IFSC Code', a['bankIfsc'])]) if (v != null && '$v'.trim().isNotEmpty) (k, txt(v))]),   // bank rows only for what the saved profile / snapshot has
       ])),
       SectionCard(title: 'Bill to', child: FactList([('Shop', txt(b['shopName'] ?? inv['shopName'])), ('Owner', txt(b['ownerName'] ?? inv['ownerName'])), ('Phone', txt(b['phone'])), ('Address', txt(b['address'] ?? b['addressLine1'])), ('GSTIN', txt(b['gstin'])), ('Customer ID', txt(inv['customerCode']))])),
     ]);
@@ -188,8 +207,8 @@ class _Logo extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final url = ref.watch(fileUrlProvider(fileId)).valueOrNull;
-    if (url == null) return const SizedBox(height: 64);
-    return SizedBox(height: 64, child: Align(alignment: Alignment.centerLeft, child: Image.network(url, height: 64, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox(height: 64))));
+    if (url == null) return const SizedBox(height: 80);
+    return SizedBox(height: 80, child: Align(alignment: Alignment.centerLeft, child: Image.network(url, height: 80, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox(height: 80))));
   }
 }
 
@@ -281,20 +300,22 @@ class _PaymentDialog extends ConsumerStatefulWidget {
 class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
   late final _amount = TextEditingController(text: widget.outstanding ?? ''), _ref = TextEditingController(); String _method = 'CASH'; bool _busy = false;
   @override void dispose() { _amount.dispose(); _ref.dispose(); super.dispose(); }
-  bool get _valid => RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(_amount.text.trim()) && (double.tryParse(_amount.text.trim()) ?? 0) > 0;
+  bool get _amountOk => RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(_amount.text.trim()) && (double.tryParse(_amount.text.trim()) ?? 0) > 0;
+  bool get _valid => _amountOk && (_method != 'UPI' || validUpiRef(_ref.text));
+  final _key = newKey();   // one key per dialog: a retry never records the payment twice
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Record payment'), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, children: [
     TextField(controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(() {}),
-      decoration: deco('Amount received', prefix: '₹ ', help: widget.outstanding == null ? null : 'Outstanding: ${rs(widget.outstanding)}').copyWith(errorText: _amount.text.isNotEmpty && !_valid ? 'Enter an amount with at most 2 decimals' : null)),
+      decoration: deco('Amount received', prefix: '₹ ', help: widget.outstanding == null ? null : 'This invoice still due: ${rs(widget.outstanding)}. Anything more settles the shop’s older unpaid invoices, oldest first.').copyWith(errorText: _amount.text.isNotEmpty && !_amountOk ? 'Enter an amount with at most 2 decimals' : null)),
     const SizedBox(height: 12),
     DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: [for (final e in _methodLabel.entries) DropdownMenuItem(value: e.key, child: Text(e.value))], onChanged: (v) => setState(() => _method = v ?? 'CASH')),
     const SizedBox(height: 12),
-    TextField(controller: _ref, maxLength: 150, decoration: deco('Reference', help: 'Optional: UPI transaction id, cheque number, and so on.')),
+    TextField(controller: _ref, maxLength: 150, onChanged: (_) => setState(() {}), decoration: deco(_method == 'UPI' ? 'UPI transaction reference' : 'Reference', help: _method == 'UPI' ? 'Required: 6-40 letters or digits.' : 'Optional: cheque number, and so on.').copyWith(errorText: _method == 'UPI' && _ref.text.isNotEmpty && !validUpiRef(_ref.text) ? '6-40 letters or digits (. _ @ / - allowed)' : null)),
   ]), actions: [
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
     FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _valid && !_busy ? () async {
       setState(() => _busy = true);
-      final ok = await runAction(context, () => ref.read(apiProvider).post('/invoices/${widget.id}/payments', {'amount': _amount.text.trim(), 'method': _method, if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()}), success: 'Payment recorded.');
+      final ok = await runAction(context, () => ref.read(apiProvider).postWith('/invoices/${widget.id}/payments', {'amount': _amount.text.trim(), 'method': _method, if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()}, headers: {'Idempotency-Key': _key}), success: 'Payment recorded.');
       if (!context.mounted) return;
       if (ok) { Navigator.pop(context, true); } else { setState(() => _busy = false); }
     } : null, child: Text(_busy ? 'Saving…' : 'Record payment')),

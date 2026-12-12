@@ -27,7 +27,7 @@ class _ReturnsState extends ConsumerState<ReturnsScreen> {
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'return:manage'), request = canDo(ref, 'return:request');
-    return PageScaffold(title: 'Returns', subtitle: manage ? 'Decide what happens to goods customers send back' : 'Ask to return delivered goods',
+    return PageScaffold(title: 'Returns', subtitle: manage ? 'Decide what happens to returned goods. Only goods you mark as good go back on sale.' : 'Request a return for goods you received.',
       actions: [if (request) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _new, icon: const Icon(Icons.undo), label: const Text('Request a return'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ChoiceRow(options: const [(null, 'All'), ('REQUESTED', 'Requested'), ('APPROVED', 'Approved'), ('COMPLETED', 'Completed'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
@@ -140,7 +140,7 @@ class _ClosingState extends ConsumerState<ClosingScreen> {
     return PageScaffold(title: review ? 'Vehicle closings' : 'Daily closing', subtitle: review ? "Compare each vehicle's count with the books. A difference becomes an adjustment that an administrator approves; stock never changes here." : 'Count what is left on your vehicle at the end of the day.',
       actions: [if (submit) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () async { final ok = await showDialog<bool>(context: context, builder: (_) => const _CountDialog()); if (ok == true) setState(() => _gen++); }, icon: const Icon(Icons.check), label: const Text("Start today's count"))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ChoiceRow(options: review ? const [('OPEN', 'To review'), ('REVIEWED', 'Reviewed'), ('REJECTED', 'Sent back'), ('ALL', 'All')] : const [('ALL', 'All'), ('SUBMITTED', 'Submitted'), ('REVIEWED', 'Reviewed'), ('REJECTED', 'Sent back')], value: review || _tab != 'OPEN' ? _tab : 'ALL', onChanged: (v) => setState(() => _tab = v ?? 'ALL')), const SizedBox(height: 14),
+        ChoiceRow(options: review ? const [('OPEN', 'To review'), ('REVIEWED', 'Reviewed'), ('REJECTED', 'Sent back'), ('ALL', 'All')] : const [('ALL', 'All'), ('REJECTED', 'Sent back')], value: review || _tab != 'OPEN' ? _tab : 'ALL', onChanged: (v) => setState(() => _tab = v ?? 'ALL')), const SizedBox(height: 14),
         PagedList(key: ValueKey('$_gen$_tab'), path: '/closings', query: {'status': status}..removeWhere((_, v) => v == null), emptyTitle: 'No closings here',
           itemBuilder: (c, r) => RecordCard(title: s(r['closingNumber']), subtitle: '${dateText(r['closingDate'])} · ${s(r['vehicleName'])} (${s(r['registrationNumber'])})', trailing: chip(r['stage'] as String?),
             lines: [if (review) s(r['salesmanName']), if (review) n(r['varianceLines']) == 0 ? 'Differences: none' : 'Differences: ${r['varianceLines']} lines · ${signed(n(r['variancePieces']))} pcs'].where((e) => e.isNotEmpty).toList(),

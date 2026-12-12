@@ -115,7 +115,7 @@ describe("Create Bill: product cards", () => {
     const hits = await screen.findAllByTestId("product-hit"); expect(hits).toHaveLength(2);
     expect(within(hits[0]!).getByText(PRODUCT.name)).toBeTruthy();
     expect(within(hits[0]!).getByText(/COKE125 · Coca-Cola · 12 pieces per case/)).toBeTruthy();
-    expect(within(hits[0]!).getByText(/Approved Rs\.480\.00 per case · Available: 50 cases \(600 pieces\)/)).toBeTruthy();
+    expect(within(hits[0]!).getByText(/Approved ₹480\.00 per case · Available: 50 cases \(600 pieces\)/)).toBeTruthy();
     await waitFor(() => expect(calls.some(c => (c.url + (c.body ?? "")).includes(FILE))).toBe(true));   // the real stored file is requested
     expect(within(hits[1]!).queryByRole("img")).toBeNull();                                                // no dummy picture
     const add = within(hits[0]!).getByRole("button", { name: "Add" }), comp = within(hits[0]!).getByRole("button", { name: /Add as complementary/ });
@@ -158,7 +158,7 @@ describe("Create Bill: separate Cases and Loose Pieces boxes and the godown stoc
   it("500000 cases becomes the available maximum and the amount follows the corrected quantity", async () => {
     const q = await addCoke(); q.type("500000");
     expect(pcs(q.value(), 12)).toBe(600); expect(hint()).toBe("50 cases = 600 pieces");
-    expect(screen.getByTestId("line-total").textContent).toBe("Rs.24,000.00");                 // 50 cases x Rs.480
+    expect(screen.getByTestId("line-total").textContent).toBe("₹24,000.00");                 // 50 cases x ₹480
     expect(screen.queryByTestId("use-max")).toBeNull();                                         // nothing is over any more
   });
 });

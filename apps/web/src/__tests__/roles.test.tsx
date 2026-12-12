@@ -174,13 +174,20 @@ describe("staff account creation is for the Admin only", () => {
       expect((await screen.findAllByRole("link", { name: label })).length).toBeGreaterThan(0);
     }
   });
-  it("People menu: Office staff see Customers only even with an old-server user:read; Admin sees a single Users entry", () => {
+  it("People menu: Office staff see Customers only even with an old-server user:read; Admin sees a single Users entry plus Customers", () => {
     as(OFFICE_OLD_SERVER); layout();
     expect(has(/^Users/)).toBe(false); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false);
     cleanup(); as({ ...OFFICE_OLD_SERVER, permissions: [...OFFICE_OLD_SERVER.permissions, "user:read:customer"] }); layout();
     expect(has(/^Customers/)).toBe(true); expect(has(/^Users/)).toBe(false); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false);
     cleanup(); as(ADMIN); layout();
-    // Administrators get one Users entry; Office Staff, Salesmen and Customers are reached through its filters.
-    expect(has(/^Users/)).toBe(true); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false); expect(has(/^Customers/)).toBe(false);
+    // Administrators get one Users entry (Office Staff and Salesmen are reached through its filters) and the Customers module.
+    expect(has(/^Users/)).toBe(true); expect(has(/Office Staff/)).toBe(false); expect(has(/^Salesmen/)).toBe(false); expect(has(/^Customers/)).toBe(true);
+  });
+
+  it("People menu: a Customer-role account never sees Customers or Users, and a Salesman sees Customers", () => {
+    as({ role: "CUSTOMER", permissions: ["order:create:own"] }); layout();
+    expect(has(/^Customers/)).toBe(false); expect(has(/^Users/)).toBe(false);
+    cleanup(); as({ role: "SALESMAN", permissions: ["user:read:customer"] }); layout();
+    expect(has(/^Customers/)).toBe(true); expect(has(/^Users/)).toBe(false);
   });
 });

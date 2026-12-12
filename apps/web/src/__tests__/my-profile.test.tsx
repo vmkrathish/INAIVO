@@ -64,7 +64,7 @@ describe("My profile", () => {
 
 describe("Agency profile placeholders", () => {
   it("has no fake GSTIN example or 'pending database update' wording", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async input => String(input).includes("capabilities") ? json({ agencyAddressDetail: false }) : json({ legalName: "", displayName: "SRS Agency", gstin: null, addressLine1: "", addressLine2: null, locality: null, city: "", district: null, state: "", postalCode: "", countryCode: "IN", phone: "", email: "", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", taxEnabled: true, ownerName: "M Kumar", logoFileId: null, updatedAt: "2026-11-14T00:00:00Z" }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => String(input).includes("capabilities") ? json({ agencyAddressDetail: false }) : json({ legalName: "", displayName: "SRS Agency", gstin: null, addressLine1: "", addressLine2: null, locality: null, city: "", district: null, state: "", postalCode: "", countryCode: "IN", phone: "", email: "", invoicePrefix: "INV", invoiceFooter: null, timezone: "Asia/Kolkata", currencyCode: "INR", ownerName: "M Kumar", logoFileId: null, updatedAt: "2026-11-14T00:00:00Z" }));
     const { container } = mount(<AgencyPage />);
     await screen.findByDisplayValue("SRS Agency");
     const gstin = screen.getByLabelText(/GSTIN/) as HTMLInputElement;

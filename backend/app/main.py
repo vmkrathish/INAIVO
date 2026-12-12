@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.context import client_ip_var, request_id_var
 from app.core.db import engine
 from app.core.logging import configure_logging
+from app.core.ratelimit import client_ip, configure as configure_ratelimit
 from app.security.redact import redact_body
 from app.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE
 
@@ -36,15 +37,21 @@ def _error(status: int, code: str, message: str, headers: dict | None = None) ->
     return JSONResponse({"code": code, "message": message, "requestId": request_id_var.get()}, status_code=status, headers=headers)
 
 
+LOCAL_ORIGIN_REGEX = r"^http://(localhost|127\.0\.0\.1):\d{2,5}$"
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging()
+    configure_ratelimit(settings.rate_limit_enabled, settings.trusted_proxy_cidrs)   # RATE_LIMIT_ENABLED and TRUSTED_PROXY_CIDRS take effect here (they were never wired before)
 
     app = FastAPI(title="INAIVO API", version="0.4.0",
                   docs_url=None if settings.is_production else "/api/docs",
                   redoc_url=None, openapi_url=None if settings.is_production else "/api/openapi.json")
 
-    app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=False,
+    # `flutter run -d chrome` serves the app on a random localhost port, so outside production any http://localhost:<port> or 127.0.0.1:<port> page may call the API
+    # (the app sends a Bearer header, never cookies, so this exposes nothing a local page could not already do). Production keeps the explicit CORS_ORIGINS list only.
+    app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_origin_regex=None if settings.is_production else LOCAL_ORIGIN_REGEX, allow_credentials=False,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
                        expose_headers=["X-Request-ID"], max_age=600)
@@ -54,7 +61,7 @@ def create_app() -> FastAPI:
         incoming = request.headers.get("x-request-id", "")
         rid = incoming if _RID.match(incoming) else uuid.uuid4().hex
         request_id_var.set(rid)
-        client_ip_var.set(_valid_ip(request.client.host if request.client else None))
+        client_ip_var.set(_valid_ip(client_ip(request)))
         started = time.perf_counter()
         try:
             response = await call_next(request)
@@ -65,7 +72,7 @@ def create_app() -> FastAPI:
         if p0 is not None and p0.role == "SALESMAN" and 200 <= response.status_code < 300 and response.headers.get("content-type", "").startswith("application/json"):
             body = b"".join([chunk async for chunk in response.body_iterator])   # a salesman never receives price fields, whatever the endpoint returns
             headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
-            response = Response(redact_body(body), status_code=response.status_code, headers=headers, media_type="application/json")
+            response = Response(redact_body(body, request.url.path), status_code=response.status_code, headers=headers, media_type="application/json")
         response.headers["X-Request-ID"] = rid
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -87,8 +94,8 @@ def create_app() -> FastAPI:
     async def http_error(request: Request, exc: StarletteHTTPException):
         d = exc.detail
         if isinstance(d, dict) and "code" in d:
-            return _error(exc.status_code, d["code"], d["message"])
-        return _error(exc.status_code, "HTTP_ERROR", str(d))
+            return _error(exc.status_code, d["code"], d["message"], headers=exc.headers)
+        return _error(exc.status_code, "HTTP_ERROR", str(d), headers=exc.headers)
 
     def _field_message(e: dict) -> str:
         """A sentence a person can act on, per field. Never includes the submitted value."""
@@ -112,9 +119,17 @@ def create_app() -> FastAPI:
         r.headers["content-length"] = str(len(r.body))
         return r
 
+    def _environment() -> dict:
+        """Which environment this API is. A label only: never a host, user, password or connection string."""
+        from urllib.parse import urlparse
+        s = get_settings()
+        host = (urlparse(s.database_url.replace("postgresql+psycopg://", "postgresql://")).hostname or "").lower()
+        local = host in ("localhost", "127.0.0.1", "::1", "") or host.endswith(".localhost")
+        return {"env": s.env, "database": "local" if local else "remote"}
+
     @app.get("/api/v1/health", tags=["health"])
     def health():
-        return {"status": "ok"}
+        return {"status": "ok", "environment": _environment()}
 
     @app.get("/api/v1/health/ready", tags=["health"])
     def ready():
@@ -131,7 +146,7 @@ def create_app() -> FastAPI:
         s = get_settings()
         storage = "configured" if s.supabase_url and s.supabase_service_role_key is not None else "not_configured"  # a yes or no only; never the values
         if all(v == "ok" for v in checks.values()):
-            return {"status": "ready", "checks": checks, "storage": storage}
+            return {"status": "ready", "checks": checks, "storage": storage, "environment": _environment()}
         return JSONResponse({"status": "not_ready", "checks": checks, "requestId": request_id_var.get()}, status_code=503)
 
     app.include_router(api_router)

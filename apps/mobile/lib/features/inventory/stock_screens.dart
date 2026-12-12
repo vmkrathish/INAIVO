@@ -68,7 +68,11 @@ class _GodownState extends ConsumerState<GodownStockScreen> {
           header: (raw) {
             final sum = (raw['summary'] as Map?)?.cast<String, dynamic>() ?? {}, cats = rows(raw['categories']);
             if (_categories.isEmpty && cats.isNotEmpty) { WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _categories = cats); }); }
-            return StockSummaryTiles(sum);
+            final empty = n(sum['totalPieces']) == 0;   // the web banner: shown while no genuine stock inward has been approved
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (empty) ...[const InfoBanner(key: ValueKey('stock-not-verified'), tone: Tone.wait, text: 'Stock is not verified yet. No genuine stock inward has been recorded, so every product shows zero. Counts appear here only after a real stock inward is approved.'), const SizedBox(height: 12)],
+              StockSummaryTiles(sum),
+            ]);
           },
           itemBuilder: (c, r) => StockProductCard(r: r,
             onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ProductStockSheet(row: r, canEdit: write, onSaved: () => setState(() { _gen++; })))))
@@ -122,14 +126,14 @@ class InwardsScreen extends ConsumerStatefulWidget {
 class _InwardsState extends ConsumerState<InwardsScreen> {
   String? _status; String _search = '';
   @override
-  Widget build(BuildContext context) => PageScaffold(title: 'Stock inward', subtitle: 'Goods received into the godown. Stock changes only when an inward is approved.',
+  Widget build(BuildContext context) => PageScaffold(title: 'Stock Inward', subtitle: 'Goods received from suppliers. An inward adds nothing to the godown until an administrator approves it, and an inward can be approved only once.',
     actions: [if (canDo(ref, 'inventory:write')) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/inwards/new'), icon: const Icon(Icons.add), label: const Text('New inward'))],
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SearchField(hint: 'Inward number or supplier invoice', onChanged: (v) => setState(() => _search = v)), const SizedBox(height: 10),
       ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
       PagedList(path: '/inventory/inwards', query: {'status': _status, 'search': _search}..removeWhere((_, v) => v == null || v == ''), emptyTitle: 'No inwards yet',
         itemBuilder: (c, r) => RecordCard(title: s(r['inwardNumber']), subtitle: '${dateText(r['inwardDate'])} · ${s(r['supplier'], 'No supplier')}', trailing: chip(r['status'] as String?),
-          lines: ['${n(r['itemCount'])} products · ${whole(r['totalPieces'])} pieces · by ${s(r['submittedByName'])}'], onTap: () => context.go('/inventory/inwards/${r['id']}'))),
+          lines: ['${plural(n(r['itemCount']), 'product')} · ${plural(n(r['totalPieces']), 'piece')} · by ${s(r['submittedByName'])}'], onTap: () => context.go('/inventory/inwards/${r['id']}'))),
     ]));
 }
 

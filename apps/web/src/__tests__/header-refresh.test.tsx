@@ -49,7 +49,7 @@ describe("web refresh", () => {
     const img = await waitFor(() => { const e = document.querySelector("img"); expect(e).not.toBeNull(); return e!; });
     fireEvent.error(img);
     await waitFor(() => expect(n("/files/download-urls")).toBe(2));
-    fireEvent.error(document.querySelector("img")!);
+    // the renewed link is the same address, so the browser would not retry it: the fallback shows at once instead of leaving a broken picture
     await waitFor(() => expect(screen.getByTestId("fb")).toBeTruthy());
     expect(n("/files/download-urls")).toBe(2);
   });

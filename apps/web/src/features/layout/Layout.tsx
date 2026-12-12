@@ -5,30 +5,31 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePullToRefresh } from "../../lib/pullToRefresh.ts";
 import { refreshAgency } from "../agency/RefreshProfile.tsx";
 import { Approvals, AgencyHeader, RequestCounts } from "@inaivo/contracts";
-import { api, apiVoid } from "../../lib/api.ts";
+import { api, apiVoid, REVIEW_MODE, REVIEW_REPLICA } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { initials, ROLE_LABEL } from "../../lib/format.ts";
 import { Icon } from "../../components/Icon.tsx";
 import { ResetCount } from "../auth/PasswordResetRequestsPage.tsx";
 import { SignedImage } from "../../components/ui.tsx";
 import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
+import { PAYMENTS_PAUSED } from "../../lib/features.ts";
 
-interface Item { to?: string; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "billreq" | "custreq" | "pwreset" }
+interface Item { to?: string; paused?: boolean; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "billreq" | "custreq" | "pwreset" }
 const NAV: { title: string; items: Item[] }[] = [
   { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
   { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN", "CUSTOMER"] },
     { to: "/manufacturers", label: "Manufacturers", icon: "factory", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
   { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:create:staff" },
     // Administrators reach every account type through Users. Office staff and salesmen cannot open Users (it needs user:create:staff), so they keep the Customers page they already had.
-    { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer", hideFor: ["ADMIN"] }] },
+    { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer" }] },
   { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
     { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/dispatches", label: "Route Dispatches", icon: "truck", perm: "dispatch:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },
     { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
     { to: "/my-stock", label: "My Stock", icon: "warehouse", perm: "stock:mine" }] },
-  { title: "Business Operations", items: [{ to: "/shop", label: "Shop", icon: "store", perm: "order:place" }, { to: "/bill-requests", label: "Bill Requests", icon: "rupee", anyOf: ["request:bill:create", "request:review"], badge: "billreq" }, { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }, { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices/new", label: "Create Bill", icon: "plus", perm: "invoice:manage" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] }, { label: "Deliveries", icon: "truck" }, { label: "Payments", icon: "wallet" }, { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" }] },
-  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/password-reset-requests", label: "Password Reset Requests", icon: "shield", perm: "user:reset-password", badge: "pwreset" }, { to: "/agency", label: "Agency Profile", icon: "building", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/my-profile", label: "My Profile", icon: "user" }, { label: "Settings", icon: "sliders" }] },
+  { title: "Business Operations", items: [{ to: "/shop", label: "Shop", icon: "store", perm: "order:place" }, { to: "/bill-requests", label: "Bill Requests", icon: "rupee", anyOf: ["request:bill:create", "request:review"], badge: "billreq" }, { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }, { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices/new", label: "Create Bill", icon: "plus", perm: "invoice:manage" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] }, { to: "/deliveries", label: "Deliveries", icon: "truck", perm: "delivery:read" }, PAYMENTS_PAUSED ? { label: "Payments", icon: "wallet", perm: "payment:read", paused: true } : { to: "/payments", label: "Payments", icon: "wallet", perm: "payment:read" }, { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" }] },
+  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/password-reset-requests", label: "Password Reset Requests", icon: "shield", perm: "user:reset-password", badge: "pwreset" }, { to: "/agency", label: "Agency Profile", icon: "building", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/my-profile", label: "My Profile", icon: "user" }, { to: "/settings", label: "Settings", icon: "sliders", perm: "settings:read" }] },
 ];
-const TITLES: [string, string][] = [["/dispatches/new", "Route dispatch"], ["/dispatches", "Route dispatches"], ["/invoices/new", "Create bill"], ["/routes", "Routes"], ["/invoices", "Invoices"], ["/bill-requests", "Bill requests"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
+const TITLES: [string, string][] = [["/settings", "Settings"], ["/deliveries", "Deliveries"], ["/dispatches/new", "Route dispatch"], ["/dispatches", "Route dispatches"], ["/invoices/new", "Create bill"], ["/routes", "Routes"], ["/invoices", "Invoices"], ["/bill-requests", "Bill requests"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
   ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/password-reset-requests", "Password reset requests"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
 
 /** The agency name and logo in the header. Only staff can open the Agency Profile; salesmen and customers just see the branding. */
@@ -45,7 +46,7 @@ export function Layout() {
   const burgerRef = useRef<HTMLButtonElement>(null);
   const loc = useLocation(), nav = useNavigate(), menuRef = useRef<HTMLDivElement>(null);
   const staff = user.permissions.includes("product:write");
-  const agency = useQuery({ queryKey: ["agency", "profile"], queryFn: () => api("/agency/profile", {}, AgencyHeader), retry: false });
+  const agency = useQuery({ queryKey: ["agency", "header"], queryFn: () => api("/agency/profile", {}, AgencyHeader), retry: false });
   const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api("/approvals", {}, Approvals), enabled: staff, refetchInterval: 30_000, retry: false });
   const resetAdmin = user.permissions.includes("user:reset-password");
   const resets = useQuery({ queryKey: ["password-reset-count"], queryFn: () => api("/password-reset-requests/count", {}, ResetCount), enabled: resetAdmin, refetchInterval: 30_000, retry: false });
@@ -81,7 +82,7 @@ export function Layout() {
                 <div className="x-nav-title">{g.title}</div>
                 {items.map(i => i.to
                   ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive && !(i.to === "/invoices" && loc.pathname === "/invoices/new") ? " active" : ""}`}><Icon name={i.icon} />{i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
-                  : <div key={i.label} className="x-nav-item soon" title="Under development" aria-disabled="true"><Icon name={i.icon} />{i.label}<span className="x-pill">Soon</span></div>)}
+                  : <div key={i.label} className="x-nav-item soon" title={i.paused ? `${i.label} is paused` : "Under development"} aria-disabled="true"><Icon name={i.icon} />{i.label}<span className="x-pill">{i.paused ? "Paused" : "Soon"}</span></div>)}
               </div>
             );
           })}
@@ -90,6 +91,7 @@ export function Layout() {
       </aside>
       {open && <div className="x-scrim" data-testid="nav-scrim" onClick={() => setOpen(false)} aria-hidden="true" />}
       <div className="x-main">
+        {REVIEW_MODE && <div className="x-review" role="status" data-testid="review-banner"><b>Review mode.</b> {REVIEW_REPLICA ? "You are looking at a sanitized local copy of production data (names, phones, addresses and tax identifiers are masked)." : "You are looking at real production data."} Anything that would create, change, approve, delete or record something is disabled and is not sent to the server.</div>}
         <header className="x-header">
           {!desktop && <button ref={burgerRef} className="x-btn ghost sm x-burger" onClick={() => setOpen(o => !o)} aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="main-nav"><Icon name="menu" /></button>}
           <div className="title">{title}</div><div className="spacer" />

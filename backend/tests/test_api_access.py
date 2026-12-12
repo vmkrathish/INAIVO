@@ -60,11 +60,13 @@ def test_account_creation_rules_by_role(client, world):
 
 def test_catalogue_presents_exactly_the_agreed_pricing_and_nothing_else(client, world):
     pending = world.new_product(approved=False)
+    code = osql("select product_code from products where id = :p", p=world.product)[0][0]   # each product is looked up by its own code: the list is paged and every test product has the same name
+    pending_code = osql("select product_code from products where id = :p", p=pending)[0][0]
     for who in ("cust_user1", "salesman", "office", "admin"):
-        items = client.get("/api/v1/products", headers=hdr(tok(client, world, who))).json()
-        ids = {i["id"] for i in items}
-        assert str(world.product) in ids and str(pending) not in ids, who
-    mine = next(i for i in client.get("/api/v1/products", headers=hdr(tok(client, world, "cust_user1"))).json() if i["id"] == str(world.product))
+        ids = {i["id"] for i in client.get("/api/v1/products", headers=hdr(tok(client, world, who)), params={"search": code}).json()}
+        pending_ids = {i["id"] for i in client.get("/api/v1/products", headers=hdr(tok(client, world, who)), params={"search": pending_code}).json()}
+        assert str(world.product) in ids and str(pending) not in ids and str(pending) not in pending_ids, who
+    mine = next(i for i in client.get("/api/v1/products", headers=hdr(tok(client, world, "cust_user1")), params={"search": code}).json() if i["id"] == str(world.product))
     assert (mine["piecesPerCase"], mine["retailerCasePrice"]) == (9, "300.00")
     # nothing priced per piece for the retailer, and no intermediate (half / quarter case) prices, anywhere in the catalogue shape
     assert not [k for k in mine if "piece" in k.lower() and "price" in k.lower()]
