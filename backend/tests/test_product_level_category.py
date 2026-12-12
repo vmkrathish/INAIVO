@@ -101,3 +101,18 @@ def test_the_product_detail_and_list_report_the_actual_category(client, world):
     assert client.get(f"/api/v1/products/{p['id']}", headers=a).json()["categoryId"] == soda
     row = next(x for x in client.get("/api/v1/products", headers=a, params={"search": p["productCode"]}).json() if x["id"] == p["id"])
     assert row["categoryId"] == soda and row["category"].startswith("S ")
+
+
+def test_an_inactive_or_unknown_category_is_refused_and_the_products_own_category_is_kept(client, world):
+    a = H(client, world, "admin")
+    water, closed = _cat("Water " + uuid.uuid4().hex[:5]), _cat("Closed " + uuid.uuid4().hex[:5], active=False)
+    brand = _brand_with(water)
+    tag = uuid.uuid4().hex[:5]
+    p = _product(client, world, brand, name=f"Keeps its category {tag}")
+    for bad in (closed, str(uuid.uuid4())):
+        r = client.patch(f"/api/v1/products/{p['id']}", headers=a, json={"categoryId": bad})
+        assert r.status_code in (400, 404, 409, 422), r.text
+        assert _cat_of(p["id"]) == water
+    r = client.post("/api/v1/products", headers=a, json=body(world, brandId=brand, approveNow=True, name=f"Refused {tag}", categoryId=closed))
+    assert r.status_code in (400, 404, 409, 422), r.text
+    assert osql("select count(*) from products where name = :n", n=f"Refused {tag}")[0][0] == 0
