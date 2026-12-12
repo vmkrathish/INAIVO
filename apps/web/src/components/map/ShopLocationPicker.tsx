@@ -19,15 +19,16 @@ export default function ShopLocationPicker({ latitude, longitude, addressHint, o
   const el = useRef<HTMLDivElement>(null), map = useRef<LMap | null>(null), pin = useRef<Marker | null>(null), cb = useRef(onChange);
   cb.current = onChange;
   const [query, setQuery] = useState(""), [hits, setHits] = useState<GeoHit[] | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string | null>(null);
-  const [locating, setLocating] = useState(false);
+  const [locating, setLocating] = useState(false), [accuracy, setAccuracy] = useState<number | null>(null);   // metres, known only for a GPS fix; cleared when the pin is moved by hand
 
-  const choosePoint = (lat: number, lng: number, zoom?: number) => { put(lat, lng, zoom); cb.current(six(lat), six(lng)); };
+  const choosePoint = (lat: number, lng: number, zoom?: number) => { setAccuracy(null); put(lat, lng, zoom); cb.current(six(lat), six(lng)); };
 
   const useCurrent = async () => {
     setLocating(true); setMsg(null); setHits(null);
     try {
       const p = await locate();                        // the browser's permission prompt appears here, on the click, and nowhere else
       choosePoint(p.latitude, p.longitude, PIN_ZOOM);
+      if (typeof p.accuracy === "number") setAccuracy(Math.round(p.accuracy));
       setMsg("Pin placed at your current location. Drag it to adjust.");
     } catch (e) { setMsg(geoErrorMessage(e)); }
     finally { setLocating(false); }
@@ -38,7 +39,7 @@ export default function ShopLocationPicker({ latitude, longitude, addressHint, o
     const m = map.current; if (!m) return;
     if (!pin.current) {
       pin.current = L.marker([lat, lng], { draggable: true, icon: pinIcon(), keyboard: true, title: "Shop location. Drag to move." }).addTo(m);
-      pin.current.on("dragend", () => { const p = pin.current!.getLatLng(); cb.current(six(p.lat), six(p.lng)); });
+      pin.current.on("dragend", () => { setAccuracy(null); const p = pin.current!.getLatLng(); cb.current(six(p.lat), six(p.lng)); });
     } else pin.current.setLatLng([lat, lng]);
     if (zoom) m.setView([lat, lng], zoom);
   };
@@ -48,7 +49,7 @@ export default function ShopLocationPicker({ latitude, longitude, addressHint, o
     const lat = Number(latitude), lng = Number(longitude), has = latitude !== "" && longitude !== "" && !shopLocationError(latitude, longitude);
     const m = map.current = makeMap(el.current, has ? [lat, lng] : DEFAULT_CENTER, has ? PIN_ZOOM : DEFAULT_ZOOM);
     if (has) put(lat, lng);
-    m.on("click", e => { put(e.latlng.lat, e.latlng.lng); cb.current(six(e.latlng.lat), six(e.latlng.lng)); });
+    m.on("click", e => { setAccuracy(null); put(e.latlng.lat, e.latlng.lng); cb.current(six(e.latlng.lat), six(e.latlng.lng)); });
     setTimeout(() => m.invalidateSize(), 0);
     return () => { m.remove(); map.current = null; pin.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,7 +93,8 @@ export default function ShopLocationPicker({ latitude, longitude, addressHint, o
         <Field label="Latitude" inputMode="decimal" placeholder="e.g. 13.082680" value={latitude} onChange={e => onChange(e.target.value.trim(), longitude)} error={bad?.startsWith("Latitude") || bad?.startsWith("Enter both") ? bad : undefined} />
         <Field label="Longitude" inputMode="decimal" placeholder="e.g. 80.270700" value={longitude} onChange={e => onChange(latitude, e.target.value.trim())} error={bad?.startsWith("Longitude") ? bad : undefined} />
       </div>
-      <div style={{ marginTop: 8 }}><Button type="button" variant="ghost" sm onClick={() => { setHits(null); setMsg(null); onChange("", ""); }} disabled={!latitude && !longitude}>Clear location</Button></div>
+      {accuracy != null && <div className="muted small" data-testid="gps-accuracy" style={{ marginTop: 8 }}>GPS accuracy: about ±{accuracy} m{accuracy > 100 ? ". That is rough; move the pin onto the shop door if you can." : "."}</div>}
+      <div style={{ marginTop: 8 }}><Button type="button" variant="ghost" sm onClick={() => { setHits(null); setMsg(null); setAccuracy(null); onChange("", ""); }} disabled={!latitude && !longitude}>Clear location</Button></div>
     </div>
   );
 }
