@@ -833,3 +833,21 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-custlist th, .x-custlist td { padding-left: 8px; padding-right: 8px; } .x-custlist code { font-size: 11px; letter-spacing: -.2px; }
 @media (max-width: 1100px) { .x-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .x-review{background:#fff4d6;color:#5b4300;border-bottom:1px solid #e8c766;padding:6px 14px;font-size:13px;text-align:center}
+
+/* Privacy Policy (public page) */
+.x-auth-legal { margin-top: 14px; text-align: center; font-size: 13px; } .x-auth-legal a { font-weight: 500; }
+.x-policy { min-height: 100vh; background: var(--bg); color: var(--ink); padding: 16px; }
+.x-policy-wrap { max-width: 800px; margin: 0 auto; }
+.x-policy-back { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; padding: 8px 4px; }
+.x-policy-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.x-policy-head h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: .01em; line-height: 1.2; }
+.x-policy-lang select { appearance: none; -webkit-appearance: none; border: 1px solid var(--line); border-radius: 999px; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23666' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 14px center; padding: 8px 36px 8px 16px; font: inherit; font-weight: 500; color: var(--ink); cursor: pointer; }
+.x-policy-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.x-policy-body section { margin-top: 22px; }
+.x-policy-body h2 { margin: 0 0 6px; font-size: 18px; font-weight: 700; }
+.x-policy-body p { margin: 6px 0; line-height: 1.65; } .x-policy-body ul { margin: 6px 0; padding-left: 22px; } .x-policy-body li { margin: 6px 0; line-height: 1.65; }
+.x-policy-updated { margin-top: 28px !important; color: var(--muted); font-size: 13px; }
+.x-policy-body[lang="ta"], .x-policy-head h1[lang="ta"] { font-family: "Anek Tamil", "Noto Sans Tamil", var(--font); }
+.x-policy-body[lang="hi"], .x-policy-head h1[lang="hi"] { font-family: "Noto Sans Devanagari", "Anek Devanagari", "Kohinoor Devanagari", var(--font); }
+@media (min-width: 600px) { .x-policy { padding: 28px; } .x-policy-head h1 { font-size: 32px; } }
+@media (min-width: 900px) { .x-policy { padding: 40px; } }
