@@ -53,6 +53,29 @@ describe("Privacy Policy content", () => {
   });
 });
 
+describe("Reviewed Tamil and Hindi corrections", () => {
+  const text = (l: PolicyLanguage) => policyFor(l).sections.flatMap(s => [s.heading, s.intro ?? "", ...s.bullets, s.outro ?? ""]).join("\n");
+  it("Hindi: a hash is described as a changed value, not encryption, and section 7 says how long data is kept", () => {
+    const hi = text("hindi");
+    expect(hi).toContain("एकतरफ़ा बदला हुआ मान (हैश)");
+    expect(hi).not.toContain("एन्क्रिप्टेड मान");
+    expect(hi).toContain("एन्क्रिप्टेड (HTTPS)");   // HTTPS really is encrypted
+    expect(policyFor("hindi").sections[6].heading).toBe("7. भंडारण, सुरक्षा और डेटा रखने की अवधि");
+  });
+  it("Tamil: invoice is இன்வாய்ஸ், role is பங்கு, and legally required sharing is stated plainly", () => {
+    const ta = text("tamil");
+    expect(ta).not.toContain("விலைப்பட்டிய");
+    expect(ta).toContain("இன்வாய்ஸ்");
+    expect(ta).not.toContain("பணிப்பொறுப்பு");
+    expect(ta).toContain("பங்கு");
+    expect(ta).toContain("சட்டப்படி தேவைப்படும் போது தகவல்களைப் பகிர்கிறோம்.");
+    expect(ta).not.toContain("பகிரலாம்");
+  });
+  it("keeps 14 December 2026 as the last-updated date in every language", () => {
+    expect(LANGS.map(l => policyFor(l).lastUpdated)).toEqual(["Last updated: 14 December 2026", "கடைசியாகப் புதுப்பிக்கப்பட்டது: 14 டிசம்பர் 2026", "अंतिम अपडेट: 14 दिसंबर 2026"]);
+  });
+});
+
 describe("Privacy Policy page", () => {
   it("is linked below the Sign in button and opens the policy in English", () => {
     open("/sign-in");
