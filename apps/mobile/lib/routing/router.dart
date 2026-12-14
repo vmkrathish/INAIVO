@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../data/auth_repository.dart';
 import '../design/brand.dart';
 import '../features/auth/password_reset_request_screen.dart';
+import '../features/legal/privacy_policy_screen.dart';
 import '../features/auth/reset_with_code_screen.dart';
 import '../features/admin/password_resets_screen.dart';
 import '../features/auth/sign_in_screen.dart';
@@ -51,6 +52,7 @@ CustomTransitionPage<void> _page(GoRouterState s, Widget child) => CustomTransit
 );
 
 const _public = {'/sign-in', '/request-password-reset', '/reset-password'};
+const _open = {'/privacy-policy'};   // readable by anyone, signed in or not, and without waiting for the saved session to be checked
 const _forced = '/set-password';   // a person on a temporary password sees only this screen until they choose their own
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -63,6 +65,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final status = ref.read(sessionProvider).status;
       final at = state.matchedLocation;
+      if (_open.contains(at)) return null;
       final mustChange = ref.read(sessionProvider).user?.mustChangePassword == true;
       switch (status) {
         case SessionStatus.checking:
@@ -85,6 +88,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: _forced, pageBuilder: (_, s) => _page(s, const ChangePasswordScreen(forced: true))),
       GoRoute(path: '/request-password-reset', pageBuilder: (_, s) => _page(s, const PasswordResetRequestScreen())),
       GoRoute(path: '/reset-password', pageBuilder: (_, s) => _page(s, const ResetWithCodeScreen())),
+      GoRoute(path: '/privacy-policy', pageBuilder: (_, s) => _page(s, const PrivacyPolicyScreen())),
       // Everything after sign-in lives inside the shell: sidebar on desktop, drawer on tablet and phone.
       ShellRoute(
         builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
