@@ -68,15 +68,19 @@ void main() {
     }
   });
 
-  test('nothing sensitive and nothing unverified is claimed; unknown company facts are marked placeholders', () {
+  test('nothing sensitive or unverified is claimed; confirmed organisation details are used; no placeholders or push claims remain', () {
     final everything = [for (final l in PolicyLanguage.values) for (final s in policyFor(l).sections) ...[s.heading, s.intro ?? '', ...s.bullets, s.outro ?? '']].join('\n');
     for (final claim in ['ISO', 'GDPR', 'DPDP', 'SOC 2', '100% secure', 'certified']) { expect(everything.contains(claim), isFalse, reason: claim); }
-    expect(RegExp(r'@[A-Za-z0-9-]+\.[A-Za-z]{2,}').hasMatch(everything), isFalse, reason: 'no real email address is invented');
+    final emails = RegExp(r'[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}').allMatches(everything).map((m) => m.group(0)).toSet();
+    expect(emails, {'vmkrathish@gmail.com'}, reason: 'only the confirmed privacy email appears');
     expect(RegExp(r'\d{10}').hasMatch(everything), isFalse, reason: 'no phone number is invented');
+    expect(everything.contains('[') || everything.contains(']'), isFalse, reason: 'no placeholders remain');
+    for (final w in ['Firebase', 'push', 'Push', 'புஷ்', 'पुश', 'notification token', 'Address', 'முகவரி: ', 'पता:']) { expect(everything.contains(w), isFalse, reason: w); }
     for (final l in PolicyLanguage.values) {
       final contact = policyFor(l).sections.last.bullets;
-      expect(contact, hasLength(3));
-      expect(contact.every((x) => x.contains('[') && x.contains(']')), isTrue, reason: '$l contact lines are placeholders');
+      expect(contact, hasLength(2), reason: '$l contact lines: organisation and email only');
+      expect(contact[0].contains('INAIVO'), isTrue);
+      expect(contact[1].contains('vmkrathish@gmail.com'), isTrue);
     }
   });
 
