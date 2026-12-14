@@ -84,6 +84,22 @@ void main() {
     }
   });
 
+  test('reviewed Tamil and Hindi corrections are in place', () {
+    String all(PolicyLanguage l) => [for (final s in policyFor(l).sections) ...[s.heading, s.intro ?? '', ...s.bullets, s.outro ?? '']].join('\n');
+    final ta = all(PolicyLanguage.tamil), hi = all(PolicyLanguage.hindi);
+    expect(hi.contains('एकतरफ़ा बदला हुआ मान (हैश)'), isTrue);
+    expect(hi.contains('एन्क्रिप्टेड मान'), isFalse, reason: 'a hash is not encryption');
+    expect(hi.contains('एन्क्रिप्टेड (HTTPS)'), isTrue, reason: 'HTTPS really is encrypted and keeps its wording');
+    expect(policyFor(PolicyLanguage.hindi).sections[6].heading, '7. भंडारण, सुरक्षा और डेटा रखने की अवधि');
+    expect(ta.contains('விலைப்பட்டிய'), isFalse, reason: 'invoice is இன்வாய்ஸ், not a price list');
+    expect(ta.contains('இன்வாய்ஸ்'), isTrue);
+    expect(ta.contains('பணிப்பொறுப்பு'), isFalse, reason: 'role is பங்கு');
+    expect(ta.contains('பங்கு'), isTrue);
+    expect(ta.contains('சட்டப்படி தேவைப்படும் போது தகவல்களைப் பகிர்கிறோம்.'), isTrue);
+    expect(ta.contains('பகிரலாம்'), isFalse);
+    for (final l in PolicyLanguage.values) { expect(policyFor(l).lastUpdated.contains('14'), isTrue); expect(policyFor(l).lastUpdated.contains('2026'), isTrue); }
+  });
+
   testWidgets('sign-in shows a Privacy Policy link; it opens the page and Back returns to sign-in without signing anyone in', (t) async {
     final auth = _Auth();
     final c = await _app(t, auth);
