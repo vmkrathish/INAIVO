@@ -63,9 +63,10 @@ export function CustomerDetailPage() {
       <PageHeader crumbs={[{ to: "/customers", label: "Customers" }, { label: u.shopName }]}
         title={<span style={{ display: "inline-flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>{u.shopName}<StatusBadge status={u.status} /></span>}
         subtitle={<>{u.ownerName} · <code className="small">{u.customerCode}</code></>}
-        actions={canEdit && <>
-          <LinkButton to={`/users/${u.userId}/edit?returnTo=/customers/${u.id}`} variant="secondary" icon="edit">Edit profile</LinkButton>
-          {u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setConfirm(true)}>Deactivate</Button> : <Button loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>}
+        actions={(canEdit || (can("order:create") && u.status === "ACTIVE")) && <>
+          {can("order:create") && u.status === "ACTIVE" && <LinkButton to={`/create-bill?${new URLSearchParams({ customer: u.id, q: u.customerCode })}`} icon="cart">Create Bill</LinkButton>}
+          {canEdit && <LinkButton to={`/users/${u.userId}/edit?returnTo=/customers/${u.id}`} variant="secondary" icon="edit">Edit profile</LinkButton>}
+          {canEdit && (u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setConfirm(true)}>Deactivate</Button> : <Button loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>)}
         </>} />
       {u.status !== "ACTIVE" && <Banner tone="warn">This customer is {u.status.toLowerCase()}. They cannot sign in, and the account stays in history.</Banner>}
 

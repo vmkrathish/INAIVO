@@ -307,6 +307,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           title: s(u['shopName']), subtitle: '${(_real(u['ownerName']) ?? 'Owner not recorded')} · ${s(u['customerCode'])}', crumbs: [('Customers', '/customers'), (s(u['shopName']), null)],
           actions: [
             StatusChip.status(s(u['status'], '')),
+            if (me != null && me.can('order:create') && active) FilledButton.icon(key: const Key('profile-create-bill'), style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go(Uri(path: '/create-bill', queryParameters: {'customer': '${u['id']}', 'q': '${u['customerCode']}'}).toString()), icon: const Icon(Icons.add_shopping_cart), label: const Text('Create Bill')),
             if (canEdit) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.push('/users/${u['userId']}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit profile')),
             if (canChangeStatus) active
               ? OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44), foregroundColor: InaivoColors.brick), onPressed: _busy ? null : () => _setStatus('INACTIVE', s(u['shopName'])), child: const Text('Deactivate'))

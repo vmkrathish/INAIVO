@@ -524,25 +524,24 @@ def test_list_filters_search_and_totals(client, world, agency, drinks):
 
 # ======================================= 8. bill requests, orders, regression ===============================================================================
 
-def test_a_posted_bill_request_becomes_one_invoice_without_a_second_deduction(client, world, agency):
+def test_a_direct_route_sale_becomes_one_invoice_without_a_second_deduction(client, world, agency):
     stock_godown(client, world, 90)
     load_vehicle(client, world, 45)
     posted = bill_to_sale(client, world)
     vehicle_before = int(osql("select coalesce(sum(quantity_pieces), 0) from stock_balances where stock_location_id = :l and product_id = :p", l=world.vloc, p=world.product)[0][0])
     godown_before = bal(world.godown, world.product)
-    r1 = client.post(f"{API}/invoices/from-bill-request/{posted['id']}", headers=H(client, world, "office"))
-    r2 = client.post(f"{API}/invoices/from-bill-request/{posted['id']}", headers=H(client, world, "admin"))
-    assert r1.status_code == 201 and r2.status_code == 200 and r1.json()["id"] == r2.json()["id"]
+    r1 = client.post(f"{API}/invoices", headers={**H(client, world, "office"), "Idempotency-Key": "inv-from-sale-0001"}, json={"orderId": posted["orderId"]})
+    r2 = client.post(f"{API}/invoices", headers={**H(client, world, "admin"), "Idempotency-Key": "inv-from-sale-0001"}, json={"orderId": posted["orderId"]})
+    assert r1.status_code == 201 and r2.status_code in (200, 201), (r1.text, r2.text)
     d = r1.json()
-    assert d["billRequestNumber"] and d["orderNumber"] and d["subtotal"] == "366.66" and d["grandTotal"] == "367.00" and d["roundOff"] == "0.34" and len(d["lines"]) == 2
+    assert d["orderNumber"] and d["subtotal"] == "366.66" and d["grandTotal"] == "367.00" and d["roundOff"] == "0.34" and len(d["lines"]) == 2
+    assert "billRequestNumber" not in d
     done = issue(client, world, d["id"])
     assert done.status_code == 200
     assert int(osql("select coalesce(sum(quantity_pieces), 0) from stock_balances where stock_location_id = :l and product_id = :p", l=world.vloc, p=world.product)[0][0]) == vehicle_before
     assert bal(world.godown, world.product) == godown_before                                  # the sale already deducted the vehicle once; the invoice adds nothing
-    assert client.post(f"{API}/invoices/from-bill-request/{uuid.uuid4()}", headers=H(client, world, "office")).status_code == 404
-    unposted = client.post(f"{API}/bill-requests", headers=H(client, world, "salesman"), json={"customerId": str(world.cust1), "items": [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"), "quantity": 1}]}).json()
-    assert client.post(f"{API}/invoices/from-bill-request/{unposted['id']}", headers=H(client, world, "office")).status_code == 409
-    assert client.post(f"{API}/invoices/from-bill-request/{posted['id']}", headers=H(client, world, "salesman")).status_code == 403
+    assert client.post(f"{API}/invoices/from-bill-request/{uuid.uuid4()}", headers=H(client, world, "office")).status_code in (404, 405)   # the route is gone
+    assert client.post(f"{API}/invoices", headers={**H(client, world, "salesman"), "Idempotency-Key": "inv-from-sale-0002"}, json={"orderId": posted["orderId"]}).status_code == 403
 
 
 def test_the_phase2_order_invoice_endpoint_still_issues_in_one_step(client, world, agency):

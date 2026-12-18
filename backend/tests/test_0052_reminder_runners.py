@@ -9,7 +9,7 @@ import threading
 import pytest
 from sqlalchemy.exc import DBAPIError
 
-from tests.conftest import app_conn, osql, run
+from tests.conftest import app_conn, osql, run, set_identity
 from tests.test_deliveries_phase1 import get, key, record, two  # noqa: F401  (two is a fixture)
 from tests.test_deliveries_reminders import MON_PENDING, only, rem as drem
 from tests.test_invoices import agency  # noqa: F401
@@ -165,15 +165,15 @@ def test_a_far_future_stamp_can_no_longer_stall_the_repeat_chain(client, world, 
     assert osql("select sent_at <= now() + interval '1 minute' from order_reminders where order_id = :o", o=due_order)[0][0] is True
 
 
-def test_a_forged_context_is_as_strong_as_row_level_security_but_the_clock_still_holds(client, world, due_order):
-    """CHARACTERIZATION, not a defect fix: a session that can run arbitrary SQL can also set the request context GUCs (that is true of every RLS policy). It can then run the
-    runner for the CURRENT moment, which is what the scheduler does every 30 minutes anyway: idempotent, staff-only notifications. It still cannot move the clock."""
+def test_the_worker_context_runs_the_reminders_but_the_clock_still_holds(client, world, due_order):
+    """The scheduler's worker identity (a SIGNED context since ID1/ID2; a forged one is refused, see test_zz_identity_hardening) runs the runner for the CURRENT moment, which is what
+    the scheduler does every 30 minutes anyway: idempotent, staff-only notifications. It still cannot move the clock."""
     with app_conn(commit=True) as c:
-        c.exec_driver_sql("select set_config('app.worker', 'on', true)")
+        set_identity(c, worker=True)
         assert run(c, "select order_reminders_run(now())")[0][0] >= 1
     assert rem(due_order) == [(1, "FIRST_DAY", "SENT")]
     with app_conn() as c:
-        c.exec_driver_sql("select set_config('app.worker', 'on', true)")
+        set_identity(c, worker=True)
         with pytest.raises(DBAPIError) as e:
             run(c, "select order_reminders_run(now() + interval '10 years')")
         assert "clock" in str(e.value).lower()

@@ -11,7 +11,7 @@ import uuid
 import pytest
 from sqlalchemy.exc import DBAPIError
 
-from tests.conftest import app_conn, osql, owner_ctx_conn, run
+from tests.conftest import MIRROR, app_conn, osql, owner_ctx_conn, run
 
 PROPOSED = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed")
 FAKE = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -46,15 +46,29 @@ def _who_can(role):
     return sorted(r[0] for r in osql("select proname from pg_proc where proname like 'purge\\_%' and pronamespace = 'public'::regnamespace and has_function_privilege(:r, oid, 'execute')", r=role))
 
 
+_FIVE_SCRIPTS = ("0020_purge_inactive_product.up.sql", "0023_purge_demo_customer.up.sql", "0024_purge_catalogue_product.up.sql", "0025_purge_demo_account.up.sql", "0026_purge_demo_invoice_audit.up.sql")
+
+
+def _drop_five():
+    """Drop whichever of the five purge functions exist (looked up by name, no CASCADE), so replaying their creation scripts is idempotent."""
+    osql("do $$ declare f regprocedure; begin for f in select p.oid::regprocedure from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in "
+         "('purge_inactive_product', 'purge_demo_customer', 'purge_catalogue_product', 'purge_demo_account', 'purge_demo_invoice_audit') loop execute format('drop function %s', f); end loop; end $$")
+
+
 @pytest.fixture(scope="module", autouse=True)
 def all_five_functions():
     """Since 0055 the test chain no longer has the purge functions. Re-create all five for this module from their own historical scripts (with the grants those scripts make, plus the default
     privileges Supabase gives service_role/anon/authenticated), and retire them again afterwards with 0055."""
-    for n in ("0020_purge_inactive_product.up.sql", "0023_purge_demo_customer.up.sql", "0024_purge_catalogue_product.up.sql", "0025_purge_demo_account.up.sql", "0026_purge_demo_invoice_audit.up.sql"):
+    _drop_five()   # the historical scripts use plain CREATE FUNCTION: start from a clean slate, whether or not the schema already has the functions (the production mirror does)
+    for n in _FIVE_SCRIPTS:
         osql(_sql(n))
     osql(GRANT_ALL + "service_role, anon, authenticated")
     yield
     osql(_sql("0055_retire_purge_functions.up.sql"))
+    if MIRROR:   # the production mirror still HAS the five functions (0055 is not applied there): put them back, closed to everyone but their owner (0053), so later modules see the mirror schema
+        for n in _FIVE_SCRIPTS:
+            osql(_sql(n))
+        _up()
 
 
 @pytest.fixture

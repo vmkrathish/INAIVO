@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from tests.conftest import osql
+from tests.conftest import osql, owner_ctx_conn, run as sqlrun
 from tests.test_deliveries_phase1 import get, key, record, two  # noqa: F401  (two is a fixture)
 from tests.test_dispatch import create
 from tests.test_invoices import agency  # noqa: F401
@@ -260,7 +260,8 @@ def test_the_database_itself_refuses_a_second_delivery_when_everything_was_deliv
     stop = osql("select id from route_dispatch_invoices where invoice_id = :i", i=two["A"]["id"])[0][0]
     osql("update deliveries set dispatch_invoice_id = null where id = :d", d=two["dA"])                     # throw-away database: simulate a stop left pointing nowhere
     with pytest.raises(Exception, match="already been delivered"):
-        osql("select set_config('app.user_id', :u, true), set_config('app.role', 'ADMIN', true), delivery_assign(:s)", u=str(world.admin), s=str(stop))
+        with owner_ctx_conn(user_id=world.admin, role="ADMIN") as c:
+            sqlrun(c, "select delivery_assign(:s)", s=str(stop))
 
 
 def test_a_cancelled_invoice_gets_no_new_delivery_after_a_closure(client, world, two):

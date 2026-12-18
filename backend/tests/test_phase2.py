@@ -75,24 +75,21 @@ def movements(ref_id, mtype=None):
     return osql("select movement_type, quantity_delta_pieces from stock_movements where reference_id = :r" + (" and movement_type = :t" if mtype else ""), r=ref_id, t=mtype)
 
 
-# ---- Scenario A: salesman sale (a bill request the office approves and posts) -----------------------------------------------------------------------------------
+# ---- Scenario A: direct route sale (the salesman records it himself, from his own vehicle) ----------------------------------------------------------------------
 
 def bill(client, world, items=None, customer=None, k=None, who="salesman"):
+    """POST /sales: a direct route sale. (Named `bill` for the many callers; it is NOT a bill request, which no longer exists.)"""
     body = {"customerId": str(customer or world.cust1), "items": items or [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"), "quantity": 1},
                                                                             {"productId": str(world.product), "packagingOptionId": unit(world.product, "PIECE"), "quantity": 2}]}
-    return client.post(f"{API}/bill-requests", headers={**H(client, world, who), **({"Idempotency-Key": k} if k else {})}, json=body)
+    return client.post(f"{API}/sales", headers={**H(client, world, who), "Idempotency-Key": k or key()}, json=body)
 
 
 def bill_to_sale(client, world, items=None, customer=None):
-    """Salesman drafts and submits, office approves and posts: the only way a field sale reaches the ledger. Returns the posted request."""
+    """The salesman records a direct route sale: the only way a field sale reaches the ledger. Returns {"id", "orderId", ...} of the sale order."""
     r = bill(client, world, items, customer)
     assert r.status_code == 201, r.text
-    rid = r.json()["id"]
-    assert client.post(f"{API}/bill-requests/{rid}/submit", headers=H(client, world, "salesman")).status_code == 200
-    assert client.post(f"{API}/bill-requests/{rid}/approve", headers=H(client, world, "office"), json={}).status_code == 200
-    p = client.post(f"{API}/bill-requests/{rid}/post", headers=H(client, world, "office"))
-    assert p.status_code == 200, p.text
-    return p.json()
+    o = r.json()
+    return {**o, "orderId": o["id"]}
 
 
 def test_a_salesman_sale_deducts_the_vehicle_once_and_never_the_godown(client, world):
@@ -102,32 +99,23 @@ def test_a_salesman_sale_deducts_the_vehicle_once_and_never_the_godown(client, w
     k = key()
     r = bill(client, world, k=k)
     assert r.status_code == 201, r.text
-    rid = r.json()["id"]
-    assert r.json()["status"] == "DRAFT" and r.json()["editable"] is True and r.json()["orderId"] is None
-    assert bal(world.vloc, world.product) == 40 and osql("select count(*) from invoices where order_id is not null and customer_id = :c", c=world.cust1)[0][0] == 0
-    again = bill(client, world, k=k)                                                                      # a retry of the same action
-    assert again.status_code == 200 and again.json()["replayed"] is True and again.json()["id"] == rid
-    assert client.post(f"{API}/bill-requests/{rid}/submit", headers=sm).status_code == 200
-    assert bal(world.vloc, world.product) == 40                                                           # submitted: still nothing deducted
-    assert client.post(f"{API}/bill-requests/{rid}/approve", headers=H(client, world, "office"), json={}).status_code == 200
-    assert bal(world.vloc, world.product) == 40                                                           # approved: still nothing deducted
-    posted = client.post(f"{API}/bill-requests/{rid}/post", headers=H(client, world, "office"))
-    assert posted.status_code == 200 and posted.json()["status"] == "FULFILLED", posted.text
-    oid = posted.json()["orderId"]
+    oid = r.json()["id"]
+    assert r.json()["orderType"] == "FIELD_SALE" and r.json()["status"] == "DELIVERED"
     assert bal(world.vloc, world.product) == 40 - 11 and bal(world.godown, world.product) == 60           # vehicle only: the godown is untouched
     assert movements(oid) == [("SALE_OUT", -11)]
+    again = bill(client, world, k=k)                                                                      # a retry of the same action never sells twice
+    assert again.status_code == 200 and again.json()["id"] == oid and bal(world.vloc, world.product) == 29 and len(movements(oid)) == 1
     sale = client.get(f"{API}/orders/{oid}", headers=H(client, world, "office")).json()
     assert sale["orderType"] == "FIELD_SALE" and sale["status"] == "DELIVERED" and sale["grandTotal"] == "366.67"   # 300.00 case + 66.67 for two pieces, each line rounded once
-    again = client.post(f"{API}/bill-requests/{rid}/post", headers=H(client, world, "office"))            # posting twice can never deduct twice
-    assert again.status_code == 200 and again.json()["orderId"] == oid and bal(world.vloc, world.product) == 29 and len(movements(oid)) == 1
 
     over = bill(client, world, items=[{"productId": str(world.product), "packagingOptionId": unit(world.product, "PIECE"), "quantity": 500}])
     assert over.status_code == 409 and over.json()["code"] == "INSUFFICIENT_STOCK" and bal(world.vloc, world.product) == 29
     elsewhere = bill(client, world, customer=world.cust2)
-    assert elsewhere.status_code in (403, 404) and bal(world.vloc, world.product) == 29                 # not on this salesman's route
-    forged = client.post(f"{API}/bill-requests", headers=sm, json={"customerId": str(world.cust1), "items": [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"),
-                                                                                                       "quantity": 1, "unitPrice": "1.00"}]})
+    assert elsewhere.status_code in (403, 404) and bal(world.vloc, world.product) == 29                 # not on this salesman's route (billing scope is unchanged by 0061)
+    forged = client.post(f"{API}/sales", headers={**sm, "Idempotency-Key": key()}, json={"customerId": str(world.cust1), "items": [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"),
+                                                                                                                                       "quantity": 1, "unitPrice": "1.00"}]})
     assert forged.status_code == 422                                                                   # the client can never name a price
+    assert client.post(f"{API}/sales", headers=sm, json={"customerId": str(world.cust1), "items": [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"), "quantity": 1}]}).status_code == 422   # the key is mandatory
 
     mine = client.get(f"{API}/sales", headers=sm).json()
     assert any(x["id"] == oid for x in mine["items"]) and "grandTotal" not in mine["items"][0]          # the salesman sees his sale, never its value
@@ -515,8 +503,8 @@ def test_i_role_boundaries_on_the_new_endpoints(client, world):
     for who in ("cust_user1", "salesman"):
         assert client.get(f"{API}/orders/reservations", headers=H(client, world, who)).status_code == 403
     assert client.get(f"{API}/closings", headers=H(client, world, "cust_user1")).status_code == 403
-    assert client.post(f"{API}/orders", headers={**H(client, world, "office"), "Idempotency-Key": key()}, json={"items": [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"), "quantity": 1}]}).status_code == 403
-    assert bill(client, world, who="cust_user1").status_code == 403 and bill(client, world, who="office").status_code == 403   # only a salesman raises a bill request
+    assert (r := client.post(f"{API}/orders", headers={**H(client, world, "office"), "Idempotency-Key": key()}, json={"items": [{"productId": str(world.product), "packagingOptionId": unit(world.product, "CASE"), "quantity": 1}]})).status_code == 400 and r.json()["code"] == "CUSTOMER_REQUIRED"   # B1: staff create orders FOR a named customer, never for themselves
+    assert bill(client, world, who="cust_user1").status_code == 403 and bill(client, world, who="office").status_code == 403   # only a salesman records a direct route sale
     assert client.post(f"{API}/orders", headers=H(client, world, "cust_user1"), json={"items": []}).status_code in (400, 422)       # the key is mandatory
     assert client.get(f"{API}/orders").status_code == 401
     recon = client.get(f"{INV}/reconciliation", headers=H(client, world, "admin")).json()

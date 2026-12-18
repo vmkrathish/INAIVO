@@ -9,9 +9,18 @@ from contextlib import contextmanager
 
 APP_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://inaivo_app:app_pw@localhost:5432/inaivo_test")
 OWNER_URL = os.environ.get("TEST_MIGRATION_DATABASE_URL", "postgresql+psycopg://inaivo_owner:owner_pw@localhost:5432/inaivo_test")
-os.environ.update(DATABASE_URL=APP_URL, MIGRATION_DATABASE_URL=OWNER_URL, ENV="test", RATE_LIMIT_ENABLED="false",
+os.environ.update(DATABASE_URL=APP_URL, MIGRATION_DATABASE_URL=OWNER_URL, ENV="test", RATE_LIMIT_ENABLED="false", DIRECT_ROUTE_SALES_ENABLED="true",   # the historical direct-sale suites run with the switch on; B1 tests switch it off explicitly
                   JWT_SECRET="test-only-" + "k" * 48, CORS_ORIGINS="http://localhost:5173", SUPABASE_URL="https://example-project.supabase.test",
                   SUPABASE_SERVICE_ROLE_KEY="test-service-key-not-real")
+
+# Signed database identity (ID1/ID2). INAIVO_TEST_IDENTITY: strict (default: ID1 + ID2, signed contexts only) | compat (ID1 only, backend signs) |
+# compat-unsigned (ID1 only, backend still sends the old settings: an old backend against the new database) | off (no ID migration at all: the original behaviour).
+IDENTITY_MODE = os.environ.get("INAIVO_TEST_IDENTITY", "strict")
+TEST_IDENTITY_KEY = "7e" * 32            # a throw-away key for the disposable test database only
+if IDENTITY_MODE in ("strict", "compat"):
+    os.environ.update(IDENTITY_SIGNING_KEY=TEST_IDENTITY_KEY, IDENTITY_KEY_ID="1")
+else:
+    os.environ.pop("IDENTITY_SIGNING_KEY", None)
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -22,6 +31,7 @@ from sqlalchemy import create_engine, text  # noqa: E402
 from app.core.db import engine as app_engine  # noqa: E402
 from app.core.ratelimit import limiter  # noqa: E402
 from app.main import app  # noqa: E402
+from app.security import identity as _identity  # noqa: E402
 from app.security.passwords import hash_password  # noqa: E402
 
 PW = "correct-horse-battery"
@@ -36,6 +46,12 @@ def _alembic() -> Config:
     return cfg
 
 
+# INAIVO_TEST_MIRROR=1 builds the PRODUCTION-EQUIVALENT schema (verified read-only against Supabase on 2026-12-16): 0007 applied before 0013 (as production did),
+# and 0018, 0042, 0055, 0057, 0058 (and 0060, which is not part of this tree) NOT applied (production has none of them). Everything else is unchanged.
+MIRROR = os.environ.get("INAIVO_TEST_MIRROR") == "1"
+NO_P1 = os.environ.get("INAIVO_TEST_NO_P1") == "1"   # evidence run only: the database WITHOUT any P1 migration (P1 tests then fail/skip by design; they are not part of the comparison)
+_P1_UP = ["P1_order_preparation_discount.up.sql", "P1b_order_fulfil_prepared.up.sql", "W1_discount_approval.up.sql", "D1_order_drafts.up.sql", "D2_pending_payment_flag.up.sql", "D3_order_draft_customer_state.up.sql"]   # prepared (not numbered, not executed in production); applied last in both modes
+_P1_DOWN = ["D3_order_draft_customer_state.down.sql", "D2_pending_payment_flag.down.sql", "D1_order_drafts.down.sql", "W1_discount_approval.down.sql", "P1b_order_fulfil_prepared.down.sql", "P1_order_preparation_discount.down.sql"]
 PROPOSED = os.environ.get("INAIVO_TEST_PROPOSED") == "1"  # also apply the proposed (not yet live) migration 0006
 _PROPOSED_SQL = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed", "0007_function_search_path.up.sql")
 _PROPOSED_DIR = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed")
@@ -75,6 +91,10 @@ def migrated():
         return
     cfg = _alembic()
     # 0015 (invoices) sits on top of the proposed chain: test data is cleared, then its own DOWN script runs (exercising the rollback path on every run).
+    for _f in _P1_DOWN:   # P1 sits on top of everything: rolled back first (exercises its rollback on every run; no-op when the files do not exist yet)
+        _pth = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed", _f)
+        if os.path.exists(_pth) and _table_exists("orders"):
+            _run_sql("set local inaivo.p1_down_force = 'on';\n" + open(_pth, encoding="utf-8").read())   # test data only: the rollbacks refuse while orders use the flow
     if _table_exists("invoice_share_links"):
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.down.sql"), encoding="utf-8").read())   # 0058 / 0057 (invoice tax switch removal) are the newest: rolled back first
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.down.sql"), encoding="utf-8").read())
@@ -147,22 +167,28 @@ def migrated():
              "drop function if exists inventory_decide_load(uuid, boolean, text); drop function if exists inventory_decide_inward(uuid, boolean, text); "
              "drop function if exists inv_post(uuid, uuid, text, bigint, text, uuid, numeric, uuid, text); drop sequence if exists seq_adjustment, seq_vehicle_load, seq_inward; "
              "drop table if exists stock_adjustments")   # 0012 lives outside alembic's chain too
+    _run_sql("drop table if exists identity_keys, identity_config cascade; drop table if exists identity_nonce; drop function if exists identity_key_install(int, text), identity_key_revoke(int), identity_ctx(), identity_claim(text), identity_verify(text)")   # ID1/ID2 live outside alembic's chain
     command.downgrade(cfg, "base")  # exercises the downgrade path on every run
     command.upgrade(cfg, "head")
     if os.environ.get("INAIVO_TEST_LIVE_SCHEMA") != "1":  # =1 mimics production today (0006 + 0010 only): used to prove the code degrades, see docs
         _run_sql(open(_FEATURE_SQL, encoding="utf-8").read())
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0011_agency_address_detail.up.sql"), encoding="utf-8").read())  # village/locality + district
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0012_inventory.up.sql"), encoding="utf-8").read())  # centralised inventory (Phase 1)
+        if MIRROR: _run_sql(open(_PROPOSED_SQL, encoding="utf-8").read())   # mirror: 0007 sits before 0013, as in production
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0013_sales_orders.up.sql"), encoding="utf-8").read())  # sales, orders, reservations, returns, closing (Phase 2)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0014_requests.up.sql"), encoding="utf-8").read())  # customer / bill requests (salesman → office)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0015_invoices.up.sql"), encoding="utf-8").read())  # invoices: drafts, issue, PDF, share, payments
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0017_upi_payee_name.up.sql"), encoding="utf-8").read())  # UPI payee name
-        _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.up.sql"), encoding="utf-8").read())  # shared PDF prints the live Agency Profile
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0018_invoice_share_live_agency.up.sql"), encoding="utf-8").read())  # shared PDF prints the live Agency Profile
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0019_customer_features.up.sql"), encoding="utf-8").read())  # profile photo link, price-pending order lines
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0020_purge_inactive_product.up.sql"), encoding="utf-8").read())  # permanent removal of never-used inactive products
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0021_routes_management.up.sql"), encoding="utf-8").read())  # routes management: codes, vehicle, stops
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0022_route_dispatch.up.sql"), encoding="utf-8").read())  # consolidated route dispatch
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0023_purge_demo_customer.up.sql"), encoding="utf-8").read())  # permanent removal of one demonstration customer
+        if MIRROR: _run_sql("do $$ declare f record; begin for f in select oid::regprocedure as sig from pg_proc where pronamespace = 'public'::regnamespace and proname in ('purge_catalogue_product','purge_demo_account','purge_demo_invoice_audit') loop execute 'drop function ' || f.sig; end loop; end $$")   # idempotent re-runs
+        if MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0024_purge_catalogue_product.up.sql"), encoding="utf-8").read())   # mirror: production still has this purge function
+        if MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0025_purge_demo_account.up.sql"), encoding="utf-8").read())   # mirror: production still has this purge function
+        if MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0026_purge_demo_invoice_audit.up.sql"), encoding="utf-8").read())   # mirror: production still has this purge function
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0027_invoice_case_piece_qty.up.sql"), encoding="utf-8").read())  # combined case + piece quantity: per-piece MRP / rate and the new amount formula
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0029_discounts_payments_policy.up.sql"), encoding="utf-8").read())  # discounts, complementary authorisation, payment overflow
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0030_manual_hsn_code.up.sql"), encoding="utf-8").read())  # manual HSN code (no foreign key to the rule table)
@@ -175,7 +201,7 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0039_rename_main_godown.up.sql"), encoding="utf-8").read())  # guarded rename of the seed godown (no-op where the row is absent)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0040_gst_inclusive_pricing.up.sql"), encoding="utf-8").read())  # prices include GST: tax is backed out of the price, never added
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0041_invoice_snapshot_bank_details.up.sql"), encoding="utf-8").read())  # issued invoices freeze the bank details in their snapshot
-        _run_sql(open(os.path.join(_PROPOSED_DIR, "0042_master_visibility_admin_availability.up.sql"), encoding="utf-8").read())  # non-staff keep names of inactive masters used by products; only an administrator changes availability
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0042_master_visibility_admin_availability.up.sql"), encoding="utf-8").read())  # non-staff keep names of inactive masters used by products; only an administrator changes availability
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0043_payments_foundation.up.sql"), encoding="utf-8").read())  # pending collections, verification, reversal, one balance read model
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0044_delivery_workflow.up.sql"), encoding="utf-8").read())  # per-stop deliveries, attempts, review, reminders
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0045_settings_validation.up.sql"), encoding="utf-8").read())  # settings validation + notification preferences
@@ -187,11 +213,23 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0051_revoke_app_setting_execute.up.sql"), encoding="utf-8").read())  # app_setting no longer executable by inaivo_app
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0052_guard_reminder_runners.up.sql"), encoding="utf-8").read())  # reminder runners: staff or scheduler only, clock bounded
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0053_restrict_purge_functions.up.sql"), encoding="utf-8").read())  # purge_* no longer executable by the runtime role (owner break-glass only)
-        _run_sql(open(os.path.join(_PROPOSED_DIR, "0055_retire_purge_functions.up.sql"), encoding="utf-8").read())  # the five purge functions are dropped
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0055_retire_purge_functions.up.sql"), encoding="utf-8").read())  # the five purge functions are dropped
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0056_delivery_collection.up.sql"), encoding="utf-8").read())  # delivery + money collected in one transaction
-        _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.up.sql"), encoding="utf-8").read())  # the invoice functions stop reading agency_profile.tax_enabled
-        _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.up.sql"), encoding="utf-8").read())  # the column is dropped (guarded: refuses while a function still uses it)
-    if PROPOSED:
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.up.sql"), encoding="utf-8").read())  # the invoice functions stop reading agency_profile.tax_enabled
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.up.sql"), encoding="utf-8").read())  # the column is dropped (guarded: refuses while a function still uses it)
+        if MIRROR:   # production DATA (verified 2026-12-16): tax switched off, no HSN tax rules (no tax is calculated anywhere)
+            _run_sql("alter table agency_profile alter column tax_enabled set default false; update agency_profile set tax_enabled = false; delete from hsn_tax_codes")
+        for _f in ([] if NO_P1 else _P1_UP):
+            _pth = os.path.join(_PROPOSED_DIR, _f)
+            if os.path.exists(_pth):
+                _run_sql(open(_pth, encoding="utf-8").read())   # P1 (order preparation + overall bill discount): prepared, never executed in production
+    if IDENTITY_MODE != "off":
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "ID1_signed_identity.up.sql"), encoding="utf-8").read())      # phase A
+        with _owner.begin() as _c:
+            _c.execute(text("select identity_key_install(1, :k)"), {"k": TEST_IDENTITY_KEY})
+        if IDENTITY_MODE == "strict":
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "ID2_signed_identity_strict.up.sql"), encoding="utf-8").read())   # phase B
+    if PROPOSED and not MIRROR:
         raw = _owner.raw_connection()
         try:
             raw.cursor().execute(open(_PROPOSED_SQL, encoding="utf-8").read())
@@ -231,12 +269,28 @@ def osql(sql: str, **params):
         return res.fetchall() if res.returns_rows else None
 
 
+_TEST_KEY = _identity.parse_key(TEST_IDENTITY_KEY, 1, 20)
+
+
+def set_identity(c, user_id=None, role=None, auth=False, worker=False, *, claim=True, key=None, **issue_kw):
+    """Give this connection's current transaction an identity the way the backend does: a signed app.ctx, or (compat-unsigned / off) the old settings."""
+    if IDENTITY_MODE in ("off", "compat-unsigned"):
+        c.exec_driver_sql("select set_config('app.user_id', %s, true), set_config('app.role', %s, true), set_config('app.auth', %s, true), set_config('app.worker', %s, true)",
+                          (str(user_id or ""), role or "", "on" if auth else "", "on" if worker else ""))
+        return
+    ctx = _identity.issue(key or _TEST_KEY, user_id=user_id, role=role, auth=auth, worker=worker, **issue_kw)
+    if claim:
+        c.exec_driver_sql("select set_config('app.ctx', %s, true), identity_claim(%s)", (ctx, ctx))      # what the backend does: one statement
+    else:
+        c.exec_driver_sql("select set_config('app.ctx', %s, true)", (ctx,))
+    return ctx
+
+
 @contextmanager
 def app_conn(user_id=None, role=None, auth=False, worker=False, commit=False):
     """A raw connection as the restricted runtime role with the given request context (what FastAPI sets per transaction)."""
     with app_engine().connect() as c:
-        c.exec_driver_sql("select set_config('app.user_id', %s, true), set_config('app.role', %s, true), set_config('app.auth', %s, true),"
-                          " set_config('app.worker', %s, true)", (str(user_id or ""), role or "", "on" if auth else "", "on" if worker else ""))
+        set_identity(c, user_id, role, auth, worker)
         try:
             yield c
             if commit:
@@ -250,7 +304,7 @@ def owner_ctx_conn(user_id=None, role=None, commit=False):
     """Break-glass connection: the OWNER login (what MIGRATION_DATABASE_URL gives the CLI) with the context of a real administrator set for this transaction.
     Since 0053 the purge functions are executable by the owner only; the runtime role (app_conn) cannot call them."""
     with _owner.connect() as c:
-        c.exec_driver_sql("select set_config('app.user_id', %s, true), set_config('app.role', %s, true)", (str(user_id or ""), role or ""))
+        set_identity(c, user_id, role)
         try:
             yield c
             if commit:
@@ -265,14 +319,18 @@ def run(conn, sql: str, **p):
 
 
 def _phone() -> str:
-    return "9" + "".join(random.choice("0123456789") for _ in range(9))
+    """A random 10-digit phone that no existing user has: the 1e9 space is small enough that thousands of fixture users collide now and then, so it is checked, not hoped."""
+    while True:
+        p = "9" + "".join(random.choice("0123456789") for _ in range(9))
+        if not osql("select 1 from users where phone = :p", p=p):
+            return p
 
 
 class World:
     """A small realistic setup (users, route, approved product with packaging and price, locations). Test database only."""
 
     def __init__(self):
-        s = uuid.uuid4().hex[:6]
+        s = uuid.uuid4().hex[:12]                                                     # 6 hex digits collided now and then across a long run (16M values, thousands of worlds)
         self.s = s
         mk = lambda role, name: osql("insert into users (full_name, phone, password_hash, role, email) values (:n, :p, :h, :r, :e) returning id",  # noqa: E731
                                      n=name, p=_phone(), h=PW_HASH, r=role, e=f"{name.lower().replace(' ', '.')}.{s}@example.com")[0][0]
@@ -286,7 +344,7 @@ class World:
             osql("insert into wallet_accounts (customer_id) values (:c)", c=cid)
             return cid
         self.cust1, self.cust2 = cust(self.cust_user1, "Test Shop One"), cust(self.cust_user2, "Test Shop Two")
-        route = osql("insert into routes (route_name) values (:n) returning id", n=f"Test Route {s}")[0][0]
+        route = osql("insert into routes (route_name, route_code) values (:n, :c) returning id", n=f"Test Route {s}", c=f"T{s}".upper()[:30])[0][0]
         osql("insert into salesman_route_assignments (salesman_id, route_id, effective_from) values (:s, :r, current_date - 30)", s=self.salesman, r=route)
         osql("insert into customer_route_assignments (customer_id, route_id, effective_from) values (:c, :r, current_date - 30)", c=self.cust1, r=route)
         cat = osql("insert into categories (name) values (:n) returning id", n=f"Test Category {s}")[0][0]

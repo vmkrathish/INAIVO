@@ -1,7 +1,7 @@
 name: inaivo
 description: INAIVO distribution management, mobile app.
 publish_to: none
-version: 0.2.0+1
+version: 0.2.1+2
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -28,6 +28,7 @@ dependencies:
   printing: ^5.15.1
   pdf: ^3.13.1
   image_picker: ^1.2.4
+  url_launcher: ^6.3.1          # opens the phone dialler for a customer's number (tel: link); no permission needed
 
 dev_dependencies:
   flutter_test:

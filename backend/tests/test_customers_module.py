@@ -285,7 +285,8 @@ def test_the_customers_module_has_no_unreviewed_route(client):
     from app.api.v1.customers import router
     declared = {(m.lower(), r.path) for r in router.routes for m in r.methods if m not in ("HEAD", "OPTIONS")}
     assert declared == {("get", "/customers"), ("get", "/customers/{customer_id}"), ("get", "/customers/{customer_id}/financial-summary"), ("get", "/customers/{customer_id}/invoices"),
-                        ("get", "/customers/{customer_id}/payments"), ("get", "/customers/{customer_id}/orders"), ("get", "/customers/{customer_id}/activity"), ("patch", "/customers/{customer_id}")}
+                        ("get", "/customers/{customer_id}/payments"), ("get", "/customers/{customer_id}/orders"), ("get", "/customers/{customer_id}/activity"), ("patch", "/customers/{customer_id}"),
+                        ("put", "/customers/{customer_id}/default-discount")}   # W1: administrator only (discount:configure); tested in test_zz_w1_default_discount_and_filters
 
 
 # ---- regression: "We could not load this - Not Found" -------------------------------------------------------------------------------------------------------

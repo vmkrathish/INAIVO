@@ -148,7 +148,8 @@ def summary(db: Session, principal: Principal) -> dict:
 def get_customer(db: Session, principal: Principal, customer_id: UUID) -> dict:
     _guard(principal)
     row = db.execute(text("""select c.id, c.user_id, c.customer_code, c.owner_name, c.shop_name, c.phone, u.email, c.status as status, c.address, c.city, c.postal_code, c.state, c.gstin,
-               c.route_id, r.route_name, c.credit_limit, c.latitude, c.longitude, c.created_at, c.updated_at, u.full_name, cu.full_name as created_by_name, uu.full_name as updated_by_name
+               c.route_id, r.route_name, c.credit_limit, c.latitude, c.longitude, c.created_at, c.updated_at, u.full_name, cu.full_name as created_by_name, uu.full_name as updated_by_name,
+               c.discount_type as default_discount_type, c.discount_value as default_discount_value
         from customers c left join users u on u.id = c.user_id left join routes r on r.id = c.route_id left join users cu on cu.id = c.created_by left join users uu on uu.id = c.updated_by
         where c.id = :c"""), {"c": customer_id}).mappings().first()
     if row is None:
@@ -157,7 +158,36 @@ def get_customer(db: Session, principal: Principal, customer_id: UUID) -> dict:
     if not is_staff(principal):
         out["credit_limit"] = None
         out["created_by_name"] = out["updated_by_name"] = None
+        out["default_discount_type"] = out["default_discount_value"] = None      # the standing discount is commercial: staff only
     return out
+
+
+def set_default_discount(db: Session, principal: Principal, customer_id: UUID, typ: str, value) -> dict:
+    """Administrator only (the route requires `discount:configure`; the role is checked again here). Changes the standing default for NEW orders only: every existing order carries its own
+    snapshot taken when it was created, and no order, invoice or payment is touched."""
+    from decimal import Decimal
+
+    from app.audit.service import audit
+    if principal.role != "ADMIN":
+        raise forbidden("Only an administrator can configure a customer's default discount")
+    t = (typ or "").upper()
+    v = Decimal(value or 0)
+    if t == "NONE":
+        t, v = None, None
+    elif t == "PERCENT" and not (Decimal("0") < v <= Decimal("100")):
+        raise bad_request("BAD_DISCOUNT", "A percentage discount must be greater than 0 and at most 100")
+    elif t == "FIXED" and v <= 0:
+        raise bad_request("BAD_DISCOUNT", "A fixed discount must be greater than 0")
+    elif t not in ("PERCENT", "FIXED", None):
+        raise bad_request("BAD_DISCOUNT", "The discount type must be PERCENT, FIXED or NONE")
+    old = db.execute(text("select discount_type, discount_value from customers where id = :c for update"), {"c": customer_id}).first()
+    if old is None:
+        raise not_found("Customer")
+    db.execute(text("update customers set discount_type = :t, discount_value = :v, updated_by = :u, updated_at = now() where id = :c"), {"t": t, "v": v, "u": principal.user_id, "c": customer_id})
+    audit(db, actor_id=principal.user_id, action="customer.default_discount_changed", entity_type="customer", entity_id=customer_id,
+          detail={"from": {"type": old[0], "value": str(old[1]) if old[1] is not None else None}, "to": {"type": t, "value": str(v) if v is not None else None}})
+    db.commit()
+    return get_customer(db, principal, customer_id)
 
 
 def financial_summary(db: Session, principal: Principal, customer_id: UUID) -> dict:

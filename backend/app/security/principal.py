@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import apply_context
 from app.core.errors import unauthorized
-from app.security.permissions import ROLE_PERMISSIONS, Role
+from app.security.permissions import Role, permissions_for
 from app.security.tokens import decode_access_token
 
 
@@ -42,6 +42,6 @@ def load_principal(db: Session, token: str) -> Principal:
         db.rollback()
         raise unauthorized("Session is no longer valid")
     role = row["role"]
-    principal = Principal(row["id"], role, fid, row["full_name"], frozenset(ROLE_PERMISSIONS[Role(role)]), bool(row["must_change_password"]))
+    principal = Principal(row["id"], role, fid, row["full_name"], permissions_for(role), bool(row["must_change_password"]))
     apply_context(db, user_id=row["id"], role=role)
     return principal

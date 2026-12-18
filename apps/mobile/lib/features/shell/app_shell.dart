@@ -14,7 +14,7 @@ import '../catalogue/catalogue_api.dart' show StoredImage;
 import '../common/coming_soon.dart';
 import 'back_handler.dart';
 
-enum NavBadge { approvals, billRequests, customerRequests, passwordResets }
+enum NavBadge { approvals, customerRequests, passwordResets }
 
 class NavItem {
   final String label; final IconData icon; final String? path, perm; final List<String> anyOf, hideFor, soonFor; final NavBadge? badge; final bool paused;
@@ -22,6 +22,8 @@ class NavItem {
   /// The same visibility rule as the web sidebar: a permission, any of several, and roles it is hidden from. The server enforces the real rule.
   bool _allowed(AuthUser u) => (perm == null || u.can(perm!)) && (anyOf.isEmpty || anyOf.any(u.can)) && !hideFor.contains(u.role);
   /// Roles in [soonFor] always see the entry; when the server does not grant it (or it is paused) the entry is marked SOON and opens a Coming Soon page.
+  /// The label this person sees: a customer's Orders entry is "My Orders".
+  String labelFor(AuthUser? u) => path == '/orders' && u?.role == 'CUSTOMER' ? 'My Orders' : label;
   bool visibleTo(AuthUser? u) => u != null && (_allowed(u) || soonFor.contains(u.role));
   bool comingSoon(AuthUser? u) => path == null || paused || (u != null && soonFor.contains(u.role) && !_allowed(u));
 }
@@ -36,18 +38,18 @@ const navGroups = <NavGroup>[
   NavGroup('People', [NavItem('Users', Icons.groups_outlined, path: '/users', perm: 'user:create:staff'),
     // Administrators reach every account type through Users; office staff and salesmen cannot open Users, so they keep the Customers page.
     NavItem('Customers', Icons.storefront_outlined, path: '/customers', perm: 'user:read:customer')]),
+  NavGroup('Business Operations', [NavItem('Create Bill', Icons.add_card_outlined, path: '/create-bill', perm: 'order:create'),   // staff and salesmen: it submits an order for a customer;
+    NavItem('Shop', Icons.storefront_outlined, path: '/shop', perm: 'order:place'),   // the customer's own storefront (customers never see Create Bill); a manual invoice starts from Invoices
+    NavItem('Orders', Icons.shopping_cart_outlined, path: '/orders', perm: 'order:read'), NavItem('Invoices', Icons.description_outlined, path: '/invoices', perm: 'invoice:read'),
+    NavItem('Routes', Icons.route_outlined, path: '/routes', anyOf: ['route:read', 'route:manage']),
+    NavItem('Deliveries', Icons.local_shipping_outlined, path: '/deliveries', perm: 'delivery:read', soonFor: deliveryRoles), NavItem('Payments', Icons.account_balance_wallet_outlined, path: '/payments', perm: 'payment:read', soonFor: paymentRoles, paused: kPaymentsPaused), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
+    NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read'),
+    NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests)]),
   NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined, path: '/inventory/stock', perm: 'inventory:read'), NavItem('Stock Inward', Icons.move_to_inbox_outlined, path: '/inventory/inwards', perm: 'inventory:read'),
     NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Route Dispatches', Icons.alt_route, path: '/dispatches', perm: 'dispatch:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
     NavItem('Damage & Adjustments', Icons.report_problem_outlined, path: '/inventory/adjustments', perm: 'inventory:read'), NavItem('Stock Reports', Icons.trending_up, path: '/inventory/reports', perm: 'inventory:read'),
     NavItem('My Stock', Icons.warehouse_outlined, path: '/my-stock', perm: 'stock:mine')]),
-  NavGroup('Business Operations', [NavItem('Shop', Icons.storefront_outlined, path: '/shop', perm: 'order:place'),
-    NavItem('Bill Requests', Icons.receipt_long_outlined, path: '/bill-requests', anyOf: ['request:bill:create', 'request:review'], badge: NavBadge.billRequests),
-    NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests),
-    NavItem('Orders', Icons.shopping_cart_outlined, path: '/orders', perm: 'order:read'), NavItem('Create Bill', Icons.add_card_outlined, path: '/invoices/new', perm: 'invoice:manage'), NavItem('Invoices', Icons.description_outlined, path: '/invoices', perm: 'invoice:read'),
-    NavItem('Routes', Icons.route_outlined, path: '/routes', anyOf: ['route:read', 'route:manage']),
-    NavItem('Deliveries', Icons.local_shipping_outlined, path: '/deliveries', perm: 'delivery:read', soonFor: deliveryRoles), NavItem('Payments', Icons.account_balance_wallet_outlined, path: '/payments', perm: 'payment:read', soonFor: paymentRoles, paused: kPaymentsPaused), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
-    NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read')]),
-  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Password Reset Requests', Icons.lock_reset, path: '/password-reset-requests', perm: 'user:reset-password', badge: NavBadge.passwordResets), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency', hideFor: ['SALESMAN', 'CUSTOMER']), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
+  NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Discount Requests', Icons.sell_outlined, path: '/discount-requests', perm: 'discount:approve'), NavItem('Password Reset Requests', Icons.lock_reset, path: '/password-reset-requests', perm: 'user:reset-password', badge: NavBadge.passwordResets), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency', perm: 'agency:write'), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
     NavItem('Settings', Icons.tune, path: '/settings', perm: 'settings:read', soonFor: settingsRoles)]),
 ];
 
@@ -57,9 +59,9 @@ final approvalsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref)
 final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/requests/counts'));
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
-  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/password-reset-requests': 'Password reset requests', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
+  '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/discount-requests': 'Discount Requests', '/password-reset-requests': 'Password reset requests', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
   '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/deliveries': 'Deliveries', '/settings': 'Settings', '/payments': 'Payments', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
-  '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/shop': 'Shop', '/bill-requests': 'Bill requests', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'Create bill', '/returns': 'Returns', '/closing': 'Daily closing'};
+  '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/create-bill': 'Create Bill', '/shop': 'Shop', '/sales/new': 'Direct sale', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'Create bill', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.
 final exitAppProvider = Provider<void Function()>((ref) => () { SystemNavigator.pop(); });
@@ -152,10 +154,10 @@ class _Sidebar extends ConsumerWidget {
     final user = ref.watch(authUserProvider);
     final pending = user?.can('product:write') == true ? (ref.watch(approvalsProvider).valueOrNull?['total'] as int? ?? 0) : 0;
     final resets = user?.can('user:reset-password') == true ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0;
-    final reviewer = user?.can('request:review') == true, requester = user?.can('request:bill:create') == true;
+    final reviewer = user?.can('request:review') == true, requester = user?.can('request:customer:create') == true;
     final counts = (reviewer || requester) ? (ref.watch(requestCountsProvider).valueOrNull ?? const <String, dynamic>{}) : const <String, dynamic>{};
     int c(String k) => (counts[k] as num?)?.toInt() ?? 0;
-    int badge(NavBadge? b) => switch (b) { NavBadge.approvals => pending, NavBadge.billRequests => reviewer ? c('billRequestsAwaiting') + c('billRequestsToPost') : c('billRequestsDraft'), NavBadge.customerRequests => c('customerRequestsPending'), NavBadge.passwordResets => resets, null => 0 };
+    int badge(NavBadge? b) => switch (b) { NavBadge.approvals => pending, NavBadge.customerRequests => c('customerRequestsPending'), NavBadge.passwordResets => resets, null => 0 };
     return Container(color: Brand.forest950, child: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(18, 18, 18, 14), child: Row(children: [
         ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset(Brand.logoAsset, width: 44, height: 44)),
@@ -171,7 +173,7 @@ class _Sidebar extends ConsumerWidget {
           if (items.isEmpty) return <Widget>[];
           return <Widget>[
             Padding(padding: const EdgeInsets.fromLTRB(22, 16, 22, 6), child: Text(g.title.toUpperCase(), style: const TextStyle(color: Color(0xFF78A07E), fontSize: 10.5, fontWeight: FontWeight.w600, letterSpacing: 1.1))),
-            for (final i in items) _NavTile(item: i, soon: i.comingSoon(user), active: _active(i), count: badge(i.badge), onTap: i.path == null ? null : () => onNavigate(i.path!)),
+            for (final i in items) _NavTile(item: i, label: i.labelFor(user), soon: i.comingSoon(user), active: _active(i), count: badge(i.badge), onTap: i.path == null ? null : () => onNavigate(i.path!)),
           ];
         }(),
       ])),
@@ -181,8 +183,8 @@ class _Sidebar extends ConsumerWidget {
 }
 
 class _NavTile extends StatelessWidget {
-  final NavItem item; final bool soon, active; final int count; final VoidCallback? onTap;
-  const _NavTile({required this.item, required this.soon, required this.active, required this.count, this.onTap});
+  final NavItem item; final String label; final bool soon, active; final int count; final VoidCallback? onTap;
+  const _NavTile({required this.item, required this.label, required this.soon, required this.active, required this.count, this.onTap});
   @override
   Widget build(BuildContext context) {
     return Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1), child: Material(
@@ -190,7 +192,7 @@ class _NavTile extends StatelessWidget {
       child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, hoverColor: active || soon ? Colors.transparent : Colors.white.withValues(alpha: .07), child: Opacity(opacity: soon ? .5 : 1, child: Container(
         constraints: const BoxConstraints(minHeight: 44), padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
           Icon(item.icon, size: 18, color: active ? Colors.white : const Color(0xFFD3E3D3)), const SizedBox(width: 11),
-          Expanded(child: Text(item.label, style: TextStyle(color: active ? Colors.white : const Color(0xFFD3E3D3), fontSize: 14, fontWeight: active ? FontWeight.w500 : FontWeight.w400))),
+          Expanded(child: Text(label, style: TextStyle(color: active ? Colors.white : const Color(0xFFD3E3D3), fontSize: 14, fontWeight: active ? FontWeight.w500 : FontWeight.w400))),
           if (soon) Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1), decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(99)),
             child: const Text('SOON', style: TextStyle(color: Color(0xFFB5CDB7), fontSize: 10, fontWeight: FontWeight.w600))),
           if (count > 0) Container(padding: const EdgeInsets.symmetric(horizontal: 7), constraints: const BoxConstraints(minWidth: 20), decoration: BoxDecoration(color: Brand.lime, borderRadius: BorderRadius.circular(99)),

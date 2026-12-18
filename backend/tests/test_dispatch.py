@@ -260,7 +260,7 @@ def test_a_salesman_sees_only_his_own_shops_and_his_own_vehicles_dispatches(clie
     assert client.get(f"{API}/dispatches/{other['id']}", headers=H(client, world, "salesman")).status_code == 404
     detail = client.get(f"{API}/dispatches/{mine['id']}", headers=H(client, world, "salesman")).json()
     assert detail["notifications"] == []                                                                  # customer messages are staff-only
-    assert str(s["C"]["id"]) not in {x["invoiceId"] for x in eligible(client, world, "salesman", allRoutes="true").json()["items"]}
+    assert str(s["C"]["id"]) not in {x["invoiceId"] for x in eligible(client, world, "salesman", allRoutes="true").json()["items"]}   # financial/dispatch scope unchanged by 0061
 
 
 def test_history_search_and_the_printable_sheet(client, world, setup):

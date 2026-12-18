@@ -161,7 +161,7 @@ def test_rejected_requests_leave_existing_data_untouched_and_location_updates_ar
     assert osql("select latitude, longitude from customers where id = :c", c=world.cust1)[0] == cust                                  # pending: the customer is unchanged
     assert client.post(f"{API}/customer-requests", headers=sm, json={"requestType": "LOCATION_UPDATE", "customerId": str(world.cust1), "latitude": "11.7", "longitude": "78.2"}).status_code == 409
     other = client.post(f"{API}/customer-requests", headers=sm, json={"requestType": "LOCATION_UPDATE", "customerId": str(world.cust2), "latitude": "11.7", "longitude": "78.2"})
-    assert other.status_code in (403, 404)                                                                                              # not his customer
+    assert other.status_code in (403, 404)                                                                                              # not his customer (unchanged by 0061)
     assert client.post(f"{API}/customer-requests/{rid}/reject", headers=off, json={"reason": ""}).status_code == 422                     # a reason is required
     rej = client.post(f"{API}/customer-requests/{rid}/reject", headers=off, json={"reason": "Wrong shop"})
     assert rej.status_code == 200 and rej.json()["status"] == "REJECTED" and rej.json()["reviewNote"] == "Wrong shop"
@@ -176,81 +176,23 @@ def test_rejected_requests_leave_existing_data_untouched_and_location_updates_ar
     assert [e[0] for e in log] == ["SUBMITTED", "REJECTED"]
 
 
-# ---- bill requests: ownership, draft-only editing, no stock movement before posting ----------------------------------------------------------------------------------
+# ---- bill requests are gone; direct route sales replace them ---------------------------------------------------------------------------------------------------
 
-def test_bill_request_is_editable_only_while_draft_and_only_by_its_creator(client, world):
-    stock_godown(client, world, 100)
-    load_vehicle(client, world, 40)
-    sm, off = H(client, world, "salesman"), H(client, world, "office")
-    r = bill(client, world)
-    assert r.status_code == 201
-    rid = r.json()["id"]
-    case = unit(world.product, "CASE")
-    edit = {"customerId": str(world.cust1), "items": [{"productId": str(world.product), "packagingOptionId": case, "quantity": 2}], "notes": "edited"}
-    assert client.put(f"{API}/bill-requests/{rid}", headers=sm, json=edit).status_code == 200
-    got = client.get(f"{API}/bill-requests/{rid}", headers=sm).json()
-    assert got["status"] == "DRAFT" and got["pieces"] == 18 and got["notes"] == "edited" and not (keys_in(got) & (PRICE_KEYS - SALESMAN_MAY_SEE))
-
-    other_id, other = second_salesman(client, world)
-    assert client.get(f"{API}/bill-requests/{rid}", headers=other).status_code == 404                                                   # another salesman sees nothing
-    assert client.put(f"{API}/bill-requests/{rid}", headers=other, json=edit).status_code == 404
-    assert client.post(f"{API}/bill-requests/{rid}/submit", headers=other).status_code == 404
-    assert client.post(f"{API}/bill-requests/{rid}/cancel", headers=other, json={}).status_code == 404
-    assert rid not in [x["id"] for x in client.get(f"{API}/bill-requests", headers=other).json()["items"]]
-    assert client.put(f"{API}/bill-requests/{rid}", headers=off, json=edit).status_code == 403                                           # office reviews, never edits
-    assert rid not in [x["id"] for x in client.get(f"{API}/bill-requests", headers=off).json()["items"]]                                  # a private draft is not in the review queue
-
-    assert client.post(f"{API}/bill-requests/{rid}/approve", headers=off, json={}).status_code == 404                                    # nothing to approve before submit
-    assert client.post(f"{API}/bill-requests/{rid}/submit", headers=sm).status_code == 200
-    locked = client.put(f"{API}/bill-requests/{rid}", headers=sm, json=edit)
-    assert locked.status_code == 409 and locked.json()["code"] == "REQUEST_LOCKED"
-    assert client.post(f"{API}/bill-requests/{rid}/submit", headers=sm).status_code == 409
-    assert client.post(f"{API}/bill-requests/{rid}/cancel", headers=sm, json={}).status_code == 409                                       # the salesman cannot withdraw it once submitted
-    assert bal(world.vloc, world.product) == 40 and bal(world.godown, world.product) == 60                                                # a request moved nothing
-    assert client.post(f"{API}/bill-requests/{rid}/post", headers=off).status_code == 409                                                 # approval comes first
-    assert client.post(f"{API}/bill-requests/{rid}/approve", headers=sm, json={}).status_code == 403
-    assert client.post(f"{API}/bill-requests/{rid}/post", headers=sm).status_code == 403
-
-    # the database refuses the same changes even when the API is bypassed
-    with app_conn(user_id=world.salesman, role="SALESMAN", commit=True) as c:
-        try:
-            run(c, "delete from bill_request_items where request_id = :r", r=rid)
-            raise AssertionError("a locked request's items must not be deletable")
-        except Exception as e:  # noqa: BLE001
-            assert "locked" in str(e) or "row-level" in str(e) or "55000" in str(e)
-    assert osql("select count(*) from bill_request_items where request_id = :r", r=rid)[0][0] == 1
-
-    # the authorised correction path: the office cancels, the salesman raises a corrected request
-    assert client.post(f"{API}/bill-requests/{rid}/cancel", headers=off, json={"reason": "Wrong quantity"}).status_code == 200
-    fix = client.post(f"{API}/bill-requests", headers=sm, json={**edit, "correctsRequestId": rid})
-    assert fix.status_code == 201 and fix.json()["correctsRequestId"] == rid and fix.json()["status"] == "DRAFT"
-    assert client.post(f"{API}/bill-requests", headers=sm, json={**edit, "correctsRequestId": fix.json()["id"]}).status_code == 409        # only cancelled / rejected ones are corrected
-    events = [e["event"] for e in client.get(f"{API}/bill-requests/{rid}", headers=sm).json()["events"]]
-    assert events == ["CREATED", "SUBMITTED", "CANCELLED"]
+def test_the_bill_request_api_no_longer_exists_for_any_role(client, world):
+    for who in ("admin", "office", "salesman"):
+        h = H(client, world, who)
+        for method, path in (("get", "/bill-requests"), ("post", "/bill-requests"), ("get", f"/bill-requests/{uuid.uuid4()}"), ("post", f"/bill-requests/{uuid.uuid4()}/post")):
+            assert getattr(client, method)(f"{API}{path}", headers=h, **({"json": {}} if method == "post" else {})).status_code in (404, 405), (who, method, path)
+    assert "request:bill:create" not in __import__("app.security.permissions", fromlist=["x"]).ROLE_PERMISSIONS["SALESMAN"]
 
 
-def test_bill_request_posting_deducts_the_own_vehicle_exactly_once_and_requests_cannot_oversell(client, world):
-    stock_godown(client, world, 100)
-    load_vehicle(client, world, 20)
-    sm, off = H(client, world, "salesman"), H(client, world, "office")
-    case = unit(world.product, "CASE")
-    one = lambda n: {"customerId": str(world.cust1), "items": [{"productId": str(world.product), "packagingOptionId": case, "quantity": n}]}  # noqa: E731
-    a = client.post(f"{API}/bill-requests", headers=sm, json=one(2)).json()                       # 18 of the 20 pieces
-    assert client.post(f"{API}/bill-requests/{a['id']}/submit", headers=sm).status_code == 200
-    b = client.post(f"{API}/bill-requests", headers=sm, json=one(1))                              # 9 more would exceed what is left once the first is counted
-    assert b.status_code == 409 and b.json()["code"] == "INSUFFICIENT_STOCK"
-    assert client.post(f"{API}/bill-requests/{a['id']}/approve", headers=off, json={}).status_code == 200
-    p = client.post(f"{API}/bill-requests/{a['id']}/post", headers=off)
-    assert p.status_code == 200 and p.json()["status"] == "FULFILLED" and p.json()["orderNumber"]
-    oid = p.json()["orderId"]
-    assert bal(world.vloc, world.product) == 2 and bal(world.godown, world.product) == 80 and movements(oid) == [("SALE_OUT", -18)]
-    client.post(f"{API}/bill-requests/{a['id']}/post", headers=off)
-    assert bal(world.vloc, world.product) == 2 and len(movements(oid)) == 1                       # a repeat never deducts again
-    sale = client.get(f"{API}/orders/{oid}", headers=sm).json()                                   # the salesman sees his own sale, quantities only
-    assert sale["orderType"] == "FIELD_SALE" and not (keys_in(sale) & (PRICE_KEYS - SALESMAN_MAY_SEE))
-    assert client.get(f"{API}/orders/{oid}", headers=H(client, world, "office")).json()["grandTotal"] == "600.00"
-    rejected = client.post(f"{API}/bill-requests", headers=sm, json=one(0))
-    assert rejected.status_code == 422
+def test_only_a_salesman_can_ever_hold_the_sale_direct_permission(client, world):
+    from app.security.permissions import ROLE_PERMISSIONS, permissions_for
+    assert [r for r, perms in ROLE_PERMISSIONS.items() if "sale:direct" in perms or "sale:create" in perms] == []      # never in the fixed table
+    assert [r for r in ROLE_PERMISSIONS if "sale:direct" in permissions_for(r)] == ["SALESMAN"]                         # only when the owner's switch is on (the test environment turns it on)
+    for who in ("admin", "office", "cust_user1"):
+        assert client.get(f"{API}/sales/dashboard", headers=H(client, world, who)).status_code == 403
+        assert client.get(f"{API}/sales/customers", headers=H(client, world, who)).status_code == 403
 
 
 def test_salesman_responses_never_contain_a_price_key_anywhere(client, world):
@@ -261,18 +203,19 @@ def test_salesman_responses_never_contain_a_price_key_anywhere(client, world):
     done = bill_to_sale(client, world)
     sm = H(client, world, "salesman")
     paths = ["/products", f"/products/{world.product}", f"/products/{world.product}/order-units", "/orders/catalogue", "/orders", f"/orders/{done['orderId']}", "/sales", "/sales/dashboard",
-             "/sales/customers", "/bill-requests", f"/bill-requests/{done['id']}", "/customer-requests", "/inventory/my-stock", "/closings/preview", "/closings",
+             "/sales/customers", "/customer-requests", "/inventory/my-stock", "/closings/preview", "/closings",
              "/users", "/agency/profile", "/requests/counts"]
     for path in paths:
         r = client.get(f"{API}{path}", headers=sm)
         assert r.status_code == 200, (path, r.status_code, r.text[:200])
         bad = keys_in(r.json()) & ((PRICE_KEYS - SALESMAN_MAY_SEE) | {"unitCost", "costPrice", "totalCost", "stockValue"})
+        if path == f"/orders/{done['orderId']}": bad -= {"lineTotal", "subtotal"}     # his own order's server-calculated line totals and subtotal are his to read (read-only); nothing else
         assert not bad, (path, bad)
 
 
 def test_request_endpoints_are_closed_to_customers_and_anonymous(client, world):
     cu = H(client, world, "cust_user1")
-    for method, path in (("get", "/bill-requests"), ("get", "/customer-requests"), ("post", "/bill-requests"), ("post", "/customer-requests"), ("get", "/requests/counts")):
+    for method, path in (("get", "/customer-requests"), ("post", "/sales"), ("post", "/customer-requests"), ("get", "/requests/counts")):
         assert getattr(client, method)(f"{API}{path}", headers=cu, **({"json": {}} if method == "post" else {})).status_code == 403
-    assert client.get(f"{API}/bill-requests").status_code == 401
+    assert client.post(f"{API}/sales").status_code == 401
     assert client.get(f"{API}/customer-requests").status_code == 401

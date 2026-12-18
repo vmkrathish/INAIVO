@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/features/dashboard/customer_dashboard.dart';
-import 'package:inaivo/features/orders/orders_screens.dart';
+import 'package:inaivo/features/orders/order_workspace.dart';
 
 import 'role_parity_test.dart' show Server, customerUser, host, size;
 
@@ -14,35 +14,31 @@ Map<String, dynamic> product({String name = 'Bisleri 1L', bool priced = true, St
 };
 
 void main() {
-  testWidgets('shows the pack size and converts cases + pieces with the product\'s own case quantity', (t) async {
+  testWidgets('a product card shows the pack size and the approved case price; Select needs no quantity', (t) async {
     size(t, 420, 2000);
-    final added = <List<(Map<String, dynamic>, int)>>[];
-    await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: ProductTile(p: product(), onAdd: (p, parts) => added.add(parts)))), customerUser, Server({})));
+    var taps = 0;
+    await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: ProductPickCard(p: product(), selected: false, onToggle: () => taps++))), customerUser, Server({})));
     await t.pumpAndSettle();
-    expect(find.text('Bisleri 1L – 12 Qty / Case'), findsOneWidget);
-    await t.enterText(find.byType(TextField).first, '2');
-    await t.enterText(find.byType(TextField).last, '6');
-    await t.pump();
-    expect(find.textContaining('30 pieces in total'), findsOneWidget);
-    await t.tap(find.text('Add'));
-    await t.pump();
-    expect(added.single.map((e) => (e.$1['unitCode'], e.$2)).toList(), [('CASE', 2), ('PIECE', 6)]);
+    expect(find.text('Bisleri 1L'), findsOneWidget);
+    expect(find.text('12 pieces per case'), findsOneWidget);                // the brief's wording
+    expect(find.text('Approved case price: ₹240.00'), findsOneWidget);
+    expect(find.text('Code: BIS-1L'), findsOneWidget); expect(find.text('Brand: Bisleri'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);       // no quantity is asked for at the selection step
+    await t.tap(find.byKey(const Key('select-p1')));
+    expect(taps, 1);
   });
 
-  testWidgets('Add is off for out of stock with the reason shown, but on for an unpriced available product', (t) async {
+  testWidgets('Select is off for an out-of-stock product but on for an unpriced available one, which says its price is to be confirmed', (t) async {
     size(t, 420, 2000);
     await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: Column(children: [
-      ProductTile(p: product(name: 'Gone', availability: 'OUT_OF_STOCK'), onAdd: (_, __) {}),
-      ProductTile(p: product(name: 'No price', priced: false), onAdd: (_, __) {}),
+      ProductPickCard(p: product(name: 'Gone', availability: 'OUT_OF_STOCK'), selected: false, onToggle: () {}),
+      ProductPickCard(p: {...product(name: 'No price', priced: false), 'productId': 'p2'}, selected: false, onToggle: () {}),
     ]))), customerUser, Server({})));
     await t.pumpAndSettle();
     expect(find.text('Out of stock'), findsWidgets);
-    expect(find.text('Price to be confirmed by the agency'), findsOneWidget);
-    final buttons = find.byType(FilledButton);
-    expect(t.widget<FilledButton>(buttons.at(0)).onPressed, isNull);
-    await t.enterText(find.byType(TextField).at(2), '1');   // the unpriced product's case box
-    await t.pump();
-    expect(t.widget<FilledButton>(buttons.at(1)).onPressed, isNotNull);
+    expect(find.text('Price to be confirmed'), findsOneWidget);
+    expect(t.widget<OutlinedButton>(find.byKey(const Key('select-p1'))).onPressed, isNull);
+    expect(t.widget<OutlinedButton>(find.byKey(const Key('select-p2'))).onPressed, isNotNull);
   });
 
   testWidgets('customer dashboard shows the outstanding balance, invoices and the period switch', (t) async {

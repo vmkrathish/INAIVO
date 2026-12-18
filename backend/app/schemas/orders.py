@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import Field, model_validator
@@ -20,6 +21,8 @@ def _no_duplicates(items):
 
 
 class OrderCreate(CamelModel):
+    """THE order-creation body, for every role. A customer orders for their own account and sends no customerId; a salesman, office staff or an administrator names the customer."""
+    customer_id: UUID | None = None
     items: list[OrderLineIn] = Field(min_length=1, max_length=100)
     notes: str | None = Field(default=None, max_length=500)
 
@@ -46,6 +49,7 @@ class CancelIn(CamelModel):
 
 class ConfirmIn(CamelModel):
     godown_id: UUID | None = None
+    note: str | None = Field(default=None, max_length=300)   # optional approval note: kept in the audit trail, staff only
 
 
 class FulfilLine(CamelModel):
@@ -121,3 +125,80 @@ class ClosingCreate(CamelModel):
 class ClosingReview(CamelModel):
     approve: bool
     note: str | None = Field(default=None, max_length=500)
+
+
+class OrderForCustomerCreate(CamelModel):
+    """An order placed by staff or a salesman for an active customer. Prices are never accepted from the client."""
+    customer_id: UUID
+    items: list[OrderLineIn] = Field(min_length=1, max_length=100)
+    notes: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _u(self):
+        _no_duplicates(self.items)
+        return self
+
+
+class RejectIn(CamelModel):
+    reason: str = Field(min_length=3, max_length=300)                  # shown to the person who placed the order
+    internal_note: str | None = Field(default=None, max_length=500)    # staff only
+
+
+class RevIn(CamelModel):
+    expected_rev: int = Field(ge=0, le=1_000_000, strict=True)         # the revision the screen was showing: a stale screen is refused, never merged
+
+
+class PrepareLine(CamelModel):
+    order_item_id: UUID
+    prepared_pieces: int = Field(ge=0, le=100_000_000, strict=True)
+
+
+class PrepareIn(RevIn):
+    lines: list[PrepareLine] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _u(self):
+        ids = [line.order_item_id for line in self.lines]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each line can appear only once")
+        return self
+
+
+class DiscountIn(RevIn):
+    """ONE overall discount per bill: a percentage or a fixed rupee amount (NONE clears it). The amount is calculated by the server."""
+    type: str = Field(pattern="^(PERCENT|FIXED|NONE)$")
+    value: Decimal = Field(default=Decimal("0"), ge=0, le=100_000_000, max_digits=14, decimal_places=2)
+    reason: str | None = Field(default=None, max_length=300)           # internal: never shown to customers or salesmen
+    confirm: bool = False
+
+
+class DiscountRequestIn(RevIn):
+    """Office staff ask for a discount; an administrator decides. The amount is always calculated by the server."""
+    type: str = Field(pattern="^(PERCENT|FIXED)$")
+    value: Decimal = Field(gt=0, le=100_000_000, max_digits=14, decimal_places=2)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class DiscountDecisionIn(CamelModel):
+    approve: bool
+    note: str | None = Field(default=None, max_length=300)
+
+
+class OrderDraftIn(CamelModel):
+    """A draft: the same shape as an order request (no prices ever), but the customer may still be empty for staff while the shop has not been chosen."""
+    customer_id: UUID | None = None
+    items: list[OrderLineIn] = Field(min_length=1, max_length=100)
+    notes: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _u(self):
+        _no_duplicates(self.items)
+        return self
+
+
+class OrderDraftUpdate(OrderDraftIn):
+    rev: int = Field(ge=1, strict=True)
+
+
+class OrderDraftSubmit(CamelModel):
+    rev: int = Field(ge=1, strict=True)

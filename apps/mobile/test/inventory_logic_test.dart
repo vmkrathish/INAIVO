@@ -4,7 +4,7 @@ import 'package:inaivo/data/auth_repository.dart';
 import 'package:inaivo/features/admin/profile_photo.dart';
 import 'package:inaivo/features/inventory/qty_lines.dart';
 import 'package:inaivo/features/inventory/stock_screens.dart';
-import 'package:inaivo/features/orders/orders_screens.dart';
+import 'place_order_for_customer_test.dart' show SearchServer, routedHost;
 import 'package:inaivo/features/routes/routes_screen.dart';
 import 'package:inaivo/widgets/image_viewer.dart';
 
@@ -124,35 +124,33 @@ void main() {
   });
 
   group('customer shop quantities (pack sizes 1, 12, 24, 40)', () {
+    Future<Finder> shop(WidgetTester t, int per, int orderable) async {
+      size(t, 420, 2400);
+      final s = SearchServer(); s.routes['/orders/catalogue'] = [shopProduct(per, orderable)];
+      await t.pumpWidget(routedHost(customerUser, s, start: '/shop')); await t.pumpAndSettle();
+      await t.tap(find.byKey(Key('select-p$per'))); await t.pumpAndSettle();
+      return find.descendant(of: find.byKey(const Key('cart-table')), matching: find.byType(TextField));
+    }
     for (final (per, orderable) in [(1, 7), (12, 30), (24, 50), (40, 86)]) {
       testWidgets('pack of $per: 2 cases + 5 loose is converted and checked against $orderable orderable pieces', (t) async {
-        size(t, 420, 1800);
-        final added = <List<(Map<String, dynamic>, int)>>[];
-        await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: ProductTile(p: shopProduct(per, orderable), onAdd: (p, parts) => added.add(parts)))), customerUser, Server({})));
+        final boxes = await shop(t, per, orderable);
+        await t.enterText(boxes.first, '2');
+        await t.enterText(boxes.last, '5');
         await t.pumpAndSettle();
-        await t.enterText(find.byType(TextField).first, '2');
-        await t.enterText(find.byType(TextField).last, '5');
-        await t.pump();
         final total = 2 * per + 5, over = total > orderable, used = over ? orderable : total;
-        int box(int i) => int.tryParse(t.widget<TextField>(find.byType(TextField).at(i)).controller!.text) ?? 0;
+        int box(int i) => int.tryParse(t.widget<TextField>(boxes.at(i)).controller!.text) ?? 0;
         expect((box(0), box(1)), (used ~/ per, used % per));
         expect(find.byKey(const Key('qty-warning')), over ? findsOneWidget : findsNothing);
-        await t.tap(find.text('Add')); await t.pump();
-        final c = used ~/ per, l = used % per;
-        expect(added.single.map((e) => (e.$1['unitCode'], e.$2)).toList(), [if (c > 0) ('CASE', c), if (l > 0) ('PIECE', l)]);
+        expect(find.textContaining('${used == 1 ? '1 piece' : '$used pieces'} in total'), findsOneWidget);
       });
     }
-    testWidgets('excess loose pieces become whole cases when added (1 case + 456 pieces at 24 per case = 20 cases)', (t) async {
-      size(t, 420, 1800);
-      final added = <List<(Map<String, dynamic>, int)>>[];
-      await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: ProductTile(p: shopProduct(24, 480), onAdd: (p, parts) => added.add(parts)))), customerUser, Server({})));
+    testWidgets('excess loose pieces become whole cases (1 case + 456 pieces at 24 per case = 20 cases = 480 pieces)', (t) async {
+      final boxes = await shop(t, 24, 480);
+      await t.enterText(boxes.first, '1');
+      await t.enterText(boxes.last, '456');
       await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField).first, '1');
-      await t.enterText(find.byType(TextField).last, '456');
-      await t.pump();
-      expect((int.tryParse(t.widget<TextField>(find.byType(TextField).first).controller!.text), int.tryParse(t.widget<TextField>(find.byType(TextField).last).controller!.text) ?? 0), (20, 0));
-      await t.tap(find.text('Add')); await t.pump();
-      expect(added.single.map((e) => (e.$1['unitCode'], e.$2)).toList(), [('CASE', 20)]);
+      expect((int.tryParse(t.widget<TextField>(boxes.first).controller!.text), int.tryParse(t.widget<TextField>(boxes.last).controller!.text) ?? 0), (20, 0));
+      expect(find.textContaining('480 pieces in total'), findsOneWidget);
     });
   });
 

@@ -32,6 +32,10 @@ import '../features/settings/settings_screen.dart';
 import '../features/dispatch/dispatch_screens.dart';
 import '../features/payments/payment_screens.dart';
 import '../features/payments/payments_pause.dart';
+import '../features/orders/sale_screen.dart';
+import '../features/orders/create_bill_screen.dart';
+import '../features/orders/order_workspace.dart';
+import '../features/orders/discount_requests_screen.dart';
 import '../features/requests/requests_screens.dart';
 import '../features/shell/app_shell.dart';
 import '../features/common/coming_soon.dart';
@@ -71,7 +75,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         case SessionStatus.signedOut:
           return _public.contains(at) ? null : '/sign-in';
         case SessionStatus.signedIn:
-          const legacy = {'/sales': '/bill-requests', '/sales/new': '/bill-requests/new', '/settings/profile': '/my-profile'};   // old addresses the web still redirects
+          const legacy = {'/sales': '/create-bill', '/settings/profile': '/my-profile'};   // old addresses the web still redirects
           if (!mustChange && legacy.containsKey(at)) return legacy[at];
           if (mustChange) return at == _forced ? null : _forced;
           if (at == _forced) return '/';
@@ -99,9 +103,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/brands', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN', 'CUSTOMER'], child: MastersScreen(kind: 'brands')))),
           GoRoute(path: '/manufacturers', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN', 'CUSTOMER'], child: MastersScreen(kind: 'manufacturers')))),
           GoRoute(path: '/pricing', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['product:write'], child: PricingScreen()))),
+          GoRoute(path: '/discount-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['discount:approve'], child: DiscountRequestsScreen()))),
           GoRoute(path: '/approvals', pageBuilder: (_, s) => _page(s, const ApprovalsScreen())),
           GoRoute(path: '/password-reset-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:reset-password'], child: PasswordResetsScreen()))),
-          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(hideFor: ['SALESMAN', 'CUSTOMER'], child: AgencyScreen()))),
+          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['agency:write'], child: AgencyScreen()))),
           GoRoute(path: '/routes', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['route:read', 'route:manage'], child: RoutesScreen()))),
           GoRoute(path: '/my-profile', pageBuilder: (_, s) => _page(s, const MyProfileScreen())),
           GoRoute(path: '/change-password', pageBuilder: (_, s) => _page(s, const ChangePasswordScreen())),
@@ -134,13 +139,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/inventory/reports', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: ReportsScreen()))),
           GoRoute(path: '/my-stock', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['stock:mine'], child: MyStockScreen()))),
           // Business operations
-          GoRoute(path: '/shop', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['order:place'], child: ShopScreen()))),
+          GoRoute(path: '/create-bill', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:place', 'order:create'], child: CreateBillScreen(customerId: s.uri.queryParameters['customer'], customerQuery: s.uri.queryParameters['q'])))),
+          GoRoute(path: '/shop', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['order:place'], child: ShopScreen()))),   // the customer's own Shop
           GoRoute(path: '/orders', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['order:read'], child: OrdersScreen()))),
+          GoRoute(path: '/orders/new', redirect: (_, __) => '/create-bill', pageBuilder: (_, s) => _page(s, const SizedBox.shrink())),
           GoRoute(path: '/orders/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:read'], child: OrderDetailScreen(id: s.pathParameters['id']!)))),
-          GoRoute(path: '/bill-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:bill:create', 'request:review'], child: BillRequestsScreen()))),
-          GoRoute(path: '/bill-requests/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:bill:create'], child: BillRequestEditScreen()))),
-          GoRoute(path: '/bill-requests/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:bill:create'], child: BillRequestEditScreen(id: s.pathParameters['id'])))),
-          GoRoute(path: '/bill-requests/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['request:bill:create', 'request:review'], child: BillRequestDetailScreen(id: s.pathParameters['id']!)))),
+          GoRoute(path: '/sales/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['sale:direct'], child: SaleScreen()))),
           GoRoute(path: '/customer-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:customer:create', 'request:review'], child: CustomerRequestsScreen()))),
           GoRoute(path: '/invoices', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:read'], child: InvoicesScreen()))),
           GoRoute(path: '/invoices/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:manage'], child: InvoiceEditorScreen()))),

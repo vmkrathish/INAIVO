@@ -22,8 +22,10 @@ class QtyFields extends StatefulWidget {
   final ValueChanged<String?>? onWarn;
   /// Extra fields shown under the two boxes (rate, unit cost…).
   final List<Widget> extra;
+  /// Wide layouts: show the [extra] fields on the same row as the two boxes (a three-column grid) instead of under them.
+  final bool extraInline;
   const QtyFields({super.key, required this.cases, required this.loose, required this.perCase, required this.onChanged, this.available, this.where = 'in the godown', this.casesLabel = 'Cases', this.looseLabel = 'Loose pieces',
-    this.casesDisabled = false, this.looseDisabled = false, this.disabled = false, this.hideSummary = false, this.onWarn, this.extra = const []});
+    this.casesDisabled = false, this.looseDisabled = false, this.disabled = false, this.hideSummary = false, this.onWarn, this.extra = const [], this.extraInline = false});
   @override State<QtyFields> createState() => _QtyFieldsState();
 }
 
@@ -71,8 +73,9 @@ class _QtyFieldsState extends State<QtyFields> {
         const SizedBox(width: 10),
         Expanded(child: TextField(key: const Key('qty-loose'), controller: widget.loose, enabled: !widget.disabled && !widget.looseDisabled, keyboardType: TextInputType.number, textInputAction: TextInputAction.done,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(9)], onChanged: (_) => _apply(user: true), decoration: _deco(widget.looseLabel))),
+        if (widget.extraInline) for (final e in widget.extra) ...[const SizedBox(width: 10), Expanded(child: e)],
       ]),
-      if (widget.extra.isNotEmpty) ...[const SizedBox(height: 10), ...widget.extra],
+      if (widget.extra.isNotEmpty && !widget.extraInline) ...[const SizedBox(height: 10), ...widget.extra],
       if (!widget.hideSummary) Padding(padding: const EdgeInsets.only(top: 6), child: Text(
         '${per != null ? '$per ${per == 1 ? 'piece' : 'pieces'} / case' : 'No case size: loose pieces only'}${total > 0 ? ' · Total ${piecesText(total)}${per != null && per > 1 ? ' = ${describeQty(total, per).replaceAll(RegExp(r' \(.*\)$'), '')}' : ''}' : ''}${avail != null && _warn == null ? ' · up to ${describeQty(avail < 0 ? 0 : avail, per)} available' : ''}',
         key: const Key('qty-summary'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),

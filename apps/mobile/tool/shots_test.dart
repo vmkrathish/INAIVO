@@ -13,6 +13,7 @@ import 'package:inaivo/features/inventory/ops_screens.dart';
 import '../test/role_parity_test.dart' show Server, host, officeUser, adminUser, salesUser, customerUser, size;
 import '../test/stock_card_test.dart' show row;
 import '../test/role_parity_test.dart' show invoice;
+import 'package:inaivo/features/orders/order_workspace.dart';
 import 'package:inaivo/features/orders/orders_screens.dart';
 import 'package:inaivo/features/orders/returns_closing_screens.dart';
 import 'package:inaivo/features/invoices/invoice_screens.dart';
@@ -114,8 +115,6 @@ void main() {
       {'id': 'rt1', 'returnNumber': 'RET-0005', 'status': 'REQUESTED', 'shopName': 'Corner Store', 'orderNumber': 'ORD-0040', 'requestedAt': '2026-11-30T05:00:00Z', 'lineCount': 2, 'quantityPieces': 12, 'stage': 'REQUESTED', 'reason': 'Damaged in transit'}]), '/returns/eligible': <dynamic>[]}, 'biz-returns');
     await snap(t, const ClosingScreen(), salesUser, {'/closings': pg([
       {'id': 'c1', 'closingNumber': 'CLS-0009', 'status': 'SUBMITTED', 'stage': 'AWAITING_REVIEW', 'registrationNumber': 'TN 15 AB 1234', 'closingDate': '2026-11-30', 'salesmanName': 'Sana Salesman', 'vehicleName': 'Tempo 1', 'varianceLines': 0, 'variancePieces': 0, 'submittedAt': '2026-11-30T14:00:00Z'}]), '/closings/preview': {'items': <dynamic>[], 'today': '2026-12-01'}}, 'biz-closing');
-    await snap(t, const BillRequestsScreen(), officeUser, {'/bill-requests': pg([
-      {'id': 'b1', 'requestNumber': 'BR-0012', 'status': 'PENDING', 'shopName': 'Annai Traders', 'salesmanName': 'Sana Salesman', 'lineCount': 3, 'requestedAt': '2026-11-30T05:00:00Z', 'awaitingReview': true, 'editable': false}])}, 'biz-billreq');
     await snap(t, const CustomerRequestsScreen(), officeUser, {'/customer-requests': pg([
       {'id': 'cr1', 'requestNumber': 'CR-0004', 'requestType': 'NEW_CUSTOMER', 'status': 'PENDING', 'shopName': 'New Vinayaga Stores', 'salesmanName': 'Sana Salesman', 'requestedAt': '2026-11-30T05:00:00Z', 'city': 'Kallakurichi'}])}, 'biz-custreq');
   });
@@ -171,7 +170,6 @@ void main() {
     await snap(t, const ProductFormScreen(), adminUser, {'/categories': <dynamic>[], '/brands': <dynamic>[], '/manufacturers': <dynamic>[]}, 'form-product');
     await snap(t, const InvoiceEditorScreen(), officeUser, {'/sales/customers': <dynamic>[], '/orders/catalogue': <dynamic>[]}, 'form-invoice');
     await snap(t, const DispatchScreen(), officeUser, {'/dispatches/vehicles': <dynamic>[], '/routes': <dynamic>[], '/dispatches/eligible-invoices': {'items': <dynamic>[]}}, 'form-dispatch');
-    await snap(t, const BillRequestEditScreen(), salesUser, {'/orders/catalogue': <dynamic>[], '/sales/customers': <dynamic>[]}, 'form-billreq');
     await snap(t, const ShopScreen(), customerUser, {'/orders/catalogue': <dynamic>[]}, 'cust-shop');
     await snap(t, const MyStockScreen(), salesUser, {'/inventory/my-stock': {'items': <dynamic>[], 'total': 0, 'vehicle': null}}, 'sales-mystock');
   });

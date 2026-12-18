@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     signed_download_seconds: int = 300
     signed_image_seconds: int = 3600   # pictures and the logo: one link is reused (and cached by the app) for an hour
 
+    # Signed database identity (ID1/ID2). With a key the backend sends ONE signed context per transaction; without one it still sends the old settings, which the database
+    # honours only until phase B. 32 random bytes as 64 hex characters, from the host's secret store; never logged or returned.
+    identity_signing_key: SecretStr | None = None
+    identity_key_id: int = 1
+    identity_ttl_seconds: int = 20
+
     jwt_secret: str
     jwt_issuer: str = "inaivo"
     jwt_audience: str = "inaivo-clients"
@@ -54,6 +60,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://localhost:5174"  # web app (Vite) and Flutter web (flutter run --web-port 5174)
     # Per-IP request limits (login, refresh, password reset, scheduler token...). ON unless explicitly set to false; it is read once at start-up (create_app).
     rate_limit_enabled: bool = True
+    # Direct Route Sales (a salesman posts a sale straight from his vehicle, bypassing order approval). OFF by default: the salesman's normal Create Bill submits an ORDER.
+    # Switching it on grants the separate permission `sale:direct` to salesmen; it is a deliberate, owner-approved decision, never a default.
+    direct_route_sales_enabled: bool = False
     # Comma-separated IP addresses / CIDR ranges of the reverse proxies whose X-Forwarded-For header may be believed (Render's edge, for example). Empty (the default)
     # means no header is ever trusted and the TCP peer address is the client. The header is only read when the TCP peer itself is inside one of these ranges.
     trusted_proxy_cidrs: str = ""
@@ -127,6 +136,16 @@ class Settings(BaseSettings):
             if self.migration_database_url == self.database_url:
                 raise ValueError("MIGRATION_DATABASE_URL and DATABASE_URL must be different connections")
         return self
+
+    @field_validator("identity_signing_key")
+    @classmethod
+    def _identity_key(cls, v: SecretStr | None) -> SecretStr | None:
+        if v is not None and v.get_secret_value().strip() == "":
+            return None
+        if v is not None:
+            from app.security.identity import parse_key   # raises a message that never contains the key
+            parse_key(v.get_secret_value(), 1, 20)
+        return v
 
     @field_validator("jwt_secret")
     @classmethod

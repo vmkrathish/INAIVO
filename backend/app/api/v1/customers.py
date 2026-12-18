@@ -1,13 +1,17 @@
 from datetime import date
 from uuid import UUID
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, Query
+from pydantic import Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require, require_any
 from app.api.v1.invoices import out
 from app.core.db import get_db
 from app.core.errors import bad_request
+from app.schemas.common import CamelModel
 from app.schemas.users import UpdateUserRequest
 from app.security.principal import Principal
 from app.services import customers as svc
@@ -84,3 +88,14 @@ def update_customer(customer_id: UUID, body: UpdateUserRequest, principal: Princ
     row = svc.customer_exists(db, customer_id)
     users_svc.update_user(db, principal, row["user_id"], body)
     return out(svc.get_customer(db, principal, customer_id))
+
+
+class DefaultDiscountIn(CamelModel):
+    type: str = Field(pattern="^(PERCENT|FIXED|NONE)$")
+    value: Decimal = Field(default=Decimal("0"), ge=0, le=100_000_000, max_digits=14, decimal_places=2)
+
+
+@router.put("/{customer_id}/default-discount")
+def set_default_discount(customer_id: UUID, body: DefaultDiscountIn, principal: Principal = Depends(require("discount:configure")), db: Session = Depends(get_db)):
+    """Administrator only. Applies to orders created after the change; existing orders keep the default they were created with."""
+    return out(svc.set_default_discount(db, principal, customer_id, body.type, body.value))
