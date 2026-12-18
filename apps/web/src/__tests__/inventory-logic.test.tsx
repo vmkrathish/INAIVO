@@ -37,9 +37,9 @@ const names = () => Array.from(document.querySelectorAll("aside .x-nav-item")).m
 const has = (re: RegExp) => names().some(n => re.test(n));
 const layout = () => mount(<Routes><Route element={<Layout />}><Route index element={<div />} /></Route></Routes>);
 
-describe("Agency Profile is staff-only", () => {
+describe("Agency Profile is administrator-only", () => {
   const SALES = ["user:read:customer", "agency:read", "catalogue:read", "stock:mine", "route:read", "order:read"];
-  it("is hidden from the menu and the header for a customer and a salesman, and kept for office staff and admin", () => {
+  it("is hidden from the menu and the header for a customer and a salesman, and office staff, and kept for the administrator", () => {
     as("CUSTOMER", ["agency:read", "order:place", "catalogue:read"]); layout();
     expect(has(/^Agency Profile/)).toBe(false); expect(has(/^My Profile/)).toBe(true);
     expect(screen.queryByRole("link", { name: /Open agency profile/ })).toBeNull();
@@ -47,27 +47,27 @@ describe("Agency Profile is staff-only", () => {
     expect(has(/^Agency Profile/)).toBe(false); expect(has(/^My Profile/)).toBe(true);
     expect(screen.queryByRole("link", { name: /Open agency profile/ })).toBeNull();
     cleanup(); as("OFFICE_STAFF", ["agency:read", "catalogue:read"]); layout();
-    expect(has(/^Agency Profile/)).toBe(true); expect(screen.getByRole("link", { name: /Open agency profile/ })).toBeTruthy();
+    expect(has(/^Agency Profile/)).toBe(false);                                            // office staff read the identity card in the header; they do not edit the profile
     cleanup(); as("ADMIN", ["agency:read", "agency:write", "catalogue:read"]); layout();
     expect(has(/^Agency Profile/)).toBe(true);
   });
-  it("a direct /agency URL shows 'not available' to a salesman and a customer", () => {
-    for (const role of ["SALESMAN", "CUSTOMER"]) {
+  it("a direct /agency URL shows 'not available' to office staff, a salesman and a customer", () => {
+    for (const role of ["OFFICE_STAFF", "SALESMAN", "CUSTOMER"]) {
       cleanup(); as(role, ["agency:read"]);
-      mount(<Routes><Route path="/agency" element={<Guard anyOf={role === "OFFICE_STAFF" ? ["agency:read"] : []}><div>agency page</div></Guard>} /></Routes>, "/agency");
+      mount(<Routes><Route path="/agency" element={<Guard anyOf={["agency:write"]}><div>agency page</div></Guard>} /></Routes>, "/agency");
       expect(screen.getByText("Not available for your role")).toBeTruthy(); expect(screen.queryByText("agency page")).toBeNull();
     }
   });
 });
 
 describe("Create Bill and Routes in the menu", () => {
-  it("office staff and admin see Create Bill and Routes; a salesman sees Routes but not Create Bill; a customer sees neither", () => {
-    as("OFFICE_STAFF", ["invoice:manage", "invoice:read", "route:read", "catalogue:read"]); layout();
+  it("office staff and admin see Create Bill and Routes; a salesman sees both (his Create Bill submits an order); a customer sees Shop (own account, never Create Bill) but no Routes", () => {
+    as("OFFICE_STAFF", ["order:create", "order:read", "invoice:manage", "invoice:read", "route:read", "catalogue:read"]); layout();
     expect(has(/^Create Bill/)).toBe(true); expect(has(/^Routes/)).toBe(true);
-    cleanup(); as("SALESMAN", ["route:read", "request:bill:create", "catalogue:read"]); layout();
-    expect(has(/^Create Bill/)).toBe(false); expect(has(/^Routes/)).toBe(true); expect(has(/Bill Requests/)).toBe(true);
-    cleanup(); as("CUSTOMER", ["order:place", "catalogue:read"]); layout();
-    expect(has(/^Create Bill/)).toBe(false); expect(has(/^Routes/)).toBe(false);
+    cleanup(); as("SALESMAN", ["route:read", "order:create", "order:read", "catalogue:read"]); layout();
+    expect(has(/^Create Bill/)).toBe(true); expect(has(/^Routes/)).toBe(true); expect(has(/Bill Requests/)).toBe(false);   // one Create Bill for every role: it submits an order
+    cleanup(); as("CUSTOMER", ["order:place", "order:read", "catalogue:read"]); layout();
+    expect(has(/^Create Bill/)).toBe(false); expect(has(/^Shop/)).toBe(true); expect(has(/^My Orders/)).toBe(true); expect(has(/^Routes/)).toBe(false);
   });
 });
 
@@ -145,14 +145,14 @@ describe("customer shop quantities (pack sizes 1, 12, 24, 40)", () => {
     as("CUSTOMER", ["order:place", "catalogue:read", "order:read"]);
     serve(u => (u.includes("/orders/catalogue") ? item(per, orderable) : {}));
     mount(<ShopPage />);
-    await screen.findByText(`Pack ${per}`);
-    fireEvent.change(screen.getByLabelText(/^Cases/i), { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText(/^Pieces/i), { target: { value: "5" } });
+    fireEvent.click(await screen.findByRole("button", { name: `Select Pack ${per}` }));
+    const cases = () => screen.getByLabelText(`Cases of Pack ${per}`) as HTMLInputElement, loose = () => screen.getByLabelText(`Loose pieces of Pack ${per}`) as HTMLInputElement;
+    fireEvent.change(await screen.findByLabelText(`Cases of Pack ${per}`), { target: { value: "2" } });
+    fireEvent.change(loose(), { target: { value: "5" } });
     const total = 2 * per + 5;
     const used = Math.min(total, orderable);
-    await waitFor(() => expect([(screen.getByLabelText(/^Cases/i) as HTMLInputElement).value, (screen.getByLabelText(/^Pieces/i) as HTMLInputElement).value]).toEqual([String(Math.floor(used / per)), String(used % per)]));
-    const add = screen.getAllByRole("button", { name: /Add/ })[0] as HTMLButtonElement;
-    expect(add.disabled).toBe(false);
+    await waitFor(() => expect([cases().value, loose().value]).toEqual([String(Math.floor(used / per)), String(used % per)]));
+    expect((screen.getByRole("button", { name: "Submit Order" }) as HTMLButtonElement).disabled).toBe(false);
     if (total > orderable) expect(screen.getByTestId("qty-warning").textContent).toMatch(/available in the godown|available to order|to order/);
     else expect(screen.queryByTestId("qty-warning")).toBeNull();
   });
@@ -160,14 +160,12 @@ describe("customer shop quantities (pack sizes 1, 12, 24, 40)", () => {
     as("CUSTOMER", ["order:place", "catalogue:read", "order:read"]);
     serve(u => (u.includes("/orders/catalogue") ? item(24, 480) : {}));
     mount(<ShopPage />);
-    await screen.findByText("Pack 24");
-    fireEvent.change(screen.getByLabelText(/^Cases/i), { target: { value: "1" } });
-    fireEvent.change(screen.getByLabelText(/^Pieces/i), { target: { value: "456" } });
-    await waitFor(() => expect([(screen.getByLabelText(/^Cases/i) as HTMLInputElement).value, (screen.getByLabelText(/^Pieces/i) as HTMLInputElement).value]).toEqual(["20", "0"]));
-    fireEvent.click(screen.getAllByRole("button", { name: /Add/ })[0]!);
-    expect(await screen.findByLabelText("Quantity of Pack 24 – 24 Qty / Case")).toBeTruthy();
-    expect((screen.getByLabelText("Quantity of Pack 24 – 24 Qty / Case") as HTMLInputElement).value).toBe("20");
-    expect(calls.filter(c => c.method !== "GET" && !c.url.endsWith("/auth/refresh"))).toEqual([]);   // the session layer may refresh its token in the background (timing-dependent); that is not a business write   // nothing is posted (or deducted) by adding to the cart
+    fireEvent.click(await screen.findByRole("button", { name: "Select Pack 24" }));
+    fireEvent.change(await screen.findByLabelText("Cases of Pack 24"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Loose pieces of Pack 24"), { target: { value: "456" } });
+    await waitFor(() => expect([(screen.getByLabelText("Cases of Pack 24") as HTMLInputElement).value, (screen.getByLabelText("Loose pieces of Pack 24") as HTMLInputElement).value]).toEqual(["20", "0"]));
+    expect(screen.getByTestId("row-pieces").textContent).toMatch(/480/);      // the cart never exceeds the orderable stock
+    expect(calls.filter(c => c.method !== "GET" && !c.url.endsWith("/auth/refresh") && !c.url.endsWith("/orders/quote"))).toEqual([]);   // the session layer may refresh its token in the background (timing-dependent); that is not a business write   // nothing is posted (or deducted) by adding to the cart
   });
 });
 
@@ -208,7 +206,7 @@ describe("routes page", () => {
     await screen.findByText("Salem North");
     expect(screen.queryByRole("button", { name: /New route/ })).toBeNull(); expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     cleanup(); as("SALESMAN", ["route:read"]); serve(() => [{ ...route, salesmanNames: [], customerCount: 0 }]); mount(<RoutesPage />);
-    expect(await screen.findByRole("heading", { name: "My Route" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Routes" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /New route/ })).toBeNull();
   });
   it("customers have no route screen: the guard refuses a direct URL", () => {

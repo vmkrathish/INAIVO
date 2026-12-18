@@ -2,11 +2,12 @@ import { QtyFields } from "../../components/QtyFields.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { CatalogueItem, OrderDetail, SaleCustomer } from "@inaivo/contracts";
-import { api } from "../../lib/api.ts";
+import { CatalogueItem, OrderDetail, OrderQuote, SaleCustomer } from "@inaivo/contracts";
+import { api, ApiError } from "../../lib/api.ts";
 import { fromPaise, toPaise } from "../../lib/format.ts";
 import { Badge, Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, SearchBox, SelectField, SkeletonRows, TextareaField, useToast } from "../../components/ui.tsx";
 import { idem, live, ORD, rupees, useActionKey, useOrdersRefresh } from "./shared.tsx";
+import { CustomerSearch, type PickedCustomer } from "./CustomerSearch.tsx";
 import { useDebounced } from "../inventory/shared.tsx";
 import { fullProductName, packLabel } from "../../lib/pack.ts";
 import { check, describe as describeQty, piecesText, split } from "../../lib/qty.ts";
@@ -27,22 +28,33 @@ export function estimate(lines: CartLine[]): string {
 }
 
 /** Shared by the customer's shop (cart, place order) and the salesman's sale screen (pick the shop, record the sale). Prices and stock come from the server. */
-export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale"; onDone: (o: OrderDetail) => void }) {
-  const sale = mode === "sale", toast = useToast(), refresh = useOrdersRefresh(), key = useActionKey();
-  const [search, setSearch] = useState(""), q = useDebounced(search), [cart, setCart] = useState<CartLine[]>(() => (sale ? [] : readCart())), [customer, setCustomer] = useState(""), [notes, setNotes] = useState(""), [err, setErr] = useState("");
-  useEffect(() => { if (!sale) writeCart(cart); }, [cart, sale]);
+/** mode "office": staff or a salesman submits an ORDER (not a sale) for a customer through POST /orders, the same endpoint a customer uses for their own account. Nothing is invoiced, reserved or deducted at submission: stock is kept only once the agency confirms it. */
+export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale" | "office"; onDone: (o: OrderDetail) => void }) {
+  const office = mode === "office", sale = mode === "sale", pick = sale || office, toast = useToast(), refresh = useOrdersRefresh(), key = useActionKey();
+  const [search, setSearch] = useState(""), q = useDebounced(search), [cart, setCart] = useState<CartLine[]>(() => (pick ? [] : readCart())), [customer, setCustomer] = useState(""), [picked, setPicked] = useState<PickedCustomer | null>(null), [notes, setNotes] = useState(""), [err, setErr] = useState("");
+  useEffect(() => { if (!pick) writeCart(cart); }, [cart, pick]);
   const cat = useQuery({ queryKey: [ORD, "catalogue", mode, q], queryFn: () => api(`/orders/catalogue?${new URLSearchParams({ ...(q ? { search: q } : {}), inStockOnly: sale ? "true" : "false" })}`, {}, z.array(CatalogueItem)), ...live });
   const shops = useQuery({ queryKey: [ORD, "sale-customers"], enabled: sale, queryFn: () => api("/sales/customers", {}, z.array(SaleCustomer)), staleTime: 60_000 });
-  const total = useMemo(() => estimate(cart), [cart]);
+  const total = useMemo(() => estimate(cart), [cart]);   // direct-sale screen only (legacy); orders show the server's quote below
+  const quotable = !sale && cart.length > 0 && (!office || !!customer);
+  const lineKey = cart.map(l => `${l.productId}:${l.unitId}:${l.qty}`).join("|");
+  const quote = useQuery({
+    queryKey: [ORD, "quote", mode, customer, lineKey], enabled: quotable, staleTime: 10_000, placeholderData: prev => prev,
+    queryFn: () => api("/orders/quote", { method: "POST", body: JSON.stringify({ ...(office ? { customerId: customer } : {}), items: cart.map(l => ({ productId: l.productId, packagingOptionId: l.unitId, quantity: l.qty })) }) }, OrderQuote),
+  });
   const place = useMutation({
-    mutationFn: () => api(sale ? "/sales" : "/orders", { method: "POST", headers: idem(key.get()), body: JSON.stringify({ ...(sale ? { customerId: customer } : {}), notes: notes.trim() || undefined,
+    mutationFn: () => api(sale ? "/sales" : "/orders", { method: "POST", headers: idem(key.get()), body: JSON.stringify({ ...(pick ? { customerId: customer } : {}), notes: notes.trim() || undefined,
       items: cart.map(l => ({ productId: l.productId, packagingOptionId: l.unitId, quantity: l.qty })) }) }, OrderDetail),
-    onSuccess: o => { key.reset(); setCart([]); setNotes(""); refresh(); toast.success(sale ? `Sale ${o.orderNumber} recorded` : `Order ${o.orderNumber} placed`); onDone(o); },
-    onError: e => { refresh(); setErr(errorText(e)); },   // the same key stays: a retry of this very action can never create a second one
+    onSuccess: o => { key.reset(); setCart([]); if (!pick) writeCart([]); setNotes("");   /* the builder can unmount in this same render, so the saved cart is emptied here, not only by the effect */ refresh(); toast.success(sale ? `Sale ${o.orderNumber} recorded` : `Order ${o.orderNumber} submitted`); onDone(o); },
+    onError: e => {
+      refresh();
+      if (e instanceof ApiError && e.code === "IDEMPOTENCY_KEY_REUSED") { key.reset(); setErr("This order was already sent with different items. Check the cart and submit it again as a new order."); return; }
+      setErr(errorText(e));   // any other failure keeps the same key: a retry of this very action can never create a second order
+    },
   });
   const submit = () => {
     setErr("");
-    if (sale && !customer) return setErr("Choose the shop you are selling to.");
+    if (pick && !customer) return setErr(sale ? "Choose the shop you are selling to." : "Choose the customer this order is for.");
     if (cart.length === 0) return setErr("Add at least one product.");
     if (overLimit) return setErr(overLimit);
     if (sale && cart.some(l => l.unitPrice === null)) return setErr("One of the products has no approved price yet. Remove it to continue.");
@@ -77,6 +89,7 @@ export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale"; onDone:
     <div className="x-order-grid">
       <Card>
         <CardHead title={sale ? "Products on your vehicle" : "Products"} sub={sale ? "Only what you are carrying can be sold." : "Prices are the agency's approved prices."} />
+        {office && <div style={{ padding: "0 16px 12px" }}><CustomerSearch value={picked} onChange={c => { key.reset(); setPicked(c); setCustomer(c?.id ?? ""); }} /></div>}
         {sale && <div style={{ padding: "0 16px 12px" }}><SelectField label="Sell to" required value={customer} onChange={e => setCustomer(e.target.value)} placeholder={shops.isLoading ? "Loading shops" : "Choose a shop on your route"}
           options={(shops.data ?? []).map(s => ({ value: s.id, label: `${s.shopName} · ${s.city}` }))} /></div>}
         <div className="x-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search product" /></div>
@@ -85,22 +98,25 @@ export function OrderBuilder({ mode, onDone }: { mode: "order" | "sale"; onDone:
         ) : <div className="x-prod-list">{items.map(p => <ProductRow key={p.productId} p={p} sale={sale} onAdd={add} limit={limitOf(p)} inCart={inCart(p.productId)} />)}</div>}
       </Card>
       <Card className="x-cart">
-        <CardHead title={sale ? "This sale" : "Your cart"} sub={cart.length ? `${cart.length} ${cart.length === 1 ? "item" : "items"}` : "Nothing added yet"} />
+        <CardHead title={sale ? "This sale" : office ? "This order" : "Your cart"} sub={cart.length ? `${cart.length} ${cart.length === 1 ? "item" : "items"}` : "Nothing added yet"} />
         <div style={{ padding: 16, display: "grid", gap: 12 }}>
           {cart.length === 0 ? <span className="muted small">Choose a unit and quantity on a product, then add it.</span> : cart.map((l, i) => (
             <div key={l.productId + l.unitId} className="x-cart-line">
-              <div style={{ minWidth: 0 }}><b>{l.name}</b><div className="muted small">{l.unitName} · {l.unitPrice === null ? "Price to be confirmed" : `${rupees(l.unitPrice)} each`} · {l.pieces} pcs</div></div>
+              <div style={{ minWidth: 0 }}><b>{l.name}</b><div className="muted small">{l.unitName} · {l.unitPrice === null ? "Price to be confirmed" : `${rupees(l.unitPrice)} each`} · {l.pieces} pcs</div>
+                {(() => { const ql = quote.data?.lines.find(x => x.productId === l.productId && x.packagingOptionId === l.unitId && x.quantity === l.qty); return ql?.lineTotal == null ? null : <div className="small" data-testid="line-total">Line total <b>{rupees(ql.lineTotal)}</b></div>; })()}</div>
               <input className="x-input" aria-label={`Quantity of ${l.name}`} inputMode="numeric" value={String(l.qty)} style={{ width: 70 }}
                 onChange={e => { const n = Number(e.target.value.replace(/\D/g, "")); key.reset(); setCart(c => c.map((x, k) => (k === i ? { ...x, qty: Math.min(Math.max(n, 1), 100000) } : x))); }} />
               <Button sm variant="ghost" aria-label={`Remove ${l.name}`} onClick={() => { key.reset(); setCart(c => c.filter((_, k) => k !== i)); }}>Remove</Button>
             </div>))}
-          {cart.length > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">{cart.some(l => l.unitPrice === null) ? "Estimated total (priced items)" : "Estimated total"}</span><b>{rupees(total)}</b></div>}
+          {cart.length > 0 && sale && <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">{cart.some(l => l.unitPrice === null) ? "Estimated total (priced items)" : "Estimated total"}</span><b>{rupees(total)}</b></div>}
+          {cart.length > 0 && !sale && <OrderSummary lines={cart.length} pieces={cart.reduce((n, l) => n + l.qty * l.pieces, 0)} quote={quote.data} loading={quotable && quote.isFetching} failed={quotable && quote.isError ? quote.error : null} needsCustomer={office && !customer} />}
           {cart.some(l => l.unitPrice === null) && <Banner tone="info">Some items have no price yet. The agency confirms the price when it confirms your order.</Banner>}
           <TextareaField label="Note (optional)" value={notes} maxLength={500} onChange={e => setNotes(e.target.value)} />
-          {!sale && <Banner tone="info">The agency confirms your order and keeps the stock for you. You pay only after delivery, as agreed with the agency.</Banner>}
+          {office && <Banner tone="info">The order goes to the agency for review like any customer order. No invoice is made and no stock is kept or deducted until the agency approves it.</Banner>}
+          {!pick && <Banner tone="info">The agency reviews your order and keeps the stock for you once it is approved. You pay only after delivery, as agreed with the agency.</Banner>}
           {overLimit && <small className="x-err" role="alert">{overLimit}</small>}
           {err && <small className="x-err" role="alert">{err}</small>}
-          <Button block loading={place.isPending} disabled={!!overLimit || place.isPending} onClick={submit} icon={sale ? "check" : "cart"}>{sale ? "Record sale" : "Place order"}</Button>
+          <Button block loading={place.isPending} disabled={!!overLimit || place.isPending} onClick={submit} icon={sale ? "check" : "cart"}>{sale ? "Record sale" : "Submit Order"}</Button>
         </div>
       </Card>
     </div>
@@ -137,6 +153,28 @@ function ProductRow({ p, sale, onAdd, limit, inCart }: { p: CatalogueItem; sale:
         }}>Add</Button>
       </div>
       <small className={reason && !out && !chk.ok ? "x-err" : out ? "x-err" : "muted"} role={!chk.ok ? "alert" : undefined} style={{ gridColumn: "1 / -1" }}>{reason || (total > 0 ? `${piecesText(total)} in total` : "")}{!reason && left !== undefined && !out && <span className="muted"> · up to {describeQty(left, per)} available</span>}</small>
+    </div>
+  );
+}
+
+
+/** The order summary: product count, total quantity and the amounts the SERVER calculated (nothing here is a price calculation). The discount shown is view-only: this screen has no discount
+ *  input for anyone. A default discount is recorded on the order when it is created; office staff request any other discount on the order, and only an administrator approves it. */
+function OrderSummary({ lines, pieces, quote, loading, failed, needsCustomer }: { lines: number; pieces: number; quote: OrderQuote | undefined; loading: boolean; failed: unknown; needsCustomer: boolean }) {
+  const d = quote?.discount;
+  const discount = !d ? null : d.state === "DEFAULT_APPLIES" ? `${d.type == null ? "Agency discount" : d.type === "PERCENT" ? `${Number(d.value)}% default discount` : `${rupees(d.value)} default discount`}${d.amount !== undefined && d.amount !== null ? ` · −${rupees(d.amount)}` : ""}`
+    : d.state === "NONE" ? "No default discount" : "Any discount is decided by the agency";
+  return (
+    <div className="x-summary" data-testid="order-summary" aria-label="Order summary" style={{ display: "grid", gap: 6, borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Products</span><b>{quote?.productCount ?? lines}</b></div>
+      <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Total quantity</span><b>{piecesText(quote?.totalPieces ?? pieces)}</b></div>
+      {needsCustomer ? <span className="muted small">Choose the customer to see the amounts.</span> : failed ? <small className="x-err" role="alert">{errorText(failed)}</small> : !quote ? <span className="muted small" role="status">{loading ? "Calculating…" : ""}</span> : <>
+        <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Subtotal</span><b data-testid="quote-subtotal">{quote.subtotal === undefined ? "—" : rupees(quote.subtotal)}</b></div>
+        <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Discount</span><span data-testid="quote-discount">{discount}</span></div>
+        <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Estimated final amount</span><b data-testid="quote-final">{quote.finalAmount === null || quote.finalAmount === undefined ? "—" : rupees(quote.finalAmount)}</b></div>
+        {quote.unpricedLines > 0 && <span className="muted small">Some items have no approved price yet; the agency prices them when it reviews the order.</span>}
+        <span className="muted small">Amounts are calculated by the agency's system. The agency confirms the final amount after it prepares the order.</span>
+      </>}
     </div>
   );
 }

@@ -45,21 +45,20 @@ function useDebounced<T>(value: T, ms = 250): T {
   return v;
 }
 
-/** New invoice: from an order or bill request (the lines come from there) or by hand. Edit: only a draft. A rate left empty uses the product's approved price. The server computes every amount. */
+/** New invoice: from an order (the lines come from there) or by hand. Edit: only a draft. A rate left empty uses the product's approved price. The server computes every amount. */
 export function InvoiceEditorPage() {
   const { id } = useParams(), [params] = useSearchParams(), nav = useNavigate(), toast = useToast(), refresh = useInvoicesRefresh();
-  const orderId = params.get("orderId"), billRequestId = params.get("billRequestId");
+  const orderId = params.get("orderId");
   const existing = useQuery({ queryKey: [INV, "detail", id], enabled: !!id, queryFn: () => api(`/invoices/${id}`, {}, InvoiceDetail), staleTime: 0, refetchOnWindowFocus: false });
   const key = useRef(newKey());
 
-  // an order or a bill request: make the draft once, then continue in the editor
+  // an order: make the draft once, then continue in the editor
   const fromSource = useMutation({
-    mutationFn: () => orderId ? api("/invoices", { method: "POST", headers: { "Idempotency-Key": key.current }, body: JSON.stringify({ orderId }) }, InvoiceDetail)
-      : api(`/invoices/from-bill-request/${billRequestId}`, { method: "POST", headers: { "Idempotency-Key": key.current } }, InvoiceDetail),
+    mutationFn: () => api("/invoices", { method: "POST", headers: { "Idempotency-Key": key.current }, body: JSON.stringify({ orderId }) }, InvoiceDetail),
     onSuccess: d => { refresh(); nav(`/invoices/${d.id}/edit`, { replace: true }); },
   });
   const started = useRef(false);
-  useEffect(() => { if (!id && (orderId || billRequestId) && !started.current) { started.current = true; fromSource.mutate(); } }, [id, orderId, billRequestId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!id && orderId && !started.current) { started.current = true; fromSource.mutate(); } }, [id, orderId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [customer, setCustomer] = useState<z.infer<typeof CustomerHit> | null>(null), [lines, setLines] = useState<Line[]>([]), [vehicle, setVehicle] = useState(""), [notes, setNotes] = useState("");
   const [payMethod, setPayMethod] = useState("CASH"), [payAmount, setPayAmount] = useState(""), [payRef, setPayRef] = useState(""), [issueNow, setIssueNow] = useState(true);
@@ -163,7 +162,7 @@ export function InvoiceEditorPage() {
   });
 
   if (fromSource.isError) return <Card><ErrorState error={fromSource.error} onRetry={() => { started.current = false; fromSource.reset(); }} /></Card>;
-  if (!id && (orderId || billRequestId)) return <SkeletonRows />;
+  if (!id && orderId) return <SkeletonRows />;
   if (id && existing.isLoading) return <SkeletonRows onRetry={() => existing.refetch()} />;
   if (id && (existing.isError || !existing.data)) return <ErrorState error={existing.error} onRetry={() => existing.refetch()} />;
   if (existing.data && existing.data.status !== "DRAFT") return <Card><EmptyState icon="file" title="This invoice is no longer a draft" action={<Link className="x-btn" to={`/invoices/${id}`}>View invoice</Link>}>An issued invoice is never edited. Cancel it and re-issue it as a new draft if something must change.</EmptyState></Card>;

@@ -58,15 +58,16 @@ def test_list_rows_carry_the_customers_own_address(client, world):
     assert row.status_code == 200 and all("address" in i for i in row.json()["items"])  # a salesman sees where the shop is, as before
 
 
-def test_a_salesman_sees_only_customers_on_his_route_and_never_a_balance(client, world, agency, drinks):
+def test_a_salesman_sees_customers_on_every_route_and_never_a_balance(client, world, agency, drinks):
     name1, name2 = shop(world, world.cust1), shop(world, world.cust2)
     issued(client, world, [L(drinks["coca"], cases=1)])
     mine = get(client, world, "salesman", "", search=name1).json()
     assert mine["total"] == 1 and mine["items"][0]["id"] == str(world.cust1)
     assert mine["items"][0]["outstanding"] is None and mine["items"][0]["creditBalance"] is None and mine["items"][0]["lastInvoiceDate"]
-    assert get(client, world, "salesman", "", search=name2).json()["total"] == 0                     # another route's customer is invisible
+    other = get(client, world, "salesman", "", search=name2).json()                                   # 0061: no route limit - another route's customer is listed too, still with no money figures
+    assert other["total"] == 1 and other["items"][0]["id"] == str(world.cust2) and other["items"][0]["outstanding"] is None and other["items"][0]["creditBalance"] is None
     assert get(client, world, "salesman", "").json()["summary"]["totalOutstanding"] is None
-    assert get(client, world, "salesman", f"/{world.cust2}").status_code == 404                        # not forbidden-but-exists: simply not there
+    assert get(client, world, "salesman", f"/{world.cust2}").status_code == 200                        # every route's customer can be opened (details only, as below)
     r = get(client, world, "salesman", f"/{world.cust1}")
     assert r.status_code == 200, r.text
     d = r.json()
@@ -285,7 +286,8 @@ def test_the_customers_module_has_no_unreviewed_route(client):
     from app.api.v1.customers import router
     declared = {(m.lower(), r.path) for r in router.routes for m in r.methods if m not in ("HEAD", "OPTIONS")}
     assert declared == {("get", "/customers"), ("get", "/customers/{customer_id}"), ("get", "/customers/{customer_id}/financial-summary"), ("get", "/customers/{customer_id}/invoices"),
-                        ("get", "/customers/{customer_id}/payments"), ("get", "/customers/{customer_id}/orders"), ("get", "/customers/{customer_id}/activity"), ("patch", "/customers/{customer_id}")}
+                        ("get", "/customers/{customer_id}/payments"), ("get", "/customers/{customer_id}/orders"), ("get", "/customers/{customer_id}/activity"), ("patch", "/customers/{customer_id}"),
+                        ("put", "/customers/{customer_id}/default-discount")}   # W1: administrator only (discount:configure); tested in test_zz_w1_default_discount_and_filters
 
 
 # ---- regression: "We could not load this - Not Found" -------------------------------------------------------------------------------------------------------
@@ -339,3 +341,21 @@ def test_blank_filters_mean_no_filter(client, world):
         r = get(client, world, "admin", f"/{cid}{part}", status="", search="", **{"from": "", "to": ""})
         assert r.status_code == 200, (part, r.text)
     assert get(client, world, "admin", f"/{cid}/invoices", **{"from": "not-a-date"}).status_code == 400
+
+
+@pytest.mark.parametrize("who", ["office", "salesman"])
+def test_office_staff_and_salesmen_search_customers_of_every_route_by_shop_owner_and_phone(client, world, who):
+    n1, n2 = shop(world, world.cust1), shop(world, world.cust2)
+    phone2 = "9" + str(uuid.uuid4().int)[:9]
+    osql("update customers set phone = :p where id = :c", p=phone2, c=world.cust2)
+    route = osql("insert into routes (route_name) values (:n) returning id", n="Far " + uuid.uuid4().hex[:5])[0][0]
+    osql("update customers set route_id = :r where id = :c", r=route, c=world.cust2)
+    osql("insert into customer_route_assignments (customer_id, route_id, effective_from) values (:c, :r, current_date - 1)", c=world.cust2, r=route)
+    for term in (n2, n2.replace("Zeta Mart", "Owner")[-6:], phone2):                    # shop name, part of the owner name, phone number
+        got = get(client, world, who, "", search=term).json()
+        assert any(i["id"] == str(world.cust2) for i in got["items"]), term
+    one = next(i for i in get(client, world, who, "", search=n2).json()["items"] if i["id"] == str(world.cust2))
+    assert one["shopName"] == n2 and one["phone"] == phone2 and one["routeName"] and "outstanding" in one      # the same card fields on every route
+    assert get(client, world, who, f"/{world.cust2}").status_code == 200
+    assert get(client, world, who, "", routeId=str(route)).json()["total"] >= 1
+    assert get(client, world, "cust_user1", "").status_code == 403                      # a customer account never reaches the module

@@ -4,7 +4,6 @@ from uuid import UUID
 from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import CamelModel
-from app.schemas.orders import OrderLineIn, _no_duplicates
 from app.schemas.validators import blank_to_none, optional_gstin, phone10, pin6
 
 
@@ -70,31 +69,3 @@ class RequestApprove(CamelModel):
 
 class RequestReject(CamelModel):
     reason: str = Field(min_length=3, max_length=300)
-
-
-class BillRequestCreate(CamelModel):
-    customer_id: UUID
-    items: list[OrderLineIn] = Field(min_length=1, max_length=100)
-    notes: str | None = Field(default=None, max_length=500)
-    corrects_request_id: UUID | None = None
-
-    @model_validator(mode="after")
-    def _u(self):
-        _no_duplicates(self.items)
-        return self
-
-
-class BillRequestUpdate(CamelModel):
-    """A draft is replaced as a whole: customer, lines and notes."""
-    customer_id: UUID
-    items: list[OrderLineIn] = Field(min_length=1, max_length=100)
-    notes: str | None = Field(default=None, max_length=500)
-
-    @model_validator(mode="after")
-    def _u(self):
-        _no_duplicates(self.items)
-        return self
-
-
-class BillRequestCancel(CamelModel):
-    reason: str | None = Field(default=None, max_length=300)

@@ -130,3 +130,14 @@ Lets a product keep its own category. Replaces the bodies of two trigger functio
 `propagate_brand_classification()` no longer rewrites every product of a brand when the brand's category changes (the manufacturer is still carried). It changes no rows: every product
 keeps the category it has today. Correcting a product (for example Bisleri Club Soda 300ml -> Soda and Club Soda) is a separate edit through the app after it is applied.
 The `.down.sql` restores the previous bodies exactly. **Apply the migration before deploying the application code that sends a category.** The test suite always applies it (see `tests/conftest.py`).
+
+
+## 0061_salesman_all_routes (proposed; waiting for the owner's approval)
+
+Every salesman can VIEW every customer profile (any route). Adds `app_salesman_can_view_customer(uuid)` and re-points only the two `assigned` SELECT policies (`customers`, `customer_route_assignments`) at it.
+**Financial and transactional scope is unchanged:** `app_salesman_has_customer` / `app_salesman_has_route` keep their 0008 definitions, so invoices, payments, collections, bill requests and sales stay limited by the salesman's existing `salesman_route_assignments`. No financial row becomes visible.
+A salesman created after the app release has no assignment row: he sees all customer profiles but has no invoice/collection/sale scope until the office decides how that is granted. Existing salesmen are unaffected. The test suite applies it (see `tests/conftest.py`).
+
+## 0062_low_stock_threshold_range (proposed; waiting for the owner's approval)
+
+Database-side guard for the 5-20 case range of the global low-stock threshold (`inventory.low_stock_cases`): replaces only the body of `app_settings_validate()`; changes no stored value. The application already enforces the range, so this is defence in depth and can be applied later. `.down.sql` restores the 0045 body.

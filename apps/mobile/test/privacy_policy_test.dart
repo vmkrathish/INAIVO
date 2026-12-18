@@ -36,7 +36,8 @@ Future<void> _pickLanguage(WidgetTester t, PolicyLanguage l) async {
   await t.pumpAndSettle();
 }
 
-Widget _page(PolicyLanguage l) => MaterialApp(home: PrivacyPolicyScreen(initialLanguage: l));
+/// Keyed by language so each pump starts a fresh page (the language lives in the page's state, set once from initialLanguage).
+Widget _page(PolicyLanguage l) => MaterialApp(home: PrivacyPolicyScreen(key: ValueKey(l), initialLanguage: l));
 
 /// Every heading, paragraph and bullet of the chosen language is on the page (the page is one scrolling column, so off-screen text still exists).
 void _expectWholePolicy(PolicyLanguage l) {
@@ -201,12 +202,12 @@ void main() {
         final back = t.getRect(find.byKey(const ValueKey('policy-back'))), title = t.getRect(find.byKey(const ValueKey('policy-title')));
         final dd = t.getRect(find.byKey(const ValueKey('policy-language')));
         expect(back.top, lessThan(title.top));
-        expect(dd.left, greaterThan(title.left));
-        expect((dd.center.dy - title.center.dy).abs(), lessThan(title.height), reason: 'dropdown shares the title row');
+        expect(dd.top, lessThan(title.top), reason: 'the language selector sits in the top bar, above the title');
+        expect(dd.right, greaterThan(size.width * .6), reason: 'top-right');
         final pill = t.widget<Container>(find.ancestor(of: find.byKey(const ValueKey('policy-language')), matching: find.byType(Container)).first);
         expect(((pill.decoration as BoxDecoration).borderRadius as BorderRadius).topLeft.x, greaterThanOrEqualTo(24), reason: 'rounded');
         expect(dd.right, lessThanOrEqualTo(size.width));
-        expect(t.getRect(find.byType(SingleChildScrollView)).width, size.width);
+        expect(title.right, lessThanOrEqualTo(size.width));
       }
     });
   }

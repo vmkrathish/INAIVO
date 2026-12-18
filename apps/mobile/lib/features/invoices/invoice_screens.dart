@@ -31,10 +31,10 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'invoice:manage');
-    final customer = !canDo(ref, 'order:manage') && !manage && !canDo(ref, 'request:bill:create'), cols = customer ? _invColsCustomer : _invCols;
+    final customer = !canDo(ref, 'order:manage') && !manage && !canDo(ref, 'sale:read'), cols = customer ? _invColsCustomer : _invCols;
     return PageScaffold(title: customer ? 'My invoices' : 'Invoices',
       subtitle: manage ? 'Create a draft from an order or by hand, check it, then issue it. An issued invoice is never edited: cancel and re-issue instead. Invoices never change stock.' : 'Invoices issued to your shops. Open one to view, print, download or share it.',
-      actions: [if (manage) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/invoices/new'), icon: const Icon(Icons.add), label: const Text('New invoice'))],
+      actions: [if (manage) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/invoices/new'), icon: const Icon(Icons.add), label: const Text('New manual invoice'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SearchField(hint: customer ? 'Search invoice number' : 'Search invoice number, shop or order', onChanged: (v) => setState(() => _search = v)),
         const SizedBox(height: 10),

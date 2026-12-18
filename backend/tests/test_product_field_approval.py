@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from app.services import products as P
-from tests.conftest import app_conn, osql, run
+from tests.conftest import app_conn, osql, run, set_identity
 from tests.test_admin_features import H, fake, mapped_brand, upload  # noqa: F401  (the fake storage fixture is shared)
 
 PENDING_TEXT = "Your product changes have been submitted for Admin approval. The existing approved product information will remain active until the changes are approved."
@@ -232,7 +232,7 @@ def test_database_lets_office_staff_change_only_name_hsn_and_image_on_an_approve
             with pytest.raises(DBAPIError, match="only the name, HSN code and image"):
                 run(c, f"update products set {column} = {value} where id = :p", p=world.product)
             c.rollback()
-            run(c, "select set_config('app.user_id', :u, true), set_config('app.role', 'OFFICE_STAFF', true)", u=str(world.office))
+            set_identity(c, world.office, "OFFICE_STAFF")
         with pytest.raises(DBAPIError):
             run(c, "update products set brand_id = :b where id = :p", p=world.product, b=mapped_brand(world))
         c.rollback()
@@ -361,7 +361,7 @@ def test_database_refuses_office_packaging_writes_on_an_approved_product(world):
             with pytest.raises(DBAPIError, match="packaging of an approved product"):
                 run(c, sql, p=pid)
             c.rollback()
-            run(c, "select set_config('app.user_id', :u, true), set_config('app.role', 'OFFICE_STAFF', true)", u=str(world.office))
+            set_identity(c, world.office, "OFFICE_STAFF")
     assert osql("select piece_quantity from product_packaging_options where product_id = :p and unit_code = 'CASE' and active", p=pid)[0][0] == 9
 
 

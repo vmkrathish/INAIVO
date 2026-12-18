@@ -1,8 +1,15 @@
 -- Row-level security verification as the REAL runtime role (inaivo_app) and Supabase's public API roles (anon, authenticated).
 -- Everything runs inside one transaction that is aborted at the end: nothing is stored. Success is an ERROR whose message starts
 -- with RLS_OK; any "(BAD)" or "ALLOWED" in it means a protection failed. Run it in the Supabase SQL editor.
+-- When signed identities are installed (proposed ID1/ID2) the script signs its test identities itself, as the owner, with the active key's precomputed pads. The raw settings below are kept for
+-- databases without them; once the strict phase is on, those raw settings are anonymous and only the signed context counts.
+create or replace function pg_temp.vmk(p_kid smallint, p_ip bytea, p_op bytea, p_uid uuid, p_role text) returns text language sql as $f$
+  select m || '.' || encode(sha256(p_op || sha256(p_ip || convert_to(m, 'UTF8'))), 'hex')
+  from (select 'v1.' || p_kid || '.' || p_uid || '.' || p_role || '.0.0.' || (extract(epoch from now())::bigint + 60) || '.' || substr(md5(random()::text || p_uid::text), 1, 16) as m) t
+$f$;
 do $$
 declare
+  signed boolean := false; kid_ smallint; ip_ bytea; op_ bytea; ctx_adm text; ctx_off text; ctx_sal text; ctx_cu1 text;
   adm uuid; off uuid; sal uuid; cu1 uuid; cu2 uuid; c1 uuid; c2 uuid; route uuid; cat uuid; p_ok uuid; p_pend uuid; o1 uuid; o2 uuid; loc uuid; inward uuid;
   n bigint; total_customers bigint; res text := '';
 begin
@@ -23,6 +30,13 @@ begin
   insert into orders (order_number, customer_id, created_by) values ('V-O2', c2, adm) returning id into o2;
   insert into stock_locations (name, location_type) values ('v-godown', 'GODOWN') returning id into loc;
   insert into stock_inwards (inward_number, destination_location_id, submitted_by) values ('V-GRN', loc, off) returning id into inward;
+  if to_regclass('public.identity_keys') is not null then
+    execute 'select kid, ipad, opad from identity_keys where revoked_at is null order by kid desc limit 1' into kid_, ip_, op_;
+    if kid_ is not null then
+      signed := true; ctx_adm := pg_temp.vmk(kid_, ip_, op_, adm, 'ADMIN'); ctx_off := pg_temp.vmk(kid_, ip_, op_, off, 'OFFICE_STAFF');
+      ctx_sal := pg_temp.vmk(kid_, ip_, op_, sal, 'SALESMAN'); ctx_cu1 := pg_temp.vmk(kid_, ip_, op_, cu1, 'CUSTOMER');
+    end if;
+  end if;
   select count(*) into total_customers from customers;   -- counted as the owner, so the check also holds on a database that already has real customers
   begin execute 'grant inaivo_app to current_user'; exception when others then res := res || 'cannot grant role membership: ' || sqlerrm || '; '; end;
 
@@ -30,7 +44,7 @@ begin
     set local role inaivo_app;
     select count(*) into n from products; res := res || 'no-context products=' || n || (case when n = 0 then '' else ' (BAD)' end) || '; ';
     select count(*) into n from users;    res := res || 'no-context users=' || n    || (case when n = 0 then '' else ' (BAD)' end) || '; ';
-    perform set_config('app.user_id', cu1::text, true); perform set_config('app.role', 'CUSTOMER', true);
+    perform set_config('app.user_id', cu1::text, true); perform set_config('app.role', 'CUSTOMER', true); if signed then perform set_config('app.ctx', ctx_cu1, true); perform identity_claim(ctx_cu1); end if;
     select count(*) into n from orders; res := res || 'customer1 orders=' || n || (case when n = 1 then '' else ' (BAD)' end) || '; ';
     select count(*) into n from orders where id = o2; res := res || 'customer1 sees other customer''s order=' || n || (case when n = 0 then '' else ' (BAD)' end) || '; ';
     select count(*) into n from users; res := res || 'customer1 users=' || n || (case when n = 1 then '' else ' (BAD)' end) || '; ';
@@ -39,7 +53,7 @@ begin
     select count(*) into n from audit_logs; res := res || 'customer1 audit_logs=' || n || (case when n = 0 then '' else ' (BAD)' end) || '; ';
     begin insert into products (product_code, name, category_id, created_by) values ('V-X', 'x', cat, cu1); res := res || 'customer1 product insert ALLOWED (BAD); ';
     exception when others then res := res || 'customer1 product insert refused; '; end;
-    perform set_config('app.user_id', off::text, true); perform set_config('app.role', 'OFFICE_STAFF', true);
+    perform set_config('app.user_id', off::text, true); perform set_config('app.role', 'OFFICE_STAFF', true); if signed then perform set_config('app.ctx', ctx_off, true); perform identity_claim(ctx_off); end if;
     select count(*) into n from customers; res := res || 'office sees ' || n || ' of ' || total_customers || ' customers' || (case when n = total_customers then '' else ' (BAD)' end) || '; ';
     begin update products set status = 'APPROVED' where id = p_pend; res := res || 'office self-approval ALLOWED (BAD); ';
     exception when others then res := res || 'office self-approval refused; '; end;
@@ -48,9 +62,9 @@ begin
     begin insert into stock_movements (product_id, stock_location_id, movement_type, quantity_delta_pieces, reference_type, created_by) values (p_ok, loc, 'INWARD_APPROVED', 50, 'X', off);
       res := res || 'office forged ledger entry ALLOWED (BAD); ';
     exception when others then res := res || 'office forged ledger entry refused; '; end;
-    perform set_config('app.user_id', sal::text, true); perform set_config('app.role', 'SALESMAN', true);
-    select count(*) into n from customers; res := res || 'salesman customers=' || n || (case when n = 1 then '' else ' (BAD)' end) || '; ';
-    perform set_config('app.user_id', adm::text, true); perform set_config('app.role', 'ADMIN', true);
+    perform set_config('app.user_id', sal::text, true); perform set_config('app.role', 'SALESMAN', true); if signed then perform set_config('app.ctx', ctx_sal, true); perform identity_claim(ctx_sal); end if;
+    select count(*) into n from customers; res := res || 'salesman customers=' || n || ' of ' || total_customers || (case when n = total_customers then '' when n = 1 then ' (route-scoped: migration 0061 not applied yet)' else ' (BAD)' end) || '; ';   -- 0061: every salesman sees every customer
+    perform set_config('app.user_id', adm::text, true); perform set_config('app.role', 'ADMIN', true); if signed then perform set_config('app.ctx', ctx_adm, true); perform identity_claim(ctx_adm); end if;
     perform approve_stock_inward(inward, adm, true); res := res || 'admin approved inward; ';
     select count(*) into n from audit_logs; res := res || 'admin audit_logs>0=' || (n > 0) || '; ';
     reset role;

@@ -9,6 +9,7 @@ import { validateIdentifier } from "../../lib/identifier.ts";
 import { Button, Field, PasswordField } from "../../components/ui.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { AuthShell } from "./AuthShell.tsx";
+import { LegalLinks } from "../legal/LegalKit.tsx";
 
 export function signInMessage(err: unknown): string {
   if (err instanceof ApiError) {
@@ -69,7 +70,7 @@ export function SignInPage() {
           <div className="x-banner danger x-auth-banner" role="alert"><Icon name={offline ? "refresh" : "alert"} /><div>{signInMessage(mut.error)}{offline && <> <button type="button" className="x-linkbtn" onClick={() => mut.mutate()}>Retry</button></>}</div></div>
         )}
         <Button type="submit" loading={mut.isPending} disabled={validateIdentifier(identifier) !== null} block>{mut.isPending ? "Signing in" : "Sign in"}</Button>
-        <div className="x-auth-legal"><Link to="/privacy-policy">Privacy Policy</Link></div>
+        <LegalLinks />
       </form>
     </AuthShell>
   );

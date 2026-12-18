@@ -28,6 +28,7 @@ dependencies:
   printing: ^5.15.1
   pdf: ^3.13.1
   image_picker: ^1.2.4
+  url_launcher: ^6.3.1          # opens the phone dialler for a customer's number (tel: link); no permission needed
 
 dev_dependencies:
   flutter_test:

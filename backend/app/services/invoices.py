@@ -22,6 +22,7 @@ from app.core.errors import AppError, bad_request, conflict, not_found
 from app.domain.invoice_calc import amount_in_words, describe_product, money, piece_rate
 from app.security.principal import Principal
 from app.core import quantity as qty
+from app.services import order_prep
 from app.services.inventory import _case_size, _sqlstate, sellable_pieces, translate
 from app.services.invoice_pdf import render_invoice_pdf
 from app.storage.supabase import SupabaseStorage
@@ -205,8 +206,6 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: boo
         if inv["status"] == "DRAFT":
             blockers = _live_blockers(db, invoice_id)
             inv["blockers"], inv["can_issue"] = blockers, not blockers
-        inv["bill_request_number"] = db.execute(text("select request_number from bill_requests where order_id = :o"), {"o": inv["order_id"]}).scalar() \
-            if inv["order_id"] and db.execute(text("select to_regclass('public.bill_requests') is not null")).scalar() else None
     else:
         inv.pop("notes", None)
     if redact and principal.role == "SALESMAN":   # salesmen see the invoice, not the balances behind it (the printed document itself is unchanged)
@@ -276,11 +275,11 @@ def _set_discount(db: Session, principal: Principal, invoice_id: UUID, dtype: st
     db.commit()
 
 
-def _apply_initial_discount(db: Session, principal: Principal, invoice_id: UUID, discount) -> None:
+def _apply_initial_discount(db: Session, principal: Principal, invoice_id: UUID, discount, order_linked: bool = False) -> None:
     if discount is not None:
         _set_discount(db, principal, invoice_id, discount.type, discount.value, discount.reason, "INVOICE")
         return
-    if principal.role not in ("ADMIN", "OFFICE_STAFF"):
+    if principal.role not in ("ADMIN", "OFFICE_STAFF") or order_linked:   # an order-linked invoice takes its discount from the order's preparation only (decision 1); MANUAL drafts keep the shop policy
         return
     pol = db.execute(text("select c.discount_type, c.discount_value from invoices i join customers c on c.id = i.customer_id where i.id = :i"), {"i": invoice_id}).first()
     if pol and pol[0]:
@@ -288,6 +287,8 @@ def _apply_initial_discount(db: Session, principal: Principal, invoice_id: UUID,
 
 
 def create_draft(db: Session, principal: Principal, req, key: str | None) -> tuple[dict, bool]:
+    if req.order_id is not None and order_prep.flow_on(db):   # Phase D: with the order workflow on, an order is invoiced only by Issue invoice (atomic); MANUAL invoices have no order and are untouched
+        raise conflict("ORDER_DRAFTS_RETIRED", "Order invoices are no longer created as drafts. Use Issue invoice on the order.")
     existing = None
     if req.order_id:
         existing = db.execute(text("select id from invoices where order_id = :o and status <> 'CANCELLED'"), {"o": req.order_id}).scalar()
@@ -301,23 +302,13 @@ def create_draft(db: Session, principal: Principal, req, key: str | None) -> tup
                   {"c": req.customer_id, "o": req.order_id, "k": key, "l": lines, "v": req.vehicle_number, "n": req.notes}, action="invoice.draft_created",
                   detail={"order_id": str(req.order_id) if req.order_id else None})
     if existing is None:   # a brand-new draft: the invoice's own discount, else the shop's standing policy copied onto it
-        _apply_initial_discount(db, principal, inv_id, req.discount)
+        _apply_initial_discount(db, principal, inv_id, req.discount, order_linked=bool(req.order_id))
     return get_invoice(db, principal, inv_id), existing is not None
 
 
-def create_draft_from_bill_request(db: Session, principal: Principal, request_id: UUID, key: str | None) -> tuple[dict, bool]:
-    if not db.execute(text("select to_regclass('public.bill_requests') is not null")).scalar():
-        raise not_found("Bill request")
-    row = db.execute(text("select order_id, status from bill_requests where id = :r"), {"r": request_id}).first()
-    if row is None:
-        raise not_found("Bill request")
-    if row[0] is None:
-        raise conflict("BILL_REQUEST_NOT_BILLED", "This bill request has not been turned into an order yet, so there is nothing to invoice")
-    from app.schemas.invoices import InvoiceDraftCreate
-    return create_draft(db, principal, InvoiceDraftCreate(order_id=row[0]), key)
-
-
 def save_draft(db: Session, principal: Principal, invoice_id: UUID, req) -> dict:
+    if req.lines or ("discount" in req.model_fields_set and req.discount is not None):   # R5: quantities and discounts of an order-generated draft are changed only through Order Preparation
+        order_prep.refuse_if_order_controlled(db, invoice_id)
     if req.lines and db.execute(text("select source_type from invoices where id = :i"), {"i": invoice_id}).scalar() == "MANUAL":
         check_manual_stock(db, req.lines)
     _guard_staff_only(principal, req.lines, req.discount)
@@ -338,6 +329,10 @@ def save_draft(db: Session, principal: Principal, invoice_id: UUID, req) -> dict
 
 
 def issue_invoice(db: Session, principal: Principal, storage: SupabaseStorage | None, invoice_id: UUID) -> dict:
+    # A draft that belongs to an order which has since been cancelled or rejected must never become a real invoice (found in the Phase D audit).
+    dead = db.execute(text("select o.status from invoices i join orders o on o.id = i.order_id where i.id = :i and o.status in ('CANCELLED', 'REJECTED')"), {"i": invoice_id}).scalar()
+    if dead:
+        raise conflict("ORDER_NOT_BILLABLE", f"The order for this invoice is {dead.lower()}, so the invoice cannot be issued. Cancel the draft instead.")
     _run(db, principal, "select invoice_issue_draft(:i)", {"i": invoice_id}, action="invoice.issued", invoice_id=invoice_id)
     return get_invoice(db, principal, invoice_id)
 

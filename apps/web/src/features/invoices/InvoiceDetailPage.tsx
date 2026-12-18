@@ -9,6 +9,7 @@ import { Banner, Button, Card, CardHead, ConfirmDialog, ErrorState, errorText, F
 import { fetchPdf, fileName, INV, InvoiceBadge, live, printPdfBlob, rs, saveBlob, useInvoicesRefresh } from "./shared.tsx";
 import { FitSheet, InvoiceSheet } from "./InvoiceSheet.tsx";
 import { newKey } from "../orders/shared.tsx";
+import { useOrderFlow } from "../orders/PreparationPanel.tsx";
 import { CollectionDialog } from "../payments/shared.tsx";
 import { validUpiRef } from "../payments/types.ts";
 import { PAYMENTS_PAUSED } from "../../lib/features.ts";
@@ -19,7 +20,7 @@ const METHOD_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TR
 export function InvoiceDetailPage() {
   const [preview, setPreview] = useState<Blob | null>(null);
   const { id = "" } = useParams(), nav = useNavigate(), can = useCan(), toast = useToast(), refresh = useInvoicesRefresh();
-  const manage = can("invoice:manage"), cancelAny = can("invoice:cancel"), shareOk = can("invoice:share");
+  const flow = useOrderFlow(), manage = can("invoice:manage"), cancelAny = can("invoice:cancel"), shareOk = can("invoice:share");
   const [dlg, setDlg] = useState<"cancel" | "pay" | "collect" | "share" | null>(null), [busy, setBusy] = useState<"pdf" | "download" | "print" | null>(null);
   const q = useQuery({ queryKey: [INV, "detail", id], queryFn: () => api(`/invoices/${id}`, {}, InvoiceDetail), ...live });
   const post = (path: string, body?: unknown) => api(`/invoices/${id}/${path}`, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) }, InvoiceDetail);
@@ -51,6 +52,7 @@ export function InvoiceDetailPage() {
       <PageHeader title={inv.invoiceNumber ?? "Draft invoice"} crumbs={[{ to: "/invoices", label: "Invoices" }, { label: inv.invoiceNumber ?? "Draft" }]}
         subtitle={<>{inv.shopName} · {inv.sourceType === "ORDER" ? `Order ${inv.orderNumber ?? ""}` : "Manual invoice"} · {formatDateTime(inv.createdAt)}</>}
         actions={<span className="x-inv-actions">
+          {manage && draft && inv.orderId && flow && <Button variant="secondary" icon="file" onClick={() => nav(`/orders/${inv.orderId}`)}>Open order preparation</Button>}
           {manage && draft && <Button variant="secondary" icon="edit" onClick={() => nav(`/invoices/${id}/edit`)}>Edit draft</Button>}
           {manage && draft && <Button icon="check" loading={issue.isPending} disabled={!inv.canIssue} onClick={() => issue.mutate()}>Issue invoice</Button>}
           {manage && live_ && st !== "PAID" && <Button icon="rupee" onClick={() => setDlg("pay")}>Record payment</Button>}

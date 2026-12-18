@@ -11,10 +11,11 @@ import { initials, ROLE_LABEL } from "../../lib/format.ts";
 import { Icon } from "../../components/Icon.tsx";
 import { ResetCount } from "../auth/PasswordResetRequestsPage.tsx";
 import { SignedImage } from "../../components/ui.tsx";
+import { AgencyLogoButton } from "./AgencyLogoPreview.tsx";
 import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
 import { PAYMENTS_PAUSED } from "../../lib/features.ts";
 
-interface Item { to?: string; paused?: boolean; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "billreq" | "custreq" | "pwreset" }
+interface Item { to?: string; paused?: boolean; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "custreq" | "pwreset" }
 const NAV: { title: string; items: Item[] }[] = [
   { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
   { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN", "CUSTOMER"] },
@@ -22,20 +23,33 @@ const NAV: { title: string; items: Item[] }[] = [
   { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:create:staff" },
     // Administrators reach every account type through Users. Office staff and salesmen cannot open Users (it needs user:create:staff), so they keep the Customers page they already had.
     { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer" }] },
+  { title: "Business Operations", items: [
+    // Create Bill is ONE screen for every role that can order: it submits an ORDER (POST /orders). Staff write a manual invoice from Invoices > New manual invoice instead.
+    { to: "/create-bill", label: "Create Bill", icon: "plus", perm: "order:create" },
+    // The customer's own storefront: a separate screen and nav entry (customers never see Create Bill). It submits the same kind of order, for the signed-in customer only.
+    { to: "/shop", label: "Shop", icon: "cart", perm: "order:place" },
+    { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] },
+    { to: "/deliveries", label: "Deliveries", icon: "truck", perm: "delivery:read" }, PAYMENTS_PAUSED ? { label: "Payments", icon: "wallet", perm: "payment:read", paused: true } : { to: "/payments", label: "Payments", icon: "wallet", perm: "payment:read" },
+    { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" },
+    { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }] },
   { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
     { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/dispatches", label: "Route Dispatches", icon: "truck", perm: "dispatch:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },
     { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
     { to: "/my-stock", label: "My Stock", icon: "warehouse", perm: "stock:mine" }] },
-  { title: "Business Operations", items: [{ to: "/shop", label: "Shop", icon: "store", perm: "order:place" }, { to: "/bill-requests", label: "Bill Requests", icon: "rupee", anyOf: ["request:bill:create", "request:review"], badge: "billreq" }, { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }, { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices/new", label: "Create Bill", icon: "plus", perm: "invoice:manage" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] }, { to: "/deliveries", label: "Deliveries", icon: "truck", perm: "delivery:read" }, PAYMENTS_PAUSED ? { label: "Payments", icon: "wallet", perm: "payment:read", paused: true } : { to: "/payments", label: "Payments", icon: "wallet", perm: "payment:read" }, { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" }] },
-  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/password-reset-requests", label: "Password Reset Requests", icon: "shield", perm: "user:reset-password", badge: "pwreset" }, { to: "/agency", label: "Agency Profile", icon: "building", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/my-profile", label: "My Profile", icon: "user" }, { to: "/settings", label: "Settings", icon: "sliders", perm: "settings:read" }] },
+  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/discount-requests", label: "Discount Requests", icon: "tag", perm: "discount:approve" }, { to: "/password-reset-requests", label: "Password Reset Requests", icon: "shield", perm: "user:reset-password", badge: "pwreset" }, { to: "/agency", label: "Agency Profile", icon: "building", perm: "agency:write" }, { to: "/my-profile", label: "My Profile", icon: "user" }, { to: "/settings", label: "Settings", icon: "sliders", perm: "settings:read" }] },
 ];
-const TITLES: [string, string][] = [["/settings", "Settings"], ["/deliveries", "Deliveries"], ["/dispatches/new", "Route dispatch"], ["/dispatches", "Route dispatches"], ["/invoices/new", "Create bill"], ["/routes", "Routes"], ["/invoices", "Invoices"], ["/bill-requests", "Bill requests"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
+const TITLES: [string, string][] = [["/shop", "Shop"], ["/discount-requests", "Discount Requests"], ["/settings", "Settings"], ["/deliveries", "Deliveries"], ["/dispatches/new", "Route dispatch"], ["/dispatches", "Route dispatches"], ["/invoices/new", "New manual invoice"], ["/create-bill", "Create Bill"], ["/sales/new", "Create bill"], ["/routes", "Routes"], ["/invoices", "Invoices"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
   ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/password-reset-requests", "Password reset requests"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
 
 /** The agency name and logo in the header. Only staff can open the Agency Profile; salesmen and customers just see the branding. */
-function AgencyChip({ link, children }: { link: boolean; children: ReactNode }) {
-  return link ? <Link to="/agency" className="x-agency" title="Agency profile" aria-label="Open agency profile" style={{ textDecoration: "none", color: "inherit" }}>{children}</Link>
-    : <div className="x-agency" aria-label="Agency">{children}</div>;
+function AgencyChip({ link, logo, children }: { link: boolean; logo: ReactNode; children: ReactNode }) {
+  // the logo is its own button (it opens the preview); only the name opens the profile, so no button sits inside a link
+  return (
+    <div className="x-agency" aria-label="Agency">
+      {logo}
+      {link ? <Link to="/agency" className="x-agency-text" title="Agency profile" aria-label="Open agency profile" style={{ textDecoration: "none", color: "inherit" }}>{children}</Link> : <div className="x-agency-text">{children}</div>}
+    </div>
+  );
 }
 
 export function Layout() {
@@ -50,9 +64,9 @@ export function Layout() {
   const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api("/approvals", {}, Approvals), enabled: staff, refetchInterval: 30_000, retry: false });
   const resetAdmin = user.permissions.includes("user:reset-password");
   const resets = useQuery({ queryKey: ["password-reset-count"], queryFn: () => api("/password-reset-requests/count", {}, ResetCount), enabled: resetAdmin, refetchInterval: 30_000, retry: false });
-  const reviewer = user.permissions.includes("request:review"), requester = user.permissions.includes("request:bill:create");
+  const reviewer = user.permissions.includes("request:review"), requester = user.permissions.includes("request:customer:create");
   const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), enabled: reviewer || requester, refetchInterval: 30_000, retry: false });
-  const badge = (b?: Item["badge"]) => b === "approvals" ? approvals.data?.total ?? 0 : b === "pwreset" ? resets.data?.pending ?? 0 : b === "billreq" ? (reviewer ? (counts.data?.billRequestsAwaiting ?? 0) + (counts.data?.billRequestsToPost ?? 0) : counts.data?.billRequestsDraft ?? 0) : b === "custreq" ? counts.data?.customerRequestsPending ?? 0 : 0;
+  const badge = (b?: Item["badge"]) => b === "approvals" ? approvals.data?.total ?? 0 : b === "pwreset" ? resets.data?.pending ?? 0 : b === "custreq" ? counts.data?.customerRequestsPending ?? 0 : 0;
   useEffect(() => { setOpen(false); setMenu(false); }, [loc.pathname]);
   useEffect(() => { if (desktop) setOpen(false); }, [desktop]);
   useEffect(() => {                                       // drawer open: Escape closes it, the page behind does not scroll
@@ -81,7 +95,7 @@ export function Layout() {
               <div key={g.title}>
                 <div className="x-nav-title">{g.title}</div>
                 {items.map(i => i.to
-                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive && !(i.to === "/invoices" && loc.pathname === "/invoices/new") ? " active" : ""}`}><Icon name={i.icon} />{i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
+                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive && !(i.to === "/invoices" && loc.pathname === "/invoices/new") ? " active" : ""}`}><Icon name={i.icon} />{i.to === "/orders" && user.role === "CUSTOMER" ? "My Orders" : i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
                   : <div key={i.label} className="x-nav-item soon" title={i.paused ? `${i.label} is paused` : "Under development"} aria-disabled="true"><Icon name={i.icon} />{i.label}<span className="x-pill">{i.paused ? "Paused" : "Soon"}</span></div>)}
               </div>
             );
@@ -95,8 +109,7 @@ export function Layout() {
         <header className="x-header">
           {!desktop && <button ref={burgerRef} className="x-btn ghost sm x-burger" onClick={() => setOpen(o => !o)} aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="main-nav"><Icon name="menu" /></button>}
           <div className="title">{title}</div><div className="spacer" />
-          <AgencyChip link={user.role !== "SALESMAN" && user.role !== "CUSTOMER"}>
-            <span className="x-agency-logo"><SignedImage fileId={a?.logoFileId} alt={`${a?.displayName ?? "Agency"} logo`} fallback={<>{initials(a?.displayName ?? "SRS")}</>} /></span>
+          <AgencyChip link={user.role !== "SALESMAN" && user.role !== "CUSTOMER"} logo={<AgencyLogoButton fileId={a?.logoFileId} name={a?.displayName ?? "Your agency"} />}>
             <span style={{ minWidth: 0 }}><div className="x-agency-name">{a?.displayName ?? "Your agency"}</div><div className="x-agency-sub">{a?.ownerName ? `Owner: ${a.ownerName}` : "Agency"}</div></span>
           </AgencyChip>
           <div className="x-user" ref={menuRef}>

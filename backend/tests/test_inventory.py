@@ -51,7 +51,7 @@ def test_inward_is_pending_until_an_administrator_approves_once(client, world):
 
     code = osql("select product_code from products where id = :p", p=world.product)[0][0]   # the stock list is paged: find this product by its own code, not by its position
     row = next(x for x in client.get(f"{API}/stock", params={"search": code}, headers=H(client, world, "office")).json()["items"] if x["productId"] == str(world.product))
-    assert (row["cases"], row["loosePieces"], row["totalPieces"], row["status"]) == (2, 3, 21, "IN_STOCK")
+    assert (row["cases"], row["loosePieces"], row["totalPieces"], row["status"]) == (2, 3, 21, "LOW")   # 21 pieces is 2.3 cases: at or below the default level (10 cases)
     assert row["lastMovementAt"] is not None
     assert "imageFileId" in row            # the stock row carries the product's existing picture reference (no second upload, no new bucket); null when it has none
 
@@ -298,7 +298,9 @@ def test_stock_status_and_low_threshold(client, world):
     code = osql("select product_code from products where id = :p", p=world.product)[0][0]   # the test database keeps every product from earlier runs, so look this one up by its own code
     def status():
         return next(x for x in client.get(f"{API}/stock", params={"search": code}, headers=adm).json()["items"] if x["productId"] == str(world.product))["status"]
-    assert status() == "IN_STOCK"  # 50 > one case (9)
+    assert status() == "LOW"  # 50 pieces = 5.5 cases: at or below the DEFAULT level of 10 cases (no product level set)
+    assert client.put(f"{API}/products/{world.product}/low-stock", headers=adm, json={"cases": 1, "loose": 0}).status_code == 204
+    assert status() == "IN_STOCK"  # the product's own level (1 case = 9) now overrides the default: 50 > 9
     assert client.put(f"{API}/products/{world.product}/low-stock", headers=adm, json={"pieces": 60}).status_code == 204
     assert status() == "LOW"
     flt = client.get(f"{API}/stock", params={"status": "LOW", "search": code}, headers=adm).json()

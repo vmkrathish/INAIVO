@@ -64,11 +64,12 @@ class _SearchFieldState extends State<SearchField> {
   Timer? _t; final _c = TextEditingController();
   @override void dispose() { _t?.cancel(); _c.dispose(); super.dispose(); }
   @override
-  Widget build(BuildContext context) => TextField(controller: _c, textInputAction: TextInputAction.search,
+  // container: true keeps this field its own semantics node. Without it Flutter merged the field with the neighbouring text of its card ("Products" + the empty-state message) into one tall node whose web <input> never reached the real text field, so a screen-reader or semantics-enabled browser could focus it but not type.
+  Widget build(BuildContext context) => Semantics(container: true, child: TextField(controller: _c, textInputAction: TextInputAction.search,
     decoration: InputDecoration(hintText: widget.hint, prefixIcon: const Icon(Icons.search), isDense: true,
       suffixIcon: _c.text.isEmpty ? null : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () { _c.clear(); widget.onChanged(''); setState(() {}); })),
     onChanged: (v) { setState(() {}); _t?.cancel(); _t = Timer(const Duration(milliseconds: 350), () => widget.onChanged(v.trim())); },
-    onSubmitted: (v) { _t?.cancel(); widget.onChanged(v.trim()); });
+    onSubmitted: (v) { _t?.cancel(); widget.onChanged(v.trim()); }));
 }
 
 /// A server list with `{items, total, ...}`. Loads a page at a time, shows loading / empty / error with retry, and refetches when [query] changes.

@@ -23,7 +23,7 @@ class _VehiclesState extends ConsumerState<VehiclesScreen> {
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'vehicle:manage'), write = canDo(ref, 'inventory:write');
     return PageScaffold(title: 'Vehicles & Loading', subtitle: 'Each vehicle is a mobile godown. Stock moves between the godown and a vehicle only through an approved loading or unloading.',
-      actions: [if (canDo(ref, 'dispatch:manage')) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/dispatches/new'), icon: const Icon(Icons.merge_type), label: const Text('Merge Bills & Prepare Route Dispatch')),
+      actions: [
         if (manage) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => _addVehicle(context), icon: const Icon(Icons.add), label: const Text('Add vehicle')),
         if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads/new'), icon: const Icon(Icons.swap_vert), label: const Text('Load / unload'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -321,8 +321,8 @@ class MyStockScreen extends ConsumerStatefulWidget {
   ConsumerState<MyStockScreen> createState() => _MyStockScreenState();
 }
 
-/// Salesman: his own vehicle only, in the web page's three tabs: Stock, Movement history (every change, newest first, paged by the server) and My bills (approved or
-/// fulfilled). Everything comes from /inventory/my-stock, /inventory/my-stock/movements and /bill-requests; there are no prices anywhere.
+/// Salesman: his own vehicle only, in the web page's three tabs: Stock, Movement history (every change, newest first, paged by the server) and My sales (direct route sales).
+/// Everything comes from /inventory/my-stock, /inventory/my-stock/movements and /sales; there are no prices anywhere.
 class _MyStockScreenState extends ConsumerState<MyStockScreen> {
   String _tab = 'stock';
   @override
@@ -333,7 +333,7 @@ class _MyStockScreenState extends ConsumerState<MyStockScreen> {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(child: FactList([('Vehicle', txt('${s(v['vehicleName'])} · ${s(v['registrationNumber'])}')), ('Products', txt(n(sum['products']))), ('Pieces on board', txt(whole(sum['totalPieces']))), ('Low / out', txt('${n(sum['low'])} low · ${n(sum['outOfStock'])} out of stock'))])),
         const SizedBox(height: 14),
-        Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(key: const ValueKey('my-stock-tabs'), options: const [('stock', 'Stock'), ('moves', 'Movement history'), ('bills', 'My bills')], value: _tab, onChanged: (t) => setState(() => _tab = t))),
+        Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(key: const ValueKey('my-stock-tabs'), options: const [('stock', 'Stock'), ('moves', 'Movement history'), ('bills', 'My sales')], value: _tab, onChanged: (t) => setState(() => _tab = t))),
         const SizedBox(height: 14),
         if (_tab == 'stock') ...[
           SectionCard(title: 'Stock on vehicle', child: items.isEmpty ? const Text('Nothing on the vehicle yet. Stock appears here once the office loads it onto you.') : SimpleTable(headers: const ['Product', 'Quantity', 'Reserved', 'Available'], numeric: const {1, 2, 3},
@@ -346,12 +346,10 @@ class _MyStockScreenState extends ConsumerState<MyStockScreen> {
           key: const ValueKey('my-moves'), path: '/inventory/my-stock/movements', emptyTitle: 'No movements yet',
           itemBuilder: (c, r) => RecordCard(title: movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?), subtitle: s(r['productName']),
             trailing: Text('${n(r['quantityDeltaPieces']) > 0 ? '+' : ''}${n(r['quantityDeltaPieces'])}', style: const TextStyle(fontWeight: FontWeight.w700)), lines: [dateText(r['createdAt'], time: true)]))),
-        if (_tab == 'bills') SectionCard(title: 'My bills', subtitle: 'Open a bill to view it, then print or save it as a PDF', child: PagedList(
-          key: const ValueKey('my-bills'), path: '/bill-requests', emptyTitle: 'No approved bills yet', emptyBody: 'Bills appear here once the office approves them.',
-          itemBuilder: (c, r) => r['status'] == 'APPROVED' || r['status'] == 'FULFILLED'
-            ? RecordCard(title: s(r['invoiceNumber'] ?? r['orderNumber'] ?? r['requestNumber']), subtitle: s(r['shopName']), trailing: chip(r['status'] as String?),
-                lines: ['${whole(r['pieces'])} pieces · ${dateText(r['updatedAt'])}'], onTap: () => c.go('/bill-requests/${r['id']}'))
-            : const SizedBox.shrink())),
+        if (_tab == 'bills') SectionCard(title: 'My sales', subtitle: 'Direct route sales you recorded, newest first', child: PagedList(
+          key: const ValueKey('my-bills'), path: '/sales', emptyTitle: 'No sales yet', emptyBody: 'Sales you record from your vehicle appear here.',
+          itemBuilder: (c, r) => RecordCard(title: s(r['invoiceNumber'] ?? r['orderNumber']), subtitle: s(r['shopName']),
+            lines: ['${whole(r['pieces'])} pieces · ${dateText(r['orderDate'])}'], onTap: () => c.go('/orders/${r['id']}')))),
       ]);
     }));
 }

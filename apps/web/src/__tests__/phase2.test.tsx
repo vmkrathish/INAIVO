@@ -12,7 +12,7 @@ import { useAuth } from "../lib/auth-store.ts";
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const base = { id: id(1), fullName: "U", email: null, phone: "9000000001", mustChangePassword: false };
-const CUSTOMER = { ...base, role: "CUSTOMER" as const, permissions: ["order:read", "order:place", "return:read", "return:request"] };
+const CUSTOMER = { ...base, role: "CUSTOMER" as const, permissions: ["order:read", "order:place", "order:cancel", "return:read", "return:request"] };
 const OFFICE = { ...base, role: "OFFICE_STAFF" as const, permissions: ["order:read", "order:manage", "return:read", "return:manage", "closing:read", "closing:review"] };
 const SALES = { ...base, role: "SALESMAN" as const, permissions: ["order:read", "sale:create", "closing:read", "closing:submit"] };
 const as = (u: typeof CUSTOMER | typeof OFFICE | typeof SALES) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: u });
@@ -36,7 +36,7 @@ describe("Customer shop", () => {
     let fail = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (init?.method === "POST") {
+      if (init?.method === "POST" && !url.endsWith("/orders/quote")) {
         const h = new Headers(init.headers);
         posts.push({ key: h.get("Idempotency-Key"), body: String(init.body) });
         return fail ? json({ code: "INSUFFICIENT_STOCK", message: "Not enough stock" }, 409) : json(orderDetail({ status: "SUBMITTED" }), 201);
@@ -45,13 +45,13 @@ describe("Customer shop", () => {
     });
     mount(<ShopPage />);
     await screen.findByText("Sample Soap");
-    fireEvent.change(screen.getByLabelText(/^Case of 9s/i), { target: { value: "1" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
-    fireEvent.click(screen.getByRole("button", { name: /place order/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Sample Soap" }));
+    fireEvent.change(await screen.findByLabelText("Cases of Sample Soap"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: /submit order/i }));
     await waitFor(() => expect(posts.length).toBe(1));
     expect(await screen.findByText(/not enough stock/i)).toBeTruthy();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: /place order/i }));
+    fireEvent.click(screen.getByRole("button", { name: /submit order/i }));
     await waitFor(() => expect(posts.length).toBe(2));
     expect(posts[0]!.key).toBeTruthy();
     expect(posts[1]!.key).toBe(posts[0]!.key);
@@ -62,17 +62,17 @@ describe("Customer shop", () => {
     const posts: string[] = [];
     const two = [{ ...cat[0], casePieces: 12, caseLabel: "Case", units: [{ ...unit, displayName: "Case", pieceQuantity: 12 }, { id: id(21), unitCode: "PIECE", displayName: "Piece", pieceQuantity: 1, unitPrice: "7.00" }] }];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (init?.method === "POST") { posts.push(String(init.body)); return json(orderDetail({ status: "SUBMITTED" }), 201); }
+      if (init?.method === "POST" && !String(input).endsWith("/orders/quote")) { posts.push(String(init.body)); return json(orderDetail({ status: "SUBMITTED" }), 201); }
       return String(input).includes("/orders/catalogue") ? json(two) : json({});
     });
     mount(<ShopPage />);
     await screen.findByText("Sample Soap");
-    expect(screen.getByText(/12 Qty \/ Case/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/^Cases/i), { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText(/^Pieces/i), { target: { value: "6" } });
-    expect(screen.getByText(/30 pieces in total/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
-    fireEvent.click(screen.getByRole("button", { name: /place order/i }));
+    expect(screen.getByText("12 pieces per case")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Select Sample Soap" }));
+    fireEvent.change(await screen.findByLabelText("Cases of Sample Soap"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Loose pieces of Sample Soap"), { target: { value: "6" } });
+    expect(screen.getByTestId("row-pieces").textContent).toMatch(/30/);
+    fireEvent.click(screen.getByRole("button", { name: /submit order/i }));
     await waitFor(() => expect(posts.length).toBe(1));
     const items = JSON.parse(posts[0]!).items;
     expect(items.map((i: { quantity: number }) => i.quantity).sort()).toEqual([2, 6]);
@@ -89,18 +89,16 @@ describe("Customer shop", () => {
     await screen.findByText("No Price Soap");
     expect(screen.getByText("Price to be confirmed")).toBeTruthy();
     expect(screen.getAllByText("Out of stock").length).toBeGreaterThan(0);
-    const [noPrice, gone] = screen.getAllByRole("button", { name: /^Add$/ });
-    fireEvent.change(screen.getAllByLabelText(/^Case of 9s/i)[0]!, { target: { value: "1" } });
-    expect((noPrice as HTMLButtonElement).disabled).toBe(false);
-    expect((gone as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Select No Price Soap" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Select Gone Soap" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("blocks an empty cart without calling the server", async () => {
     const f = vi.spyOn(globalThis, "fetch").mockImplementation(async () => json(cat));
     mount(<ShopPage />);
     await screen.findByText("Sample Soap");
-    fireEvent.click(screen.getByRole("button", { name: /place order/i }));
-    expect(await screen.findByText(/add at least one product/i)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /submit order/i }) as HTMLButtonElement).disabled).toBe(true);      // nothing selected: nothing can be submitted
+    fireEvent.click(screen.getByRole("button", { name: /submit order/i }));
     expect(f.mock.calls.some(([, i]) => i?.method === "POST")).toBe(false);
   });
 });

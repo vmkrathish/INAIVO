@@ -428,11 +428,11 @@ def check_connection(full: bool = False, storage: SupabaseStorage | None = None,
         add("runtime role cannot read migration bookkeeping", _expect_refused(engine, "select 1 from public.alembic_version"), "alembic_version is not readable")
         with Session(engine) as db:  # write path, rolled back
             new_id = uuid.uuid4()  # client-side id: the runtime role may write audit rows but not read them back
-            db.execute(text("select set_config('app.auth', 'on', true)"))
+            db.info.update(auth=True)   # the signed identity path applies it when the transaction begins
             db.execute(text("insert into audit_logs (id, action, entity_type) values (:i, 'connection_check', 'system')"), {"i": new_id})
             db.rollback()
         with Session(engine) as db2:
-            db2.execute(text("select set_config('app.role', 'ADMIN', true)"))
+            db2.info.update(role="ADMIN")
             left = db2.execute(text("select count(*) from audit_logs where id = :i"), {"i": new_id}).scalar()
         add("runtime write path (rolled back, nothing stored)", left == 0, "insert accepted, then rolled back")
     except Exception as e:  # noqa: BLE001

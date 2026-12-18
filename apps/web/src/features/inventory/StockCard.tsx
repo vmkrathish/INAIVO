@@ -59,7 +59,7 @@ export const StockCard = memo(function StockCard({ r, imageFileId, canEdit, onOp
           {r.pendingOutPieces > 0 && <span className="x-sc-note"><Icon name="truck" />{piecesText(r.pendingOutPieces)} reserved for loading</span>}
         </div>)}
       <div className="x-sc-foot">
-        <span className="x-sc-threshold" data-testid="alert-threshold"><Icon name="alert" /><span className="x-sc-threshold-k">Alert threshold:</span>{" "}<b>{describeQty(r.lowStockAt, per)}</b></span>
+        <span className="x-sc-threshold" data-testid="alert-threshold"><Icon name="alert" /><span className="x-sc-threshold-k">Alert threshold:</span>{" "}<b>{describeQty(r.lowStockAt, per)}</b>{" "}<span className={`x-sc-src ${r.lowStockCustom ? "custom" : "default"}`} data-testid="alert-source">{r.lowStockCustom ? "Custom" : "Default"}</span></span>
         {loc && <span className="x-sc-info"><Icon name="map" />{loc}</span>}
         {canEdit && <Button sm variant="ghost" onClick={onAlert}>Alert level</Button>}
       </div>

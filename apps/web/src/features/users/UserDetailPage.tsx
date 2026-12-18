@@ -6,6 +6,8 @@ import { api, apiVoid, ApiError } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime, generatePassword, money, ROLE_LABEL } from "../../lib/format.ts";
+import { InfoGroup } from "../catalogue/product-kit.tsx";
+import { PhoneValue } from "../customers/CustomerProfile.tsx";
 import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorState, Field, Avatar, LinkButton, Modal, PageHeader, PageLoader, SelectField, Skeleton, StatusBadge, useToast } from "../../components/ui.tsx";
 
 const ShopLocationMap = lazy(() => import("../../components/map/ShopLocationMap.tsx"));
@@ -23,27 +25,42 @@ export function UserDetailPage() {
   const canEdit = can("user:update") || (u.role === "CUSTOMER" && can("user:update:customer"));
   return (
     <>
-      <PageHeader crumbs={[{ to: "/users", label: "Users" }, { label: u.fullName }]} title={<span style={{ display: "inline-flex", gap: 14, alignItems: "center" }}><Avatar fileId={u.avatarFileId} name={u.shopName ?? u.fullName} size={56} />{u.shopName ?? u.fullName}</span>}
-        subtitle={<span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}><span className={`x-role x-role--${u.role.toLowerCase()}`}>{ROLE_LABEL[u.role]}</span><StatusBadge status={u.status} />{self && <Badge tone="info">This is you</Badge>}</span>}
-        actions={<>{canEdit && <LinkButton to={`/users/${u.id}/edit`} variant="secondary" icon="edit">Edit</LinkButton>}
-          {can("user:reset-password") && !self && <Button variant="secondary" icon="key" onClick={() => { setPw(DEFAULT_TEMPORARY_PASSWORD); setShown(null); setModal("reset"); }}>Reset password</Button>}
-          {canEdit && !self && (u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setModal("deactivate")}>Deactivate</Button> : <Button loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>)}</>} />
-      {u.status !== "ACTIVE" && <Banner tone="warn">This account is {u.status.toLowerCase()}. The person cannot sign in.</Banner>}
-      <div className="x-grid cols-2">
-        <Card><CardHead title="Account" /><div className="x-card-pad"><dl className="x-dl">
-          <dt>User ID</dt><dd><code className="small">{u.id}</code></dd><dt>Full name</dt><dd>{u.fullName}</dd><dt>Phone (sign-in)</dt><dd>{u.phone}</dd><dt>Email</dt><dd>{u.email ?? "—"}</dd><dt>Role</dt><dd>{ROLE_LABEL[u.role]}</dd><dt>Created</dt><dd>{formatDate(u.createdAt)}</dd>
-          <dt>Last sign-in</dt><dd>{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Never"}</dd><dt>Password</dt><dd>{u.mustChangePassword ? <Badge tone="warn">Temporary: must be changed at next sign-in</Badge> : u.passwordChangedAt ? `Changed ${formatDate(u.passwordChangedAt)}` : "Set"}</dd>
-        </dl></div></Card>
-        {u.customer && <Card><CardHead title="Shop" /><div className="x-card-pad"><dl className="x-dl">
-          <dt>Shop name</dt><dd>{u.customer.shopName}</dd><dt>Owner</dt><dd>{u.customer.ownerName}</dd><dt>GSTIN</dt><dd>{u.customer.gstin ?? <span className="muted">Not provided</span>}</dd>
-          <dt>Address</dt><dd>{u.customer.address}, {u.customer.city} {u.customer.postalCode}</dd><dt>Route</dt><dd>{u.customer.routeName ?? "—"}</dd><dt>Credit limit</dt><dd>{money(u.customer.creditLimit)}</dd></dl></div></Card>}
+      <PageHeader crumbs={[{ to: "/users", label: "Users" }, { label: u.fullName }]} title="User details" />
+      <div className="p-hero u-hero" data-testid="user-header">
+        <Avatar fileId={u.avatarFileId} name={u.shopName ?? u.fullName} size={72} />
+        <div className="p-hero-body">
+          <div className="u-badges"><span className={`x-role x-role--${u.role.toLowerCase()}`} data-testid="user-role">{ROLE_LABEL[u.role]}</span><StatusBadge status={u.status} />{self && <Badge tone="info">This is you</Badge>}</div>
+          <h1>{u.shopName ?? u.fullName}</h1>
+          {u.shopName && <div className="code">{u.fullName}</div>}
+          <div className="p-actions" data-testid="user-actions">
+            <LinkButton to="/users" variant="secondary">Back to Users</LinkButton>
+            {canEdit && <LinkButton to={`/users/${u.id}/edit`} icon="edit">Edit</LinkButton>}
+            {can("user:reset-password") && !self && <Button variant="secondary" icon="key" onClick={() => { setPw(DEFAULT_TEMPORARY_PASSWORD); setShown(null); setModal("reset"); }}>Reset password</Button>}
+            {canEdit && !self && (u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setModal("deactivate")}>Deactivate</Button> : <Button variant="secondary" loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>)}
+          </div>
+        </div>
+      </div>
+      {u.status !== "ACTIVE" && <div className="p-warnstrip" role="status" data-testid="inactive-banner">This account is {u.status.toLowerCase()}. The person cannot sign in.</div>}
+      <div className="p-info">
+        <InfoGroup tone="blue" icon="user" title="Account information" testId="account-info" rows={[
+          ["User ID", <code className="small">{u.id}</code>], ["Full name", u.fullName], ["Phone (sign-in)", <PhoneValue phone={u.phone} />], ["Email", u.email ?? <span className="muted">Not provided</span>],
+          ["Role", ROLE_LABEL[u.role]], ["Created", formatDate(u.createdAt)], ["Last sign-in", u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Never"],
+          ["Password", u.mustChangePassword ? <Badge tone="warn">Temporary: must be changed at next sign-in</Badge> : u.passwordChangedAt ? `Changed ${formatDate(u.passwordChangedAt)}` : "Set"],
+        ]} />
+        {u.customer && <InfoGroup tone="purple" icon="store" title="Shop information" testId="shop-info" rows={[
+          ["Shop name", u.customer.shopName], ["Owner", u.customer.ownerName], ["GSTIN", u.customer.gstin ?? <span className="muted">Not provided</span>],
+          ["Address", [u.customer.address, [u.customer.city, u.customer.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ") || <span className="muted">Not provided</span>],
+          ["Route", u.customer.routeName ?? <span className="muted">Not assigned</span>], ["Credit limit", money(u.customer.creditLimit)],
+        ]} />}
+        {u.salesman && <InfoGroup tone="green" icon="truck" title="Assignments" testId="assignments" rows={[
+          ["Route access", <><Badge tone="info">All routes</Badge> <span className="muted small">every active route and customer profile</span></>],
+          ["Vehicle", u.salesman.vehicleRegistration ? `${u.salesman.vehicleRegistration} · ${u.salesman.vehicleName}` : <span className="muted">No vehicle assigned</span>],
+        ]} />}
         {u.customer && (me.role === "ADMIN" || me.role === "OFFICE_STAFF") && <DiscountPolicyCard userId={u.id} />}
         {u.customer && <Card><CardHead title="Shop location" sub={u.customer.latitude != null ? "Saved map pin" : undefined} action={canEdit ? <LinkButton to={`/users/${u.id}/edit`} variant="secondary" sm icon="edit">{u.customer.latitude != null ? "Change" : "Add"}</LinkButton> : undefined} /><div className="x-card-pad">
           {u.customer.latitude != null && u.customer.longitude != null ? <div style={{ display: "grid", gap: 10 }}><Suspense fallback={<Skeleton h={260} />}><ShopLocationMap latitude={u.customer.latitude} longitude={u.customer.longitude} label={u.customer.shopName} /></Suspense>
             <div className="small"><span className="muted">Latitude, longitude:</span> <code>{u.customer.latitude.toFixed(6)}, {u.customer.longitude.toFixed(6)}</code> · <a href={`https://www.openstreetmap.org/?mlat=${u.customer.latitude}&mlon=${u.customer.longitude}#map=17/${u.customer.latitude}/${u.customer.longitude}`} target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a></div></div>
             : <div className="muted">No location saved for this shop yet.</div>}</div></Card>}
-        {u.salesman && <Card><CardHead title="Assignments" sub="Where this salesman works" /><div className="x-card-pad"><dl className="x-dl">
-          <dt>Route access</dt><dd>{u.salesman.routeMode === "ALL" ? <><Badge tone="info">All Routes</Badge> <span className="muted small">every active route{u.salesman.activeRouteCount != null ? ` (${u.salesman.activeRouteCount} now)` : ""}, including routes added later</span></> : u.salesman.routeName ? <><Badge>Specific route</Badge> {u.salesman.routeName} <span className="muted small">only</span></> : <span className="muted">No route assigned</span>}</dd><dt>Vehicle</dt><dd>{u.salesman.vehicleRegistration ? `${u.salesman.vehicleRegistration} · ${u.salesman.vehicleName}` : <span className="muted">No vehicle assigned</span>}</dd></dl></div></Card>}
       </div>
       {shown && <Card className=""><div className="x-card-pad"><Banner tone="success">Share this temporary password with {u.fullName} securely. It is shown once and they must change it when they sign in.</Banner><div style={{ display: "flex", gap: 10, alignItems: "center" }}><code style={{ fontSize: 18, letterSpacing: ".04em", background: "var(--surface-2)", padding: "8px 14px", borderRadius: 8 }}>{shown}</code><Button sm variant="secondary" icon="copy" onClick={() => navigator.clipboard?.writeText(shown).then(() => toast.success("Copied."))}>Copy</Button></div></div></Card>}
       {modal === "deactivate" && <ConfirmDialog title={`Deactivate ${u.fullName}?`} confirmLabel="Deactivate" danger busy={status.isPending} onClose={() => setModal(null)} onConfirm={() => status.mutate("INACTIVE")}><span>They will be signed out of every device immediately and will not be able to sign in again until you activate the account. Nothing is deleted.</span></ConfirmDialog>}

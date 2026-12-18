@@ -37,50 +37,35 @@ def detail(client, admin, uid):
     return client.get(f"/api/v1/users/{uid}", headers=admin).json()["salesman"]
 
 
-# ---- All routes ---------------------------------------------------------------------------------------------------------------------------------------
-def test_all_routes_is_stored_as_a_mode_not_a_route_row(client, world):
+# ---- every salesman works every active route (migration 0061) --------------------------------------------------------------------------------------------
+def test_a_new_salesman_has_no_route_assignment_and_reaches_every_active_route(client, world):
     admin = H(client, world, "admin")
-    uid = new_salesman(client, admin, routeMode="ALL")
-    row = osql("select assignment_mode, route_id from salesman_route_assignments where salesman_id = :s", s=uid)
-    assert [tuple(r) for r in row] == [("ALL", None)]
+    uid = new_salesman(client, admin)
+    assert osql("select count(*) from salesman_route_assignments where salesman_id = :s", s=uid)[0][0] == 0     # nothing is stored per salesman
     d = detail(client, admin, uid)
     assert d["routeMode"] == "ALL" and d["routeId"] is None and d["activeRouteCount"] == osql("select count(*) from routes where active")[0][0]
     listed = client.get("/api/v1/users", params={"role": "SALESMAN", "search": "Van Seller"}, headers=admin).json()["items"]
     assert any(i["id"] == uid and i.get("routeName") == "All routes" for i in listed)
-
-
-def test_an_all_routes_salesman_reaches_every_active_route_including_ones_created_later(client, world):
-    admin = H(client, world, "admin")
-    uid = new_salesman(client, admin, routeMode="ALL")
     sales = sales_headers(client, uid)
     a, b = route(), route()
     inactive = route(active=False)
     ids = {r["id"] for r in client.get("/api/v1/routes", headers=sales).json()}
     assert {str(a), str(b)} <= ids and str(inactive) not in ids
-    later = route()                                                                  # created after the assignment: no change to the salesman needed
+    later = route()                                                                  # created afterwards: no change to the salesman needed
     assert str(later) in {r["id"] for r in client.get("/api/v1/routes", headers=sales).json()}
     assert client.get(f"/api/v1/routes/{later}/customers", headers=sales).status_code == 200
-    assert client.get(f"/api/v1/routes/{inactive}/customers", headers=sales).status_code == 403   # ALL means every ACTIVE route
+    assert client.get(f"/api/v1/routes/{inactive}/customers", headers=sales).status_code == 403   # only ACTIVE routes
 
 
-# ---- Specific route -----------------------------------------------------------------------------------------------------------------------------------
-def test_a_specific_route_salesman_is_confined_to_that_route_by_the_backend(client, world):
-    admin = H(client, world, "admin")
-    a, b = route(), route()
-    uid = new_salesman(client, admin, routeId=str(a))
-    sales = sales_headers(client, uid)
-    assert detail(client, admin, uid)["routeMode"] == "SPECIFIC"
-    assert [r["id"] for r in client.get("/api/v1/routes", headers=sales).json()] == [str(a)]
-    assert client.get(f"/api/v1/routes/{a}/customers", headers=sales).status_code == 200
-    r = client.get(f"/api/v1/routes/{b}/customers", headers=sales)
-    assert r.status_code == 403
-    assert client.get(f"/api/v1/routes/{uuid.uuid4()}/customers", headers=sales).status_code == 404
-
-
-def test_existing_assignments_without_a_mode_are_specific_and_still_work(client, world):
-    sales = H(client, world, "salesman")                                             # the fixture inserts a row with no mode, as every pre-0008 row is
-    assert osql("select assignment_mode from salesman_route_assignments where salesman_id = :s", s=world.salesman)[0][0] == "SPECIFIC"
-    assert len(client.get("/api/v1/routes", headers=sales).json()) == 1
+def test_routes_no_longer_list_or_assign_salesmen(client, world):
+    admin, sales = H(client, world, "admin"), H(client, world, "salesman")
+    r = route()
+    row = next(x for x in client.get("/api/v1/routes", headers=admin).json() if x["id"] == str(r))
+    assert "salesmanNames" not in row and "salesmen" not in client.get(f"/api/v1/routes/{r}", headers=admin).json()
+    assert client.put(f"/api/v1/routes/{r}/salesman", headers=admin, json={"salesmanId": str(world.salesman)}).status_code in (404, 405)
+    assert client.delete(f"/api/v1/routes/{r}/salesman/{world.salesman}", headers=admin).status_code in (404, 405)
+    seen = next(x for x in client.get("/api/v1/routes", headers=sales).json() if x["id"] == str(r))
+    assert seen["responsibleName"] is None and "customerCount" in seen         # a salesman sees every active route and its customer count, not who is responsible
 
 
 def test_customers_and_nobody_else_cannot_read_routes(client, world):
@@ -91,83 +76,47 @@ def test_customers_and_nobody_else_cannot_read_routes(client, world):
     assert str(r) in {x["id"] for x in staff}
 
 
-def test_a_salesman_with_no_assignment_reaches_nothing(client, world):
-    admin = H(client, world, "admin")
-    uid = new_salesman(client, admin)
-    sales = sales_headers(client, uid)
-    assert client.get("/api/v1/routes", headers=sales).json() == []
-    assert detail(client, admin, uid)["routeMode"] == "NONE"
-    assert client.get(f"/api/v1/routes/{route()}/customers", headers=sales).status_code == 403
-
-
-# ---- switching keeps history --------------------------------------------------------------------------------------------------------------------------
-def test_switching_between_all_and_specific_closes_the_old_row_and_keeps_one_current(client, world):
-    admin = H(client, world, "admin")
-    a = route()
-    uid = new_salesman(client, admin, routeId=str(a))
-    osql("update salesman_route_assignments set effective_from = current_date - 10 where salesman_id = :s", s=uid)
-    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeMode": "ALL"}).json()["salesman"]["routeMode"] == "ALL"
-    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeId": str(a)}).json()["salesman"]["routeMode"] == "SPECIFIC"
-    rows = osql("select assignment_mode, route_id, effective_to from salesman_route_assignments where salesman_id = :s order by effective_from, assignment_mode", s=uid)
-    current = [r for r in rows if r[2] is None]
-    assert len(current) == 1 and current[0][0] == "SPECIFIC"
-    assert any(r[0] == "SPECIFIC" and r[2] is not None for r in rows)                  # the original assignment was closed, not rewritten
-    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"clearRoute": True}).json()["salesman"]["routeMode"] == "NONE"
-    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeMode": "ALL"}).json()["salesman"]["routeMode"] == "ALL"
-
-
-def test_choosing_the_same_scope_again_changes_nothing(client, world):
-    admin = H(client, world, "admin")
-    uid = new_salesman(client, admin, routeMode="ALL")
-    before = osql("select count(*) from salesman_route_assignments where salesman_id = :s", s=uid)[0][0]
-    client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeMode": "ALL"})
-    assert osql("select count(*) from salesman_route_assignments where salesman_id = :s", s=uid)[0][0] == before
-
-
-# ---- validation ---------------------------------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("extra", [{"routeMode": "ALL", "routeId": str(uuid.uuid4())}, {"routeMode": "SPECIFIC"}, {"routeMode": "EVERY"}])
-def test_bad_scope_combinations_are_refused(client, world, extra):
+@pytest.mark.parametrize("extra", [{"routeId": str(uuid.uuid4())}, {"routeMode": "ALL"}, {"routeMode": "SPECIFIC"}])
+def test_a_route_cannot_be_given_to_a_salesman(client, world, extra):
     r = client.post("/api/v1/users", headers=H(client, world, "admin"), json={"fullName": "x", "phone": phone(), "password": PW, "role": "SALESMAN", **extra})
     assert r.status_code == 422
 
 
-def test_a_route_mode_on_a_non_salesman_is_refused(client, world):
-    r = client.post("/api/v1/users", headers=H(client, world, "admin"), json={"fullName": "x", "phone": phone(), "password": PW, "role": "OFFICE_STAFF", "routeMode": "ALL"})
-    assert r.status_code == 422
+def test_a_route_or_mode_on_office_staff_is_refused(client, world):
+    for extra in ({"routeMode": "ALL"}, {"routeId": str(uuid.uuid4())}):
+        r = client.post("/api/v1/users", headers=H(client, world, "admin"), json={"fullName": "x", "phone": phone(), "password": PW, "role": "OFFICE_STAFF", **extra})
+        assert r.status_code == 422
 
 
-def test_a_specific_route_that_does_not_exist_is_refused(client, world):
-    r = client.post("/api/v1/users", headers=H(client, world, "admin"), json={"fullName": "x", "phone": phone(), "password": PW, "role": "SALESMAN", "routeId": str(uuid.uuid4())})
-    assert r.status_code == 400 and r.json()["code"] == "ROUTE_NOT_FOUND"
-
-
-# ---- the database enforces it too ---------------------------------------------------------------------------------------------------------------------
-def test_database_constraints_reject_a_fake_or_inconsistent_assignment(world):
+# ---- the database follows the same rule ---------------------------------------------------------------------------------------------------------------
+def test_database_constraints_still_reject_an_inconsistent_legacy_assignment(world):
     r = route()
     for sql in ("insert into salesman_route_assignments (salesman_id, route_id, assignment_mode, effective_from) values (:s, :r, 'ALL', current_date)",       # ALL with a route
                 "insert into salesman_route_assignments (salesman_id, route_id, assignment_mode, effective_from) values (:s, null, 'SPECIFIC', current_date)",  # SPECIFIC without
                 "insert into salesman_route_assignments (salesman_id, route_id, assignment_mode, effective_from) values (:s, null, 'WHATEVER', current_date)"):
         with pytest.raises((IntegrityError, DBAPIError)):
             osql(sql, s=world.salesman, r=r)
-    osql("insert into salesman_route_assignments (salesman_id, assignment_mode, effective_from) values (:s, 'ALL', current_date)", s=world.salesman)
-    with pytest.raises((IntegrityError, DBAPIError)):                                  # two overlapping ALL periods for one salesman
-        osql("insert into salesman_route_assignments (salesman_id, assignment_mode, effective_from) values (:s, 'ALL', current_date)", s=world.salesman)
 
 
-def test_row_level_security_follows_the_scope(world):
-    """A salesman's database session sees the customers of routes he is allowed, and only those."""
-    r2 = route()
+def test_row_level_security_lets_a_salesman_see_every_customer_profile_and_every_active_route(world):
+    """0061: customer PROFILES and ACTIVE routes need no assignment row. The financial/transactional helper (app_salesman_has_customer) is deliberately unchanged
+    (tests/test_salesman_customer_visibility.py proves no financial row opens up)."""
+    r2, inactive = route(), route(active=False)
     u = osql("insert into users (full_name, phone, password_hash, role) values ('Far Owner', :p, 'x', 'CUSTOMER') returning id", p=phone())[0][0]
     c_other = osql("insert into customers (user_id, shop_name, owner_name, address, city, postal_code, phone) values (:u, 'Far Shop','O','A','C','600001','9000000000') returning id", u=u)[0][0]
     osql("insert into customer_route_assignments (customer_id, route_id, effective_from) values (:c, :r, current_date - 5)", c=c_other, r=r2)
+    osql("update salesman_route_assignments set effective_to = current_date - 1 where salesman_id = :s", s=world.salesman)   # even with every assignment closed
     with app_conn(user_id=world.salesman, role="SALESMAN") as c:
-        assert run(c, "select app_salesman_has_customer(:c)", c=c_other)[0][0] is False
-        assert run(c, "select app_salesman_has_customer(:c)", c=world.cust1)[0][0] is True
-    osql("update salesman_route_assignments set effective_to = current_date - 1 where salesman_id = :s", s=world.salesman)
-    osql("insert into salesman_route_assignments (salesman_id, assignment_mode, effective_from) values (:s, 'ALL', current_date)", s=world.salesman)
-    with app_conn(user_id=world.salesman, role="SALESMAN") as c:
-        assert run(c, "select app_salesman_has_customer(:c)", c=c_other)[0][0] is True
-        assert run(c, "select app_salesman_has_route(:r)", r=r2)[0][0] is True
+        assert run(c, "select app_salesman_can_view_customer(:c)", c=c_other)[0][0] is True
+        assert run(c, "select app_salesman_can_view_customer(:c)", c=world.cust1)[0][0] is True
+        assert run(c, "select app_salesman_can_view_route(:r)", r=r2)[0][0] is True
+        assert run(c, "select app_salesman_can_view_route(:r)", r=inactive)[0][0] is False
+        assert run(c, "select count(*) from customers where id = :c", c=c_other)[0][0] == 1
+        assert run(c, "select count(*) from customer_route_assignments where customer_id = :c", c=c_other)[0][0] == 1
+        assert run(c, "select app_salesman_has_customer(:c)", c=c_other)[0][0] is False        # the financial / transactional scope did not widen
+    with app_conn(user_id=world.cust_user1, role="CUSTOMER") as c:
+        assert run(c, "select app_salesman_can_view_customer(:c)", c=c_other)[0][0] is False
+        assert run(c, "select app_salesman_can_view_route(:r)", r=r2)[0][0] is False
 
 
 # ---- customer shop location ---------------------------------------------------------------------------------------------------------------------------

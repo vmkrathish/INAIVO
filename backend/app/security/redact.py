@@ -2,12 +2,16 @@
 no piece or case MRP, no pending price, no totals or credit figures. The catalogue and order services already leave those out; this is the second,
 independent layer: whatever a response contains, these keys are removed from every JSON body sent to a SALESMAN (lists, nested objects, any endpoint)."""
 import json
+from uuid import UUID
 
 # camelCase keys, as they appear on the wire. "total" is deliberately absent: it is the row count of every paged list.
 SALESMAN_HIDDEN_KEYS = frozenset({
     "pieceMrp", "caseMrp", "pendingPrice", "priceEffectiveFrom", "currentRetailerCasePrice", "fullCasePrice", "piecePrice",
     "lineTotal", "grandTotal", "subtotal", "taxAmount", "taxRate", "hsnCode", "amount", "creditLimit", "totalAmount", "balanceDue", "invoiceAmount",
     "salesTotal", "saleValue", "price", "mrp",
+    "preparedSubtotal",   # the staff preparation subtotal of an order: internal working figure, not part of the bill the salesman quotes
+    "pendingDiscountRequest", "lastDiscountDecision", "confirmedByName", "rejectedByName",   # staff-only review facts (Phase D); never sent to a salesman even by mistake
+    "discountType", "discountValue", "defaultDiscountType", "defaultDiscountValue", "discountReason",   # discount CONFIGURATION (how a discount is set up): a salesman sees amounts, never the rule
 })
 
 
@@ -46,8 +50,34 @@ def _is_invoice_document_path(path: str) -> bool:
     return len(parts) in (3, 4) and parts[:3] == ["api", "v1", "invoices"]
 
 
+# The Create Bill quote (POST /api/v1/orders/quote, nothing else): the salesman already sees every unit price, so the line totals, the subtotal and the default-discount amount the server works out
+# from them are shown to him as view-only figures. Exactly these three keys, on exactly this path; MRPs, pending prices, credit limits, balances and every other money key stay stripped.
+_QUOTE_OK = frozenset(SALESMAN_HIDDEN_KEYS - {"subtotal", "lineTotal", "amount"})
+
+
+def _is_quote_path(path: str) -> bool:
+    return path == "/api/v1/orders/quote"
+
+
+# His own order (GET /api/v1/orders/{id}, nothing deeper, nothing else): the order's line totals and subtotal, next to the discount amount and final amount the server already stores on it.
+# Exactly these two keys on exactly this path; grandTotal, MRPs, credit limits, balances and every other money key stay stripped, and the order list stays free of money.
+_ORDER_DETAIL_OK = frozenset(SALESMAN_HIDDEN_KEYS - {"subtotal", "lineTotal"})
+_NOT_AN_ORDER_ID = frozenset({"quote", "flow", "catalogue", "reservations", "customer-picker", "for-customer", "discount-requests", "stats"})
+
+
+def _is_order_detail_path(path: str) -> bool:
+    parts = [x for x in path.split("/") if x]
+    if len(parts) != 4 or parts[:3] != ["api", "v1", "orders"] or parts[3] in _NOT_AN_ORDER_ID:
+        return False
+    try:
+        UUID(parts[3])
+    except ValueError:
+        return False
+    return True
+
+
 def redact_body(body: bytes, path: str = "") -> bytes:
-    hidden = _PAYMENT_AMOUNT_OK if _is_payment_path(path) else _INVOICE_DOCUMENT_OK if _is_invoice_document_path(path) else _DELIVERY_OK if _is_delivery_path(path) else SALESMAN_HIDDEN_KEYS
+    hidden = _QUOTE_OK if _is_quote_path(path) else _ORDER_DETAIL_OK if _is_order_detail_path(path) else _PAYMENT_AMOUNT_OK if _is_payment_path(path) else _INVOICE_DOCUMENT_OK if _is_invoice_document_path(path) else _DELIVERY_OK if _is_delivery_path(path) else SALESMAN_HIDDEN_KEYS
     try:
         return json.dumps(strip_hidden(json.loads(body), hidden), separators=(",", ":")).encode()
     except ValueError:

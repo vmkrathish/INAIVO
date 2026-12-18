@@ -56,15 +56,6 @@ def create_draft(body: InvoiceDraftCreate, response: Response, key: str | None =
     return out(invoice)
 
 
-@router.post("/invoices/from-bill-request/{request_id}", status_code=201)
-def create_from_bill_request(request_id: UUID, response: Response, key: str | None = _KEY, principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
-    invoice, replayed = svc.create_draft_from_bill_request(db, principal, request_id, key)
-    if replayed:
-        response.status_code = 200
-        response.headers["Idempotent-Replay"] = "true"
-    return out(invoice)
-
-
 @router.get("/invoices/lookup/products")
 def lookup_products(search: str | None = Query(default=None, max_length=100), principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
     return out(svc.lookup_products(db, search))

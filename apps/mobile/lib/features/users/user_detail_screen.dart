@@ -13,6 +13,9 @@ import '../../widgets/tags.dart';
 import '../../widgets/shop_map.dart';
 import '../catalogue/catalogue_api.dart' show StoredImage;
 import '../shell/app_shell.dart' show roleLabel;
+import '../catalogue/product_kit.dart' show InfoGroup;
+import '../customers/customers_screen.dart' show PhoneValue;
+import '../dashboard/dash_kit.dart' show DashTone;
 import 'discount_policy_card.dart';
 import 'users_screen.dart' show usersProvider;
 
@@ -92,17 +95,19 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
                 if (await confirmDialog(context, title: 'Deactivate ${u['fullName']}?', body: 'They will be signed out of every device immediately and will not be able to sign in again until you activate the account. Nothing is deleted.', confirm: 'Deactivate', danger: true)) _setStatus('INACTIVE'); }, child: const Text('Deactivate'))
             : FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _setStatus('ACTIVE'), child: const Text('Activate')),
         ];
-        final account = SectionCard(title: 'Account', child: FactList([
-          ('Full name', txt(u['fullName'])), ('Phone (sign-in)', txt(u['phone'])), ('Email', txt(u['email'])), ('Role', Align(alignment: Alignment.centerLeft, child: RoleBadge(role: role, label: roleLabel(role)))), ('Created', txt(dateText(u['createdAt']))),
+        final account = InfoGroup(tone: DashTone.blue, icon: Icons.person_outline, title: 'Account information', rows: [
+          ('User ID', Text('${u['id']}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5))), ('Full name', txt(u['fullName'])), ('Phone (sign-in)', PhoneValue(u['phone'] as String?)), ('Email', txt(u['email'], empty: 'Not provided')),
+          ('Role', Align(alignment: Alignment.centerLeft, child: RoleBadge(role: role, label: roleLabel(role)))), ('Created', txt(dateText(u['createdAt']))),
           ('Last sign-in', txt(u['lastLoginAt'] == null ? 'Never' : dateText(u['lastLoginAt'], time: true))),
           ('Password', u['mustChangePassword'] == true ? const Align(alignment: Alignment.centerLeft, child: StatusChip('Temporary: must be changed at next sign-in', tone: Tone.wait)) : txt(u['passwordChangedAt'] != null ? 'Changed ${dateText(u['passwordChangedAt'])}' : 'Set')),
-        ]));
+        ]);
         final cards = <Widget>[account];
         if (c != null) {
-          cards.add(SectionCard(title: 'Shop', child: FactList([
-            ('Shop name', txt(c['shopName'])), ('Owner', txt(c['ownerName'])), ('GSTIN', txt(c['gstin'], empty: 'Not provided')),
-            ('Address', txt('${c['address']}, ${c['city']} ${c['postalCode']}')), ('Route', txt(c['routeName'])), ('Credit limit', txt(money(c['creditLimit']))),
-          ])));
+          final addr = [c['address'], [c['city'], c['postalCode']].where((x) => x != null && '$x'.isNotEmpty).join(' ')].where((x) => x != null && '$x'.isNotEmpty).join(', ');
+          cards.add(InfoGroup(tone: DashTone.purple, icon: Icons.storefront_outlined, title: 'Shop information', rows: [
+            ('Shop name', txt(c['shopName'], empty: 'Not provided')), ('Owner', txt(c['ownerName'], empty: 'Not provided')), ('GSTIN', txt(c['gstin'], empty: 'Not provided')),
+            ('Address', txt(addr, empty: 'Not provided')), ('Route', txt(c['routeName'], empty: 'Not assigned')), ('Credit limit', txt(money(c['creditLimit']))),
+          ]));
           if (me.role == 'ADMIN' || me.role == 'OFFICE_STAFF') cards.add(DiscountPolicyCard(userId: u['id'] as String));
           final lat = (c['latitude'] as num?)?.toDouble(), lng = (c['longitude'] as num?)?.toDouble();
           if (shopMaps || lat != null) { cards.add(SectionCard(title: 'Shop location', subtitle: lat != null ? 'Saved map pin' : null,
@@ -113,26 +118,31 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
               : const Text('No location saved for this shop yet.', style: TextStyle(color: InaivoColors.inkMuted)))); }
         }
         if (s != null) {
-          final mode = (s['routeMode'] as String?) ?? (s['routeId'] != null ? 'SPECIFIC' : 'NONE'), count = s['activeRouteCount'];
-          cards.add(SectionCard(title: 'Assignments', subtitle: 'Where this salesman works', child: FactList([
-            ('Route access', mode == 'ALL'
-              ? Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [const StatusChip('All Routes', tone: Tone.info), Text('every active route${count != null ? ' ($count now)' : ''}, including routes added later', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])
-              : s['routeName'] != null
-                ? Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [const StatusChip('Specific route'), Text('${s['routeName']}'), const Text('only', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])
-                : const Text('No route assigned', style: TextStyle(color: InaivoColors.inkMuted))),
+          cards.add(InfoGroup(tone: DashTone.green, icon: Icons.local_shipping_outlined, title: 'Assignments', rows: [
+            ('Route access', const Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [StatusChip('All routes', tone: Tone.info), Text('every active route and customer profile', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
             ('Vehicle', s['vehicleRegistration'] != null ? txt('${s['vehicleRegistration']} · ${s['vehicleName']}') : const Text('No vehicle assigned', style: TextStyle(color: InaivoColors.inkMuted))),
-          ])));
+          ]));
         }
         return PageScaffold(
-          title: title, actions: actions,
+          title: title,
           subtitle: [roleLabel(role), if (!active) (u['status'] as String).toLowerCase(), if (self) 'this is you'].join('  ·  '),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            // The person's own photo (the same file as the Users list and My profile), large, opening the full-screen viewer; initials when there is none or it cannot load.
-            Padding(padding: const EdgeInsets.only(bottom: 16), child: Row(key: const ValueKey('user-hero'), children: [
-              StoredImage(fileId: u['avatarFileId'] as String?, name: title, size: 72, round: true),
-              const SizedBox(width: 14),
-              Expanded(child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [RoleBadge(role: role, label: roleLabel(role)), StatusChip.status(u['status'] as String)])),
-            ])),
+            Container(key: const ValueKey('user-hero'), width: double.infinity, margin: const EdgeInsets.only(bottom: 16), padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: DashTone.green.border), gradient: const LinearGradient(colors: [Color(0xFFF1F8F3), Colors.white], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  // the person's own photo (the same file as the Users list and My profile), opening the full-screen viewer; initials when there is none or it cannot load
+                  StoredImage(fileId: u['avatarFileId'] as String?, name: title, size: 72, round: true),
+                  const SizedBox(width: 14),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, height: 1.2)),
+                    if (shop != null) Text('${u['fullName']}', style: const TextStyle(color: InaivoColors.inkMuted)),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [RoleBadge(role: role, label: roleLabel(role)), StatusChip.status(u['status'] as String), if (self) const StatusChip('This is you', tone: Tone.info)]),
+                  ])),
+                ]),
+                if (actions.isNotEmpty) Padding(key: const ValueKey('user-actions'), padding: const EdgeInsets.only(top: 14), child: Wrap(spacing: 8, runSpacing: 8, children: actions)),
+              ])),
             if (!active) InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 14), text: 'This account is ${(u['status'] as String).toLowerCase()}. The person cannot sign in.'),
             ResponsiveGrid(maxColumns: 2, gap: 16, children: cards),
             if (_shownPassword != null) Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

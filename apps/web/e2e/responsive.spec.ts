@@ -30,7 +30,7 @@ async function mock(page: Page) {
   });
 }
 
-const ROUTES = ["/", "/inventory/stock", "/agency", "/products", "/customers", "/users", "/invoices", "/orders", "/inventory/inwards", "/inventory/movements", "/inventory/adjustments", "/routes", "/approvals", "/returns", "/closing", "/my-profile", "/bill-requests"];
+const ROUTES = ["/", "/inventory/stock", "/agency", "/products", "/customers", "/users", "/invoices", "/orders", "/inventory/inwards", "/inventory/movements", "/inventory/adjustments", "/routes", "/approvals", "/returns", "/closing", "/my-profile", "/sales/new"];
 
 for (const width of WIDTHS) {
   test.describe(`width ${width}`, () => {

@@ -32,17 +32,18 @@ void main() {
     expect(server.calls.where((c) => c.path == '/inventory/my-stock/movements').single.queryParameters['offset'], 0);
   });
 
-  testWidgets('My bills lists only approved or fulfilled bills', (t) async {
+  testWidgets('My sales lists the direct route sales the salesman recorded', (t) async {
     size(t, 768, 2400);
-    Map<String, dynamic> bill(String id, String status, String no) => {'id': id, 'status': status, 'requestNumber': no, 'invoiceNumber': null, 'orderNumber': null, 'shopName': 'Corner Store', 'pieces': 12, 'updatedAt': '2026-11-21T05:00:00Z'};
-    final server = Server({'/inventory/my-stock': _stock, '/bill-requests': {'total': 3, 'items': [bill('b1', 'APPROVED', 'BR-1'), bill('b2', 'DRAFT', 'BR-2'), bill('b3', 'FULFILLED', 'BR-3')]}});
+    Map<String, dynamic> sale(String id, String no) => {'id': id, 'orderNumber': no, 'invoiceNumber': null, 'shopName': 'Corner Store', 'pieces': 12, 'orderDate': '2026-11-21'};
+    final server = Server({'/inventory/my-stock': _stock, '/sales': {'total': 2, 'items': [sale('s1', 'ORD-1'), sale('s2', 'ORD-2')]}});
     await t.pumpWidget(host(const MyStockScreen(), _salesman, server));
     await t.pumpAndSettle();
-    await t.tap(find.text('My bills'));
+    await t.tap(find.text('My sales'));
     await t.pumpAndSettle();
-    expect(find.text('BR-1'), findsOneWidget);
-    expect(find.text('BR-3'), findsOneWidget);
-    expect(find.text('BR-2'), findsNothing, reason: 'a draft is not a bill yet');
+    expect(find.text('ORD-1'), findsOneWidget);
+    expect(find.text('ORD-2'), findsOneWidget);
+    expect(find.text('My bills'), findsNothing);
+    expect(server.calls.where((c) => c.path.contains('bill-requests')), isEmpty);
   });
 
   testWidgets('a movement history that fails to load shows an error with Try again, not an empty list', (t) async {

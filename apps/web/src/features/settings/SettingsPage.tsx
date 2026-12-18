@@ -79,6 +79,10 @@ function SettingRow({ s, v, editable, dirty, onChange }: { s: Setting; v: unknow
     control = <div id={id} aria-label={s.label} style={{ fontWeight: 500 }}>{String(v ?? "")}</div>;
   } else if (s.kind === "tz") {
     control = <input id={id} className="x-input" list="tz-list" value={String(v ?? "")} disabled={!editable} onChange={e => onChange(e.target.value)} style={{ maxWidth: 260 }} />;
+  } else if (s.key === "inventory.low_stock_cases" && s.min != null && s.max != null) {   // a short fixed range: a selector (whole cases only)
+    const lo = s.min, hi = s.max;
+    control = <select id={id} className="x-input" data-testid="low-stock-select" value={v === undefined || v === null ? "" : String(v)} disabled={!editable} onChange={e => onChange(Number(e.target.value))} style={{ maxWidth: 200 }}>
+      {Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).map(n => <option key={n} value={n}>{n} cases</option>)}</select>;
   } else {
     control = <input id={id} className="x-input" type="number" inputMode="decimal" min={s.min ?? undefined} max={s.max ?? undefined} value={v === undefined || v === null ? "" : String(v)} disabled={!editable}
       onChange={e => onChange(e.target.value === "" ? null : Number(e.target.value))} style={{ maxWidth: 160 }} />;

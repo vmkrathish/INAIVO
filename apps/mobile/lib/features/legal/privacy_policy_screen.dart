@@ -1,18 +1,45 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import '../../design/tokens.g.dart';
+import '../../design/emerald.dart';
+import 'legal_kit.dart';
 import 'privacy_policy_content.dart';
 
-/// The Privacy Policy. Public: it opens before anyone has signed in and never touches the session.
+/// A public legal page, shown for the Privacy Policy by default; the Terms & Conditions screen passes its own text as [documentFor],
+/// so both share one layout. Public: it opens before anyone has signed in and never touches the session.
 /// The language is held here, so choosing one swaps the whole text at once without leaving the page.
 class PrivacyPolicyScreen extends StatefulWidget {
   final PolicyLanguage initialLanguage;
-  const PrivacyPolicyScreen({super.key, this.initialLanguage = PolicyLanguage.english});
+  /// Which text to show. Defaults to the Privacy Policy.
+  final PolicyDocument Function(PolicyLanguage) documentFor;
+  const PrivacyPolicyScreen({super.key, this.initialLanguage = PolicyLanguage.english, this.documentFor = policyFor});
   @override State<PrivacyPolicyScreen> createState() => _PrivacyPolicyScreenState();
 }
 
 class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
   late PolicyLanguage _lang = widget.initialLanguage;
+  final _scroll = ScrollController();
+  List<GlobalKey> _keys = const [];
+  int _active = 0;
+
+  @override void initState() { super.initState(); _scroll.addListener(_track); }
+  @override void dispose() { _scroll.dispose(); super.dispose(); }
+
+  /// Marks the section being read: the last one whose top has reached the upper part of the screen.
+  void _track() {
+    var current = 0;
+    for (var i = 0; i < _keys.length; i++) {
+      final box = _keys[i].currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      if (box.localToGlobal(Offset.zero).dy <= 160) { current = i; } else { break; }
+    }
+    if (current != _active) setState(() => _active = current);
+  }
+
+  void _goTo(int i) {
+    final ctx = _keys[i].currentContext;
+    if (ctx != null) Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic, alignment: 0.02);
+    setState(() => _active = i);
+  }
 
   /// Back returns to where the person came from (the sign-in page); opened directly by address, there is nothing to return to, so it goes to sign-in.
   void _back() {
@@ -23,75 +50,52 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final doc = policyFor(_lang);
+    final doc = widget.documentFor(_lang);
+    if (_keys.length != doc.sections.length) _keys = [for (var i = 0; i < doc.sections.length; i++) GlobalKey()];
     return PopScope(
       canPop: GoRouter.maybeOf(context)?.canPop() ?? true,   // opened by address there is nothing beneath it: the system back button then goes to sign-in instead of closing the app
       onPopInvokedWithResult: (didPop, _) { if (!didPop) GoRouter.maybeOf(context)?.go('/sign-in'); },
       child: Scaffold(
-      body: SafeArea(child: LayoutBuilder(builder: (context, box) {
-        final w = box.maxWidth;
-        final pad = w >= 900 ? 40.0 : (w >= 600 ? 28.0 : 16.0);
-        final titleSize = w >= 600 ? 32.0 : 24.0;
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(pad, 8, pad, 48),
-          child: Center(child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 800),
-            child: SelectionArea(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-                key: const ValueKey('policy-back'), onPressed: _back, icon: const Icon(Icons.arrow_back, size: 18), label: Text(doc.back))),
-              const SizedBox(height: 8),
-              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                Expanded(child: Semantics(header: true, child: Text(doc.title, key: const ValueKey('policy-title'),
-                  style: TextStyle(fontSize: titleSize, fontWeight: FontWeight.w800, height: 1.2, color: InaivoColors.ink)))),
-                const SizedBox(width: 12),
-                _LanguagePicker(value: _lang, label: doc.languageLabel, onChanged: (l) => setState(() => _lang = l)),
-              ]),
-              const SizedBox(height: 16),
-              const Divider(height: 1, color: InaivoColors.line),
-              const SizedBox(height: 12),
-              for (final s in doc.sections) _Section(s),
-              const SizedBox(height: 8),
-              Text(doc.lastUpdated, key: const ValueKey('policy-updated'), style: const TextStyle(fontSize: 13.5, color: InaivoColors.inkMuted)),
-            ])),
-          )),
-        );
-      })),
-    ));
+        backgroundColor: Emerald.paper,
+        body: SafeArea(child: Column(children: [
+          LegalBar(back: doc.back, languageLabel: doc.languageLabel, onBack: _back, language: _lang, onLanguage: (l) => setState(() => _lang = l)),
+          Expanded(child: LayoutBuilder(builder: (context, box) {
+            final w = box.maxWidth;
+            final wide = w >= 1100;
+            final pad = w >= 600 ? 28.0 : 16.0;
+            final article = _Article(doc: doc, keys: _keys);
+            final scroll = SingleChildScrollView(
+              controller: _scroll, padding: EdgeInsets.fromLTRB(wide ? 0 : pad, w >= 600 ? 32 : 22, wide ? 0 : pad, 72),
+              child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: SelectionArea(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                LegalTitle(doc: doc), const SizedBox(height: 22), article,
+              ])))),
+            );
+            if (!wide) return scroll;
+            return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1120), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 256, child: Padding(padding: const EdgeInsets.only(top: 24, bottom: 24), child: SectionNav(sections: doc.sections, active: _active, onTap: _goTo))),
+              const SizedBox(width: 32),
+              Expanded(child: scroll),
+            ])));
+          })),
+        ])),
+      ),
+    );
   }
 }
 
-/// The rounded language selector: the chosen language is always the one shown on it.
-class _LanguagePicker extends StatelessWidget {
-  final PolicyLanguage value; final String label; final ValueChanged<PolicyLanguage> onChanged;
-  const _LanguagePicker({required this.value, required this.label, required this.onChanged});
-  @override
-  Widget build(BuildContext context) => Semantics(label: label, container: true, child: Container(
-    padding: const EdgeInsets.only(left: 18, right: 10),
-    decoration: BoxDecoration(color: InaivoColors.surface, borderRadius: BorderRadius.circular(28), border: Border.all(color: InaivoColors.lineStrong)),
-    child: DropdownButtonHideUnderline(child: DropdownButton<PolicyLanguage>(
-      key: const ValueKey('policy-language'), value: value, borderRadius: BorderRadius.circular(16),
-      icon: const Icon(Icons.keyboard_arrow_down), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: InaivoColors.ink),
-      items: [for (final l in PolicyLanguage.values) DropdownMenuItem(value: l, child: Text(policyLanguageNames[l]!))],
-      onChanged: (v) { if (v != null) onChanged(v); },
-    )),
-  ));
-}
-
-class _Section extends StatelessWidget {
-  final PolicySection s;
-  const _Section(this.s);
+/// The document card: every numbered section, separated by hairlines, in one white container.
+class _Article extends StatelessWidget {
+  final PolicyDocument doc; final List<GlobalKey> keys;
+  const _Article({required this.doc, required this.keys});
   @override
   Widget build(BuildContext context) {
-    const body = TextStyle(fontSize: 15.5, height: 1.6, color: InaivoColors.ink);
-    return Padding(padding: const EdgeInsets.only(bottom: 22), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Semantics(header: true, child: Text(s.heading, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.35, color: InaivoColors.ink))),
-      const SizedBox(height: 8),
-      if (s.intro != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(s.intro!, style: body)),
-      for (final b in s.bullets) Padding(padding: const EdgeInsets.only(bottom: 6, left: 4), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Padding(padding: EdgeInsets.only(top: 1, right: 10), child: Text('•', style: body)),
-        Expanded(child: Text(b, style: body)),
-      ])),
-      if (s.outro != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(s.outro!, style: body)),
-    ]));
+    final big = MediaQuery.sizeOf(context).width >= 600;
+    return Container(
+      width: double.infinity, padding: EdgeInsets.symmetric(horizontal: big ? 36 : 20),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Emerald.cardLine), boxShadow: Emerald.cardShadow),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var i = 0; i < doc.sections.length; i++) KeyedSubtree(key: keys[i], child: DocSection(doc.sections[i], first: i == 0, last: i == doc.sections.length - 1)),
+      ]),
+    );
   }
 }

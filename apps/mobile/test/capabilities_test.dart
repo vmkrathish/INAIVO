@@ -90,11 +90,12 @@ void main() {
   });
 
   group('server with migration 0008', () {
-    testWidgets('salesman form offers All Routes and sends routeMode ALL', (t) async {
+    testWidgets('salesman form has no route field: every salesman works every active route, so no route fields are sent', (t) async {
       final s = await openEditForm(t, user: salesman(all: true), capabilities: {'routeScope': true, 'shopLocation': true});
-      expect(find.textContaining('All Routes'), findsWidgets);
+      expect(find.textContaining('All Routes'), findsNothing);
+      expect(find.textContaining('can view all active routes'), findsOneWidget);
       final body = await saveAndRead(t, s);
-      expect(body['routeMode'], 'ALL');
+      expect(body.keys.where((k) => ['routeMode', 'routeId', 'clearRoute'].contains(k)), isEmpty);
     });
 
     testWidgets('customer form shows the map section and sends the saved coordinates', (t) async {

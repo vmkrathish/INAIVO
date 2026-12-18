@@ -38,5 +38,10 @@ const TONE: Record<string, ["" | "success" | "warn" | "danger" | "info", string]
   AWAITING_REVIEW: ["warn", "Waiting for the office"], SENT_BACK: ["danger", "Sent back"], AWAITING_ADMIN: ["info", "Waiting for administrator"], CLOSED: ["success", "Closed"],
   ACTIVE: ["info", "Reserved"], CONSUMED: ["success", "Delivered"], RELEASED: ["", "Released"],
 };
+/** The four separate progress states of an order. Payment is derived by the server from the invoice and the ledger's CONFIRMED allocations; it is never folded into the order status. */
+const PAYMENT: Record<string, ["" | "success" | "warn" | "danger" | "info", string]> = {
+  NOT_INVOICED: ["", "Not invoiced"], UNPAID: ["warn", "Unpaid"], PARTIALLY_PAID: ["info", "Partly paid"], PAID: ["success", "Paid"], PENDING_VERIFICATION: ["info", "Payment awaiting verification"],
+};
+export const PaymentBadge = ({ status }: { status?: string | null }) => { if (!status) return null; const [tone, label] = PAYMENT[status] ?? ["", status]; return <Badge tone={tone}>{label}</Badge>; };
 export const StateBadge = ({ status }: { status: string }) => { const [tone, label] = TONE[status] ?? ["", status]; return <Badge tone={tone}>{label}</Badge>; };
 export const OUTCOME_LABEL: Record<string, string> = { RESTOCK: "Good: back in stock", DAMAGED: "Damaged: not for sale", REJECTED: "Rejected", PENDING_INSPECTION: "Needs inspection" };

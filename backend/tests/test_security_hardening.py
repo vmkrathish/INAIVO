@@ -6,7 +6,7 @@ import re
 import pytest
 from sqlalchemy import create_engine, text
 
-from tests.conftest import OWNER_URL, app_conn, osql, run
+from tests.conftest import IDENTITY_MODE, OWNER_URL, app_conn, osql, run
 
 PROPOSED = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed")
 HELPERS = ["app_role()", "app_is_admin()", "app_is_staff()", "app_user_id()", "app_flag(text)"]
@@ -116,7 +116,8 @@ def test_0049_pins_exactly_the_five_helpers_and_changes_nothing_else_about_them(
     for sig, cfg, definer, vol, owner, src in rows:
         assert cfg == ["search_path=public, pg_temp"], sig
         assert not definer and vol == "s", sig                     # still SECURITY INVOKER and STABLE, exactly as before
-    assert "current_setting('app.role', true)" in {r[0]: r[5] for r in rows}["app_role()"]
+    src = {r[0]: r[5] for r in rows}["app_role()"]
+    assert ("current_setting('app.role', true)" in src) if IDENTITY_MODE == "off" else ("identity_ctx()" in src)   # signed identity: the helper reads only the verified context
 
 
 def test_0049_keeps_the_semantics_of_the_helpers(world):
@@ -148,12 +149,15 @@ def test_0049_a_caller_chosen_search_path_can_no_longer_redirect_the_helpers():
             for h in HELPERS:
                 raw(f"alter function public.{h} reset search_path")                      # the state production has today
             raw("set local search_path = evil, pg_catalog, public")
-            assert role() == "ADMIN", "unpinned helper was expected to be spoofable (this is the weakness 0049 closes)"
+            if IDENTITY_MODE == "off":
+                assert role() == "ADMIN", "unpinned helper was expected to be spoofable (this is the weakness 0049 closes)"
+            else:
+                assert role() != "ADMIN", "with signed identity even an UNPINNED helper cannot be redirected to a fake current_setting(): identity_ctx() pins its own search_path"
             raw("set local search_path = public")
             for h in HELPERS:
                 raw(f"alter function public.{h} set search_path = public, pg_temp")      # what 0049 does
             raw("set local search_path = evil, pg_catalog, public")
-            assert role() == "CUSTOMER"
+            assert role() == ("CUSTOMER" if IDENTITY_MODE in ("off", "compat", "compat-unsigned") else None)
         finally:
             tx.rollback()
 

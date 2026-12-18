@@ -18,6 +18,7 @@ from app.audit.service import audit
 from app.core import quantity as qty
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
+from app.core.low_stock import low_stock_default_cases
 
 # ---- helpers ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -110,7 +111,8 @@ _STOCK_SQL = """
 select * from (
   select p.id as product_id, p.product_code, p.name as product_name, br.name as brand, p.image_file_id, p.category_id, cat.name as category, l.id as location_id, l.name as location, l.location_type::text as location_type,
          coalesce(sb.quantity_pieces, 0) as total_pieces, cs.piece_quantity as pieces_per_case,
-         coalesce(p.low_stock_pieces, cs.piece_quantity, 0) as low_at,
+         case when l.location_type::text = 'GODOWN' then coalesce(p.low_stock_pieces, cast(:gl as int) * cs.piece_quantity, 0) else coalesce(p.low_stock_pieces, cs.piece_quantity, 0) end as low_at,
+         (p.low_stock_pieces is not null) as low_custom,
          (select max(m.created_at) from stock_movements m where m.product_id = p.id and m.stock_location_id = l.id) as last_movement_at,
          coalesce((select sum(i.quantity_pieces) from stock_inward_items i join stock_inwards w on w.id = i.stock_inward_id
                     where w.status = 'PENDING' and w.destination_location_id = l.id and i.product_id = p.id), 0) as pending_inward_pieces,
@@ -146,10 +148,10 @@ where (:held = false or total_pieces <> 0 or last_movement_at is not null)
 def _shape(r: dict) -> dict:
     total, pc = int(r["total_pieces"]), r["pieces_per_case"]
     cases, loose = split(total, pc)
-    status = "OUT_OF_STOCK" if total <= 0 else ("LOW" if total <= int(r["low_at"] or 0) else "IN_STOCK")
+    status = "OUT_OF_STOCK" if total <= 0 else ("LOW" if total <= int(r["low_at"] or 0) else "IN_STOCK")   # at or below the product's effective level (its own, else the default x its case size)
     out = {"product_id": r["product_id"], "product_code": r["product_code"], "product_name": r["product_name"], "brand": r["brand"], "image_file_id": r.get("image_file_id"), "location_id": r["location_id"],
            "location": r["location"], "category_id": r["category_id"], "category": r["category"], "pieces_per_case": pc, "cases": cases, "loose_pieces": loose, "total_pieces": total, "status": status,
-           "low_stock_at": int(r["low_at"] or 0), "last_movement_at": r["last_movement_at"], "pending_inward_pieces": int(r["pending_inward_pieces"]),
+           "low_stock_at": int(r["low_at"] or 0), "low_stock_custom": bool(r["low_custom"]), "last_movement_at": r["last_movement_at"], "pending_inward_pieces": int(r["pending_inward_pieces"]),
            "pending_out_pieces": int(r["pending_out_pieces"]), "reserved_pieces": int(r["reserved_pieces"]), "damaged_pieces": int(r["damaged_pieces"]),
            "available_pieces": max(total - int(r["reserved_pieces"]), 0)}
     out.update({"loaded_pieces": int(r["loaded_pieces"]), "sold_pieces": int(r["sold_pieces"]), "returned_pieces": int(r["returned_pieces"]),
@@ -160,9 +162,9 @@ def _shape(r: dict) -> dict:
 def stock_rows(db: Session, *, location_type: str = "GODOWN", location_id: UUID | None = None, product_id: UUID | None = None, search: str | None = None,
                status: str | None = None, category_id: UUID | None = None, held_only: bool = False, limit: int = 200, offset: int = 0) -> dict:
     rows = [_shape(dict(r)) for r in db.execute(text(_STOCK_SQL + " order by product_name, location"),
-                                                 {"lt": location_type, "loc": location_id, "prod": product_id, "q": f"%{search.strip()}%" if search and search.strip() else None, "held": held_only}).mappings()]
+                                                 {"lt": location_type, "loc": location_id, "prod": product_id, "gl": low_stock_default_cases(db), "q": f"%{search.strip()}%" if search and search.strip() else None, "held": held_only}).mappings()]
     summary = {"products": len(rows), "out_of_stock": sum(r["status"] == "OUT_OF_STOCK" for r in rows), "low": sum(r["status"] == "LOW" for r in rows),
-               "total_pieces": sum(r["total_pieces"] for r in rows)}
+               "total_pieces": sum(r["total_pieces"] for r in rows), "low_stock_default_cases": low_stock_default_cases(db)}
     per_product: dict = {}                           # a product held in several locations is split ONCE, on its combined pieces, exactly as the dashboard does
     for r in rows:
         held, pc = per_product.get(r["product_id"], (0, r["pieces_per_case"]))
@@ -645,15 +647,11 @@ where m.stock_location_id = :l group by p.id, p.product_code, p.name order by p.
 
 
 def vehicle_flow(db: Session, location_id: UUID, salesman_id: UUID) -> list[dict]:
-    """Per product on ONE vehicle: loaded, unloaded, sold, returned, damaged, adjusted, what it holds now and what is still free for new bill requests
-    (pieces already promised to submitted or approved bill requests are not free). Built from the ledger, so it always reconciles with the balance."""
-    held = {r[0]: int(r[1]) for r in db.execute(text("""select i.product_id, sum(i.quantity_pieces)::bigint from bill_request_items i join bill_requests r on r.id = i.request_id
-                                                         where r.salesman_id = :s and r.status in ('SUBMITTED', 'APPROVED') group by 1"""), {"s": salesman_id})}
+    """Per product on ONE vehicle: loaded, unloaded, sold, returned, damaged, adjusted, what it holds now and what is free to sell. Built from the ledger, so it always reconciles with the balance."""
     out = []
     for r in db.execute(text(_FLOW_SQL), {"l": location_id}).mappings():
         d = dict(r)
-        d["committed_pieces"] = held.get(d["product_id"], 0)
-        d["available_pieces"] = max(int(d["current_pieces"]) - d["committed_pieces"], 0)
+        d["available_pieces"] = max(int(d["current_pieces"]), 0)
         out.append(d)
     return out
 

@@ -8,6 +8,7 @@ import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime } from "../../lib/format.ts";
 import { Banner, Button, Card, ConfirmDialog, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, Pager, SearchBox, Segmented, SelectField, SkeletonRows, StatusBadge, TextareaField, useToast } from "../../components/ui.tsx";
 import { emptyLine, INV, Line, LinesEditor, linesToItems, live, pieces, Qty, useApprovedProducts, useDebounced, useInventoryRefresh } from "./shared.tsx";
+import { NewInward } from "./InwardForm.tsx";
 import { locationLabel } from "../../lib/locationName.ts";
 
 type Tab = "PENDING" | "APPROVED" | "REJECTED" | "ALL";
@@ -96,58 +97,6 @@ function InwardDetail({ id, onClose }: { id: string; onClose: () => void }) {
         <span>This adds <b>{pieces(totalPieces)} pieces</b> ({d.items.length} {d.items.length === 1 ? "product" : "products"}) to {d.godown ? locationLabel(d.godown) : "the godown"} now. It is recorded once and cannot be undone.{own ? " You entered this inward yourself, so your name will be recorded as both the person who entered it and the person who approved it." : ""}</span>
       </ConfirmDialog>}
       {reject && <ConfirmDialog title="Reject this stock inward?" confirmLabel="Reject" danger busy={decide.isPending} reason={{ label: "Reason (shown to the person who entered it)", min: 3 }} onClose={() => setReject(false)} onConfirm={n => decide.mutate({ approve: false, note: n })}><span>No stock will be added and this inward is closed. The reason is recorded with your name and the time. It cannot be undone.</span></ConfirmDialog>}
-    </Modal>
-  );
-}
-
-function NewInward({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
-  const toast = useToast(), refresh = useInventoryRefresh(), products = useApprovedProducts();
-  const suppliers = useQuery({ queryKey: [INV, "suppliers"], queryFn: () => api("/inventory/suppliers", {}, z.array(Supplier)), staleTime: 60_000 });
-  const [lines, setLines] = useState<Line[]>([emptyLine()]), [supplier, setSupplier] = useState(""), [invoice, setInvoice] = useState(""), [notes, setNotes] = useState("");
-  const canWrite = useCan()("inventory:write"), qc = useQueryClient();
-  const [adding, setAdding] = useState(false), [newName, setNewName] = useState(""), [addError, setAddError] = useState("");
-  /** A supplier is added right here, selected at once, and never needs another page. The server refuses duplicates (case and spacing ignored) and checks the permission. */
-  const addSupplier = useMutation({
-    mutationFn: () => api("/inventory/suppliers", { method: "POST", body: JSON.stringify({ name: newName.trim() }) }, Supplier),
-    onSuccess: async sup => { await qc.invalidateQueries({ queryKey: [INV, "suppliers"] }); setSupplier(sup.id); setAdding(false); setNewName(""); toast.success(`${sup.name} added and selected`); },
-    onError: e => setAddError(errorText(e)),
-  });
-  const [error, setError] = useState("");   // no document upload here: the server never stores invoice PDFs, so the old "Attach document" button could only fail
-  const create = useMutation({
-    mutationFn: (body: unknown) => api("/inventory/inwards", { method: "POST", body: JSON.stringify(body) }, Inward),
-    onSuccess: r => { refresh(); toast.success(`${r.inwardNumber} saved. It is waiting for administrator approval.`); onCreated(r.id); },
-    onError: e => setError(errorText(e)),
-  });
-  const submit = () => {
-    setError("");
-    const built = linesToItems(lines, products.data ?? [], true);
-    if ("error" in built) return setError(built.error);
-    create.mutate({ items: built.items, supplierId: supplier || null, supplierInvoiceNumber: invoice.trim() || null, notes: notes.trim() || null });
-  };
-  return (
-    <Modal title="New stock inward" onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={create.isPending} onClick={submit}>Submit for approval</Button></>}>
-      <div style={{ display: "grid", gap: 14 }}>
-        <Banner tone="info">The reference number is created for you. Stock is added only after an administrator approves this inward.</Banner>
-        <div className="x-form-grid">
-          <div style={{ display: "grid", gap: 6, alignContent: "start" }}>
-            <SelectField label="Supplier" value={supplier} onChange={e => setSupplier(e.target.value)} placeholder={suppliers.isLoading ? "Loading…" : "Choose a supplier (optional)"} options={(suppliers.data ?? []).map(s => ({ value: s.id, label: s.name }))} />
-            {canWrite && !adding && <button type="button" className="x-linkbtn" style={{ justifySelf: "start" }} onClick={() => setAdding(true)}>+ Add supplier</button>}
-            {canWrite && adding && (
-              <div className="x-addsupplier" role="group" aria-label="Add supplier">
-                <Field label="New supplier name" value={newName} maxLength={200} autoFocus onChange={e => { setNewName(e.target.value); setAddError(""); }}
-                  onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (newName.trim().length >= 2) addSupplier.mutate(); } }} error={addError || undefined} />
-                <div style={{ display: "flex", gap: 8 }}>
-                  <Button sm loading={addSupplier.isPending} disabled={newName.trim().length < 2} onClick={() => addSupplier.mutate()}>Save supplier</Button>
-                  <Button sm variant="secondary" onClick={() => { setAdding(false); setNewName(""); setAddError(""); }}>Cancel</Button>
-                </div>
-              </div>)}
-          </div>
-          <Field label="Supplier invoice number" value={invoice} maxLength={80} onChange={e => setInvoice(e.target.value)} />
-        </div>
-        <LinesEditor lines={lines} onChange={setLines} withCost />
-        <TextareaField label="Notes (optional)" value={notes} maxLength={1000} onChange={e => setNotes(e.target.value)} />
-        {error && <small className="x-err" role="alert">{error}</small>}
-      </div>
     </Modal>
   );
 }

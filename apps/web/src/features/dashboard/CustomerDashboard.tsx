@@ -51,7 +51,7 @@ export function CustomerDashboard() {
   const slices = a.byCategory.map((c, i) => ({ label: c.name, value: n(c.amount), color: SLICES[i % SLICES.length] })).filter(s => s.value > 0);
   return (
     <div className="x-cust">
-      <PageHeader title={`${greeting()}, ${first}`} subtitle="Your orders, invoices and what you owe SRS Agency." actions={<LinkButton to="/shop" icon="cart">Order now</LinkButton>} />
+      <PageHeader title={`${greeting()}, ${first}`} subtitle="Your orders, invoices and what you owe SRS Agency." actions={<LinkButton to="/create-bill" icon="cart">Order now</LinkButton>} />
       <Card className="x-cust-balance">
         <div className="x-cust-balance-main">
           <div className="x-cust-balance-label">Outstanding Balance</div>

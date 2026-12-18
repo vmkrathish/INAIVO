@@ -135,10 +135,10 @@ void main() {
     expect(_path(c), '/');
   });
 
-  testWidgets('addresses the web redirects (/sales, /sales/new, /settings/profile) and unknown addresses land where the web sends them', (t) async {
+  testWidgets('addresses the web redirects (/sales, /orders/new go to Create Bill; /settings/profile) and unknown addresses land where the web sends them', (t) async {
     final server = FakeServer(), store = MemoryStore(), c = _container(server, store);
     await _pump(t, c); await _signIn(t);
-    for (final (from, to) in [('/sales', '/bill-requests'), ('/sales/new', '/bill-requests/new'), ('/settings/profile', '/my-profile'), ('/no-such-page', '/')]) {
+    for (final (from, to) in [('/sales', '/create-bill'), ('/orders/new', '/create-bill'), ('/settings/profile', '/my-profile'), ('/no-such-page', '/')]) {
       c.read(routerProvider).go(from); await t.pumpAndSettle();
       expect(_path(c), to, reason: from);
       expect(t.takeException(), isNull, reason: from);

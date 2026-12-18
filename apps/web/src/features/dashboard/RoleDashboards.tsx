@@ -1,110 +1,126 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BillRequestList, CustomerRequestList, InwardList, MyStock, RequestCounts, SalesDashboard, StockList } from "@inaivo/contracts";
+import { CustomerPage, CustomerRequestList, InwardList, MyStock, RequestCounts, SaleList, SalesDashboard, StockList } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
-import { formatDateTime } from "../../lib/format.ts";
-import { Card, CardHead, EmptyState, ErrorState, SkeletonRows } from "../../components/ui.tsx";
-import { Icon } from "../../components/Icon.tsx";
+import { useCan } from "../../lib/permissions.ts";
+import { formatDateTime, money } from "../../lib/format.ts";
+import { ErrorState, SkeletonRows } from "../../components/ui.tsx";
 import { NotificationsCard } from "./NotificationsCard.tsx";
 import { RequestBadge } from "../requests/shared.tsx";
+import { DashEmpty, DashHero, DashSection, KpiCard, MetricGroup, RankBars, SplitBar, greeting, type DashAction } from "./dash-kit.tsx";
 
-const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 const live = { refetchInterval: 30_000, refetchOnWindowFocus: true, staleTime: 5_000 } as const;
+const n = (v: number | null | undefined) => (v ?? 0).toLocaleString("en-IN");
 
-/** A big, tappable work tile: what needs doing, and how many. */
-function Tile({ to, icon, label, value, hint, hot }: { to: string; icon: string; label: string; value: React.ReactNode; hint?: React.ReactNode; hot?: boolean }) {
-  return (
-    <Link to={to} className={`x-tile${hot ? " hot" : ""}`}>
-      <span className="x-tile-icon"><Icon name={icon} /></span>
-      <span className="x-tile-body"><span className="x-tile-value">{value}</span><span className="x-tile-label">{label}</span>{hint && <span className="x-tile-hint">{hint}</span>}</span>
-    </Link>
-  );
-}
-
-/** Office staff: a work queue. What is waiting for the office today, and the shortcuts to do it. */
+/**
+ * Office staff: a work queue, not a smaller administrator page. What is waiting for the office, how healthy the godown is, who owes money and the next job.
+ * No approvals, audit log or user management here: the office does not hold those permissions.
+ */
 export function OfficeDashboard() {
-  const user = useAuth(s => s.user)!, first = user.fullName.split(" ")[0];
+  const user = useAuth(s => s.user)!, first = user.fullName.split(" ")[0], can = useCan();
   const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), ...live });
   const stock = useQuery({ queryKey: ["inventory", "stock", "dash"], queryFn: () => api("/inventory/stock?limit=1", {}, StockList), ...live });
   const inwards = useQuery({ queryKey: ["inventory", "inwards", "dash"], queryFn: () => api("/inventory/inwards?status=PENDING&limit=1", {}, InwardList), ...live });
-  const bills = useQuery({ queryKey: ["requests", "bill", "dash"], queryFn: () => api("/bill-requests?status=SUBMITTED&limit=5", {}, BillRequestList), ...live });
   const custs = useQuery({ queryKey: ["requests", "customer", "dash"], queryFn: () => api("/customer-requests?status=PENDING&limit=5", {}, CustomerRequestList), ...live });
-  const c = counts.data, s = stock.data?.summary;
-  const todo = (c?.billRequestsAwaiting ?? 0) + (c?.billRequestsToPost ?? 0) + (c?.customerRequestsPending ?? 0);
+  const owed = useQuery({ queryKey: ["customers", "dashboard-summary"], queryFn: () => api("/customers?limit=1", {}, CustomerPage), enabled: can("user:read:customer"), refetchInterval: 60_000, retry: false });
+  const c = counts.data, s = stock.data?.summary, o = owed.data?.summary;
+  const todo = c?.customerRequestsPending ?? 0;
+  const waitCust = c?.customerRequestsPending ?? 0, waitInw = inwards.data?.total ?? 0;
+  const actions: DashAction[] = [
+    ...(can("order:create") ? [{ to: "/create-bill", icon: "plus", label: "Create Bill", primary: true }] : []),
+    ...(can("invoice:manage") ? [{ to: "/invoices/new", icon: "file", label: "New manual invoice" }] : []),
+    { to: "/inventory/inwards", icon: "inbox", label: "Record stock inward", primary: !can("invoice:manage") },
+  ];
   return (
     <>
-      <div className="x-hero office">
-        <div><div className="x-hero-kicker">Office desk</div><h1>{greeting()}, {first}</h1>
-          <p>{counts.isLoading ? "Checking what is waiting…" : todo === 0 ? "Nothing is waiting for you right now." : `${todo} ${todo === 1 ? "item is" : "items are"} waiting for the office.`}</p></div>
-        <div className="x-hero-actions"><Link className="x-btn" to="/inventory/inwards"><Icon name="inbox" />Record stock inward</Link><Link className="x-btn secondary" to="/inventory/vehicles"><Icon name="truck" />Load a vehicle</Link></div>
+      <DashHero kicker="Office desk" title={`${greeting()}, ${first}`} actions={actions}>
+        {counts.isLoading ? "Checking what is waiting…" : todo === 0 ? "Nothing is waiting for you right now." : `${todo} ${todo === 1 ? "item is" : "items are"} waiting for the office.`}
+      </DashHero>
+      <div className="d-gap"><NotificationsCard /></div>
+      <div className="d-groups d-gap">
+        <MetricGroup title="Waiting for the office" icon="clock" tone="amber" cols={2}
+          footer={c && waitCust + waitInw > 0 ? <SplitBar label="Waiting work by kind" parts={[{ label: "Customer requests", value: waitCust, tone: "purple" }, { label: "Stock inwards", value: waitInw, tone: "teal" }]} /> : undefined}>
+          <KpiCard label="Customer requests" value={c?.customerRequestsPending ?? "–"} icon="users" tone="amber" hot={(c?.customerRequestsPending ?? 0) > 0} to="/customer-requests" hint="New shops and locations" />
+          <KpiCard label="Stock inwards pending" value={inwards.data?.total ?? "–"} icon="inbox" tone="amber" hot={(inwards.data?.total ?? 0) > 0} to="/inventory/inwards" hint="Waiting to be received" />
+        </MetricGroup>
+        <MetricGroup title="Inventory" icon="warehouse" tone="blue" cols={3}>
+          <KpiCard label="Godown stock (pieces)" value={s ? s.totalPieces.toLocaleString("en-IN") : "–"} icon="warehouse" tone="blue" to="/inventory/stock"
+            hint={s ? <span className="x-godown-split"><span>Pieces on hand</span><small data-testid="godown-cases">{(s.totalCases ?? 0).toLocaleString("en-IN")} Cases <i title="Counted product by product, each in its own pack size">(mixed packs)</i></small><small data-testid="godown-loose">{(s.totalLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small></span> : undefined} />
+          <KpiCard label="Low stock" value={s ? s.low : "–"} icon="alert" tone={(s?.low ?? 0) > 0 ? "amber" : "slate"} hot={(s?.low ?? 0) > 0} to="/inventory/stock" hint="Products running low" />
+          <KpiCard label="Finished" value={s ? s.outOfStock : "–"} icon="minus" tone="red" to="/inventory/stock" hint="Products out of stock" />
+        </MetricGroup>
+        {o && <MetricGroup title="Customers and billing" icon="store" tone="purple" cols={3}>
+          <KpiCard label="Outstanding balances" value={money(o.totalOutstanding)} icon="rupee" tone={Number(o.totalOutstanding) > 0 ? "red" : "slate"} to="/customers" hint="Owed by customers on issued invoices" />
+          <KpiCard label="Customers with dues" value={o.customersWithDues} icon="users" tone="purple" to="/customers" hint="Shops that owe money" />
+          <KpiCard label="Active customers" value={o.activeCustomers} icon="store" tone="purple" to="/customers" hint="Active shops" />
+        </MetricGroup>}
       </div>
-      <div style={{ marginBottom: 16 }}><NotificationsCard /></div>
-      <div className="x-tiles">
-        <Tile to="/bill-requests" icon="rupee" label="Bill requests to review" value={c?.billRequestsAwaiting ?? "–"} hot={(c?.billRequestsAwaiting ?? 0) > 0} />
-        <Tile to="/bill-requests" icon="check" label="Approved, ready to bill" value={c?.billRequestsToPost ?? "–"} hot={(c?.billRequestsToPost ?? 0) > 0} />
-        <Tile to="/customer-requests" icon="users" label="Customer requests" value={c?.customerRequestsPending ?? "–"} hot={(c?.customerRequestsPending ?? 0) > 0} />
-        <Tile to="/inventory/inwards" icon="inbox" label="Stock inwards pending" value={inwards.data?.total ?? "–"} />
-        <Tile to="/inventory/stock" icon="warehouse" label="Godown stock (pieces)" value={s ? s.totalPieces.toLocaleString("en-IN") : "–"} hint={s ? <><span>{s.low} low · {s.outOfStock} finished</span><span className="x-godown-split"><small data-testid="godown-cases">{(s.totalCases ?? 0).toLocaleString("en-IN")} Cases <i title="Counted product by product, each in its own pack size">(mixed packs)</i></small><small data-testid="godown-loose">{(s.totalLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small></span></> : undefined} />
-        <Tile to="/orders" icon="cart" label="Orders" value="Open" />
+      {s && s.products > 0 && <div className="d-gap"><DashSection title="Stock health" sub="How many of the products you stock are low or finished">
+        <RankBars tone="blue" max={s.products} rows={[
+          { label: "Low stock", value: s.low, display: `${s.low.toLocaleString("en-IN")} of ${s.products.toLocaleString("en-IN")} products`, tone: "amber" },
+          { label: "Finished", value: s.outOfStock, display: `${s.outOfStock.toLocaleString("en-IN")} of ${s.products.toLocaleString("en-IN")} products`, tone: "red" },
+        ]} />
+      </DashSection></div>}
+      <div className="d-gap">
+        <DashSection title="Customer requests waiting" sub="New shops and corrected locations" action={<Link to="/customer-requests">See all</Link>}>
+          {custs.isLoading ? <SkeletonRows /> : custs.isError ? <ErrorState error={custs.error} onRetry={() => custs.refetch()} /> : (custs.data?.items.length ?? 0) === 0 ? <DashEmpty icon="check" title="All caught up">No customer requests are waiting.</DashEmpty> : (
+            <ul className="d-list">{custs.data!.items.map(r => <li key={r.id}><Link to="/customer-requests"><b>{r.requestNumber}</b> · {r.requestType === "NEW_CUSTOMER" ? `New: ${r.shopName ?? ""}` : `Location: ${r.customerShopName ?? ""}`}<small>{r.requestedByName} · {formatDateTime(r.requestedAt)}</small></Link></li>)}</ul>)}
+        </DashSection>
       </div>
-      <div className="x-grid cols-2" style={{ marginTop: 18 }}>
-        <Card><CardHead title="Bill requests waiting" action={<Link to="/bill-requests">See all</Link>} />
-          {bills.isLoading ? <SkeletonRows /> : bills.isError ? <ErrorState error={bills.error} onRetry={() => bills.refetch()} /> : (bills.data?.items.length ?? 0) === 0 ? <EmptyState icon="check" title="All caught up">No bill requests are waiting for review.</EmptyState> : (
-            <ul className="x-list">{bills.data!.items.map(b => <li key={b.id}><Link to={`/bill-requests/${b.id}`}><b>{b.requestNumber}</b> · {b.shopName ?? "Shop"}<span className="muted small"> {b.salesmanName} · {b.pieces} pieces · {formatDateTime(b.submittedAt)}</span></Link></li>)}</ul>)}
-        </Card>
-        <Card><CardHead title="Customer requests waiting" action={<Link to="/customer-requests">See all</Link>} />
-          {custs.isLoading ? <SkeletonRows /> : custs.isError ? <ErrorState error={custs.error} onRetry={() => custs.refetch()} /> : (custs.data?.items.length ?? 0) === 0 ? <EmptyState icon="check" title="All caught up">No customer requests are waiting.</EmptyState> : (
-            <ul className="x-list">{custs.data!.items.map(r => <li key={r.id}><Link to="/customer-requests"><b>{r.requestNumber}</b> · {r.requestType === "NEW_CUSTOMER" ? `New: ${r.shopName ?? ""}` : `Location: ${r.customerShopName ?? ""}`}<span className="muted small"> {r.requestedByName} · {formatDateTime(r.requestedAt)}</span></Link></li>)}</ul>)}
-        </Card>
-      </div>
-      <Card><CardHead title="Shortcuts" /><div className="x-card-pad x-quick x-quick-row">
-        <Link to="/inventory/movements"><Icon name="repeat" />Stock movements</Link><Link to="/inventory/adjustments"><Icon name="alert" />Damage &amp; adjustments</Link><Link to="/inventory/reports"><Icon name="trend" />Stock reports</Link>
-        <Link to="/customers"><Icon name="store" />Customers</Link><Link to="/returns"><Icon name="undo" />Returns</Link><Link to="/products"><Icon name="package" />Products</Link>
-      </div></Card>
     </>
   );
 }
 
-/** Salesman: my day. My vehicle, my open requests, and the next thing to do. No prices and nothing about other salesmen. */
+/**
+ * Salesman: my day, in the field, one hand on a phone. No prices, no money figures and nothing about other salesmen.
+ * Every figure is the salesman's own, from /inventory/my-stock, /requests/counts and /sales/dashboard.
+ */
 export function SalesmanDashboard() {
   const user = useAuth(s => s.user)!, first = user.fullName.split(" ")[0];
   const stock = useQuery({ queryKey: ["inventory", "my-stock", "", "ALL"], queryFn: () => api("/inventory/my-stock", {}, MyStock), ...live });
   const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), ...live });
   const day = useQuery({ queryKey: ["orders", "sales-dashboard"], queryFn: () => api("/sales/dashboard", {}, SalesDashboard), ...live });
-  const bills = useQuery({ queryKey: ["requests", "bill", "dash-mine"], queryFn: () => api("/bill-requests?limit=5", {}, BillRequestList), ...live });
+  const sales = useQuery({ queryKey: ["orders", "sales", "dash-mine"], queryFn: () => api("/sales?limit=5", {}, SaleList), ...live });
   const custs = useQuery({ queryKey: ["requests", "customer", "dash-mine"], queryFn: () => api("/customer-requests?limit=5", {}, CustomerRequestList), ...live });
-  const flow = stock.data?.flow ?? [], v = stock.data?.vehicle;
+  const flow = stock.data?.flow ?? [], v = stock.data?.vehicle, d = day.data, k = counts.data;
   const free = flow.reduce((t, f) => t + f.availablePieces, 0), sold = flow.reduce((t, f) => t + f.sold, 0);
+  const onVehicle = flow.filter(f => f.availablePieces > 0).sort((a, b) => b.availablePieces - a.availablePieces).slice(0, 8);
+  const closingDone = !!d?.closing;
   return (
     <>
-      <div className="x-hero salesman">
-        <div><div className="x-hero-kicker">{v ? `${v.vehicleName} · ${v.registrationNumber}` : "My day"}</div><h1>{greeting()}, {first}</h1>
-          <p>{v ? `${free.toLocaleString("en-IN")} pieces are free on your vehicle.` : "No vehicle is assigned to you yet. Ask the office."}</p></div>
-        <div className="x-hero-actions"><Link className="x-btn" to="/bill-requests/new"><Icon name="plus" />New bill request</Link><Link className="x-btn secondary" to="/customer-requests"><Icon name="store" />Customer requests</Link></div>
+      <DashHero kicker={v ? `${v.vehicleName} · ${v.registrationNumber}` : "My day"} title={`${greeting()}, ${first}`} actions={[{ to: "/create-bill", icon: "plus", label: "Create bill", primary: true }, { to: "/customer-requests", icon: "store", label: "Customer requests" }]}>
+        {v ? `${free.toLocaleString("en-IN")} pieces are free on your vehicle.` : "No vehicle is assigned to you yet. Ask the office."}
+      </DashHero>
+      <div className="d-groups d-gap">
+        <MetricGroup title="Today" icon="calendar" tone="green" cols={3}>
+          <KpiCard label="Sales today" value={d ? n(d.today.sales) : "–"} icon="cart" tone="green" to="/orders" hint="Field sales you recorded" />
+          <KpiCard label="Pieces sold today" value={d ? n(d.today.pieces) : "–"} icon="package" tone="green" to="/orders" hint="Across today's sales" />
+          <KpiCard label="Daily closing" value={d ? (closingDone ? "Done" : "Not done") : "–"} icon="check" tone={closingDone ? "green" : "amber"} hot={!!d && !closingDone} to="/closing" hint={d?.closing?.closingNumber ?? "Submit it at the end of the day"} />
+        </MetricGroup>
+        <MetricGroup title="My vehicle" icon="truck" tone="blue" cols={3}>
+          <KpiCard label="Free on my vehicle (pieces)" value={stock.isLoading ? "–" : free.toLocaleString("en-IN")} icon="truck" tone="blue" to="/my-stock" hint="Available to sell" />
+          <KpiCard label="Sold so far (pieces)" value={stock.isLoading ? "–" : sold.toLocaleString("en-IN")} icon="cart" tone="teal" to="/my-stock" hint="From the stock you loaded" />
+          {d && d.pendingLoads > 0 && <KpiCard label="Loads waiting" value={d.pendingLoads} icon="inbox" tone="amber" hot to="/my-stock" hint="Stock the office is sending" />}
+        </MetricGroup>
+        <MetricGroup title="Pending work" icon="clock" tone="amber" cols={3}>
+          <KpiCard label="Customer requests pending" value={k?.customerRequestsPending ?? "–"} icon="users" tone="purple" to="/customer-requests" hint="New shops and locations" />
+        </MetricGroup>
       </div>
-      <div className="x-tiles">
-        <Tile to="/my-stock" icon="truck" label="Free on my vehicle (pieces)" value={stock.isLoading ? "–" : free.toLocaleString("en-IN")} />
-        <Tile to="/my-stock" icon="cart" label="Sold so far (pieces)" value={stock.isLoading ? "–" : sold.toLocaleString("en-IN")} />
-        <Tile to="/bill-requests" icon="file" label="Drafts to finish" value={counts.data?.billRequestsDraft ?? "–"} hot={(counts.data?.billRequestsDraft ?? 0) > 0} />
-        <Tile to="/bill-requests" icon="clock" label="Waiting for the office" value={counts.data?.billRequestsOpen ?? "–"} />
-        <Tile to="/customer-requests" icon="users" label="Customer requests pending" value={counts.data?.customerRequestsPending ?? "–"} />
-        <Tile to="/closing" icon="warehouse" label="Daily closing" value={day.data?.closing ? "Done" : "Not done"} hint={day.data?.closing?.closingNumber} hot={!!day.data && !day.data.closing} />
+      <div className="x-grid cols-2 d-gap">
+        <DashSection title="Stock on my vehicle" sub="Pieces still free to sell, by product">
+          <RankBars tone="blue" unit=" pcs" rows={onVehicle.map(f => ({ label: f.productName, sub: `Loaded ${f.loaded.toLocaleString("en-IN")} · sold ${f.sold.toLocaleString("en-IN")}`, value: f.availablePieces }))}
+            empty={<DashEmpty icon="truck" title={v ? "Nothing free on your vehicle" : "No vehicle assigned"}>{v ? "Ask the office for a load." : "Ask the office to assign you a vehicle."}</DashEmpty>} />
+        </DashSection>
+        <DashSection title="My recent sales" sub="Your latest direct route sales" action={<Link to="/orders">See all</Link>}>
+          {sales.isLoading ? <SkeletonRows /> : sales.isError ? <ErrorState error={sales.error} onRetry={() => sales.refetch()} /> : (sales.data?.items.length ?? 0) === 0 ? <DashEmpty icon="file" title="No sales yet">Create a bill when a shop wants to buy.</DashEmpty> : (
+            <ul className="d-list">{sales.data!.items.map(b => <li key={b.id}><Link to={`/orders/${b.id}`}><b>{b.orderNumber}</b> · {b.shopName ?? "Shop"}<small>{b.pieces} pieces · {formatDateTime(b.orderDate)}</small></Link></li>)}</ul>)}
+        </DashSection>
       </div>
-      <div className="x-grid cols-2" style={{ marginTop: 18 }}>
-        <Card><CardHead title="My bill requests" action={<Link to="/bill-requests">See all</Link>} />
-          {bills.isLoading ? <SkeletonRows /> : bills.isError ? <ErrorState error={bills.error} onRetry={() => bills.refetch()} /> : (bills.data?.items.length ?? 0) === 0 ? <EmptyState icon="file" title="No bill requests yet">Raise one when a shop wants to buy.</EmptyState> : (
-            <ul className="x-list">{bills.data!.items.map(b => <li key={b.id}><Link to={`/bill-requests/${b.id}`}><b>{b.requestNumber}</b> · {b.shopName ?? "Shop"} <RequestBadge status={b.status} /><span className="muted small"> {b.pieces} pieces · {formatDateTime(b.updatedAt)}</span></Link></li>)}</ul>)}
-        </Card>
-        <Card><CardHead title="My customer requests" action={<Link to="/customer-requests">See all</Link>} />
-          {custs.isLoading ? <SkeletonRows /> : custs.isError ? <ErrorState error={custs.error} onRetry={() => custs.refetch()} /> : (custs.data?.items.length ?? 0) === 0 ? <EmptyState icon="users" title="No customer requests">Ask for a new shop or a corrected location.</EmptyState> : (
-            <ul className="x-list">{custs.data!.items.map(r => <li key={r.id}><Link to="/customer-requests"><b>{r.requestNumber}</b> · {r.requestType === "NEW_CUSTOMER" ? r.shopName : r.customerShopName} <RequestBadge status={r.status} /><span className="muted small"> {formatDateTime(r.requestedAt)}</span></Link></li>)}</ul>)}
-        </Card>
-      </div>
-      <Card><CardHead title="Shortcuts" /><div className="x-card-pad x-quick x-quick-row">
-        <Link to="/my-stock"><Icon name="warehouse" />My stock &amp; movements</Link><Link to="/customers"><Icon name="store" />My customers</Link><Link to="/orders"><Icon name="cart" />My orders</Link>
-        <Link to="/returns"><Icon name="undo" />My returns</Link><Link to="/closing"><Icon name="file" />Daily closing</Link><Link to="/products"><Icon name="package" />Products</Link>
-      </div></Card>
+      <div className="d-gap"><DashSection title="My customer requests" sub="New shops and corrected locations you asked for" action={<Link to="/customer-requests">See all</Link>}>
+        {custs.isLoading ? <SkeletonRows /> : custs.isError ? <ErrorState error={custs.error} onRetry={() => custs.refetch()} /> : (custs.data?.items.length ?? 0) === 0 ? <DashEmpty icon="users" title="No customer requests">Ask for a new shop or a corrected location.</DashEmpty> : (
+          <ul className="d-list">{custs.data!.items.map(r => <li key={r.id}><Link to="/customer-requests"><b>{r.requestNumber}</b> · {r.requestType === "NEW_CUSTOMER" ? r.shopName : r.customerShopName} <RequestBadge status={r.status} /><small>{formatDateTime(r.requestedAt)}</small></Link></li>)}</ul>)}
+      </DashSection></div>
     </>
   );
 }

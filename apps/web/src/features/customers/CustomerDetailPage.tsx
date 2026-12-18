@@ -7,9 +7,10 @@ import { api } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime, money } from "../../lib/format.ts";
-import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, EmptyState, errorText, ErrorState, Field, LinkButton, PageHeader, PageLoader, Pager, SearchBox, SelectField, Skeleton, StatCard, StatusBadge, Tabs, useToast } from "../../components/ui.tsx";
+import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, EmptyState, errorText, ErrorState, Field, LinkButton, PageLoader, Pager, SearchBox, SelectField, Skeleton, StatCard, StatusBadge, Tabs, useToast } from "../../components/ui.tsx";
 import { Credit, Owed } from "./CustomersPage.tsx";
 import { customerError } from "./errors.ts";
+import { IdentityGrid, ProfileHeader } from "./CustomerProfile.tsx";
 
 const LIMIT = 10;
 const INVOICE_STATUS: Record<string, ["" | "success" | "warn" | "danger" | "info", string]> = {
@@ -60,22 +61,15 @@ export function CustomerDetailPage() {
   const tabs = [{ value: "invoices" as const, label: "Invoice history" }, ...(staff ? [{ value: "payments" as const, label: "Payment history" }] : []), { value: "orders" as const, label: "Order history" }, ...(admin ? [{ value: "activity" as const, label: "Activity" }] : [])];
   return (
     <>
-      <PageHeader crumbs={[{ to: "/customers", label: "Customers" }, { label: u.shopName }]}
-        title={<span style={{ display: "inline-flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>{u.shopName}<StatusBadge status={u.status} /></span>}
-        subtitle={<>{u.ownerName} · <code className="small">{u.customerCode}</code></>}
-        actions={canEdit && <>
-          <LinkButton to={`/users/${u.userId}/edit?returnTo=/customers/${u.id}`} variant="secondary" icon="edit">Edit profile</LinkButton>
-          {u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setConfirm(true)}>Deactivate</Button> : <Button loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>}
-        </>} />
+      <ProfileHeader u={u} actions={(canEdit || (can("order:create") && u.status === "ACTIVE")) && <>
+        {can("order:create") && u.status === "ACTIVE" && <LinkButton to={`/create-bill?${new URLSearchParams({ customer: u.id, q: u.customerCode })}`} icon="cart">Create Bill</LinkButton>}
+        {canEdit && <>
+        <LinkButton to={`/users/${u.userId}/edit?returnTo=/customers/${u.id}`} variant="secondary" icon="edit">Edit profile</LinkButton>
+        {u.status === "ACTIVE" ? <Button variant="danger-outline" onClick={() => setConfirm(true)}>Deactivate</Button> : <Button loading={status.isPending} onClick={() => status.mutate("ACTIVE")}>Activate</Button>}
+      </>}</>} />
       {u.status !== "ACTIVE" && <Banner tone="warn">This customer is {u.status.toLowerCase()}. They cannot sign in, and the account stays in history.</Banner>}
 
-      <div data-testid="customer-identity"><Card><CardHead title="Customer identity" /><div className="x-card-pad"><dl className="x-dl x-dl--wide">
-        <dt>Customer name</dt><dd>{u.ownerName}</dd><dt>Shop / business</dt><dd>{u.shopName}</dd><dt>Customer ID</dt><dd><code className="small">{u.customerCode}</code></dd>
-        <dt>Phone</dt><dd>{u.phone}</dd><dt>Email</dt><dd>{u.email ?? <span className="muted">Not available</span>}</dd>
-        <dt>Address</dt><dd>{[u.address, u.city, u.state, u.postalCode].filter(Boolean).join(", ")}</dd>{u.gstin && <><dt>GSTIN</dt><dd>{u.gstin}</dd></>}
-        <dt>Assigned route</dt><dd>{u.routeName ?? <span className="muted">No route</span>}</dd><dt>Account status</dt><dd><StatusBadge status={u.status} /></dd>
-        <dt>Created</dt><dd>{formatDateTime(u.createdAt)}{u.createdByName ? ` by ${u.createdByName}` : ""}</dd><dt>Last updated</dt><dd>{formatDateTime(u.updatedAt)}{u.updatedByName ? ` by ${u.updatedByName}` : ""}</dd>
-      </dl></div></Card></div>
+      <div data-testid="customer-identity"><Card><CardHead title="Customer identity" /><div className="x-card-pad"><IdentityGrid u={u} /></div></Card></div>
 
       {staff && <Financials fin={fin} />}
       {staff && <OutstandingInvoices id={id} />}
@@ -99,7 +93,7 @@ function Financials({ fin }: { fin: { isLoading: boolean; isError: boolean; erro
   return (
     <section aria-label="Financial overview" data-testid="customer-financials">
       <h2 className="x-section-title">Financial overview</h2>
-      <div className="x-grid cols-3">
+      <div className="x-cust-stats x-fin-grid">
         <StatCard icon="file" label="Total invoiced" value={v(money(f?.totalInvoiced))} hint={f ? `${f.issuedInvoiceCount} issued ${f.issuedInvoiceCount === 1 ? "invoice" : "invoices"}` : undefined} />
         <StatCard icon="check" label="Total amount paid" value={v(<span className="x-money--credit">{money(f?.totalPaid)}</span>)} hint="Confirmed payments received" />
         <StatCard icon="rupee" tone="danger" label="Outstanding balance" value={v(<span className={Number(f?.outstanding) > 0 ? "x-money--owed" : ""}>{money(f?.outstanding)}</span>)}

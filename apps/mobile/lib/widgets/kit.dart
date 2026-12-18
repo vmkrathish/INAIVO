@@ -54,7 +54,9 @@ class PageScaffold extends StatelessWidget {
   final String title; final String? subtitle; final List<Widget> actions; final Widget child; final List<(String, String?)> crumbs;
   /// Pull down to reload. Off on forms, where reloading could discard what the person has typed.
   final bool refreshable;
-  const PageScaffold({super.key, required this.title, this.subtitle, this.actions = const [], required this.child, this.crumbs = const [], this.refreshable = true});
+  /// Replaces the standard title band with a page's own header (the customer profile). Null keeps the band.
+  final Widget? header;
+  const PageScaffold({super.key, required this.title, this.subtitle, this.actions = const [], required this.child, this.crumbs = const [], this.refreshable = true, this.header});
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width, pad = Screen.isPhone(w) ? 16.0 : 28.0;
@@ -83,8 +85,8 @@ class PageScaffold extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(pad, phone ? 16 : 22, pad, 40),
         child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1480), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          band,
-          const SizedBox(height: 20),
+          header ?? band,
+          SizedBox(height: header == null ? 20 : 16),
           child,
         ]))),
       ),
@@ -302,21 +304,28 @@ class StatTile extends StatelessWidget {
   final String label; final Object value; final IconData icon; final String? hint; final String? to; final StatTone tone; final List<String> extraLines; final void Function(BuildContext)? onTap; final Color? valueColor;
   /// Opt-in: the tile fades in and a numeric value ("88", "₹639.00") counts up to its figure. Off by default, so every other screen is unchanged. Skipped when the device asks for reduced motion.
   final bool animate;
-  const StatTile(this.label, this.value, this.icon, {super.key, this.hint, this.to, this.tone = StatTone.green, this.extraLines = const [], this.onTap, this.valueColor, this.animate = false});
+  /// Opt-in: a compact tile for two-up grids on a phone (smaller chip and padding, the value scales down instead of overflowing, hint limited to two lines). Off by default.
+  final bool dense;
+  /// Opt-in: how many lines the hint may use in a dense tile (default 2). Raise it where the hint must be read in full.
+  final int? hintLines;
+  const StatTile(this.label, this.value, this.icon, {super.key, this.hint, this.to, this.tone = StatTone.green, this.extraLines = const [], this.onTap, this.valueColor, this.animate = false, this.dense = false, this.hintLines});
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.sizeOf(context).width < 760;
+    final compact = dense || MediaQuery.sizeOf(context).width < 760;
     final valueText = value is num ? NumberFormat.decimalPattern('en_IN').format(value) : '$value';
-    final chip = Container(width: compact ? 36 : 42, height: compact ? 36 : 42, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(compact ? 10 : 11),
-      boxShadow: const [BoxShadow(color: Color(0x0D000000), spreadRadius: 1), BoxShadow(color: Color(0x0F142018), blurRadius: 2, offset: Offset(0, 1))]), child: Icon(icon, color: tone.fg, size: compact ? 18 : 21));
+    final chip = Container(width: dense ? 30 : compact ? 36 : 42, height: dense ? 30 : compact ? 36 : 42, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(dense ? 9 : compact ? 10 : 11),
+      boxShadow: const [BoxShadow(color: Color(0x0D000000), spreadRadius: 1), BoxShadow(color: Color(0x0F142018), blurRadius: 2, offset: Offset(0, 1))]), child: Icon(icon, color: tone.fg, size: dense ? 16 : compact ? 18 : 21));
+    final valueStyle = TextStyle(fontSize: dense ? 22 : compact ? 23 : 28, fontWeight: FontWeight.w600, height: 1.15, letterSpacing: -.01 * (dense ? 22 : compact ? 23 : 28), color: valueColor ?? const Color(0xFF17231C), fontFeatures: const [FontFeature.tabularFigures()]);
+    final valueWidget = _CountUp(valueText, animate: animate, style: valueStyle);
     final text = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Text(label, style: TextStyle(fontSize: compact ? 12 : 12.5, fontWeight: FontWeight.w500, color: const Color(0xFF3A4A40))),
-      Padding(padding: const EdgeInsets.only(top: 2), child: _CountUp(valueText, animate: animate, style: TextStyle(fontSize: compact ? 23 : 28, fontWeight: FontWeight.w600, height: 1.15, letterSpacing: -.01 * (compact ? 23 : 28), color: valueColor ?? const Color(0xFF17231C), fontFeatures: const [FontFeature.tabularFigures()]))),
-      if (hint != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(hint!, style: TextStyle(fontSize: compact ? 11 : 12, color: const Color(0xFF6A776E)))),
+      if (dense) ConstrainedBox(constraints: const BoxConstraints(minHeight: 30), child: Align(alignment: Alignment.topLeft, child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w500, color: Color(0xFF3A4A40)))))
+      else Text(label, style: TextStyle(fontSize: compact ? 12 : 12.5, fontWeight: FontWeight.w500, color: const Color(0xFF3A4A40))),
+      Padding(padding: const EdgeInsets.only(top: 2), child: dense ? FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: valueWidget) : valueWidget),
+      if (hint != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(hint!, maxLines: dense ? (hintLines ?? 2) : null, overflow: dense ? TextOverflow.ellipsis : null, style: TextStyle(fontSize: compact ? 11 : 12, height: dense ? 1.3 : null, color: const Color(0xFF6A776E)))),
       for (final l in extraLines) Text(l, style: TextStyle(fontSize: compact ? 11 : 12, color: const Color(0xFF6A776E))),
     ]);
     final body = compact
-      ? Padding(padding: const EdgeInsets.fromLTRB(16, 14, 14, 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [chip, const SizedBox(height: 10), text]))
+      ? Padding(padding: dense ? const EdgeInsets.fromLTRB(14, 12, 12, 12) : const EdgeInsets.fromLTRB(16, 14, 14, 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [chip, SizedBox(height: dense ? 8 : 10), text]))
       : Padding(padding: const EdgeInsets.fromLTRB(20, 18, 20, 18), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [chip, const SizedBox(width: 14), Expanded(child: text)]));
     final tappable = to != null || onTap != null;
     final tile = Semantics(label: '$label: $valueText', child: HoverLift(enabled: tappable, radius: 14, lift: 1, shadow: kHoverShadowStat, child: Material(

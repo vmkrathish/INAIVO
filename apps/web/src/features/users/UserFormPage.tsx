@@ -9,14 +9,11 @@ import { generatePassword, ROLE_LABEL } from "../../lib/format.ts";
 import { Banner, Button, Card, errorText, ErrorState, Field, PageHeader, SelectField, Segmented, PageLoader, Skeleton, TextareaField, useToast } from "../../components/ui.tsx";
 
 const ShopLocationPicker = lazy(() => import("../../components/map/ShopLocationPicker.tsx"));   // the map library loads only when a customer form is opened
-const ALL_ROUTES = "ALL";                                                                        // a form value only; the API takes routeMode "ALL", never a fake route id
 
 type R = z.infer<typeof Role>;
 const ROLE_HINT: Record<R, string> = { ADMIN: "Full control of the agency, including approvals and users.", OFFICE_STAFF: "Manages the catalogue and customers; proposes changes for approval.", SALESMAN: "Works a route from a vehicle.", CUSTOMER: "A shop that buys from the agency." };
 const blank = { fullName: "", phone: "", email: "", password: "", shopName: "", ownerName: "", address: "", city: "", postalCode: "", state: "", gstin: "", creditLimit: "", routeId: "", vehicleId: "", latitude: "", longitude: "" };
 type F = typeof blank;
-/** What the API is told about a salesman's route: ALL, one SPECIFIC route, or (on edit) clear it. */
-const routeBody = (v: string, editing: boolean) => v === ALL_ROUTES ? { routeMode: "ALL" } : v ? { routeId: v } : editing ? { clearRoute: true } : { routeId: null };
 
 export function UserFormPage() {
   const { id } = useParams(), editing = !!id, can = useCan(), nav = useNavigate(), qc = useQueryClient(), toast = useToast(), [sp] = useSearchParams();
@@ -32,7 +29,7 @@ export function UserFormPage() {
   const vehicles = useQuery({ queryKey: ["vehicles"], queryFn: () => api("/lookups/vehicles", {}, z.array(Lookup)) });
   const u = existing.data;
   useEffect(() => { if (u) { setRole(u.role); setF({ ...blank, fullName: u.fullName, phone: u.phone, email: u.email ?? "", shopName: u.customer?.shopName ?? "", ownerName: u.customer?.ownerName ?? "", address: u.customer?.address ?? "", city: u.customer?.city ?? "",
-    postalCode: u.customer?.postalCode ?? "", state: u.customer?.state ?? "", gstin: u.customer?.gstin ?? "", creditLimit: u.customer?.creditLimit ?? "", routeId: u.customer?.routeId ?? (u.salesman?.routeMode === "ALL" ? ALL_ROUTES : u.salesman?.routeId) ?? "", vehicleId: u.salesman?.vehicleId ?? "",
+    postalCode: u.customer?.postalCode ?? "", state: u.customer?.state ?? "", gstin: u.customer?.gstin ?? "", creditLimit: u.customer?.creditLimit ?? "", routeId: u.customer?.routeId ?? "", vehicleId: u.salesman?.vehicleId ?? "",
     latitude: u.customer?.latitude != null ? String(u.customer.latitude) : "", longitude: u.customer?.longitude != null ? String(u.customer.longitude) : "" }); } }, [u]);
   const set = (k: keyof F) => (e: { target: { value: string } }) => { setF(s => ({ ...s, [k]: e.target.value })); setErrs(s => ({ ...s, [k]: undefined })); };
 
@@ -55,13 +52,13 @@ export function UserFormPage() {
         const body: Record<string, unknown> = { fullName: f.fullName.trim(), phone: f.phone.trim(), ...(f.email ? { email: f.email } : { clearEmail: true }) };
         if (role === "CUSTOMER") Object.assign(body, { shopName: f.shopName.trim(), ownerName: f.ownerName.trim(), address: f.address.trim(), city: f.city.trim(), postalCode: f.postalCode.trim(), ...(f.state.trim() ? { state: f.state.trim() } : {}), ...(f.gstin ? { gstin: f.gstin.trim().toUpperCase() } : {}), creditLimit: f.creditLimit || "0", ...(f.routeId ? { routeId: f.routeId } : { clearRoute: true }),
           ...(f.latitude ? { latitude: Number(f.latitude), longitude: Number(f.longitude) } : u?.customer?.latitude != null ? { clearLocation: true } : {}) });
-        if (role === "SALESMAN") Object.assign(body, routeBody(f.routeId, true), f.vehicleId ? { vehicleId: f.vehicleId } : { clearVehicle: true });
+        if (role === "SALESMAN") Object.assign(body, f.vehicleId ? { vehicleId: f.vehicleId } : { clearVehicle: true });
         await api(`/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }, UserDetail); return null;
       }
       const body = { role, fullName: f.fullName.trim(), phone: f.phone.trim(), email: f.email || null, password: f.password,
         ...(role === "CUSTOMER" ? { shopName: f.shopName.trim(), ownerName: f.ownerName.trim(), address: f.address.trim(), city: f.city.trim(), postalCode: f.postalCode.trim(), state: f.state.trim() || undefined, gstin: f.gstin.trim().toUpperCase() || null, creditLimit: f.creditLimit || "0", routeId: f.routeId || null,
           ...(f.latitude ? { latitude: Number(f.latitude), longitude: Number(f.longitude) } : {}) } : {}),
-        ...(role === "SALESMAN" ? { ...routeBody(f.routeId, false), vehicleId: f.vehicleId || null } : {}) };
+        ...(role === "SALESMAN" ? { vehicleId: f.vehicleId || null } : {}) };
       return api("/users", { method: "POST", body: JSON.stringify(body) }, UserOut);
     },
     onSuccess: (out) => { for (const k of ["users", "user", "dashboard", "customers", "customer"]) qc.invalidateQueries({ queryKey: [k] });
@@ -83,7 +80,7 @@ export function UserFormPage() {
       </div></Card>
     </div>
   );
-  const rLook = (routes.data ?? []).map(r => ({ value: r.id, label: r.name })), salesmanRoutes = [{ value: ALL_ROUTES, label: "All Routes (every active route, including new ones)" }, ...rLook], vLook = (vehicles.data ?? []).map(v => ({ value: v.id, label: `${v.name}${v.detail ? ` · ${v.detail}` : ""}` }));
+  const rLook = (routes.data ?? []).map(r => ({ value: r.id, label: r.name })), vLook = (vehicles.data ?? []).map(v => ({ value: v.id, label: `${v.name}${v.detail ? ` · ${v.detail}` : ""}` }));
   return (
     <>
       <PageHeader crumbs={[back?.startsWith("/customers") ? { to: "/customers", label: "Customers" } : { to: "/users", label: "Users" }, ...(back?.startsWith("/customers/") ? [{ to: back, label: u?.customer?.shopName ?? u?.fullName ?? "Customer" }] : []), { label: editing ? u!.fullName : "Create user" }]} title={editing ? `Edit ${u!.fullName}` : "Create user"} subtitle={editing ? `${ROLE_LABEL[role]}. A role cannot be changed once the account exists.` : undefined} />
@@ -106,8 +103,8 @@ export function UserFormPage() {
           {role === "CUSTOMER" && <section className="x-form-section"><h3>Shop location <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>(optional)</span></h3><div className="sub">Mark the shop on the map so deliveries and routes can use it later. Click Use current location (your device location is only requested when you click it), click the map, or drag the pin. The pin only saves the latitude and longitude; it never changes the address above.</div>
             <Suspense fallback={<Skeleton h={320} />}><ShopLocationPicker latitude={f.latitude} longitude={f.longitude} addressHint={[f.address, f.city, f.postalCode].filter(Boolean).join(", ")} onChange={(latitude, longitude) => { setF(s => ({ ...s, latitude, longitude })); setErrs(s => ({ ...s, latitude: undefined, longitude: undefined })); }} /></Suspense>
             {(errs.latitude || errs.longitude) && <small className="x-err">{errs.latitude ?? errs.longitude}</small>}</section>}
-          {role === "SALESMAN" && <section className="x-form-section"><h3>Assignments</h3><div className="sub">Optional now; you can change them any time. A vehicle can have one salesman at a time.</div>
-            <div className="x-form-grid"><SelectField label="Route" placeholder="No route yet" options={salesmanRoutes} value={f.routeId} onChange={set("routeId")} help={f.routeId === ALL_ROUTES ? "Can work every active route, including routes added later." : f.routeId ? "Limited to this route only." : "Nothing assigned: this salesman cannot work any route yet."} /><SelectField label="Vehicle" placeholder="No vehicle yet" options={vLook} value={f.vehicleId} onChange={set("vehicleId")} /></div></section>}
+          {role === "SALESMAN" && <section className="x-form-section"><h3>Assignments</h3><div className="sub">Optional now; you can change it any time. A vehicle can have one salesman at a time. Every salesman can view all active routes and customer profiles.</div>
+            <div className="x-form-grid"><SelectField label="Vehicle" placeholder="No vehicle yet" options={vLook} value={f.vehicleId} onChange={set("vehicleId")} /></div></section>}
           {role === "ADMIN" && !editing && <section className="x-form-section"><Banner tone="warn">An administrator can approve products and prices, create and deactivate users and change the agency profile. Create one only for someone you fully trust.</Banner></section>}
           <div className="x-form-foot"><Link to={back ?? (editing ? `/users/${id}` : "/users")} className="x-btn secondary">Cancel</Link><Button type="submit" loading={save.isPending}>{editing ? "Save changes" : `Create ${ROLE_LABEL[role].toLowerCase()}`}</Button></div>
         </form>

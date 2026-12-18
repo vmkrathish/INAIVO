@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.core.context import client_ip_var, request_id_var
+from app.security import identity
 
 _engine = None
 _factory: sessionmaker[Session] | None = None
@@ -73,15 +74,39 @@ def reset_engine() -> None:
     _engine, _factory = None, None
 
 
+_signing: tuple | None = None   # (settings id, SigningKey | None)
+
+
+def _signing_key():
+    global _signing
+    st = get_settings()
+    if _signing is None or _signing[0] is not st:
+        k = st.identity_signing_key
+        _signing = (st, identity.parse_key(k.get_secret_value(), st.identity_key_id, st.identity_ttl_seconds) if k else None)
+    return _signing[1]
+
+
 @event.listens_for(Session, "after_begin")
 def _apply_context(session: Session, transaction, connection) -> None:  # noqa: ANN001
+    """One identity per transaction. With a signing key: the signed app.ctx only (the old settings are NOT sent, so nothing depends on them). Without one: the old
+    settings, honoured by the database only while ID2 is not applied."""
     i = session.info
+    st = get_settings()
+    key = _signing_key()
+    common = (request_id_var.get() or "", client_ip_var.get() or "", str(st.db_statement_timeout_ms))
+    if key is None:
+        connection.exec_driver_sql(
+            "select set_config('app.user_id', %s, true), set_config('app.role', %s, true), set_config('app.auth', %s, true),"
+            " set_config('app.worker', %s, true), set_config('app.request_id', %s, true), set_config('app.client_ip', %s, true),"
+            " set_config('statement_timeout', %s, true)",
+            (str(i.get("user_id") or ""), str(i.get("role") or ""), "on" if i.get("auth") else "", "on" if i.get("worker") else "", *common),
+        )
+        return
+    ctx = identity.issue(key, user_id=i.get("user_id"), role=i.get("role"), auth=bool(i.get("auth")), worker=bool(i.get("worker")))
+    # one statement, one round trip: set the context AND claim its nonce for this transaction (a replay in another transaction is then refused)
     connection.exec_driver_sql(
-        "select set_config('app.user_id', %s, true), set_config('app.role', %s, true), set_config('app.auth', %s, true),"
-        " set_config('app.worker', %s, true), set_config('app.request_id', %s, true), set_config('app.client_ip', %s, true),"
-        " set_config('statement_timeout', %s, true)",
-        (str(i.get("user_id") or ""), str(i.get("role") or ""), "on" if i.get("auth") else "", "on" if i.get("worker") else "",
-         request_id_var.get() or "", client_ip_var.get() or "", str(get_settings().db_statement_timeout_ms)),
+        "select set_config('app.ctx', %s, true), identity_claim(%s), set_config('app.request_id', %s, true), set_config('app.client_ip', %s, true), set_config('statement_timeout', %s, true)",
+        (ctx, ctx, *common),
     )
 
 

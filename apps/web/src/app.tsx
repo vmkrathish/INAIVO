@@ -7,6 +7,7 @@ import { Button } from "./components/ui.tsx";
 import { PasswordResetRequestPage } from "./features/auth/PasswordResetRequestPage.tsx";
 import { ResetPasswordPage } from "./features/auth/ResetPasswordPage.tsx";
 import { PrivacyPolicyPage } from "./features/legal/PrivacyPolicyPage.tsx";
+import { TermsPage } from "./features/legal/TermsPage.tsx";
 import { PasswordResetRequestsPage } from "./features/auth/PasswordResetRequestsPage.tsx";
 import { useAuth } from "./lib/auth-store.ts";
 import { Layout } from "./features/layout/Layout.tsx";
@@ -41,9 +42,11 @@ import { MovementsPage } from "./features/inventory/MovementsPage.tsx";
 import { AdjustmentsPage } from "./features/inventory/AdjustmentsPage.tsx";
 import { ReportsPage } from "./features/inventory/ReportsPage.tsx";
 import { MyStockPage } from "./features/inventory/MyStockPage.tsx";
+import { CreateBillPage } from "./features/orders/CreateBillPage.tsx";
 import { ShopPage } from "./features/orders/ShopPage.tsx";
 import { OrdersPage, OrderDetailPage } from "./features/orders/OrdersPage.tsx";
-import { BillRequestsPage, BillRequestEditPage, BillRequestDetailPage } from "./features/requests/BillRequests.tsx";
+import { DiscountRequestsPage } from "./features/orders/DiscountRequestsPage.tsx";
+import { SalePage } from "./features/orders/SalePage.tsx";
 import { CustomerRequestsPage } from "./features/requests/CustomerRequests.tsx";
 import { ProductMasterPage } from "./features/catalogue/ProductMasterPage.tsx";
 import { useCan } from "./lib/permissions.ts";
@@ -144,7 +147,7 @@ export function resetOpening() { openingPlayed = false; }
 function Opening({ children }: { children: JSX.Element }) {
   const token = useAuth(s => s.accessToken), loc = useLocation();
   const [show, setShow] = useState(() => {
-    return !openingPlayed && !token && startup.openingMs > 0 && loc.pathname !== "/reset-password" && loc.pathname !== "/privacy-policy";
+    return !openingPlayed && !token && startup.openingMs > 0 && loc.pathname !== "/reset-password" && loc.pathname !== "/privacy-policy" && loc.pathname !== "/terms-and-conditions";
   });
   useEffect(() => {
     if (!show) return;
@@ -164,6 +167,7 @@ export function App() {
       <Route path="/request-password-reset" element={<PasswordResetRequestPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+      <Route path="/terms-and-conditions" element={<TermsPage />} />
       <Route element={<Protected />}>
         <Route index element={<DashboardPage />} />
         <Route path="products" element={<ByRole salesman={<ProductMasterPage />}><ProductsPage /></ByRole>} />
@@ -196,15 +200,14 @@ export function App() {
         <Route path="inventory/movements" element={<MovementsPage />} />
         <Route path="inventory/adjustments" element={<AdjustmentsPage />} />
         <Route path="inventory/reports" element={<ReportsPage />} />
-        <Route path="shop" element={<ShopPage />} />
+        <Route path="create-bill" element={<Guard anyOf={["order:place", "order:create"]}><CreateBillPage /></Guard>} />
+        <Route path="shop" element={<Guard anyOf={["order:place"]}><ShopPage /></Guard>} />
         <Route path="orders" element={<OrdersPage />} />
+        <Route path="discount-requests" element={<Guard anyOf={["discount:approve"]}><DiscountRequestsPage /></Guard>} />
+        <Route path="orders/new" element={<Navigate to="/create-bill" replace />} />
         <Route path="orders/:id" element={<OrderDetailPage />} />
-        <Route path="sales" element={<Navigate to="/bill-requests" replace />} />
-        <Route path="sales/new" element={<Navigate to="/bill-requests/new" replace />} />
-        <Route path="bill-requests" element={<Guard anyOf={["request:bill:create", "request:review"]}><BillRequestsPage /></Guard>} />
-        <Route path="bill-requests/new" element={<Guard anyOf={["request:bill:create"]}><BillRequestEditPage /></Guard>} />
-        <Route path="bill-requests/:id/edit" element={<Guard anyOf={["request:bill:create"]}><BillRequestEditPage /></Guard>} />
-        <Route path="bill-requests/:id" element={<Guard anyOf={["request:bill:create", "request:review"]}><BillRequestDetailPage /></Guard>} />
+        <Route path="sales" element={<Navigate to="/create-bill" replace />} />
+        <Route path="sales/new" element={<Guard anyOf={["sale:direct"]}><SalePage /></Guard>} />   {/* legacy Direct Route Sales: no role holds sale:direct unless the owner switches it on */}
         <Route path="customer-requests" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestsPage /></Guard>} />
                 <Route path="invoices" element={<Guard anyOf={["invoice:read"]}><InvoicesPage /></Guard>} />
         <Route path="invoices/new" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
@@ -215,7 +218,7 @@ export function App() {
         <Route path="my-stock" element={<MyStockPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="password-reset-requests" element={<Guard anyOf={["user:reset-password"]}><PasswordResetRequestsPage /></Guard>} />
-        <Route path="agency" element={<NotSalesman><AgencyPage /></NotSalesman>} />
+        <Route path="agency" element={<Guard anyOf={["agency:write"]}><AgencyPage /></Guard>} />
         <Route path="routes" element={<Guard anyOf={["route:read", "route:manage"]}><RoutesPage /></Guard>} />
         <Route path="my-profile" element={<MyProfilePage />} />
         <Route path="change-password" element={<ChangePasswordPage />} />

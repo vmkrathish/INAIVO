@@ -13,7 +13,7 @@ from app.core.db import set_context
 from app.core.errors import AppError, bad_request, conflict, unauthorized
 from app.models import DeviceTokens, FileAssets, RefreshTokens, Users
 from app.security.passwords import DEFAULT_TEMPORARY_PASSWORD, DUMMY_HASH, hash_password, needs_rehash, verify_password
-from app.security.permissions import ROLE_PERMISSIONS, Role
+from app.security.permissions import Role, permissions_for
 from app.security.principal import Principal
 from app.security.tokens import create_access_token, hash_token, new_refresh_token
 
@@ -33,7 +33,7 @@ def normalise_identifier(identifier: str) -> tuple[str, str]:
 
 def user_payload(u: Users) -> dict:
     role = getattr(u.role, "value", u.role)
-    return {"id": u.id, "full_name": u.full_name, "email": u.email, "phone": u.phone, "role": role, "permissions": sorted(ROLE_PERMISSIONS[Role(role)]),
+    return {"id": u.id, "full_name": u.full_name, "email": u.email, "phone": u.phone, "role": role, "permissions": sorted(permissions_for(role)),
             "must_change_password": bool(u.must_change_password), "avatar_file_id": u.avatar_file_id}
 
 

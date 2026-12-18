@@ -90,6 +90,10 @@ class _SettingsState extends ConsumerState<SettingsScreen> {
         control = Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('$v', key: Key('set-$key'), style: const TextStyle(fontWeight: FontWeight.w600)));
       case 'tz':
         control = ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260), child: TextField(key: Key('set-$key'), controller: _ctl(it), enabled: edit, onChanged: (x) => _set(it, x.trim())));
+      case 'int' when key == 'inventory.low_stock_cases' && it['min'] != null && it['max'] != null:
+        final lo = (it['min'] as num).toInt(), hi = (it['max'] as num).toInt(), cur = v is num ? v.toInt() : null;   // a short fixed range: a selector, whole cases only
+        control = ConstrainedBox(constraints: const BoxConstraints(maxWidth: 200), child: DropdownButtonFormField<int>(key: Key('set-$key'), initialValue: cur != null && cur >= lo && cur <= hi ? cur : null, isExpanded: true,
+          items: [for (var i = lo; i <= hi; i++) DropdownMenuItem(value: i, child: Text('$i cases'))], onChanged: edit ? (x) { if (x != null) _set(it, x); } : null));
       default:
         control = ConstrainedBox(constraints: const BoxConstraints(maxWidth: 160), child: TextField(key: Key('set-$key'), controller: _ctl(it), enabled: edit, keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (x) { if (x.trim().isEmpty) { _set(it, null); return; } final p = num.tryParse(x); if (p != null) { _set(it, kind == 'int' ? p.toInt() : p); } }));   // an emptied box is sent as null, which the server rejects with its own message, as on the web

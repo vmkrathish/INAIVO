@@ -6,7 +6,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 
-/// Delivery routes: who runs them, with which vehicle, and the ordered stops. Admin manages; office staff view; a salesman sees only his own route.
+/// Delivery routes: who runs them, with which vehicle, and the ordered stops. Admin manages; office staff view; every salesman sees all active routes.
 class RoutesScreen extends ConsumerStatefulWidget {
   const RoutesScreen({super.key});
   @override ConsumerState<RoutesScreen> createState() => _RoutesState();
@@ -20,17 +20,17 @@ class _RoutesState extends ConsumerState<RoutesScreen> {
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'route:manage'), salesman = ref.watch(authUserProvider)?.role == 'SALESMAN';
     return PageScaffold(
-      title: salesman ? 'My Route' : 'Routes', subtitle: salesman ? 'The route you are assigned to and its stops, in order.' : 'Delivery routes with their vehicle, salesman and ordered stops.',
+      title: 'Routes', subtitle: salesman ? 'Every active route, its stops and its customers.' : 'Delivery routes with their vehicle and ordered stops.',
       actions: [if (manage) FilledButton.icon(onPressed: () async { if (await showRouteForm(context, ref) == true) _reload(); }, icon: const Icon(Icons.add), label: const Text('New route'))],
       child: FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
         if (snap.hasError) return ErrorPanel(snap.error!, onRetry: _reload);
         if (!snap.hasData) return const LoadingPanel();
         final data = snap.data!;
-        if (data.isEmpty) return EmptyState(title: salesman ? 'No route assigned yet' : 'No routes yet', body: salesman ? 'The agency will assign you a route.' : 'Create a route, then add its stops and assign a vehicle and a salesman.', icon: Icons.route_outlined);
+        if (data.isEmpty) return EmptyState(title: 'No routes yet', body: salesman ? 'There are no active routes yet.' : 'Create a route, then add its stops and assign a vehicle.', icon: Icons.route_outlined);
         return Column(children: [for (final r in data) Padding(padding: const EdgeInsets.only(bottom: 10), child: RecordCard(
           title: '${s(r['code'], '—')} · ${s(r['name'])}', subtitle: r['description'] == null ? null : s(r['description']), trailing: StatusChip(r['active'] == true ? 'Active' : 'Inactive', tone: r['active'] == true ? Tone.good : Tone.info),
-          lines: ['Vehicle: ${r['vehicleName'] ?? 'none'}', if (!salesman) 'Salesman: ${(r['salesmanNames'] as List?)?.isNotEmpty == true ? (r['salesmanNames'] as List).join(', ') : 'none'}',
-            '${n(r['stopCount'])} ${n(r['stopCount']) == 1 ? 'stop' : 'stops'}${salesman ? '' : ' · ${n(r['customerCount'])} ${n(r['customerCount']) == 1 ? 'customer' : 'customers'}'}'],
+          lines: ['Vehicle: ${r['vehicleName'] ?? 'none'}',
+            '${n(r['stopCount'])} ${n(r['stopCount']) == 1 ? 'stop' : 'stops'} · ${n(r['customerCount'])} ${n(r['customerCount']) == 1 ? 'customer' : 'customers'}'],
           onTap: () async { await showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => RouteSheet(id: '${r['id']}', manage: manage, salesman: salesman, onEdit: () async { Navigator.pop(context); if (await showRouteForm(context, ref, route: r) == true) _reload(); })); _reload(); }))]);
       }));
   }
@@ -91,11 +91,10 @@ class RouteSheet extends ConsumerStatefulWidget {
   @override ConsumerState<RouteSheet> createState() => _RouteSheetState();
 }
 class _RouteSheetState extends ConsumerState<RouteSheet> {
-  late Future<Json> _f = _load(); final _stops = <_Stop>[]; bool _dirty = false, _busy = false; List<Json> _customers = const []; String? _pick; List<Json> _men = const [];
+  late Future<Json> _f = _load(); final _stops = <_Stop>[]; bool _dirty = false, _busy = false; List<Json> _customers = const [];
   Future<Json> _load() async {
     final api = ref.read(apiProvider), d = await api.map('/routes/${widget.id}');
-    if (!widget.salesman) { try { _customers = await api.list('/routes/${widget.id}/customers'); } catch (_) {} }
-    if (widget.manage) { try { _men = rows((await api.map('/users', query: {'role': 'SALESMAN', 'status': 'ACTIVE', 'limit': '200'}))['items']); } catch (_) {} }
+    try { _customers = await api.list('/routes/${widget.id}/customers'); } catch (_) {}
     if (!_dirty) { for (final x in _stops) { x.dispose(); } _stops..clear()..addAll([for (final st in rows(d['stops'])) _Stop(id: '${st['id']}', n: s(st['name'], ''), a: s(st['area'], ''), customerId: st['customerId'] as String?)]); }
     return d;
   }
@@ -113,21 +112,10 @@ class _RouteSheetState extends ConsumerState<RouteSheet> {
   Widget build(BuildContext context) => Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16), child: SizedBox(height: MediaQuery.sizeOf(context).height * .85, child: FutureBuilder<Json>(future: _f, builder: (c, snap) {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: _refresh);
     if (!snap.hasData) return const LoadingPanel();
-    final d = snap.data!, men = rows(d['salesmen']), active = d['active'] == true;
+    final d = snap.data!, active = d['active'] == true;
     return ListView(children: [
       Row(children: [Expanded(child: Text('${s(d['name'])}${d['code'] != null ? ' · ${d['code']}' : ''}', style: InaivoType.textHeading)), if (widget.manage) TextButton(onPressed: widget.onEdit, child: const Text('Edit'))]),
       Text('${d['description'] ?? 'No description'} · Vehicle: ${d['vehicleName'] ?? 'none'}${widget.salesman ? '' : ' · Responsible: ${d['responsibleName'] ?? 'nobody'}'} · ${active ? 'Active' : 'Inactive'}', style: const TextStyle(color: InaivoColors.inkMuted)),
-      if (!widget.salesman) ...[
-        const SizedBox(height: 16), const Text('Salesman', style: TextStyle(fontWeight: FontWeight.w700)),
-        if (men.isEmpty) const Text('No salesman assigned.', style: TextStyle(color: InaivoColors.inkMuted)),
-        for (final m in men) ListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(s(m['fullName'])), subtitle: m['phone'] == null ? null : Text(s(m['phone'])),
-          trailing: widget.manage ? TextButton(onPressed: () async { await runAction(context, () => ref.read(apiProvider).delete('/routes/${widget.id}/salesman/${m['id']}'), success: 'Salesman removed from this route.'); _refresh(); }, child: const Text('Remove')) : null),
-        if (widget.manage && active) Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(child: DropdownButtonFormField<String>(initialValue: _pick, isExpanded: true, decoration: deco('Assign a salesman'), items: [for (final u in _men.where((u) => !men.any((m) => '${m['id']}' == '${u['id']}'))) DropdownMenuItem(value: '${u['id']}', child: Text(s(u['fullName']), overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _pick = v))),
-          const SizedBox(width: 8), FilledButton(onPressed: _pick == null ? null : () async { await runAction(context, () => ref.read(apiProvider).put('/routes/${widget.id}/salesman', {'salesmanId': _pick}), success: 'Salesman assigned.'); _pick = null; _refresh(); }, child: const Text('Assign')),
-        ]),
-        if (widget.manage) const Padding(padding: EdgeInsets.only(top: 4), child: Text('A salesman works one route at a time: assigning him here replaces his previous route (the history is kept).', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
-      ],
       const SizedBox(height: 16), const Text('Stops (in delivery order)', style: TextStyle(fontWeight: FontWeight.w700)),
       if (_stops.isEmpty) const Text('No stops yet.', style: TextStyle(color: InaivoColors.inkMuted)),
       for (var i = 0; i < _stops.length; i++) widget.manage
@@ -148,7 +136,7 @@ class _RouteSheetState extends ConsumerState<RouteSheet> {
         OutlinedButton.icon(onPressed: () => setState(() { _dirty = true; _stops.add(_Stop(customerId: null)); }), icon: const Icon(Icons.add), label: const Text('Add stop')), const SizedBox(width: 8),
         FilledButton(onPressed: !_dirty || _busy || _stops.any((x) => x.name.text.trim().isEmpty) ? null : _saveStops, child: Text(_busy ? 'Saving…' : 'Save stops')),
       ])),
-      if (!widget.salesman) ...[
+      ...[
         const SizedBox(height: 16), const Text('Customers on this route', style: TextStyle(fontWeight: FontWeight.w700)),
         if (_customers.isEmpty) const Text('No customers are assigned to this route. Set a customer’s route when creating or editing the customer.', style: TextStyle(color: InaivoColors.inkMuted)),
         for (final x in _customers) ListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(s(x['shopName'])), subtitle: Text('${s(x['address'], '')}, ${s(x['city'], '')} ${s(x['postalCode'], '')}')),

@@ -26,30 +26,13 @@ export const CustomerRequestDetail = CustomerRequest.extend({ events: z.array(Cu
 export type CustomerRequestDetail = z.infer<typeof CustomerRequestDetail>;
 export const CustomerRequestList = z.object({ items: z.array(CustomerRequest), total: Int, pending: Int });
 
-export const BillStatus = z.enum(["DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "CANCELLED", "FULFILLED"]);
-export type BillStatus = z.infer<typeof BillStatus>;
-export const BillRequestRow = z.object({
-  id: Id, requestNumber: z.string(), status: BillStatus, salesmanId: Id, salesmanName: Txt, customerId: Id, shopName: Txt, notes: Txt, createdAt: z.string(), updatedAt: z.string(),
-  submittedAt: Txt, reviewedAt: Txt, reviewedByName: Txt, reviewNote: Txt, cancelledAt: Txt, cancelReason: Txt, correctsRequestId: Id.nullable().optional(), correctsRequestNumber: Txt,
-  orderId: Id.nullable().optional(), orderNumber: Txt, invoiceNumber: Txt, lineCount: Int, pieces: Int, editable: z.boolean(),
-});
-export type BillRequestRow = z.infer<typeof BillRequestRow>;
-export const BillRequestItem = z.object({ id: Id, productId: Id, productCode: z.string(), productName: z.string(), unitName: z.string(), packagingOptionId: Id, quantity: Int, pieces: Int });
-export const BillRequestEvent = z.object({ id: Id, event: z.string(), note: Txt, createdAt: z.string(), actorName: Txt });
-export const BillRequestDetail = BillRequestRow.extend({ items: z.array(BillRequestItem), events: z.array(BillRequestEvent) });
-export type BillRequestDetail = z.infer<typeof BillRequestDetail>;
-export const BillRequestList = z.object({ items: z.array(BillRequestRow), total: Int, awaitingReview: Int.nullable().optional() });
-
 /** Staff see the review queues; a salesman sees his own open items. The server decides which keys apply. */
-export const RequestCounts = z.object({
-  customerRequestsPending: Int.optional(), billRequestsAwaiting: Int.optional(), billRequestsToPost: Int.optional(),
-  billRequestsDraft: Int.optional(), billRequestsOpen: Int.optional(),
-});
+export const RequestCounts = z.object({ customerRequestsPending: Int.optional() });
 export type RequestCounts = z.infer<typeof RequestCounts>;
 
 export const VehicleFlowRow = z.object({
   productId: Id, productCode: z.string(), productName: z.string(), piecesPerCase: Int.nullable().optional(),
-  loaded: Int, unloaded: Int, sold: Int, returned: Int, damaged: Int, adjusted: Int, currentPieces: Int, committedPieces: Int, availablePieces: Int,
+  loaded: Int, unloaded: Int, sold: Int, returned: Int, damaged: Int, adjusted: Int, currentPieces: Int, availablePieces: Int,
 });
 export type VehicleFlowRow = z.infer<typeof VehicleFlowRow>;
 export const MyMovement = z.object({ id: Id, createdAt: z.string(), movementType: z.string(), quantityDeltaPieces: Int, referenceType: Txt, productName: z.string(), productCode: z.string() });

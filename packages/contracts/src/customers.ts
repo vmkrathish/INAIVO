@@ -10,7 +10,7 @@ export const CustomerSummary = z.object({
   activeCustomers: n, allCustomers: n, totalOutstanding: money, totalCredit: money, customersWithDues: n.nullable(),
 });
 export const CustomerRow = z.object({
-  id: z.string().uuid(), customerCode: z.string(), ownerName: z.string(), shopName: z.string(), phone: z.string(), city: z.string().nullable().optional(),
+  id: z.string().uuid(), customerCode: z.string(), ownerName: z.string(), shopName: z.string(), phone: z.string(), address: z.string().nullable().optional(), city: z.string().nullable().optional(),
   routeId: z.string().uuid().nullable(), routeName: z.string().nullable(), status: z.string(), lastInvoiceDate: z.string().nullable(),
   outstanding: money, creditBalance: money, openInvoiceCount: n.nullable(),
 });

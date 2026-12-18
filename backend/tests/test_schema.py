@@ -3,12 +3,13 @@ from sqlalchemy.exc import IntegrityError
 
 from tests.conftest import app_conn, osql, run
 
-EXPECTED_TABLES = 93  # + order_reminders (proposed 0047); + delivery_attempts, delivery_attempt_items, delivery_events (proposed 0044); + password_reset_requests and password_reset_codes (proposed 0035); + 6 route-dispatch tables (proposed 0022); route_stops (proposed 0021) + 62 application tables + status_transitions + stock_adjustments (proposed 0012) + invoice_day_counters and invoice_share_links (proposed 0015), applied by the test setup
+EXPECTED_TABLES = 99  # + order_drafts and order_draft_lines (proposed D1: a creator's saved order carts, no order until submitted); + order_discount_requests (proposed W1: office discount requests, admin decision); + order_billing_internal and p1_invoice_permit and order_rejection (proposed P1: staff-only billing record; invoicing permit nobody but the owner can write; rejection reason readable by creator and staff); + order_reminders (proposed 0047); + delivery_attempts, delivery_attempt_items, delivery_events (proposed 0044); + password_reset_requests and password_reset_codes (proposed 0035); + 6 route-dispatch tables (proposed 0022); route_stops (proposed 0021) + 62 application tables + status_transitions + stock_adjustments (proposed 0012) + invoice_day_counters and invoice_share_links (proposed 0015), applied by the test setup
 
 
 def test_schema_is_installed_and_single_agency():
     tables = {r[0] for r in osql("select tablename from pg_tables where schemaname = 'public' and tablename <> 'alembic_version'")}
-    assert len(tables) == EXPECTED_TABLES
+    from tests.conftest import IDENTITY_MODE
+    assert len(tables) == EXPECTED_TABLES + (0 if IDENTITY_MODE == 'off' else 3)   # + identity_keys, identity_config and identity_nonce (proposed ID1: signing keys and the compat/strict switch, owner-only)
     for required in ("agency_profile", "users", "customers", "stock_movements", "stock_balances", "wallet_transactions", "invoice_versions",
                      "file_assets", "idempotency_keys", "outbox_events", "device_tokens", "notification_deliveries"):
         assert required in tables

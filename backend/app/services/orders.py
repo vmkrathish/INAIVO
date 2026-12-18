@@ -19,6 +19,7 @@ from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.domain.packaging import line_amount_decimal, piece_price
 from app.security.principal import Principal
 from app.services import inventory as inv
+from app.services import order_prep
 from app.services.inventory import _next, translate
 import json
 
@@ -95,12 +96,52 @@ select o.id, o.order_number, o.order_type, o.status, o.order_date, o.grand_total
        (select coalesce(sum(i.quantity_pieces), 0)::bigint from order_items i where i.order_id = o.id) as pieces,
        (select coalesce(sum(i.fulfilled_pieces), 0)::bigint from order_items i where i.order_id = o.id) as fulfilled_pieces,
        (select count(*) from order_items i where i.order_id = o.id and i.unit_price is null) as unpriced_lines,
-       (select v.invoice_number from invoices v where v.order_id = o.id and v.status <> 'CANCELLED' limit 1) as invoice_number
-from orders o left join customers c on c.id = o.customer_id left join users su on su.id = o.salesman_id
+       inv.invoice_number, inv.status as invoice_status,
+       case when inv.invoice_id is null or inv.status = 'DRAFT' then 'NOT_INVOICED'
+            else (select case when ps.paid_total >= iv.grand_total then 'PAID' when ps.paid_total > 0 then 'PARTIALLY_PAID'
+                              when ps.pending_on_invoice > 0 or invoice_has_pending_payment(ps.invoice_id) then 'PENDING_VERIFICATION' else 'UNPAID' end
+                    from v_invoice_payment_summary ps join invoices i2 on i2.id = ps.invoice_id join invoice_versions iv on iv.id = i2.current_version_id where ps.invoice_id = inv.invoice_id) end as payment_status,
+       c.customer_code, o.created_by, cb.full_name as created_by_name,
+       (select r.route_name from routes r where r.id = c.route_id) as route_name
+from orders o left join users cb on cb.id = o.created_by left join lateral (select v.id as invoice_id, v.invoice_number, v.status from invoices v where v.order_id = o.id and v.status <> 'CANCELLED' limit 1) inv on true left join customers c on c.id = o.customer_id left join users su on su.id = o.salesman_id
 """
 
 
-def list_orders(db: Session, *, status: str | None, order_type: str | None, search: str | None, customer_id: UUID | None, limit: int, offset: int) -> dict:
+# payment_status (read-only, derived on every read, never stored): the order's single live invoice against the ledger's CONFIRMED allocations (v_invoice_payment_summary.paid_total).
+#   NOT_INVOICED = no live invoice (or only a DRAFT); PAID = confirmed >= the invoice total; PARTIALLY_PAID = some confirmed; PENDING_VERIFICATION = nothing confirmed yet but a payment is PENDING
+#   (e.g. a salesman-recorded UPI payment awaiting verification: never counted as paid); UNPAID = otherwise. Customers cannot read PENDING payment rows, so the flag comes from
+#   invoice_has_pending_payment() (proposed D2): a security-definer boolean, scoped to the caller's own invoices, exposing nothing else. No OVERDUE: the data model has no due-date rule.
+_DELIVERY_SQL = {   # the delivery state of an ORDER, derived from its status; dispatch-level states (out for delivery, failed) join in with the route-dispatch phase
+    "NOT_DISPATCHED": "o.status in ('SUBMITTED', 'CONFIRMED', 'INVOICED')",
+    "PARTIALLY_DELIVERED": "o.status = 'PARTIALLY_DELIVERED'",
+    "DELIVERED": "o.status = 'DELIVERED'",
+    "CANCELLED": "o.status in ('CANCELLED', 'REJECTED')",
+}
+_INVOICE_SQL = {   # exists / does not exist, by the state of the (single) live invoice linked to the order
+    "NONE": "not exists (select 1 from invoices v where v.order_id = o.id and v.status <> 'CANCELLED')",
+    "DRAFT": "exists (select 1 from invoices v where v.order_id = o.id and v.status = 'DRAFT')",
+    "ISSUED": "exists (select 1 from invoices v where v.order_id = o.id and v.status not in ('DRAFT', 'CANCELLED'))",
+}
+
+
+def _discount_status_sql(db: Session) -> dict[str, str] | None:
+    """Discount approval status filters exist only once W1 is installed; before that the filter is refused rather than silently ignored."""
+    if not bool(db.execute(text("select to_regclass('public.order_discount_requests') is not null")).scalar()):
+        return None
+    return {
+        "PENDING_ADMIN_APPROVAL": "exists (select 1 from order_discount_requests q where q.order_id = o.id and q.status = 'PENDING')",
+        "APPROVED": "o.discount_confirmed_rev is not null and o.discount_confirmed_rev = o.billing_rev and o.discount_type is not null",
+        "REJECTED": "exists (select 1 from order_discount_requests q where q.order_id = o.id and q.status = 'REJECTED' and not exists (select 1 from order_discount_requests q2 where q2.order_id = o.id and q2.status in ('PENDING', 'APPROVED') and q2.created_at > q.created_at))",
+        "NONE": "o.discount_type is null and not exists (select 1 from order_discount_requests q where q.order_id = o.id and q.status = 'PENDING')",
+    }
+
+
+def list_orders(db: Session, principal: Principal | None = None, *, status: str | None, order_type: str | None, search: str | None, customer_id: UUID | None, limit: int, offset: int,
+                order_number: str | None = None, customer_code: str | None = None, shop: str | None = None, route_id: UUID | None = None, date_from=None, date_to=None,
+                origin: str | None = None, created_by: UUID | None = None, preparation_status: str | None = None, discount_status: str | None = None,
+                invoice_status: str | None = None, delivery_status: str | None = None) -> dict:
+    if principal is not None and not principal.is_staff and (created_by or origin or preparation_status or discount_status):
+        raise forbidden("These filters are for office staff and administrators")      # internal information (who created it, its preparation and discount handling) is not inferable by filtering
     where, p = ["true"], {"lim": limit, "off": offset}
     if status:
         where.append("o.status = :st")
@@ -112,17 +153,60 @@ def list_orders(db: Session, *, status: str | None, order_type: str | None, sear
         where.append("o.customer_id = :cu")
         p["cu"] = customer_id
     if search and search.strip():
-        where.append("(o.order_number ilike :q or c.shop_name ilike :q)")
+        where.append("(o.order_number ilike :q or c.shop_name ilike :q or c.customer_code ilike :q or c.owner_name ilike :q or c.phone ilike :q)")
         p["q"] = f"%{search.strip()}%"
+    if order_number and order_number.strip():
+        where.append("o.order_number ilike :onum")
+        p["onum"] = f"%{order_number.strip()}%"
+    if customer_code and customer_code.strip():
+        where.append("c.customer_code ilike :ccode")
+        p["ccode"] = f"%{customer_code.strip()}%"
+    if shop and shop.strip():
+        where.append("c.shop_name ilike :shop")
+        p["shop"] = f"%{shop.strip()}%"
+    if route_id:
+        where.append("(c.route_id = :rt or exists (select 1 from customer_route_assignments a where a.customer_id = c.id and a.route_id = :rt "
+                     "and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date)))")
+        p["rt"] = route_id
+    if date_from and date_to and date_from > date_to:
+        raise bad_request("BAD_DATE_RANGE", "The start date is after the end date")
+    if date_from:       # whole business days in Asia/Kolkata: [start of the first day, start of the day after the last day); order_date is a timestamptz and the database runs in UTC
+        where.append("o.order_date >= (cast(:d1 as timestamp) at time zone 'Asia/Kolkata')")
+        p["d1"] = date_from
+    if date_to:
+        where.append("o.order_date < ((cast(:d2 as timestamp) + interval '1 day') at time zone 'Asia/Kolkata')")
+        p["d2"] = date_to
+    if created_by:
+        where.append("o.created_by = :cb")
+        p["cb"] = created_by
+    if (origin or preparation_status or discount_status) and not order_prep.installed(db):
+        raise conflict("FILTER_UNAVAILABLE", "This filter is not available yet")
+    if origin:
+        where.append("o.origin = :org")
+        p["org"] = origin
+    if preparation_status == "NOT_STARTED":
+        where.append("o.preparation_status is null")
+    elif preparation_status:
+        where.append("o.preparation_status = :ps")
+        p["ps"] = preparation_status
+    if discount_status:
+        table = _discount_status_sql(db)
+        if table is None:
+            raise conflict("FILTER_UNAVAILABLE", "This filter is not available yet")
+        where.append(table[discount_status])
+    if invoice_status:
+        where.append(_INVOICE_SQL[invoice_status])
+    if delivery_status:
+        where.append(_DELIVERY_SQL[delivery_status])
     w = " where " + " and ".join(where)
     total = db.execute(text("select count(*) from orders o left join customers c on c.id = o.customer_id" + w), p).scalar_one()
     rows = [dict(r) for r in db.execute(text(_LIST_SQL + w + " order by o.order_date desc, o.order_number desc limit :lim offset :off"), p).mappings()]
-    return {"items": rows, "total": total}
+    return {"items": order_prep.decorate_list(db, rows), "total": total}
 
 
 def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
     head = db.execute(text(_LIST_SQL.replace("select o.id,", "select o.notes, o.confirmed_at, o.cancelled_at, o.cancel_reason, sl.name as source_location, o.id,")
-                           .replace("from orders o left join customers c", "from orders o left join stock_locations sl on sl.id = o.source_location_id left join customers c") + " where o.id = :i"),
+                           .replace("from orders o left join users cb", "from orders o left join stock_locations sl on sl.id = o.source_location_id left join users cb") + " where o.id = :i"),
                       {"i": order_id}).mappings().first()
     if head is None:
         raise not_found("Order")
@@ -148,7 +232,7 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
             select e.id, e.created_at, e.event, e.pieces, e.note, p.name as product_name, u.full_name as created_by_name
             from stock_reservation_events e join stock_reservations r on r.id = e.reservation_id join products p on p.id = r.product_id join users u on u.id = e.created_by
             where e.order_id = :i order by e.created_at, e.id"""), {"i": order_id}).mappings()]
-    return {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": dict(invoice) if invoice else None, "reservation_events": events}
+    return order_prep.decorate(db, principal, {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": dict(invoice) if invoice else None, "reservation_events": events})
 
 
 def list_reservations(db: Session, *, status: str | None, product_id: UUID | None, order_id: UUID | None, limit: int, offset: int) -> dict:
@@ -178,7 +262,7 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
     customer = principal.role == "CUSTOMER"
     q = f"%{search.strip()}%" if search and search.strip() else None
     prods = [dict(r) for r in db.execute(text("""
-        select p.id, p.product_code, p.name, br.name as brand from products p left join brands br on br.id = p.brand_id
+        select p.id, p.product_code, p.name, p.image_file_id, br.name as brand from products p left join brands br on br.id = p.brand_id
         where p.status = 'APPROVED' and (cast(:q as text) is null or p.name ilike cast(:q as text) or p.product_code ilike cast(:q as text) or br.name ilike cast(:q as text))
         order by p.name limit :lim"""), {"q": q, "lim": limit}).mappings()]
     ids = [r["id"] for r in prods]
@@ -188,8 +272,11 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
                                where active and product_id = any(cast(:ids as uuid[])) order by piece_quantity desc"""), {"ids": ids}).mappings().all()
     prices = {r[0]: r[1] for r in db.execute(text("""select distinct on (product_id) product_id, full_case_price from product_prices where approval_status = 'APPROVED' and effective_from <= now()
                                                      and (effective_to is null or effective_to > now()) and product_id = any(cast(:ids as uuid[])) order by product_id, effective_from desc"""), {"ids": ids}).all()}
-    status = {a["product_id"]: a["status"] for a in inv.availability(db, ids)} if customer else {}
-    orderable = inv.sellable_pieces(db, ids) if customer else {}
+    # The figure an ORDER is checked against is godown stock that is not already promised (inventory_availability: physical GODOWN stock minus ACTIVE reservations), the same
+    # for every role, because place_order / place_for_customer validate against exactly this. Vehicle stock is a different thing (direct sales) and is only added for the sale screen.
+    avail = {a["product_id"]: a for a in db.execute(text("select product_id, physical_pieces, reserved_pieces, available_pieces from inventory_availability(cast(:ids as uuid[]))"), {"ids": ids}).mappings()}
+    status = {pid: "AVAILABLE" if int(a["available_pieces"]) > 0 else "OUT_OF_STOCK" for pid, a in avail.items()}
+    orderable = {pid: int(a["available_pieces"]) for pid, a in avail.items()}
     on_vehicle: dict = {}
     if not customer:
         loc = _vehicle_location(db)
@@ -201,15 +288,18 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
         case = next((u for u in units if u["product_id"] == r["id"] and u["unit_code"] == "CASE"), None)
         price = prices.get(r["id"])
         priced = price is not None and case is not None
-        row = {"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "brand": r["brand"], "priced": priced,
+        row = {"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "brand": r["brand"], "image_file_id": r["image_file_id"], "priced": priced,
                "case_pieces": int(case["piece_quantity"]) if case else None, "case_label": case["display_name"] if case else None,
                "units": [{"id": u["id"], "unit_code": u["unit_code"], "display_name": u["display_name"], "piece_quantity": int(u["piece_quantity"]),
                           "unit_price": str(line_amount_decimal(price, int(case["piece_quantity"]), int(u["piece_quantity"]))) if priced else None} for u in mine]}
-        if customer:
-            row["availability"] = status.get(r["id"], "OUT_OF_STOCK")
-            row["orderable_pieces"] = max(0, int(orderable.get(r["id"], 0)))   # early feedback only; place_order re-checks. Nothing is reserved by showing it.
-        else:
-            row["on_vehicle_pieces"] = on_vehicle.get(r["id"], 0)
+        row["availability"] = status.get(r["id"], "OUT_OF_STOCK")
+        row["orderable_pieces"] = max(0, int(orderable.get(r["id"], 0)))   # early feedback only; the order endpoints re-check. Nothing is reserved by showing it.
+        if not customer:
+            row["on_vehicle_pieces"] = on_vehicle.get(r["id"], 0)             # kept for the direct-sale screen; NOT the figure for orders
+            if principal.role in ("ADMIN", "OFFICE_STAFF"):                    # the breakdown behind "available" is for the people who manage stock, not for salesmen or shops
+                a = avail.get(r["id"])
+                row["godown_physical_pieces"] = int(a["physical_pieces"]) if a else 0
+                row["godown_reserved_pieces"] = int(a["reserved_pieces"]) if a else 0
         if not mine:
             continue
         if not customer and in_stock_only and row["on_vehicle_pieces"] <= 0:
@@ -220,9 +310,25 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
 
 # ---- customer orders ----------------------------------------------------------------------------------------------------------------------------------------
 
+def replay_of(db: Session, principal: Principal, key: str, customer_id, items, notes) -> UUID | None:
+    """Idempotency for every order-creating call. Takes a transaction lock on (user, key), so two identical requests that arrive together run one after the other
+    and the second sees the first's committed order. Returns that order's id when the SAME request is sent again (the caller answers 200, nothing is created or
+    deducted twice), None when the key is new, and raises 409 when the key is reused for a DIFFERENT request (other shop, products, units, quantities or note)."""
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"{principal.user_id}:{key}"})
+    ex = db.execute(text("select id, customer_id, notes from orders where created_by = :u and client_key = :k"), {"u": principal.user_id, "k": key}).mappings().first()
+    if ex is None:
+        return None
+    have = {(r[0], r[1], int(r[2])) for r in db.execute(text("select product_id::text, packaging_option_id::text, ordered_quantity from order_items where order_id = :o"), {"o": ex["id"]})}
+    want = {(str(i.product_id), str(i.packaging_option_id), int(i.quantity)) for i in items}
+    note = lambda v: (v or "").strip() or None   # noqa: E731
+    if have != want or (customer_id is not None and str(ex["customer_id"]) != str(customer_id)) or note(ex["notes"]) != note(notes):
+        raise conflict("IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was already used for a different request. Send a new key for a new order.")
+    return ex["id"]
+
+
 def place_order(db: Session, principal: Principal, req, key: str) -> tuple[dict, bool]:
     cid = _customer_id(db, principal)
-    existing = db.execute(text("select id from orders where created_by = :u and client_key = :k"), {"u": principal.user_id, "k": key}).scalar()
+    existing = replay_of(db, principal, key, cid, req.items, req.notes)
     if existing:
         return get_order(db, principal, existing), True
     lines = _price_lines(db, req.items, customer=True, allow_unpriced=True)
@@ -273,13 +379,33 @@ def _call(db: Session, principal: Principal, sql: str, params: dict, *, action: 
 
 
 def cancel_order(db: Session, principal: Principal, order_id: UUID, reason: str | None) -> dict:
-    _call(db, principal, "select order_cancel(:o, :r)", {"o": order_id, "r": (reason or "").strip() or None}, action="order.cancelled", order_id=order_id, detail={"reason": reason})
+    """Cancel an order. Any unissued DRAFT invoice linked to it is cancelled in the SAME transaction (the record stays, status CANCELLED, audited); an issued invoice is never
+    touched: an order that already has one is refused, so the order and its invoices can never disagree."""
+    why = (reason or "").strip() or None
+    try:
+        # lock the order's invoices first (the same order invoice_issue_draft takes its locks in), then look at them
+        invs = db.execute(text("select id, status from invoices where order_id = :o and status in ('DRAFT', 'ISSUED') order by id for update"), {"o": order_id}).all()
+        if any(r[1] == "ISSUED" for r in invs):
+            db.rollback()
+            raise conflict("ORDER_HAS_ISSUED_INVOICE", "This order already has an issued invoice, so it cannot be cancelled. Cancel or correct the invoice first.")
+        drafts = [r[0] for r in invs]
+        for inv_id in drafts:
+            db.execute(text("select invoice_cancel(:i, :r)"), {"i": inv_id, "r": "Order cancelled" + (f": {why}" if why else "")})
+            audit(db, actor_id=principal.user_id, action="invoice.cancelled", entity_type="invoice", entity_id=inv_id, detail={"reason": "order cancelled", "orderId": str(order_id), "draft": True})
+        result = db.execute(text("select order_cancel(:o, :r)"), {"o": order_id, "r": why}).scalar()   # noqa: F841
+        audit(db, actor_id=principal.user_id, action="order.cancelled", entity_type="order", entity_id=order_id,
+              detail={"reason": reason, "cancelledDraftInvoices": [str(i) for i in drafts]})
+        db.commit()
+    except DBAPIError as e:
+        db.rollback()
+        raise translate(e) from e
     return get_order(db, principal, order_id)
 
 
-def confirm_order(db: Session, principal: Principal, order_id: UUID, godown_id: UUID | None) -> dict:
+def confirm_order(db: Session, principal: Principal, order_id: UUID, godown_id: UUID | None, note: str | None = None) -> dict:
     _price_pending_lines(db, order_id)      # a price approved since the customer asked is applied now; lines still unpriced stay visible to the agency and block the invoice
-    _call(db, principal, "select order_confirm(:o, :g)", {"o": order_id, "g": godown_id}, action="order.confirmed", order_id=order_id)
+    _call(db, principal, "select order_confirm(:o, :g)", {"o": order_id, "g": godown_id}, action="order.confirmed", order_id=order_id,
+          detail={"note": (note or "").strip() or None, "godownId": str(godown_id) if godown_id else None})   # who approved and when is also on the order (confirmed_by / confirmed_at)
     return get_order(db, principal, order_id)
 
 
@@ -297,8 +423,9 @@ def fulfil_order(db: Session, principal: Principal, order_id: UUID, req, key: st
     if req.lines:
         lines = [{"orderItemId": str(line.order_item_id), "pieces": line.pieces} for line in req.lines]
     else:
+        qty = "coalesce(prepared_pieces, quantity_pieces)" if order_prep.installed(db) else "quantity_pieces"   # a prepared order delivers its PREPARED quantity (P1b / R1)
         lines = [{"orderItemId": str(r[0]), "pieces": int(r[1])} for r in db.execute(text(
-            "select id, quantity_pieces - fulfilled_pieces from order_items where order_id = :o and quantity_pieces > fulfilled_pieces order by id"), {"o": order_id}).all()]
+            f"select id, {qty} - fulfilled_pieces from order_items where order_id = :o and {qty} > fulfilled_pieces order by id"), {"o": order_id}).all()]
     if not lines and not replay:
         raise conflict("NOTHING_TO_FULFIL", "Every line on this order has already been delivered")
     _call(db, principal, "select order_fulfil(:o, :k, :s, :v, cast(:l as jsonb))",
@@ -317,7 +444,7 @@ def sale_customers(db: Session, search: str | None) -> list[dict]:
 
 
 def create_sale(db: Session, principal: Principal, req, key: str) -> tuple[dict, bool]:
-    existing = db.execute(text("select id from orders where created_by = :u and client_key = :k"), {"u": principal.user_id, "k": key}).scalar()
+    existing = replay_of(db, principal, key, req.customer_id, req.items, req.notes)
     if existing:
         return get_order(db, principal, existing), True
     lines = _price_lines(db, req.items, customer=False)
@@ -339,6 +466,9 @@ def create_sale(db: Session, principal: Principal, req, key: str) -> tuple[dict,
         db.commit()
     except DBAPIError as e:
         db.rollback()
+        again = replay_of(db, principal, key, req.customer_id, req.items, req.notes)
+        if again:
+            return get_order(db, principal, again), True
         raise translate(e) from e
     return get_order(db, principal, oid), False
 
