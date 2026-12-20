@@ -383,5 +383,66 @@ describe("Customers for office staff and salesmen (no route limit)", () => {
       expect(within(screen.getByTestId("customer-table")).getAllByText(shown).length).toBeGreaterThan(0);
     }
     expect(screen.queryByRole("button", { name: /Add customer|Deactivate/ })).toBeNull();
+
+describe("Customers list: Route filter", () => {
+  const routeJson = (r: { id: string; name: string; active?: boolean }) => ({ ...r, active: r.active ?? true, code: null, description: null, stopCount: 0, customerCount: 1, salesmanNames: [] });
+  const withRoutes = (handler: (n: number) => Response | Promise<Response>) => {
+    const f = globalThis.fetch as unknown as ReturnType<typeof vi.fn>, base = f.getMockImplementation()!; let n = 0;
+    f.mockImplementation(async (i: RequestInfo | URL, init?: RequestInit) => new URL(String(i), "http://x").pathname.replace(/^\/api(\/v1)?/, "") === "/routes" ? handler(++n) : base(i, init));
+    return () => n;
+  };
+  const options = () => within(screen.getByLabelText("Filter by route")).getAllByRole("option").map(o => o.textContent);
+
+  it("offers All routes, No route assigned and the real active route names, never an inactive route", async () => {
+    withRoutes(() => json([routeJson({ id: R1, name: "Route A" }), routeJson({ id: R2, name: "Route B" }), routeJson({ id: id(9), name: "Closed Route", active: false })]));
+    mountList(); await screen.findByRole("option", { name: "Route B" });
+    expect(options()).toEqual(["All routes", "No route assigned", "Route A", "Route B"]);
+  });
+
+  it("selecting a route asks for that route id and shows only its customers; All routes restores the full list", async () => {
+    mountList(); await screen.findByRole("option", { name: "Route B" });
+    expect(await screen.findByText("Shop 1")).toBeTruthy(); expect(screen.getByText("Shop 2")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Filter by route"), { target: { value: R2 } });
+    await waitFor(() => expect(last("/customers?")).toContain(`routeId=${R2}`));
+    await waitFor(() => expect(screen.queryByText("Shop 1")).toBeNull());
+    expect(screen.getByText("Shop 2")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Filter by route"), { target: { value: "" } });
+    await waitFor(() => expect(last("/customers?")).not.toContain("routeId"));
+    expect(await screen.findByText("Shop 1")).toBeTruthy(); expect(screen.getByText("Shop 2")).toBeTruthy();
+  });
+
+  it("No route assigned asks for routeId=none, together with the search, status and balance filters", async () => {
+    mountList(); await screen.findByRole("option", { name: "Route B" });
+    fireEvent.change(screen.getByLabelText("Filter by route"), { target: { value: "none" } });
+    await waitFor(() => expect(last("/customers?")).toContain("routeId=none"));
+    fireEvent.change(screen.getByPlaceholderText(/Search name, shop, phone/), { target: { value: "shop" } });
+    await waitFor(() => expect(last("/customers?")).toContain("search=shop"));   // the search box is debounced
+    fireEvent.click(screen.getByRole("button", { name: "Zero balance" }));
+    await waitFor(() => expect(last("/customers?")).toMatch(/balance=zero/));
+    const l = last("/customers?"); expect(l).toContain("routeId=none"); expect(l).toContain("search=shop"); expect(l).toContain("status=ACTIVE");
+  });
+
+  it("a salesman is not offered No route assigned", async () => {
+    cleanup(); as(SALES); mountList(); await screen.findByRole("option", { name: "Route B" });
+    expect(options()).toEqual(["All routes", "Route A", "Route B"]);
+  });
+
+  it("a failed routes request says so and can be retried, instead of silently leaving only two options", async () => {
+    const calls = withRoutes(n => n === 1 ? json({ code: "BOOM", message: "boom" }, 500) : json([routeJson({ id: R1, name: "Route A" }), routeJson({ id: R2, name: "Route B" })]));
+    mountList();
+    const retry = await screen.findByRole("option", { name: /Couldn.t load routes/ });
+    expect(options()).toEqual(["All routes", "No route assigned", expect.stringContaining("load routes")]);
+    fireEvent.change(screen.getByLabelText("Filter by route"), { target: { value: (retry as HTMLOptionElement).value } });
+    await screen.findByRole("option", { name: "Route B" });
+    expect(calls()).toBe(2); expect(last("/customers?")).not.toContain("routeId");   // choosing "retry" never becomes a filter
+    expect(options()).toEqual(["All routes", "No route assigned", "Route A", "Route B"]);
+  });
+
+  it("no routes at all reads 'No routes available' and is not a filter", async () => {
+    withRoutes(() => json([]));
+    mountList(); const info = await screen.findByRole("option", { name: "No routes available" });
+    fireEvent.change(screen.getByLabelText("Filter by route"), { target: { value: (info as HTMLOptionElement).value } });
+    await new Promise(r => setTimeout(r, 50));
+    expect(last("/customers?")).not.toContain("routeId");
   });
 });

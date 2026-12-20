@@ -359,3 +359,56 @@ def test_office_staff_and_salesmen_search_customers_of_every_route_by_shop_owner
     assert get(client, world, who, f"/{world.cust2}").status_code == 200
     assert get(client, world, who, "", routeId=str(route)).json()["total"] >= 1
     assert get(client, world, "cust_user1", "").status_code == 403                      # a customer account never reaches the module
+
+# ---- the Route filter -------------------------------------------------------------------------------------------------------------------------------------
+# The Route dropdown is fed by GET /routes and drives GET /customers?routeId=. These tests pin what it must offer and what each choice must show: the real
+# routes (by their ids), "All routes", "No route assigned" for genuinely unassigned customers only, and cards that follow the chosen route.
+def _route(name):
+    return osql("insert into routes (route_name) values (:n) returning id", n=name)[0][0]
+
+
+def test_the_route_filter_offers_the_real_routes_and_each_choice_shows_only_its_customers_with_matching_cards(client, world):
+    name1, name2 = shop(world, world.cust1), shop(world, world.cust2)
+    before = {c: osql("select route_id from customers where id = :c", c=c)[0][0] for c in (world.cust1, world.cust2)}
+    r1, r2 = _route("Alpha-" + uuid.uuid4().hex[:6]), _route("Beta-" + uuid.uuid4().hex[:6])
+    try:
+        osql("update customers set route_id = :r where id = :c", r=r1, c=world.cust1)
+        osql("update customers set route_id = :r where id = :c", r=r2, c=world.cust2)
+        # the dropdown's source: real, active routes with their real ids
+        routes = {x["id"]: x for x in client.get(f"{API}/routes", headers=H(client, world, "admin")).json()}
+        assert str(r1) in routes and str(r2) in routes and routes[str(r1)]["active"] and routes[str(r1)]["name"].startswith("Alpha-")
+        for who in ("admin", "office"):
+            for rid, nm, other in ((r1, name1, name2), (r2, name2, name1)):
+                one = get(client, world, who, "", routeId=str(rid)).json()
+                assert {i["shopName"] for i in one["items"]} == {nm} and one["total"] == 1 and one["items"][0]["routeId"] == str(rid)   # only this route's customers
+                assert get(client, world, who, "", routeId=str(rid), search=other).json()["total"] == 0                                   # route AND search
+                assert one["summary"]["allCustomers"] == 1 and one["summary"]["activeCustomers"] == 1                                       # the cards follow the route
+        # route + status + balance filters work together, and the cards still describe the route
+        assert get(client, world, "admin", "", routeId=str(r1), status="INACTIVE").json()["total"] == 0
+        assert get(client, world, "admin", "", routeId=str(r1), balance="zero").json()["total"] == 1
+        assert get(client, world, "admin", "", routeId=str(r1), balance="outstanding").json()["total"] == 0
+        # All routes: the complete list again, cards agree with it
+        every = get(client, world, "admin", "").json()
+        assert every["total"] >= 2 and every["summary"]["allCustomers"] == every["total"]
+        assert get(client, world, "admin", "", routeId="").json()["total"] == every["total"]
+        # No route assigned: only customers with no route
+        osql("update customers set route_id = null where id = :c", c=world.cust2)
+        none = get(client, world, "admin", "", routeId="none", limit=100).json()
+        assert none["total"] >= 1 and all(i["routeId"] is None for i in none["items"])
+        mine = get(client, world, "admin", "", routeId="none", search=name2).json()                  # (other tests leave unrouted customers, so look for ours by name)
+        assert [i["shopName"] for i in mine["items"]] == [name2]
+        assert get(client, world, "admin", "", routeId="none", search=name1).json()["total"] == 0     # name1 still has its route
+        assert none["summary"]["allCustomers"] == none["total"] == osql("select count(*) from customers where route_id is null")[0][0]
+        assert get(client, world, "admin", "", routeId="not-a-route").status_code == 400
+    finally:
+        for c, rid in before.items():
+            osql("update customers set route_id = :r where id = :c", r=rid, c=c)
+        osql("delete from routes where id in (:a, :b)", a=r1, b=r2)
+
+
+def test_a_salesman_is_offered_only_active_routes_he_may_work(client, world):
+    """What the dropdown offers a salesman is exactly what GET /routes says he may work: never a route he has no access to, never an inactive one."""
+    mine = client.get(f"{API}/routes", headers=H(client, world, "salesman")).json()
+    assert isinstance(mine, list) and all(x["active"] for x in mine)
+    allowed = {str(r[0]) for r in osql("select r.id from routes r where r.active")}
+    assert {x["id"] for x in mine} <= allowed

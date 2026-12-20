@@ -11,6 +11,7 @@ import { Icon } from "../../components/Icon.tsx";
 import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, Pager, SearchBox, Segmented, SelectField, Skeleton, StatCard, StatusBadge } from "../../components/ui.tsx";
 
 const LIMIT = 25;
+const ROUTE_RETRY = "__retry-routes", ROUTE_INFO = "__routes-info";   // pseudo-options in the Route dropdown that never become a filter
 export const BALANCE_OPTIONS = [{ value: "", label: "All balances" }, { value: "outstanding", label: "Outstanding dues" }, { value: "zero", label: "Zero balance" }, { value: "credit", label: "Credit balance" }];
 
 /** Owed (red) and credit (green) always carry a word as well as a colour. */
@@ -99,6 +100,15 @@ export function CustomersPage() {
     queryKey: ["customers", debounced, route, status, balance, offset], placeholderData: prev => prev,
     queryFn: () => api(`/customers?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset), ...(debounced ? { search: debounced } : {}), ...(route ? { routeId: route } : {}), ...(status ? { status } : {}), ...(balance ? { balance } : {}) })}`, {}, CustomerPage),
   });
+  // The Route dropdown: the real, ACTIVE routes by id. "No route assigned" is a staff choice (a salesman never sees unrouted customers). A failed or slow routes request says so
+  // (and can be retried) instead of silently leaving only "All routes" and "No route assigned".
+  const routeList = (routes.data ?? []).filter(r => r.active);
+  const routeOptions = [
+    ...(staff ? [{ value: "none", label: "No route assigned" }] : []),
+    ...routeList.map(r => ({ value: r.id, label: r.name })),
+    ...(routes.isError ? [{ value: ROUTE_RETRY, label: "Couldn't load routes — select to retry" }] : routes.isPending ? [{ value: ROUTE_INFO, label: "Loading routes…" }] : routeList.length === 0 ? [{ value: ROUTE_INFO, label: "No routes available" }] : []),
+  ];
+  const pickRoute = (v: string) => { if (v === ROUTE_RETRY) { void routes.refetch(); return; } if (v === ROUTE_INFO) return; setRoute(v); setOffset(0); };
   const filtered = !!(debounced || route || balance || status !== "ACTIVE");
   const clear = () => { setSearch(""); setDebounced(""); setRoute(""); setBalance(""); setStatus("ACTIVE"); setOffset(0); };
   const s = q.data?.summary, wait = (w: number) => (q.isError ? <span className="muted" aria-label="Not available">—</span> : <Skeleton h={28} w={w} />);   // a failed request must not leave a loading placeholder behind
@@ -114,8 +124,8 @@ export function CustomersPage() {
       <Card>
         <div className="x-toolbar">
           <SearchBox value={search} onChange={setSearch} placeholder="Search name, shop, phone or customer ID" />
-          <div style={{ minWidth: 170 }}><SelectField label="" aria-label="Filter by route" value={route} onChange={e => { setRoute(e.target.value); setOffset(0); }} placeholder="All routes"
-            options={[{ value: "none", label: "No route assigned" }, ...(routes.data ?? []).map(r => ({ value: r.id, label: r.name }))]} /></div>
+          <div style={{ minWidth: 170 }}><SelectField label="" aria-label="Filter by route" value={route} onChange={e => pickRoute(e.target.value)} placeholder="All routes"
+            options={routeOptions} /></div>
           <div style={{ minWidth: 140 }}><SelectField label="" aria-label="Filter by status" value={status} onChange={e => { setStatus(e.target.value); setOffset(0); }} placeholder="All statuses"
             options={[{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }, { value: "SUSPENDED", label: "Suspended" }]} /></div>
           {staff && <Segmented className="x-seg--scroll" value={balance} onChange={v => { setBalance(v); setOffset(0); }} options={BALANCE_OPTIONS} />}
