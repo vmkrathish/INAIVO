@@ -49,6 +49,7 @@ def _alembic() -> Config:
 # INAIVO_TEST_MIRROR=1 builds the PRODUCTION-EQUIVALENT schema (verified read-only against Supabase on 2026-12-16): 0007 applied before 0013 (as production did),
 # and 0018, 0042, 0055, 0057, 0058, 0060, 0061, 0062 NOT applied (production has none of them). Everything else is unchanged.
 MIRROR = os.environ.get("INAIVO_TEST_MIRROR") == "1"
+WITH_0061 = os.environ.get("INAIVO_TEST_0061") == "1"   # also apply the HELD proposed migration 0061 and run the tests that describe it
 NO_P1 = os.environ.get("INAIVO_TEST_NO_P1") == "1"   # evidence run only: the database WITHOUT any P1 migration (P1 tests then fail/skip by design; they are not part of the comparison)
 _P1_UP = ["P1_order_preparation_discount.up.sql", "P1b_order_fulfil_prepared.up.sql", "W1_discount_approval.up.sql", "D1_order_drafts.up.sql", "D2_pending_payment_flag.up.sql", "D3_order_draft_customer_state.up.sql"]   # prepared (not numbered, not executed in production); applied last in both modes
 _P1_DOWN = ["D3_order_draft_customer_state.down.sql", "D2_pending_payment_flag.down.sql", "D1_order_drafts.down.sql", "W1_discount_approval.down.sql", "P1b_order_fulfil_prepared.down.sql", "P1_order_preparation_discount.down.sql"]
@@ -222,7 +223,9 @@ def migrated():
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.up.sql"), encoding="utf-8").read())  # the column is dropped (guarded: refuses while a function still uses it)
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0060_product_level_category.up.sql"), encoding="utf-8").read())  # a product keeps its own category (the brand's is only the default)
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0062_low_stock_threshold_range.up.sql"), encoding="utf-8").read())  # the global low-stock threshold is 5-20 cases
-        # 0061_salesman_all_routes is deliberately NOT applied: it conflicts with the approved Order-to-Cash rule (a salesman sees only customers on his routes; D3 replaces it). Pending owner decision.
+        # 0061_salesman_all_routes (every salesman can VIEW every customer profile) is NOT applied by default: the owner has held it, and the approved Order-to-Cash rule keeps a salesman
+        # on his own routes (D3 replaces it). The tests that describe the 0061 behaviour are skipped unless INAIVO_TEST_0061=1, which applies it. Pending owner decision.
+        if WITH_0061 and not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0061_salesman_all_routes.up.sql"), encoding="utf-8").read())
         if MIRROR:   # production DATA (verified 2026-12-16): tax switched off, no HSN tax rules (no tax is calculated anywhere)
             _run_sql("alter table agency_profile alter column tax_enabled set default false; update agency_profile set tax_enabled = false; delete from hsn_tax_codes")
         for _f in ([] if NO_P1 else _P1_UP):
@@ -394,3 +397,26 @@ class World:
 @pytest.fixture
 def world() -> World:
     return World()
+
+
+# Tests that describe migration 0061 (a salesman can view every customer profile). 0061 is held (see above), so they run only with INAIVO_TEST_0061=1.
+_NEEDS_0061 = {
+    "test_customers_module.py::test_a_salesman_sees_customers_on_every_route_and_never_a_balance",
+    "test_customers_module.py::test_office_staff_and_salesmen_search_customers_of_every_route_by_shop_owner_and_phone[salesman]",
+    "test_rls.py::test_a_salesman_sees_every_customer_but_only_their_own_vehicle_and_stock",
+    "test_route_scope_and_location.py::test_row_level_security_lets_a_salesman_see_every_customer_profile_and_every_active_route",
+    "test_routes_management.py::test_role_visibility_and_permissions",
+    "test_salesman_customer_visibility.py::test_a_salesman_sees_the_profile_of_a_customer_outside_his_scope",
+    "test_salesman_customer_visibility.py::test_a_customer_outside_his_scope_shows_no_invoices_payments_or_collections_to_the_salesman",
+    "test_salesman_customer_visibility.py::test_row_level_security_separates_profile_visibility_from_financial_visibility",
+    "test_salesman_customer_visibility.py::test_a_salesman_with_no_assignment_sees_profiles_but_still_no_financial_rows",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    if WITH_0061:
+        return
+    skip = pytest.mark.skip(reason="describes held migration 0061 (salesman views every customer profile); run with INAIVO_TEST_0061=1")
+    for item in items:
+        if item.nodeid.split("tests/", 1)[-1] in _NEEDS_0061:
+            item.add_marker(skip)
