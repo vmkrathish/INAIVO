@@ -383,6 +383,8 @@ describe("Customers for office staff and salesmen (no route limit)", () => {
       expect(within(screen.getByTestId("customer-table")).getAllByText(shown).length).toBeGreaterThan(0);
     }
     expect(screen.queryByRole("button", { name: /Add customer|Deactivate/ })).toBeNull();
+  });
+});
 
 describe("Customers list: Route filter", () => {
   const routeJson = (r: { id: string; name: string; active?: boolean }) => ({ ...r, active: r.active ?? true, code: null, description: null, stopCount: 0, customerCount: 1, salesmanNames: [] });
