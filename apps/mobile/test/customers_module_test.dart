@@ -345,6 +345,7 @@ void main() {
     await openProfile(t, salesUser, CustServer(extra: profileRoutes), 390);
     expect(find.text('Customer identity'), findsOneWidget); expect(find.text('Financial overview'), findsNothing); expect(find.text('Edit profile'), findsNothing);
     expect(t.takeException(), isNull);
+  });
 
   // ---- the Route filter ---------------------------------------------------------------------------------------------------------------------------------------
   Future<void> openRoute(WidgetTester t) async { await t.tap(find.byType(DropdownButtonFormField<String>).first); await t.pumpAndSettle(); }
