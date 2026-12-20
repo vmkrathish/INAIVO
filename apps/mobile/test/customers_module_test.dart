@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/data/auth_repository.dart';
 import 'package:inaivo/features/customers/customers_screen.dart';
+import 'package:inaivo/features/customers/phone_dial.dart';
 import 'package:inaivo/widgets/kit.dart';
 
 import 'role_parity_test.dart' show Server, adminUser, officeUser, salesUser, host, size;
@@ -166,13 +167,61 @@ void main() {
   testWidgets('list: each row says where the customer stands on payment (dues / credit), for staff only', (t) async {
     final s = CustServer();
     await openList(t, adminUser, s);
-    expect(find.text('Payment'), findsOneWidget);                     // column header
+    expect(find.text('Payment'), findsWidgets);                       // the label on every card's financial strip
     expect(find.text('Dues pending'), findsOneWidget);                // Alpha: outstanding 1200
     expect(find.text('In credit'), findsOneWidget);                   // Beta: credit 300
     expect(find.text('Owner 1'), findsWidgets); expect(find.text('Alpha Stores'), findsOneWidget); expect(find.text('CUS-1'), findsOneWidget);   // real names and codes, not only ids
     await openList(t, salesUser, CustServer());
     expect(find.text('Dues pending'), findsNothing); expect(find.text('In credit'), findsNothing); expect(find.text('Payment'), findsNothing);
   });
+
+  Finder inCard(String id, Finder f) => find.descendant(of: find.byKey(ValueKey('customer-card-$id')), matching: f);
+
+  testWidgets('list card: initial avatar on the left, name with the ID under it, status badge on the right', (t) async {
+    await openList(t, adminUser, CustServer(), 390);
+    expect(inCard('1', find.text('A')), findsOneWidget); expect(inCard('2', find.text('B')), findsOneWidget);
+    final avatar = t.getRect(inCard('1', find.byKey(const ValueKey('customer-avatar')))), name = t.getRect(inCard('1', find.text('Alpha Stores'))),
+      code = t.getRect(inCard('1', find.text('CUS-1'))), chip = t.getRect(inCard('1', find.text('Active')));
+    expect(avatar.right, lessThanOrEqualTo(name.left)); expect(code.top, greaterThan(name.top)); expect(chip.left, greaterThan(name.right - 1));
+    expect((avatar.width - avatar.height).abs(), lessThan(.5));                       // a circle
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('list card: Owner, Phone, Route and Address are labelled; a missing value reads Not recorded', (t) async {
+    await openList(t, adminUser, CustServer(), 390);
+    for (final l in ['Owner', 'Phone', 'Route', 'Address']) { expect(inCard('1', find.text(l)), findsOneWidget, reason: l); }
+    expect(inCard('1', find.text('Owner 1')), findsOneWidget); expect(inCard('1', find.text('900001')), findsOneWidget); expect(inCard('1', find.text('North')), findsOneWidget);
+    expect(inCard('1', find.text('Not recorded')), findsOneWidget);                   // no address on this record: said so, nothing invented
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('list card: money owed is marked Due, credit is marked Credit, a zero balance stays plain', (t) async {
+    await openList(t, adminUser, CustServer(), 390);
+    expect(inCard('1', find.text('Due')), findsOneWidget); expect(inCard('1', find.text('Credit')), findsNothing);
+    expect(inCard('2', find.text('Credit')), findsOneWidget); expect(inCard('2', find.text('Due')), findsNothing);
+    expect(inCard('2', find.text('₹0.00')), findsOneWidget);
+  });
+
+  testWidgets('summary tiles: two per row on a phone with equal heights, four across on a wide screen, no overflow at 320 px', (t) async {
+    await openList(t, adminUser, CustServer(), 375);
+    Rect tile(String l) => t.getRect(find.ancestor(of: find.text(l), matching: find.byType(StatTile)).first);
+    final a = tile('Total active customers'), b = tile('Total outstanding balance'), c = tile('Total customer credit'), d = tile('Customers with outstanding dues');
+    expect((a.top - b.top).abs(), lessThan(1)); expect(b.left, greaterThan(a.right - 1)); expect(c.top, greaterThan(a.bottom - 1)); expect((c.top - d.top).abs(), lessThan(1));
+    expect((a.width - b.width).abs(), lessThan(1)); expect((a.height - b.height).abs(), lessThan(1)); expect((c.height - d.height).abs(), lessThan(1));
+    expect(t.takeException(), isNull);
+    await openList(t, adminUser, CustServer(), 320); expect(t.takeException(), isNull);
+    await openList(t, adminUser, CustServer(), 1280);
+    expect((tile('Total active customers').top - tile('Customers with outstanding dues').top).abs(), lessThan(1));
+    expect(t.takeException(), isNull);
+  });
+
+  test('customerInitial: first letter of the real name, a neutral null when there is none, and a fixed colour per initial', () {
+    expect(customerInitial('Agora'), 'A'); expect(customerInitial('afshi Stores'), 'A'); expect(customerInitial('Indian Bakes (IBEE)'), 'I'); expect(customerInitial('  Kanaga'), 'K');
+    expect(customerInitial('(Annex) Mart'), 'A'); expect(customerInitial('தமிழ் மளிகை'), 'த');
+    for (final empty in [null, '', '   ', '-', '—']) { expect(customerInitial(empty), isNull, reason: '$empty'); }
+    expect(avatarTone('A'), avatarTone('A')); expect(avatarTone('A'), 1); expect(avatarTone('I'), 1); expect(avatarTone(null), 0);
+  });
+
 
   testWidgets('list: a customer with no wallet shows a dash for credit, never an invented zero', (t) async {
     final s = CustServer();
@@ -199,5 +248,85 @@ void main() {
     expect(find.text('88'), findsOneWidget);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: StatTile('Active', '—', Icons.storefront_outlined, animate: true)))); await t.pumpAndSettle();
     expect(find.text('—'), findsOneWidget);                           // non-figures are shown as they are
+  });
+
+  // ---- Customer details redesign ----
+  Map<String, Object> profileWith(Map<String, Object?> over) => {...profileRoutes, '/customers/1': {...detail, ...over}};
+  final staffAdmin = withEdit(adminUser, admin: true);
+
+  test('dialUri builds a tel: URI only from a dialable number', () {
+    expect(dialUri('9876543210').toString(), 'tel:9876543210');
+    expect(dialUri(' +91 98765-43210 ').toString(), 'tel:+919876543210');
+    expect(dialUri('(044) 2345 6789').toString(), 'tel:04423456789');
+    for (final bad in [null, '', '   ', '-', '12345', 'call me', '9876543210 ext 5', 'tel:123456789', 'javascript:alert(1)', '1234567890123456', '98765+43210']) { expect(dialUri(bad), isNull, reason: '$bad'); }
+  });
+
+  testWidgets('profile header: avatar, name, ID and status, owner and address tiles, and the existing actions', (t) async {
+    await openProfile(t, staffAdmin, CustServer(extra: profileRoutes), 390);
+    expect(find.text('A'), findsWidgets); expect(find.byKey(const ValueKey('customer-avatar')), findsOneWidget);
+    expect(find.text('Alpha Stores'), findsWidgets); expect(find.text('CUS-1'), findsWidgets); expect(find.text('Active'), findsWidgets);
+    expect(find.text('Owner'), findsOneWidget); expect(find.text('Owner 1'), findsWidgets); expect(find.text('1 Main Rd, Salem, TN, 636001'), findsWidgets);
+    expect(find.text('Edit profile'), findsOneWidget); expect(find.text('Deactivate'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('identity: every field is a labelled tile in its group, with the existing fallbacks', (t) async {
+    await openProfile(t, staffAdmin, CustServer(extra: profileRoutes));
+    for (final x in ['Basic identity', 'Contact details', 'Location', 'Record information', 'Customer name', 'Shop / business', 'Customer ID', 'Account status', 'Phone', 'Email', 'Address', 'Assigned route', 'Created', 'Last updated']) { expect(find.text(x), findsWidgets, reason: x); }
+    expect(find.text('Not available'), findsOneWidget);               // the record has no email
+    expect(find.text('North'), findsWidgets); expect(find.textContaining('by Admin'), findsOneWidget);
+    await openProfile(t, staffAdmin, CustServer(extra: profileWith({'ownerName': '-', 'address': '-', 'city': '', 'state': null, 'postalCode': '', 'routeName': null})));
+    expect(find.text('Owner not recorded'), findsOneWidget); expect(find.text('No route'), findsOneWidget); expect(find.text('Not recorded'), findsWidgets);
+  });
+
+  testWidgets('click-to-call: tapping the phone opens the dialler with this customer\'s number and does not call by itself', (t) async {
+    final launched = <Uri>[]; final saved = dialLauncher; dialLauncher = (u) async { launched.add(u); return true; }; addTearDown(() => dialLauncher = saved);
+    await openProfile(t, staffAdmin, CustServer(extra: profileWith({'phone': '98765 43210'})), 390);
+    expect(find.byKey(const ValueKey('customer-phone-link')), findsOneWidget); expect(launched, isEmpty);
+    await t.tap(find.byKey(const ValueKey('customer-phone-link'))); await t.pump();
+    expect(launched.map((u) => u.toString()), ['tel:9876543210']);
+    expect(find.text('98765 43210'), findsOneWidget);                  // what is shown is the stored number, unchanged
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('click-to-call: a launch failure says so; an undialable or missing number gets no link', (t) async {
+    final saved = dialLauncher; addTearDown(() => dialLauncher = saved);
+    dialLauncher = (u) async => false;
+    await openProfile(t, staffAdmin, CustServer(extra: profileWith({'phone': '9876543210'})), 390);
+    await t.tap(find.byKey(const ValueKey('customer-phone-link'))); await t.pump(); expect(find.text('Could not open the phone app.'), findsOneWidget);
+    dialLauncher = (u) async => throw Exception('no handler');
+    await t.tap(find.byKey(const ValueKey('customer-phone-link'))); await t.pump(); expect(find.text('Could not open the phone app.'), findsWidgets); expect(t.takeException(), isNull);
+    await openProfile(t, staffAdmin, CustServer(extra: profileWith({'phone': 'call after 5'})), 390);
+    expect(find.byKey(const ValueKey('customer-phone-link')), findsNothing); expect(find.text('call after 5'), findsOneWidget);
+    await openProfile(t, staffAdmin, CustServer(extra: profileWith({'phone': ''})), 390);
+    expect(find.byKey(const ValueKey('customer-phone-link')), findsNothing);
+  });
+
+  testWidgets('financial overview: two cards per row on a phone, three across on a wide screen, all six metrics, hints in full', (t) async {
+    await openProfile(t, staffAdmin, CustServer(extra: profileRoutes), 375);
+    for (final x in ['Total invoiced', 'Total amount paid', 'Outstanding balance', 'Credit balance', 'Credit limit (configured)', 'Awaiting verification']) { expect(find.text(x), findsOneWidget, reason: x); }
+    expect(find.textContaining('credit used and remaining are not calculated'), findsOneWidget);
+    expect(t.getTopLeft(find.text('Total invoiced')).dy, t.getTopLeft(find.text('Total amount paid')).dy);
+    expect(t.getTopLeft(find.text('Total invoiced')).dy, lessThan(t.getTopLeft(find.text('Outstanding balance')).dy));
+    expect(t.takeException(), isNull);
+    await openProfile(t, staffAdmin, CustServer(extra: profileRoutes), 1440);
+    final y = t.getTopLeft(find.text('Total invoiced')).dy;
+    expect(t.getTopLeft(find.text('Total amount paid')).dy, y); expect(t.getTopLeft(find.text('Outstanding balance')).dy, y);
+    expect(t.getTopLeft(find.text('Credit balance')).dy, greaterThan(y));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a very long name, address and amount wrap without overflow at 320 px', (t) async {
+    const long = 'No. 14/2B, Opposite Government Higher Secondary School, Salem Main Road, Near Old Bus Stand, Sankagiri Taluk';
+    await openProfile(t, staffAdmin, CustServer(extra: {...profileWith({'shopName': 'Sri Venkatesa Perumal Departmental Stores and General Merchants Wholesale', 'address': long}),
+      '/customers/1/financial-summary': {...fin, 'totalInvoiced': '12500000.50', 'outstanding': '98765432.10'}}), 320);
+    expect(find.textContaining('Sankagiri Taluk'), findsWidgets); expect(find.text('₹1,25,00,000.50'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a salesman sees the header and identity (with the call link) but no financial overview', (t) async {
+    await openProfile(t, salesUser, CustServer(extra: profileRoutes), 390);
+    expect(find.text('Customer identity'), findsOneWidget); expect(find.text('Financial overview'), findsNothing); expect(find.text('Edit profile'), findsNothing);
+    expect(t.takeException(), isNull);
   });
 }

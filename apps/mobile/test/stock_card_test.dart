@@ -69,7 +69,7 @@ void main() {
     expect(inTile('tile-physical', '300 cases'), findsOneWidget); expect(inTile('tile-physical', '+ 10 pieces'), findsOneWidget); expect(inTile('tile-physical', '3,610 pieces'), findsOneWidget);
     expect(inTile('tile-reserved', '10 pieces'), findsOneWidget);
     expect(inTile('tile-available', '300 cases'), findsOneWidget); expect(inTile('tile-available', '3,600 pieces'), findsOneWidget);   // 3610 - 10, as sent by the server
-    expect(find.text('Alert threshold: 1 case (12 pieces)'), findsOneWidget);
+    expect(find.text('Alert threshold: 1 case (12 pieces) · Default'), findsOneWidget);
     expect(find.text('Main Godown'), findsOneWidget); expect(find.textContaining('[DEMO]'), findsNothing);
     expect(t.takeException(), isNull);
   });
@@ -103,7 +103,7 @@ void main() {
     expect(find.text('1 pieces per case'), findsOneWidget); expect(find.text('24 pieces per case'), findsOneWidget); expect(find.text('40 pieces per case'), findsOneWidget); expect(find.text('Sold in pieces'), findsOneWidget);
     expect(find.text('4 cases'), findsWidgets); expect(find.text('+ 4 pieces'), findsWidgets);   // 100 at 24 per case = 4 cases + 4
     expect(find.text('2 cases'), findsWidgets); expect(find.text('+ 5 pieces'), findsWidgets);   // 85 at 40 per case = 2 cases + 5
-    expect(find.text('Alert threshold: 3 pieces'), findsOneWidget);
+    expect(find.text('Alert threshold: 3 pieces · Default'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
 

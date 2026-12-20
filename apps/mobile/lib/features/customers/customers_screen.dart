@@ -10,6 +10,7 @@ import '../../design/brand.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import 'phone_dial.dart';
 
 /// Turns a failed Customers request into something the person can act on (same wording and rules as the web app's customerError):
 ///  - code NOT_FOUND  -> the customer does not exist, or is not on a route this person may see;
@@ -51,18 +52,18 @@ const _balanceOptions = <(String, String)>[('', 'All balances'), ('outstanding',
 
 bool _isStaff(WidgetRef ref) => ref.watch(authUserProvider)?.role != 'SALESMAN';
 
-/// Owed (red) and credit (green) always carry a word as well as a colour.
+/// Money owed (red) always carries a word as well as a colour.
 class _Amount extends StatelessWidget {
-  final Object? value; final bool credit;
-  const _Amount(this.value, {this.credit = false});
+  final Object? value;
+  const _Amount(this.value);
   @override
   Widget build(BuildContext context) {
     if (value == null) return const Text('—', style: TextStyle(color: InaivoColors.inkMuted));
     final has = (num.tryParse('$value') ?? 0) > 0;
-    final color = !has ? InaivoColors.ink : credit ? InaivoColors.forest : InaivoColors.brick;
+    final color = !has ? InaivoColors.ink : InaivoColors.brick;
     return Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
       Text(money(value), style: TextStyle(fontWeight: FontWeight.w600, color: color)),
-      if (has) Text(credit ? 'Credit' : 'Due', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
+      if (has) Text('Due', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
     ]);
   }
 }
@@ -117,11 +118,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
       title: 'Customers', subtitle: 'Manage customer accounts, routes, outstanding balances and transaction history.',
       actions: [if (canAdd) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/new?role=CUSTOMER'), icon: const Icon(Icons.add), label: const Text('Add customer'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ResponsiveGrid(maxColumns: 4, tabletColumns: 2, phoneColumns: 1, children: [
-          StatTile('Total active customers', stat('activeCustomers'), Icons.storefront_outlined, hint: summary == null ? null : '${summary['allCustomers'] ?? 0} customers in all', animate: true),
-          if (staff) StatTile('Total outstanding balance', stat('totalOutstanding', moneyValue: true), Icons.currency_rupee, hint: 'Owed to the agency on issued invoices', tone: StatTone.danger, animate: true),
-          if (staff) StatTile('Total customer credit', stat('totalCredit', moneyValue: true), Icons.account_balance_wallet_outlined, hint: 'Held for customers, owed to them', tone: StatTone.custInfo, animate: true),
-          if (staff) StatTile('Customers with outstanding dues', stat('customersWithDues'), Icons.warning_amber_outlined, hint: 'At least one unpaid issued invoice', tone: StatTone.amber, animate: true),
+        _StatGrid(tiles: (dense) => [
+          StatTile('Total active customers', stat('activeCustomers'), Icons.storefront_outlined, hint: summary == null ? null : '${summary['allCustomers'] ?? 0} customers in all', animate: true, dense: dense),
+          if (staff) StatTile('Total outstanding balance', stat('totalOutstanding', moneyValue: true), Icons.currency_rupee, hint: 'Owed to the agency on issued invoices', tone: StatTone.danger, animate: true, dense: dense),
+          if (staff) StatTile('Total customer credit', stat('totalCredit', moneyValue: true), Icons.account_balance_wallet_outlined, hint: 'Held for customers, owed to them', tone: StatTone.custInfo, animate: true, dense: dense),
+          if (staff) StatTile('Customers with outstanding dues', stat('customersWithDues'), Icons.warning_amber_outlined, hint: 'At least one unpaid issued invoice', tone: StatTone.amber, animate: true, dense: dense),
         ]),
         const SizedBox(height: 16),
         SectionCard(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -143,22 +144,10 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             return EmptyState(icon: Icons.storefront_outlined, title: _filtered ? 'No customers match these filters' : 'No customers yet',
               body: _filtered ? 'Try a different search, route or status. Filters work together.' : 'Customers added by the agency appear here.');
           }
-          return LayoutBuilder(builder: (context, box) {
-          final wide = box.maxWidth >= 1180;   // the Last invoice column only when there is room; it is always on the profile and on the cards
-          final cols = [const TableCol('Customer ID', flex: 4), const TableCol('Customer', flex: 2), const TableCol('Shop / business', flex: 3), const TableCol('Contact', flex: 3), const TableCol('Route', flex: 2),
-            if (staff) const TableCol('Outstanding', flex: 3, right: true), if (staff) const TableCol('Credit balance', flex: 3, right: true), if (staff) const TableCol('Payment', flex: 3), const TableCol('Status', flex: 2), if (wide) const TableCol('Last invoice', flex: 2)];
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            TableHead(columns: cols, minWidth: _customerTableMin),
-            for (final c in items) Padding(padding: const EdgeInsets.only(bottom: 10), child: AdaptiveRow(
-              columns: cols, minWidth: _customerTableMin, onTap: () => context.go('/customers/${c['id']}'),
-              cells: [Text(s(c['customerCode'])), _OwnerCell(c), _ShopCell(c), Text(s(c['phone'])), Text(s(c['routeName'], 'No route')),
-                if (staff) _Amount(c['outstanding']), if (staff) _Amount(c['creditBalance'], credit: true), if (staff) _PaymentChip(c), StatusChip.status(s(c['status'], '')),
-                if (wide) Text(c['lastInvoiceDate'] == null ? 'No invoice yet' : dateText(c['lastInvoiceDate']))],
-              narrow: _NarrowCard(c, staff),
-            )),
+            _CardGrid(items: items, staff: staff),
             _Pager(offset: _offset, limit: _limit, total: n(d['total']), onPage: (o) => setState(() => _offset = o)),
           ]);
-          });
         }),
       ]),
     );
@@ -175,17 +164,6 @@ String _addressOf(Map c) => [c['address'], c['city']].map(_real).whereType<Strin
 
 /// A record imported without a value can hold a placeholder dash. That is "not recorded", not a name or an address, so it is never shown as one.
 String? _real(Object? v) { final t = '${v ?? ''}'.trim(); return t.isEmpty || RegExp(r'^[-–—.\s]+$').hasMatch(t) ? null : t; }
-
-/// The customer (owner) name, or a quiet "Not recorded" when the record has none.
-class _OwnerCell extends StatelessWidget {
-  final Map c;
-  const _OwnerCell(this.c);
-  @override
-  Widget build(BuildContext context) { final o = _real(c['ownerName']); return Text(o ?? 'Not recorded', style: o == null ? const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5) : const TextStyle(fontWeight: FontWeight.w600)); }
-}
-
-/// The table needs this much width for its columns (about 920 px of list); narrower lists (tablet, small laptop window) show the cards instead of squeezed columns.
-const double _customerTableMin = 920;
 
 /// Where this customer stands on payment, read only from the two figures the server already sent (nothing is calculated here): dues, credit, settled, or no invoice yet.
 /// Null balances (not available) show a dash rather than a made-up "settled".
@@ -230,33 +208,150 @@ class _SoftAsync extends StatelessWidget {
   }
 }
 
-/// Shop name with the address under it (the wide list).
-class _ShopCell extends StatelessWidget {
-  final Map c;
-  const _ShopCell(this.c);
+
+// ───────────────────────── List: summary grid and customer cards ─────────────────────────
+
+/// The four summary tiles: two per row on a phone (one only when two genuinely cannot fit), four on a wide screen. Tiles in a row share one height.
+class _StatGrid extends StatelessWidget {
+  final List<Widget> Function(bool dense) tiles; final int wideCols;
+  const _StatGrid({required this.tiles, this.wideCols = 4});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final w = box.maxWidth, cols = w < 240 ? 1 : (w < 860 ? 2 : wideCols), gap = w < 600 ? 10.0 : 14.0;
+    final items = tiles(cols == 2);
+    return Column(children: [
+      for (var i = 0; i < items.length; i += cols) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : gap), child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var k = 0; k < cols; k++) ...[if (k > 0) SizedBox(width: gap), Expanded(child: i + k < items.length ? items[i + k] : const SizedBox())],
+      ]))),
+    ]);
+  });
+}
+
+/// Customer cards: one column on a phone, two from 760 px, three on a very wide screen; cards in a row share one height.
+class _CardGrid extends StatelessWidget {
+  final List<Json> items; final bool staff;
+  const _CardGrid({required this.items, required this.staff});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final w = box.maxWidth, cols = w >= 1700 ? 3 : (w >= 760 ? 2 : 1), gap = w < 480 ? 10.0 : 12.0, cardWidth = (w - gap * (cols - 1)) / cols;
+    return Column(children: [
+      for (var i = 0; i < items.length; i += cols) Padding(padding: EdgeInsets.only(bottom: gap), child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var k = 0; k < cols; k++) ...[if (k > 0) SizedBox(width: gap), Expanded(child: i + k < items.length ? _CustomerCard(items[i + k], staff, cardWidth) : const SizedBox())],
+      ]))),
+    ]);
+  });
+}
+
+/// The first letter of the customer or store name, upper-cased; null when there is no name to take it from.
+String? customerInitial(Object? name) {
+  final t = _real(name?.toString());
+  if (t == null) return null;
+  final cleaned = t.replaceFirst(RegExp(r'^[^\p{L}\p{N}]+', unicode: true), '');
+  final src = cleaned.isEmpty ? t : cleaned;
+  return String.fromCharCode(src.runes.first).toUpperCase();
+}
+
+/// One of four greens, fixed by the initial itself, so a customer keeps the same colour on every rebuild and every device.
+int avatarTone(String? initial) => initial == null ? 0 : initial.runes.first % 4;
+const _avatarColors = [Color(0xFF0D6E49), Color(0xFF0B6812), Color(0xFF0F766E), Color(0xFF3F7D2A)];
+
+class _Avatar extends StatelessWidget {
+  final String? name; final double size;
+  const _Avatar(this.name, {this.size = 42});
+  @override
+  Widget build(BuildContext context) {
+    final i = customerInitial(name);
+    return ExcludeSemantics(child: Container(key: const ValueKey('customer-avatar'), width: size, height: size, alignment: Alignment.center,
+      decoration: BoxDecoration(color: _avatarColors[avatarTone(i)], shape: BoxShape.circle),
+      child: i == null ? Icon(Icons.storefront_outlined, size: size * .48, color: Colors.white) : Text(i, style: TextStyle(color: Colors.white, fontSize: size * .43, fontWeight: FontWeight.w700, height: 1))));
+  }
+}
+
+const _cardLine = Color(0xFFE4E1D6);
+
+/// A labelled value with a small icon: Owner, Phone, Route, Address. A missing value reads "Not recorded", never a blank.
+class _Info extends StatelessWidget {
+  final IconData icon; final String label; final String? value;
+  const _Info(this.icon, this.label, this.value);
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-    Text(s(c['shopName'])),
-    if (_addressOf(c).isNotEmpty) Text(_addressOf(c), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis),
+    Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 13, color: const Color(0xFF5E8A68)), const SizedBox(width: 5),
+      Flexible(child: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .2, color: InaivoColors.inkMuted)))]),
+    const SizedBox(height: 3),
+    Text(value ?? 'Not recorded', style: value == null ? const TextStyle(fontSize: 13, fontStyle: FontStyle.italic, color: InaivoColors.inkMuted) : const TextStyle(fontSize: 13.5, height: 1.35, color: InaivoColors.ink)),
   ]);
 }
 
-class _NarrowCard extends StatelessWidget {
-  final Json c; final bool staff;
-  const _NarrowCard(this.c, this.staff);
+/// One figure in the financial strip. Money owed or held gets a soft tint and a word ("Due" / "Credit"); a zero balance stays neutral.
+class _Fin extends StatelessWidget {
+  final String label; final Widget value; final Color bg, border, labelColor;
+  const _Fin(this.label, this.value, {this.bg = Colors.white, this.border = _cardLine, this.labelColor = InaivoColors.inkMuted});
   @override
-  Widget build(BuildContext context) => Card(margin: EdgeInsets.zero, child: InkWell(borderRadius: BorderRadius.circular(14), onTap: () => context.go('/customers/${c['id']}'), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Row(children: [Expanded(child: Text(s(c['shopName']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5), maxLines: 2, overflow: TextOverflow.ellipsis)), const SizedBox(width: 8), StatusChip.status(s(c['status'], ''))]),
-    const SizedBox(height: 2), Text('${_real(c['ownerName']) ?? 'Owner not recorded'} · ${s(c['customerCode'])}', style: const TextStyle(color: InaivoColors.inkMuted)),
-    const SizedBox(height: 6), Text('${s(c['phone'])} · ${s(c['routeName'], 'No route')}'),
-    if (_addressOf(c).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_addressOf(c), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5), maxLines: 2, overflow: TextOverflow.ellipsis)),
-    if (staff) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 18, runSpacing: 6, children: [
-      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [const Text('Outstanding', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12)), _Amount(c['outstanding'])]),
-      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [const Text('Credit balance', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12)), _Amount(c['creditBalance'], credit: true)]),
-      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [const Text('Payment', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12)), const SizedBox(height: 2), _PaymentChip(c)]),
-    ])),
-    Padding(padding: const EdgeInsets.only(top: 6), child: Text(c['lastInvoiceDate'] == null ? 'No invoice yet' : 'Last invoice ${dateText(c['lastInvoiceDate'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
-  ]))));
+  Widget build(BuildContext context) => Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9), decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(10)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .2, color: labelColor)), const SizedBox(height: 4), value]));
+}
+
+class _Money extends StatelessWidget {
+  final Object? value; final bool credit;
+  const _Money(this.value, {this.credit = false});
+  @override
+  Widget build(BuildContext context) {
+    if (value == null) return const Text('—', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 15));
+    final has = (num.tryParse('$value') ?? 0) > 0;
+    final color = !has ? const Color(0xFF334139) : credit ? const Color(0xFF067647) : const Color(0xFFB42318);
+    return Wrap(spacing: 6, runSpacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Text(money(value), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+      if (has) Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1), decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(99)),
+        child: Text(credit ? 'Credit' : 'Due', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: .2, color: color))),
+    ]);
+  }
+}
+
+class _CustomerCard extends StatelessWidget {
+  final Json c; final bool staff; final double width;   // the card's outer width, from the grid (a LayoutBuilder cannot sit inside the grid's equal-height rows)
+  const _CustomerCard(this.c, this.staff, this.width);
+  @override
+  Widget build(BuildContext context) {
+    final name = _real(c['shopName']) ?? _real(c['ownerName']);
+    final owes = (num.tryParse('${c['outstanding']}') ?? 0) > 0, credit = (num.tryParse('${c['creditBalance']}') ?? 0) > 0;
+    final address = _addressOf(c), inner = width - 30;   // minus the 14 px padding on each side and the 1 px border
+    final owner = _Info(Icons.person_outline, 'Owner', _real(c['ownerName'])), phone = _Info(Icons.phone_outlined, 'Phone', _real(c['phone']));
+    final route = _Info(Icons.alt_route, 'Route', s(c['routeName'], 'No route')), addr = _Info(Icons.location_on_outlined, 'Address', address.isEmpty ? null : address);
+    final out = _Fin('Outstanding', _Money(c['outstanding']), bg: owes ? const Color(0xFFFDF4F2) : Colors.white, border: owes ? const Color(0xFFF3D3CC) : _cardLine, labelColor: owes ? const Color(0xFF9A3A2B) : InaivoColors.inkMuted);
+    final cred = _Fin('Credit balance', _Money(c['creditBalance'], credit: true), bg: credit ? const Color(0xFFF1F8F3) : Colors.white, border: credit ? const Color(0xFFCFE6D5) : _cardLine, labelColor: credit ? const Color(0xFF2F6B45) : InaivoColors.inkMuted);
+    final lastInvoice = c['lastInvoiceDate'] == null ? 'No invoice yet' : 'Last invoice ${dateText(c['lastInvoiceDate'])}';
+    return Semantics(container: true, child: Material(color: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: _cardLine)), clipBehavior: Clip.antiAlias,
+      child: InkWell(key: ValueKey('customer-card-${c['id']}'), onTap: () => context.go('/customers/${c['id']}'), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          _Avatar(name), const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(name ?? 'Unnamed customer', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5, height: 1.25)),
+            const SizedBox(height: 2), Text(s(c['customerCode']), style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted)),
+          ])),
+          const SizedBox(width: 8), Align(alignment: Alignment.topRight, child: StatusChip.status(s(c['status'], ''))),
+        ]),
+        const SizedBox(height: 12),
+        Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFF7F6F0), borderRadius: BorderRadius.circular(10)), child: Builder(builder: (context) {
+          if (inner - 24 < 280) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [owner, const SizedBox(height: 10), phone, const SizedBox(height: 10), route, const SizedBox(height: 10), addr]);
+          return Column(children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: owner), const SizedBox(width: 14), Expanded(child: phone)]),
+            const SizedBox(height: 10),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: route), const SizedBox(width: 14), Expanded(child: addr)]),
+          ]);
+        })),
+        if (staff) Padding(padding: const EdgeInsets.only(top: 12), child: Builder(builder: (context) {
+          final pay = _Fin('Payment', Align(alignment: Alignment.centerLeft, child: _PaymentChip(c)));
+          if (inner >= 359) return IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: out), const SizedBox(width: 8), Expanded(child: cred), const SizedBox(width: 8), Expanded(child: pay)]));
+          return Column(children: [
+            IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: out), const SizedBox(width: 8), Expanded(child: cred)])), const SizedBox(height: 8),
+            _Fin('Payment', Row(children: [_PaymentChip(c)])),
+          ]);
+        })),
+        const SizedBox(height: 10), const Divider(height: 1, color: _cardLine), const SizedBox(height: 10),
+        Row(children: [const Icon(Icons.calendar_today_outlined, size: 13, color: Color(0xFF5E8A68)), const SizedBox(width: 6), Expanded(child: Text(lastInvoice, style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)))]),
+      ])))));
+  }
 }
 
 // ───────────────────────── Profile ─────────────────────────
@@ -266,6 +361,145 @@ const _payStatus = <String, (String, Tone)>{'PAID': ('Paid', Tone.good), 'PART_P
 const _verify = <String, (String, Tone)>{'CONFIRMED': ('Verified', Tone.good), 'PENDING': ('Pending verification', Tone.wait), 'REJECTED': ('Rejected', Tone.bad), 'REVERSED': ('Reversed', Tone.bad)};
 const _method = {'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'CHEQUE': 'Cheque', 'CARD': 'Card'};
 Tone _invTone(String s) => switch (s) { 'ISSUED' => Tone.good, 'DRAFT' || 'REVISION_PENDING' => Tone.wait, 'CANCELLED' => Tone.bad, _ => Tone.info };
+
+// ---- Customer details: profile header, identity tiles, click-to-call -------------------------------------------------------------------------
+
+String _fullAddress(Map u) => [u['address'], u['city'], u['state'], u['postalCode']].map(_real).whereType<String>().join(', ');
+
+/// One labelled, softly green-tinted value: an icon, a secondary-colour label and the value. A missing value is shown by the caller as "Not recorded", never a blank.
+class _Tile extends StatelessWidget {
+  final IconData icon; final String label; final Widget child;
+  const _Tile(this.icon, this.label, this.child);
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+    decoration: BoxDecoration(color: const Color(0xFFF4F9F1), border: Border.all(color: const Color(0xFFE1EEDB)), borderRadius: BorderRadius.circular(12)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 13, color: const Color(0xFF5E8A68)), const SizedBox(width: 6),
+        Flexible(child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: InaivoColors.inkMuted)))]),
+      const SizedBox(height: 3),
+      child,
+    ]));
+}
+
+Widget _tileText(String? v, {String none = 'Not recorded'}) => v == null
+  ? Text(none, style: const TextStyle(fontSize: 14, fontStyle: FontStyle.italic, color: InaivoColors.inkMuted))
+  : Text(v, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.4, color: InaivoColors.ink));
+
+/// The phone number as a tap target that opens the phone's dialler with the number filled in. It never places the call itself.
+/// A number that cannot be dialled stays plain text; a missing one reads "Not recorded".
+class PhoneValue extends StatelessWidget {
+  final String? phone;
+  const PhoneValue(this.phone, {super.key});
+  Future<void> _call(BuildContext context, Uri uri) async {
+    var ok = false;
+    try { ok = await dialLauncher(uri); } on Object { ok = false; }
+    if (!ok && context.mounted) notify(context, 'Could not open the phone app.', error: true);
+  }
+  @override
+  Widget build(BuildContext context) {
+    final shown = _real(phone), uri = dialUri(phone);
+    if (shown == null) return _tileText(null);
+    if (uri == null) return _tileText(shown);
+    return Semantics(button: true, label: 'Call $shown', excludeSemantics: true, child: InkWell(
+      key: const ValueKey('customer-phone-link'), borderRadius: BorderRadius.circular(8), onTap: () => _call(context, uri),
+      child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.call_outlined, size: 16, color: InaivoColors.forest), const SizedBox(width: 6),
+        Flexible(child: Text(shown, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: InaivoColors.forest, decoration: TextDecoration.underline, decorationColor: Color(0x660B6812), fontFeatures: [FontFeature.tabularFigures()]))),
+      ]))));
+  }
+}
+
+/// Lays tiles out on [cols] columns; an item with span 2 takes two columns. Rows share a height. Widths are computed, not flexed, so every row lines up.
+class _Spans extends StatelessWidget {
+  final List<(Widget, int)> items; final int cols; final double gap;
+  const _Spans({required this.items, required this.cols, this.gap = 8});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final unit = (box.maxWidth - gap * (cols - 1)) / cols;
+    final rows = <List<(Widget, int)>>[]; var used = 0;
+    for (final it in items) {
+      final span = it.$2.clamp(1, cols);
+      if (rows.isEmpty || used + span > cols) { rows.add([]); used = 0; }
+      rows.last.add((it.$1, span)); used += span;
+    }
+    return Column(children: [
+      for (var r = 0; r < rows.length; r++) Padding(padding: EdgeInsets.only(top: r == 0 ? 0 : gap), child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var k = 0; k < rows[r].length; k++) ...[if (k > 0) SizedBox(width: gap), SizedBox(width: unit * rows[r][k].$2 + gap * (rows[r][k].$2 - 1), child: rows[r][k].$1)],
+      ]))),
+    ]);
+  });
+}
+
+/// The profile band: avatar, name, customer ID and status, the actions, and owner / address tiles. Narrow screens stack it; very narrow screens stack the buttons.
+class _ProfileHeader extends StatelessWidget {
+  final Json u; final List<Widget> actions;
+  const _ProfileHeader(this.u, this.actions);
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final w = box.maxWidth, wide = w >= 720, narrow = w < 330, phone = w < 600;
+    final owner = _real(u['ownerName']), address = _fullAddress(u), name = s(u['shopName']);
+    final ident = Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      _Avatar(_real(u['shopName']) ?? owner, size: phone ? 46 : 54), const SizedBox(width: 12),
+      Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(name, style: InaivoType.textTitle.copyWith(fontSize: phone ? 19 : 22, fontWeight: FontWeight.w700, height: 1.2, color: InaivoColors.forest)),
+        const SizedBox(height: 2),
+        Text(s(u['customerCode']), style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)),
+      ])),
+      const SizedBox(width: 10), StatusChip.status(s(u['status'], '')),
+    ]);
+    final acts = actions.isEmpty ? null : narrow
+      ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (var i = 0; i < actions.length; i++) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 8), child: actions[i])])
+      : wide || actions.length > 2 ? Wrap(spacing: 8, runSpacing: 8, children: actions)   // three buttons (Create Bill, Edit, Deactivate) wrap instead of being squeezed side by side
+      : Row(children: [for (var i = 0; i < actions.length; i++) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: actions[i])]]);
+    final tiles = [(_Tile(Icons.person_outline, 'Owner', _tileText(owner, none: 'Owner not recorded')), 1), (_Tile(Icons.place_outlined, 'Address', _tileText(address.isEmpty ? null : address)), 1)];
+    return Container(
+      width: double.infinity, padding: EdgeInsets.all(phone ? 14 : 18),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.line)),
+      foregroundDecoration: const BoxDecoration(borderRadius: BorderRadius.all(Radius.circular(14)), border: Border(left: BorderSide(color: InaivoColors.forest, width: 4))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (wide) Row(crossAxisAlignment: CrossAxisAlignment.center, children: [Expanded(child: ident), if (acts != null) ...[const SizedBox(width: 16), ConstrainedBox(constraints: BoxConstraints(maxWidth: w * 0.55), child: acts)]])   // the buttons wrap inside this width instead of pushing the header past the edge
+        else ...[ident, if (acts != null) ...[const SizedBox(height: 12), acts]],
+        const SizedBox(height: 14),
+        _Spans(items: tiles, cols: w >= 540 ? 2 : 1, gap: 10),
+      ]),
+    );
+  });
+}
+
+/// Customer identity as labelled tiles in four groups: basic identity, contact, location, record. Two columns on a phone, four on a tablet; on a wide screen the last three groups sit side by side.
+class _IdentityGrid extends StatelessWidget {
+  final Json u;
+  const _IdentityGrid(this.u);
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final w = box.maxWidth, cols = w >= 600 ? 4 : 2, side = w >= 1000;
+    final owner = _real(u['ownerName']), address = _fullAddress(u);
+    String? by(String k, String ts) => '${dateText(u[ts], time: true)}${u[k] != null ? ' by ${u[k]}' : ''}';
+    Widget group(String title, List<(Widget, int)> items, int c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: InaivoColors.forest))),
+      _Spans(items: items, cols: c),
+    ]);
+    final basic = group('Basic identity', [
+      (_Tile(Icons.person_outline, 'Customer name', _tileText(owner)), 1), (_Tile(Icons.storefront_outlined, 'Shop / business', _tileText(_real(u['shopName']))), 1),
+      (_Tile(Icons.tag, 'Customer ID', Text(s(u['customerCode']), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, fontFeatures: [FontFeature.tabularFigures()]))), cols == 2 ? 2 : 1),   // a 16-character ID must not break across lines
+      (_Tile(Icons.verified_outlined, 'Account status', Align(alignment: Alignment.centerLeft, child: StatusChip.status(s(u['status'], '')))), 1),
+      if (u['gstin'] != null) (_Tile(Icons.receipt_long_outlined, 'GSTIN', _tileText(_real(u['gstin']))), 1),
+    ], cols);
+    final contact = group('Contact details', [
+      (_Tile(Icons.call_outlined, 'Phone', PhoneValue('${u['phone'] ?? ''}')), 1), (_Tile(Icons.mail_outline, 'Email', _tileText(_real(u['email']), none: 'Not available')), 1),
+    ], side ? 1 : cols);
+    final location = group('Location', [
+      (_Tile(Icons.place_outlined, 'Address', _tileText(address.isEmpty ? null : address)), 2), (_Tile(Icons.alt_route, 'Assigned route', _tileText(_real(u['routeName']), none: 'No route')), 2),
+    ], side ? 1 : cols);
+    final record = group('Record information', [
+      (_Tile(Icons.event_outlined, 'Created', _tileText(by('createdByName', 'createdAt'))), 2), (_Tile(Icons.update, 'Last updated', _tileText(by('updatedByName', 'updatedAt'))), 2),
+    ], side ? 1 : cols);
+    if (!side) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [basic, const SizedBox(height: 14), contact, const SizedBox(height: 14), location, const SizedBox(height: 14), record]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [basic, const SizedBox(height: 14),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: contact), const SizedBox(width: 14), Expanded(child: location), const SizedBox(width: 14), Expanded(child: record)])]);
+  });
+}
 
 class CustomerDetailScreen extends ConsumerStatefulWidget {
   final String id;
@@ -303,25 +537,19 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         final active = u['status'] == 'ACTIVE';
         final canChangeStatus = me != null && me.can('user:update');   // the database refuses a status change from anyone but an administrator, so office staff are not offered it
         final tabs = <(String, String)>[('invoices', 'Invoice history'), if (staff) ('payments', 'Payment history'), ('orders', 'Order history'), if (admin) ('activity', 'Activity')];
+        final actionButtons = <Widget>[
+          if (me != null && me.can('order:create') && active) FilledButton.icon(key: const Key('profile-create-bill'), style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go(Uri(path: '/create-bill', queryParameters: {'customer': '${u['id']}', 'q': '${u['customerCode']}'}).toString()), icon: const Icon(Icons.add_shopping_cart), label: const Text('Create Bill')),
+          if (canEdit) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.push('/users/${u['userId']}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit profile')),
+          if (canChangeStatus) active
+            ? OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44), foregroundColor: InaivoColors.brick), onPressed: _busy ? null : () => _setStatus('INACTIVE', s(u['shopName'])), child: const Text('Deactivate'))
+            : FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _setStatus('ACTIVE', s(u['shopName'])), child: const Text('Activate')),
+        ];
         return PageScaffold(
           title: s(u['shopName']), subtitle: '${(_real(u['ownerName']) ?? 'Owner not recorded')} · ${s(u['customerCode'])}', crumbs: [('Customers', '/customers'), (s(u['shopName']), null)],
-          actions: [
-            StatusChip.status(s(u['status'], '')),
-            if (me != null && me.can('order:create') && active) FilledButton.icon(key: const Key('profile-create-bill'), style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go(Uri(path: '/create-bill', queryParameters: {'customer': '${u['id']}', 'q': '${u['customerCode']}'}).toString()), icon: const Icon(Icons.add_shopping_cart), label: const Text('Create Bill')),
-            if (canEdit) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.push('/users/${u['userId']}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit profile')),
-            if (canChangeStatus) active
-              ? OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44), foregroundColor: InaivoColors.brick), onPressed: _busy ? null : () => _setStatus('INACTIVE', s(u['shopName'])), child: const Text('Deactivate'))
-              : FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _setStatus('ACTIVE', s(u['shopName'])), child: const Text('Activate')),
-          ],
+          header: _ProfileHeader(u, actionButtons),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (!active) Padding(padding: const EdgeInsets.only(bottom: 12), child: InfoBanner(tone: Tone.wait, text: 'This customer is ${s(u['status'], '').toLowerCase()}. They cannot sign in, and the account stays in history.')),
-            SectionCard(title: 'Customer identity', child: FactList([
-              ('Customer name', txt(u['ownerName'])), ('Shop / business', txt(u['shopName'])), ('Customer ID', txt(u['customerCode'])), ('Phone', txt(u['phone'])), ('Email', txt(u['email'], empty: 'Not available')),
-              ('Address', txt([u['address'], u['city'], u['state'], u['postalCode']].where((x) => x != null && '$x'.isNotEmpty).join(', '))), if (u['gstin'] != null) ('GSTIN', txt(u['gstin'])),
-              ('Assigned route', txt(u['routeName'], empty: 'No route')), ('Account status', Align(alignment: Alignment.centerLeft, child: StatusChip.status(s(u['status'], '')))),
-              ('Created', txt('${dateText(u['createdAt'], time: true)}${u['createdByName'] != null ? ' by ${u['createdByName']}' : ''}')),
-              ('Last updated', txt('${dateText(u['updatedAt'], time: true)}${u['updatedByName'] != null ? ' by ${u['updatedByName']}' : ''}')),
-            ])),
+            SectionCard(title: 'Customer identity', child: _IdentityGrid(u)),
             if (staff) ...[const SizedBox(height: 16), _Financials(id: widget.id), const SizedBox(height: 16), _Outstanding(id: widget.id)],
             const SizedBox(height: 16),
             SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -350,13 +578,13 @@ class _Financials extends ConsumerWidget {
         final due = (num.tryParse('${f['outstanding']}') ?? 0) > 0, credit = (num.tryParse('${f['creditBalance']}') ?? 0) > 0;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('Financial overview', style: InaivoType.textHeading.copyWith(fontSize: 17))),
-          ResponsiveGrid(maxColumns: 3, tabletColumns: 2, phoneColumns: 1, children: [
-            StatTile('Total invoiced', money(f['totalInvoiced']), Icons.description_outlined, hint: cnt(f['issuedInvoiceCount'], 'issued invoice')),
-            StatTile('Total amount paid', money(f['totalPaid']), Icons.check_circle_outline, hint: 'Confirmed payments received', valueColor: InaivoColors.forest),
-            StatTile('Outstanding balance', money(f['outstanding']), Icons.currency_rupee, hint: '${cnt(f['outstandingInvoiceCount'], 'unpaid invoice')}. Owed to the agency.', tone: StatTone.danger, valueColor: due ? InaivoColors.brick : null),
-            StatTile('Credit balance', money(f['creditBalance']), Icons.account_balance_wallet_outlined, hint: 'Held for the customer. Owed to them, not by them.', tone: StatTone.custInfo, valueColor: credit ? InaivoColors.forest : null),
-            StatTile('Credit limit (configured)', f['creditLimit'] == null ? 'Not set' : money(f['creditLimit']), Icons.shield_outlined, tone: StatTone.slate, hint: 'Saved on the profile. Not enforced by the workflow, so credit used and remaining are not calculated.'),
-            StatTile('Awaiting verification', money(f['awaitingVerification']), Icons.schedule, hint: '${cnt(f['awaitingVerificationCount'], 'payment')}, not counted as received yet', tone: StatTone.amber),
+          _StatGrid(wideCols: 3, tiles: (dense) => [
+            StatTile('Total invoiced', money(f['totalInvoiced']), Icons.description_outlined, hint: cnt(f['issuedInvoiceCount'], 'issued invoice'), dense: dense, hintLines: 6),
+            StatTile('Total amount paid', money(f['totalPaid']), Icons.check_circle_outline, hint: 'Confirmed payments received', valueColor: InaivoColors.forest, dense: dense, hintLines: 6),
+            StatTile('Outstanding balance', money(f['outstanding']), Icons.currency_rupee, hint: '${cnt(f['outstandingInvoiceCount'], 'unpaid invoice')}. Owed to the agency.', tone: StatTone.danger, valueColor: due ? InaivoColors.brick : null, dense: dense, hintLines: 6),
+            StatTile('Credit balance', money(f['creditBalance']), Icons.account_balance_wallet_outlined, hint: 'Held for the customer. Owed to them, not by them.', tone: StatTone.custInfo, valueColor: credit ? InaivoColors.forest : null, dense: dense, hintLines: 6),
+            StatTile('Credit limit (configured)', f['creditLimit'] == null ? 'Not set' : money(f['creditLimit']), Icons.shield_outlined, tone: StatTone.slate, hint: 'Saved on the profile. Not enforced by the workflow, so credit used and remaining are not calculated.', dense: dense, hintLines: 6),
+            StatTile('Awaiting verification', money(f['awaitingVerification']), Icons.schedule, hint: '${cnt(f['awaitingVerificationCount'], 'payment')}, not counted as received yet', tone: StatTone.amber, dense: dense, hintLines: 6),
           ]),
           if (n(f['draftInvoiceCount']) > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Not included above: ${cnt(f['draftInvoiceCount'], 'draft invoice')} worth ${money(f['draftInvoiceTotal'])}.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13))),
           if (f['definitions'] is Map) ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('How these numbers are worked out', style: TextStyle(fontSize: 13.5)), children: [

@@ -10,32 +10,30 @@ from app.security.principal import Principal
 
 
 def can_work_route(db: Session, principal: Principal, route_id: UUID) -> bool:
-    """The one question every route-scoped operation asks. Staff may see every route. A salesman may work a route only if the database says so:
-    his current assignment is that route (SPECIFIC) or ALL, and for ALL the route must be active. Routes created later are covered automatically."""
+    """The one question every route-scoped operation asks. Staff may see every route. Every salesman may work every ACTIVE route (there is no per-salesman route),
+    including routes created later."""
     if principal.is_staff:
         return True
     if principal.role != "SALESMAN":
         return False
-    return bool(db.execute(text("select app_salesman_has_route(:r)"), {"r": route_id}).scalar())
+    return db.execute(text("select 1 from routes where id = :r and active"), {"r": route_id}).first() is not None
 
 
 _LIST_SQL = """
 select r.id, r.route_name as name, r.route_code as code, r.description, r.active, r.vehicle_id, v.vehicle_name, r.responsible_user_id, ru.full_name as responsible_name,
        (select count(*) from route_stops s where s.route_id = r.id)::int as stop_count,
-       (select count(*) from customer_route_assignments a where a.route_id = r.id and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date))::int as customer_count,
-       coalesce((select array_agg(u.full_name order by u.full_name) from salesman_route_assignments sa join users u on u.id = sa.salesman_id
-                  where sa.route_id = r.id and sa.assignment_mode = 'SPECIFIC' and sa.effective_from <= current_date and (sa.effective_to is null or sa.effective_to >= current_date)), '{}') as salesman_names
+       (select count(*) from customer_route_assignments a where a.route_id = r.id and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date))::int as customer_count
 from routes r left join vehicles v on v.id = r.vehicle_id left join users ru on ru.id = r.responsible_user_id
 """
 
 
 def list_routes(db: Session, principal: Principal) -> list[dict]:
-    """Staff see every route (with its active flag); a salesman sees only the active routes he is assigned to, never the others."""
-    where = "" if principal.is_staff else " where r.active and app_salesman_has_route(r.id)"
+    """Staff see every route (with its active flag); a salesman sees every ACTIVE route."""
+    where = "" if principal.is_staff else " where r.active"
     rows = [dict(r) for r in db.execute(text(_LIST_SQL + where + " order by r.route_name")).mappings()]
-    if not principal.is_staff:   # a salesman sees his route and its vehicle, not who else works it or who is responsible
+    if not principal.is_staff:   # a salesman sees every active route, its vehicle and its customer count, but not who is responsible
         for r in rows:
-            r["salesman_names"], r["responsible_user_id"], r["responsible_name"], r["customer_count"] = [], None, None, 0
+            r["responsible_user_id"], r["responsible_name"] = None, None
     return rows
 
 
@@ -51,17 +49,13 @@ def get_route(db: Session, principal: Principal, route_id: UUID) -> dict:
     if row is None:
         raise not_found("Route")
     if not can_work_route(db, principal, route_id):
-        raise forbidden("You are not assigned to this route")
+        raise forbidden("This route is not active")
     out = dict(row)
     out["stops"] = [dict(s) for s in db.execute(text("""select s.id, s.sequence, s.stop_name as name, s.area, s.notes, s.customer_id, c.shop_name as customer_name,
                                                                nullif(concat_ws(', ', c.address, c.city), '') as address
                                                         from route_stops s left join customers c on c.id = s.customer_id where s.route_id = :r order by s.sequence"""), {"r": route_id}).mappings()]
-    if principal.is_staff:
-        out["salesmen"] = [dict(x) for x in db.execute(text("""select u.id, u.full_name, u.phone from salesman_route_assignments sa join users u on u.id = sa.salesman_id
-                                                               where sa.route_id = :r and sa.assignment_mode = 'SPECIFIC' and sa.effective_from <= current_date
-                                                               and (sa.effective_to is null or sa.effective_to >= current_date) order by u.full_name"""), {"r": route_id}).mappings()]
-    else:
-        out.update({"salesmen": [], "salesman_names": [], "responsible_user_id": None, "responsible_name": None, "customer_count": 0})
+    if not principal.is_staff:
+        out.update({"responsible_user_id": None, "responsible_name": None})
     return out
 
 
@@ -132,31 +126,11 @@ def set_stops(db: Session, principal: Principal, route_id: UUID, req) -> dict:
     return get_route(db, principal, route_id)
 
 
-def assign_salesman(db: Session, principal: Principal, route_id: UUID, salesman_id: UUID | None, remove: bool = False) -> dict:
-    """Uses the same dated-assignment rule as the user screens: a salesman has ONE current route (or ALL); this closes the old row, never overwrites history."""
-    from app.services.users import _set_salesman_route
-    if db.execute(text("select 1 from routes where id = :r"), {"r": route_id}).first() is None:
-        raise not_found("Route")
-    if db.execute(text("select 1 from users where id = :u and role = 'SALESMAN' and status = 'ACTIVE'"), {"u": salesman_id}).first() is None:
-        raise bad_request("SALESMAN_NOT_FOUND", "Choose an active salesman")
-    if remove:
-        mine = db.execute(text("""select 1 from salesman_route_assignments where salesman_id = :s and route_id = :r and assignment_mode = 'SPECIFIC'
-                                  and (effective_to is null or effective_to >= current_date)"""), {"s": salesman_id, "r": route_id}).first()
-        if mine is None:
-            raise bad_request("NOT_ASSIGNED", "This salesman is not assigned to this route")
-        _set_salesman_route(db, salesman_id, None)
-    else:
-        _set_salesman_route(db, salesman_id, "SPECIFIC", route_id)
-    audit(db, actor_id=principal.user_id, action="route.salesman_removed" if remove else "route.salesman_assigned", entity_type="route", entity_id=route_id, detail={"salesman_id": str(salesman_id)})
-    db.commit()
-    return get_route(db, principal, route_id)
-
-
 def route_customers(db: Session, principal: Principal, route_id: UUID) -> list[dict]:
     if db.execute(text("select 1 from routes where id = :r"), {"r": route_id}).first() is None:
         raise not_found("Route")
     if not can_work_route(db, principal, route_id):
-        raise forbidden("You are not assigned to this route")
+        raise forbidden("This route is not active")
     rows = db.execute(text("""
         select c.id, c.shop_name, c.owner_name, c.address, c.city, c.postal_code, c.phone, c.latitude, c.longitude
         from customers c join customer_route_assignments a on a.customer_id = c.id

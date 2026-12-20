@@ -11,7 +11,7 @@ import { brandTint, categoryTint } from "../../lib/tag-colors.ts";
 type M = z.infer<typeof MasterOut>;
 const KIND = {
   categories: { title: "Categories", one: "category", icon: "tag", text: "Group products so they are easy to find and filter." },
-  brands: { title: "Brands", one: "brand", icon: "award", text: "The brand names on your products. A brand decides the Category and Manufacturer of every product that uses it." },
+  brands: { title: "Brands", one: "brand", icon: "award", text: "The brand names on your products. A brand decides the Manufacturer of its products and is the default Category suggested for a new product." },
   manufacturers: { title: "Manufacturers", one: "manufacturer", icon: "factory", text: "The companies that make the products you distribute." },
 } as const;
 
@@ -73,7 +73,7 @@ export function MastersPage({ kind }: { kind: keyof typeof KIND }) {
           {kind === "categories" && <TextareaField label="Description" value={desc} onChange={e => setDesc(e.target.value)} />}
           {kind === "brands" && <SelectField label="Category" required placeholder="Select a category" value={cat} onChange={e => setCat(e.target.value)} options={(cats.data ?? []).filter(c => c.active || c.id === cat).map(c => ({ value: c.id, label: c.name }))} />}
           {kind === "brands" && <SelectField label="Manufacturer" required placeholder="Select a manufacturer" value={maker} onChange={e => setMaker(e.target.value)} options={(makers.data ?? []).filter(m => m.active || m.id === maker).map(m => ({ value: m.id, label: m.name }))} />}
-          {kind === "brands" && <Banner tone="info">Every product of this brand takes this Category and Manufacturer automatically{edit !== "new" && edit && edit.productCount > 0 ? `. Saving a change updates the ${edit.productCount} product${edit.productCount === 1 ? "" : "s"} using it (prices, stock and images are untouched)` : ""}.</Banner>}
+          {kind === "brands" && <Banner tone="info">Every product of this brand takes this Manufacturer automatically; the Category is only the default suggested when a new product is added. A product keeps the category it has{edit !== "new" && edit && edit.productCount > 0 ? `. Saving a changed Manufacturer updates the ${edit.productCount} product${edit.productCount === 1 ? "" : "s"} using it (prices, stock and images are untouched)` : ""}.</Banner>}
           {can("master:deactivate") && <label className="x-check"><input type="checkbox" checked={active} onChange={e => setActive(e.target.checked)} /><span>Active <span className="muted small">(an inactive {k.one} cannot be chosen for new products; existing products keep it)</span></span></label>}
           {save.error && <Banner tone="danger">{errorText(save.error)}</Banner>}
         </div>

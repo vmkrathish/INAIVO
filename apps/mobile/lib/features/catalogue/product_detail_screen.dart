@@ -8,6 +8,8 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import 'catalogue_api.dart';
 import 'price_dialogs.dart';
+import 'product_kit.dart';
+import '../dashboard/dash_kit.dart' show DashTone;
 
 class ProductDetailScreen extends ConsumerStatefulWidget {
   final String id;
@@ -36,11 +38,15 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   Widget build(BuildContext context) {
     final me = ref.watch(authUserProvider)!, staff = me.can('product:write'), admin = me.can('product:approve');
     final q = ref.watch(productProvider(widget.id));
+    final p = q.valueOrNull;
     return PageScaffold(
-      title: q.valueOrNull?['name'] as String? ?? 'Product', subtitle: q.valueOrNull?['productCode'] as String?,
-      actions: [
-        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products'), icon: const Icon(Icons.arrow_back), label: const Text('Products')),
-        if (staff && q.hasValue) ..._actions(q.value!, admin),
+      title: p?['name'] as String? ?? 'Product', subtitle: p?['productCode'] as String?,
+      header: p == null ? null : _Hero(p: p, actions: [
+        OutlinedButton.icon(key: const ValueKey('back-to-products'), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products'), icon: const Icon(Icons.arrow_back), label: const Text('Back to Products')),
+        if (staff) ..._actions(p, admin),
+      ]),
+      actions: p != null ? const [] : [
+        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products'), icon: const Icon(Icons.arrow_back), label: const Text('Back to Products')),
       ],
       child: AsyncView<Map<String, dynamic>>(
         value: q, onRetry: () => ref.invalidate(productProvider(widget.id)),
@@ -53,7 +59,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     final id = widget.id, status = p['status'] as String;
     ButtonStyle s({bool danger = false}) => OutlinedButton.styleFrom(minimumSize: const Size(0, 44), foregroundColor: danger ? InaivoColors.brick : null);
     return [
-      OutlinedButton.icon(style: s(), onPressed: _busy ? null : () => context.go('/products/$id/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+      FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => context.go('/products/$id/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
       OutlinedButton.icon(style: s(), onPressed: _busy ? null : _image, icon: const Icon(Icons.image_outlined), label: Text(p['imageFileId'] != null ? 'Replace image' : 'Add image')),
       OutlinedButton.icon(style: s(), onPressed: _busy ? null : () => showPriceDialog(context, ref, p), icon: const Icon(Icons.currency_rupee), label: const Text('Propose price')),
       if (admin && status == 'PENDING') ...[
@@ -75,6 +81,36 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   }
 }
 
+/// The page header: image, name, code, approval status, category and brand, and the actions this role may use.
+class _Hero extends StatelessWidget {
+  final Map<String, dynamic> p; final List<Widget> actions;
+  const _Hero({required this.p, required this.actions});
+  @override
+  Widget build(BuildContext context) {
+    final status = p['status'] as String, t = DashTone.green, phone = MediaQuery.sizeOf(context).width < 600;
+    final name = '${p['name']}';
+    final head = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [StatusChip.status(status), Text('${p['productCode']}', style: const TextStyle(color: InaivoColors.inkMuted, fontWeight: FontWeight.w600))]),
+      const SizedBox(height: 6),
+      Text(name, key: const ValueKey('product-name'), style: TextStyle(fontSize: phone ? 21 : 25, fontWeight: FontWeight.w700, color: InaivoColors.forest, height: 1.2)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 6, children: [
+        if (p['category'] != null && '${p['category']}'.isNotEmpty) KeyedSubtree(key: const ValueKey('chip-category'), child: CategoryTag('${p['category']}')),
+        if (p['brand'] != null && '${p['brand']}'.isNotEmpty) KeyedSubtree(key: const ValueKey('chip-brand'), child: BrandTag('${p['brand']}')),
+      ]),
+      if (p['description'] != null && '${p['description']}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${p['description']}', style: const TextStyle(color: InaivoColors.inkMuted))),
+    ]);
+    return Container(key: const ValueKey('product-header'), width: double.infinity, padding: EdgeInsets.all(phone ? 14 : 20), decoration: BoxDecoration(color: t.bg, borderRadius: BorderRadius.circular(16), border: Border.all(color: t.border)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          StoredImage(fileId: p['imageFileId'] as String?, name: name, size: phone ? 72 : 96), SizedBox(width: phone ? 12 : 18), Expanded(child: head),
+        ]),
+        const SizedBox(height: 14),
+        Wrap(key: const ValueKey('product-actions'), spacing: 8, runSpacing: 8, children: actions),
+      ]));
+  }
+}
+
 /// The shared banner (kit.dart InfoBanner), spaced for a stack of notices on this page.
 class _Banner extends StatelessWidget {
   final Tone tone; final Widget child;
@@ -88,10 +124,6 @@ class _Body extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = p['status'] as String, pending = p['pendingPrice'] as Map<String, dynamic>?, changes = (p['pendingChangeRequests'] as num?)?.toInt() ?? 0;
-    Widget price(String k, String v, {String? hint, bool accent = false}) => SizedBox(width: 210, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(k, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)), const SizedBox(height: 2),
-      Text(v, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: accent ? InaivoColors.forest : null)),
-      if (hint != null) Text(hint, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5))]));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (status == 'PENDING') const _Banner(Tone.wait, Text('Waiting for approval. Customers and salesmen cannot see this product until an administrator approves it.')),
       if (status == 'REJECTED') _Banner(Tone.bad, Text('Rejected${p['rejectionReason'] != null ? ': ${p['rejectionReason']}' : '.'}${staff ? ' Edit the product and it goes back for approval.' : ''}')),
@@ -109,27 +141,33 @@ class _Body extends ConsumerWidget {
           FilledButton(onPressed: busy || pending['retailerCasePrice'] == null ? null : () => run(() => ref.read(apiProvider).post('/prices/${pending['id']}/approve'), 'Price approved and now in effect.'), child: const Text('Approve price')),
         ],
       ])),
-      ResponsiveGrid(maxColumns: 2, children: [
-        SectionCard(title: 'Pricing', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [StoredImage(fileId: p['imageFileId'] as String?, name: '${p['name']}', size: 84), const SizedBox(width: 16), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            StatusChip.status(status), if (p['description'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${p['description']}'))]))]),
-          const SizedBox(height: 18),
-          Wrap(spacing: 20, runSpacing: 16, children: [
-            price('Pieces per case', '${p['piecesPerCase'] ?? '—'}'),
-            price('Individual piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp'])),
-            price('Total case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp']), hint: 'piece MRP × pieces per case'),
-            price('Retailer selling price / case', p['retailerCasePrice'] == null ? pendingRetailerPrice : money(p['retailerCasePrice']), accent: true, hint: p['priceEffectiveFrom'] == null ? null : 'in effect since ${dateText(p['priceEffectiveFrom'])}'),
-          ]),
-          if (p['retailerCasePrice'] == null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('No approved price yet${pending != null ? ' (one is waiting for approval)' : ''}.', style: const TextStyle(color: InaivoColors.inkMuted))),
-        ])),
-        SectionCard(title: 'Details', child: FactList([
-          ('Product code', txt(p['productCode'])), ('Category', _tag(p['category'], category: true)), ('Brand', _tag(p['brand'])), ('Manufacturer', txt(p['manufacturer'])),
-          ('Barcode', txt(p['barcode'])), ('HSN code', txt(p['hsnCode'])), ('Tax rate', txt(p['taxRate'] == null ? null : '${p['taxRate']}%')),
-        ])),
-      ]),
+      const SizedBox(height: 4),
+      ProdSection(tone: DashTone.green, icon: Icons.currency_rupee, title: 'Pricing overview', subtitle: p['priceEffectiveFrom'] == null ? null : 'Current prices in effect since ${dateText(p['priceEffectiveFrom'])}.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        PTiles(key: const ValueKey('pricing-panel'), [
+          PTile('Pieces per case', '${p['piecesPerCase'] ?? '—'}', tone: DashTone.blue),
+          PTile('Individual piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp']), tone: DashTone.slate),
+          PTile('Total case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp']), hint: 'piece MRP × pieces per case', tone: DashTone.slate),
+          PTile('Retailer selling price / case', p['retailerCasePrice'] == null ? pendingRetailerPrice : money(p['retailerCasePrice']), big: true, tone: p['retailerCasePrice'] == null ? DashTone.amber : DashTone.green, hint: p['priceEffectiveFrom'] == null ? null : 'in effect since ${dateText(p['priceEffectiveFrom'])}'),
+        ]),
+        if (p['retailerCasePrice'] == null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('No approved price yet${pending != null ? ' (one is waiting for approval)' : ''}.', style: TextStyle(color: DashTone.amber.fg))),
+        if (status == 'INACTIVE') Padding(padding: const EdgeInsets.only(top: 12), child: Container(key: const ValueKey('inactive-pricing-warning'), width: double.infinity, padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: DashTone.red.bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: DashTone.red.border)),
+          child: Text('This product is inactive. Its prices are kept but it is not offered to customers or salesmen.', style: TextStyle(color: DashTone.red.fg)))),
+      ])),
+      const SizedBox(height: 14),
+      LayoutBuilder(builder: (context, c) {
+        final groups = <Widget>[
+          InfoGroup(tone: DashTone.blue, icon: Icons.inventory_2_outlined, title: 'Identification', rows: [('Product code', txt(p['productCode'])), ('Product name', txt(p['name'])), ('Barcode', txt(p['barcode']))]),
+          InfoGroup(tone: DashTone.purple, icon: Icons.account_tree_outlined, title: 'Classification, brand and manufacturer', rows: [('Category', _tag(p['category'], category: true)), ('Brand', _tag(p['brand'])), ('Manufacturer', txt(p['manufacturer']))],
+            note: 'The Category and Manufacturer follow the Brand.'),
+          InfoGroup(tone: DashTone.amber, icon: Icons.receipt_long_outlined, title: 'HSN and tax', rows: [('HSN code', txt(p['hsnCode'])), ('Tax rate', txt(p['taxRate'] == null ? null : '${p['taxRate']}%'))]),
+        ];
+        Widget col(List<Widget> w) => Column(children: [for (var i = 0; i < w.length; i++) ...[if (i > 0) const SizedBox(height: 14), w[i]]]);
+        if (c.maxWidth < 720) return col(groups);
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: col([groups[0], groups[2]])), const SizedBox(width: 14), Expanded(child: col([groups[1]]))]);   // two columns, no equal-height rows, so a long value never stretches its neighbour
+      }),
       if (staff) ...[
-        const SizedBox(height: 16),
-        SectionCard(title: 'Price history', subtitle: 'Every price change is kept as a dated version.', child: _History(id: p['id'] as String)),
+        const SizedBox(height: 14),
+        ProdSection(tone: DashTone.slate, icon: Icons.history, title: 'Price history', subtitle: 'Every price change is kept as a dated version.', child: _History(id: p['id'] as String)),
       ],
     ]);
   }
@@ -143,11 +181,33 @@ class _History extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => AsyncView<List<Map<String, dynamic>>>(value: ref.watch(pricesProvider(id)), onRetry: () => ref.invalidate(pricesProvider(id)), builder: (rows) => rows.isEmpty
     ? const EmptyState(title: 'No prices yet', icon: Icons.currency_rupee)
-    : Column(children: [for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Piece MRP ${r['pieceMrp'] == null ? '—' : money(r['pieceMrp'])}  ·  Case MRP ${r['caseMrp'] == null ? '—' : money(r['caseMrp'])}  ·  Retailer / case ${r['retailerCasePrice'] == null ? pendingRetailerPrice : money(r['retailerCasePrice'])}'),
-          Text('From ${dateText(r['effectiveFrom'])}${r['effectiveTo'] != null ? ' to ${dateText(r['effectiveTo'])}' : ''}${r['createdByName'] != null ? ' · by ${r['createdByName']}' : ''}${r['rejectionReason'] != null ? ' · rejected: ${r['rejectionReason']}' : ''}',
-            style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
-        const SizedBox(width: 8), StatusChip.status('${r['approvalStatus']}'),
-      ]))]));
+    : Column(key: const ValueKey('price-history'), children: [for (final r in rows) _Version(r)]));
+}
+
+/// One price version as a card: green when approved, amber while pending, red when rejected. Only what the record holds is shown.
+class _Version extends StatelessWidget {
+  final Map<String, dynamic> r;
+  const _Version(this.r);
+  @override
+  Widget build(BuildContext context) {
+    final st = '${r['approvalStatus']}', t = st == 'APPROVED' ? DashTone.green : st == 'REJECTED' ? DashTone.red : DashTone.amber;
+    final inForce = st == 'APPROVED' && r['effectiveTo'] == null;
+    Widget cell(String k, String v) => Padding(padding: const EdgeInsets.only(right: 18, bottom: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(k, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)), Text(v, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))]));
+    final actors = [if (r['createdByName'] != null) 'Proposed by ${r['createdByName']}', if (r['approvedByName'] != null) 'Approved by ${r['approvedByName']}'];
+    return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), width: double.infinity, decoration: BoxDecoration(color: t.bg, borderRadius: BorderRadius.circular(12), border: Border.all(color: t.border)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          StatusChip.status(st), if (inForce) Text('In force', style: TextStyle(color: t.fg, fontWeight: FontWeight.w700, fontSize: 12.5)),
+          Text('From ${dateText(r['effectiveFrom'])}${r['effectiveTo'] != null ? ' to ${dateText(r['effectiveTo'])}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(children: [
+          cell('Piece MRP', r['pieceMrp'] == null ? '—' : money(r['pieceMrp'])), cell('Case MRP', r['caseMrp'] == null ? '—' : money(r['caseMrp'])),
+          cell('Retailer / case', r['retailerCasePrice'] == null ? pendingRetailerPrice : money(r['retailerCasePrice'])),
+        ]),
+        if (actors.isNotEmpty) Text(actors.join(' · '), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+        if (r['rejectionReason'] != null) Text('Rejected: ${r['rejectionReason']}', style: TextStyle(color: DashTone.red.fg, fontSize: 12.5)),
+      ]));
+  }
 }

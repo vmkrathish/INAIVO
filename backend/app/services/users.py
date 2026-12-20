@@ -14,14 +14,10 @@ from app.security.principal import Principal
 
 _LIST_SQL = """
 select u.id, u.full_name, u.phone, u.email, u.role::text as role, u.status::text as status, u.last_login_at, u.created_at, u.must_change_password, u.password_changed_at, u.avatar_file_id,
-       c.shop_name, coalesce(cr.route_name, sr.route_name) as route_name
+       c.shop_name, coalesce(cr.route_name, case when u.role::text = 'SALESMAN' then 'All routes' end) as route_name
 from users u
 left join customers c on c.user_id = u.id
 left join routes cr on cr.id = c.route_id
-left join lateral (select case when a.assignment_mode = 'ALL' then 'All routes' else r.route_name end as route_name
-                   from salesman_route_assignments a left join routes r on r.id = a.route_id
-                   where a.salesman_id = u.id and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date)
-                   order by a.effective_from desc limit 1) sr on true
 """
 _FILTER = """
 where (cast(:role as text) is null or u.role::text = :role) and (cast(:status as text) is null or u.status::text = :status)
@@ -57,37 +53,6 @@ def _set_route(db: Session, kind: str, subject: UUID, route_id: UUID | None) -> 
         db.execute(text(f"update {table} set effective_to = current_date - 1 where id = :i and effective_from < current_date"), {"i": r.id})
     if route_id is not None:
         db.execute(text(f"insert into {table} ({col}, route_id, effective_from) values (:s, :r, current_date)"), {"s": subject, "r": route_id})
-
-
-def _set_salesman_route(db: Session, salesman: UUID, mode: str | None, route_id: UUID | None = None) -> None:
-    """A salesman works ALL active routes or one SPECIFIC route (mode None = no assignment). There is one current assignment at a time; the old row is closed, never
-    overwritten, so the history stays true. ALL is stored as a mode with no route row behind it, and is checked in the database, not only here."""
-    if mode == "SPECIFIC":
-        if route_id is None:
-            raise bad_request("ROUTE_REQUIRED", "Choose the route this salesman is limited to")
-        if not _exists(db, "routes", route_id):
-            raise bad_request("ROUTE_NOT_FOUND", "That route does not exist")
-    current = db.execute(text("select id, assignment_mode, route_id from salesman_route_assignments where salesman_id = :s and (effective_to is null or effective_to >= current_date)"), {"s": salesman}).all()
-    if mode and any(r.assignment_mode == mode and (mode == "ALL" or r.route_id == route_id) for r in current):
-        return
-    for r in current:  # assigned today and replaced today: nothing worth keeping; otherwise close the old row the day before
-        db.execute(text("delete from salesman_route_assignments where id = :i and effective_from >= current_date"), {"i": r.id})
-        db.execute(text("update salesman_route_assignments set effective_to = current_date - 1 where id = :i and effective_from < current_date"), {"i": r.id})
-    if mode:
-        db.execute(text("insert into salesman_route_assignments (salesman_id, route_id, assignment_mode, effective_from) values (:s, :r, :m, current_date)"),
-                   {"s": salesman, "r": route_id if mode == "SPECIFIC" else None, "m": mode})
-
-
-def _salesman_target(req, data: dict) -> tuple[bool, str | None, UUID | None]:
-    """What an update says about a salesman's route: (was it mentioned, mode, route)."""
-    if req.clear_route:
-        return True, None, None
-    if data.get("route_mode") == "ALL":
-        return True, "ALL", None
-    if "route_id" in data or data.get("route_mode") == "SPECIFIC":
-        rid = data.get("route_id")
-        return True, ("SPECIFIC" if rid else None), rid
-    return False, None, None
 
 
 def _set_vehicle(db: Session, salesman: UUID, vehicle_id: UUID | None) -> None:
@@ -139,10 +104,6 @@ def create_user(db: Session, principal: Principal, req) -> Users:
             if req.route_id:
                 _set_route(db, "customer", c.id, req.route_id)
         elif req.role == Role.SALESMAN:
-            if req.route_mode == "ALL":
-                _set_salesman_route(db, user.id, "ALL")
-            elif req.route_id:
-                _set_salesman_route(db, user.id, "SPECIFIC", req.route_id)
             if req.vehicle_id:
                 _set_vehicle(db, user.id, req.vehicle_id)
     except IntegrityError:
@@ -175,13 +136,11 @@ def get_user_detail(db: Session, user_id: UUID) -> dict:
                                "phone": c["phone"], "route_id": c["route_id"], "route_name": c["route_name"], "credit_limit": c["credit_limit"], "status": c["status"],
                                "latitude": float(c["latitude"]) if c["latitude"] is not None else None, "longitude": float(c["longitude"]) if c["longitude"] is not None else None}
     elif out["role"] == "SALESMAN":
-        r = db.execute(text("select a.route_id, r.route_name, a.assignment_mode from salesman_route_assignments a left join routes r on r.id = a.route_id where a.salesman_id = :i "
-                            "and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date) order by a.effective_from desc limit 1"), {"i": user_id}).first()
         v = db.execute(text("select a.vehicle_id, v.registration_number, v.vehicle_name from vehicle_assignments a join vehicles v on v.id = a.vehicle_id where a.salesman_id = :i "
                             "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now()) limit 1"), {"i": user_id}).first()
-        mode = r[2] if r else "NONE"
-        out["salesman"] = {"route_mode": mode, "active_route_count": db.execute(text("select count(*) from routes where active")).scalar_one() if mode == "ALL" else None,
-                           "route_id": r[0] if r else None, "route_name": r[1] if r else None, "vehicle_id": v[0] if v else None,
+        # every salesman works every active route: there is no per-salesman route any more (only the count is shown)
+        out["salesman"] = {"route_mode": "ALL", "active_route_count": db.execute(text("select count(*) from routes where active")).scalar_one(),
+                           "route_id": None, "route_name": None, "vehicle_id": v[0] if v else None,
                            "vehicle_registration": v[1] if v else None, "vehicle_name": v[2] if v else None}
     return out
 
@@ -200,8 +159,8 @@ def update_user(db: Session, principal: Principal, user_id: UUID, req) -> None:
     data = req.model_dump(exclude_unset=True)
     if role != "CUSTOMER" and (req.clear_location or data.get("latitude") is not None):
         raise bad_request("NOT_A_CUSTOMER", "Only a customer has a shop location")
-    if role != "SALESMAN" and data.get("route_mode"):
-        raise bad_request("NOT_A_SALESMAN", "An assignment mode applies to salesmen only")
+    if role != "CUSTOMER" and (data.get("route_id") is not None or req.clear_route):
+        raise bad_request("ROUTE_NOT_ASSIGNABLE", "A route belongs to a customer; every salesman works all active routes")
     if "status" in data and data["status"] != user.status.value:
         if user.id == principal.user_id:
             raise bad_request("SELF_DEACTIVATION", "You cannot deactivate your own account")
@@ -239,9 +198,6 @@ def update_user(db: Session, principal: Principal, user_id: UUID, req) -> None:
                     _set_route(db, "customer", c.id, c.route_id)
                 c.updated_by = principal.user_id
         elif role == "SALESMAN":
-            mentioned, mode, route_id = _salesman_target(req, data)
-            if mentioned:
-                _set_salesman_route(db, user.id, mode, route_id)
             if req.clear_vehicle or "vehicle_id" in data:
                 _set_vehicle(db, user.id, None if req.clear_vehicle else data["vehicle_id"])
         db.flush()

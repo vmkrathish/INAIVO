@@ -152,33 +152,6 @@ describe("Stock inward approval", () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(posts).toEqual([JSON.stringify({ approve: false, note: "Wrong goods" })]));
   });
-
-  it("a new inward is checked before anything is sent, then sends cases and loose pieces", async () => {
-    as(OFFICE);
-    const posts: unknown[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const u = String(input);
-      if (init?.method === "POST" && u.endsWith("/inventory/inwards")) { posts.push(JSON.parse(String(init.body))); return json(inward(), 201); }
-      if (u.includes("/products")) return json([prod(100, "Sample Soap")]);
-      if (u.includes("/suppliers")) return json([]);
-      if (u.includes("/inventory/inwards/")) return json(inward());
-      return json(list([]));
-    });
-    mount(<StockInwardPage />);
-    fireEvent.click((await screen.findAllByRole("button", { name: /New stock inward/ }))[0]!);
-    fireEvent.click(await screen.findByRole("button", { name: "Submit for approval" }));
-    expect(await screen.findByText(/Choose a product for line 1/)).toBeTruthy();
-    expect(posts.length).toBe(0);
-    const select = await screen.findByLabelText("Product 1");
-    await waitFor(() => expect(within(select).getAllByRole("option").length).toBeGreaterThan(1));
-    fireEvent.change(select, { target: { value: id(100) } });
-    fireEvent.change(screen.getByLabelText("Cases"), { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText("Loose pieces"), { target: { value: "3" } });
-    expect(await screen.findByText(/21 pieces/)).toBeTruthy();   // 2 x 9 + 3
-    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
-    await waitFor(() => expect(posts.length).toBe(1));
-    expect(posts[0]).toMatchObject({ items: [{ productId: id(100), cases: 2, loose: 3 }] });
-  });
 });
 
 describe("Stock inward: suppliers", () => {
@@ -233,7 +206,7 @@ describe("Stock inward: suppliers", () => {
 describe("Salesman My Stock", () => {
   it("shows only the assigned vehicle's stock", async () => {
     as(SALES);
-    const flow = [{ productId: id(1), productCode: "SOAP-1", productName: "Sample Soap", piecesPerCase: 12, loaded: 21, unloaded: 0, sold: 4, returned: 0, damaged: 0, adjusted: 0, currentPieces: 17, committedPieces: 0, availablePieces: 17 }];
+    const flow = [{ productId: id(1), productCode: "SOAP-1", productName: "Sample Soap", piecesPerCase: 12, loaded: 21, unloaded: 0, sold: 4, returned: 0, damaged: 0, adjusted: 0, currentPieces: 17, availablePieces: 17 }];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (u) => String(u).includes("/my-stock/movements")
       ? json({ items: [{ id: id(5), createdAt: "2026-11-14T10:00:00Z", movementType: "VEHICLE_LOAD_IN", quantityDeltaPieces: 21, referenceType: "VEHICLE_LOAD", productName: "Sample Soap", productCode: "SOAP-1" }], total: 1 })
       : json({

@@ -11,12 +11,12 @@ export const DecisionStatus = z.enum(["PENDING", "APPROVED", "REJECTED"]);
 
 export const StockRow = z.object({
   productId: Id, productCode: z.string(), productName: z.string(), brand: z.string().nullable(), imageFileId: Id.nullable().optional(), categoryId: Id.nullable().optional(), category: z.string().nullable().optional(), locationId: Id, location: z.string(),
-  piecesPerCase: Int.nullable(), cases: Int, loosePieces: Int, totalPieces: Int, status: StockStatus, lowStockAt: Int, lastMovementAt: When,
+  piecesPerCase: Int.nullable(), cases: Int, loosePieces: Int, totalPieces: Int, status: StockStatus, lowStockAt: Int, lowStockCustom: z.boolean().optional(), lastMovementAt: When,
   pendingInwardPieces: Int, pendingOutPieces: Int, reservedPieces: Int, damagedPieces: Int, availablePieces: Int,
   loadedPieces: Int, soldPieces: Int, returnedPieces: Int, openingPieces: Int, remainingPieces: Int,
 });
 export type StockRow = z.infer<typeof StockRow>;
-export const StockSummary = z.object({ products: Int, outOfStock: Int, low: Int, totalPieces: Int, totalCases: Int.optional(), totalLoosePieces: Int.optional() });
+export const StockSummary = z.object({ products: Int, outOfStock: Int, low: Int, totalPieces: Int, totalCases: Int.optional(), totalLoosePieces: Int.optional(), lowStockDefaultCases: Int.optional() });
 export const StockCategory = z.object({ id: Id.nullable(), name: z.string(), products: Int, totalPieces: Int, low: Int, outOfStock: Int });
 export const StockList = z.object({ items: z.array(StockRow), total: Int, summary: StockSummary, categories: z.array(StockCategory).default([]) });
 export type StockList = z.infer<typeof StockList>;
@@ -89,7 +89,7 @@ export const MyStock = z.object({
   items: z.array(StockRow), summary: StockSummary,
   recent: z.array(z.object({ createdAt: z.string(), movementType: z.string(), quantityDeltaPieces: Int, productName: z.string() })),
   flow: z.array(z.object({ productId: Id, productCode: z.string(), productName: z.string(), piecesPerCase: Int.nullable().optional(), loaded: Int, unloaded: Int, sold: Int, returned: Int,
-    damaged: Int, adjusted: Int, currentPieces: Int, committedPieces: Int, availablePieces: Int })),
+    damaged: Int, adjusted: Int, currentPieces: Int, availablePieces: Int })),
 });
 export type MyStock = z.infer<typeof MyStock>;
 

@@ -1,3 +1,4 @@
+import 'agency_logo_preview.dart';
 import '../payments/payments_pause.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -214,22 +215,24 @@ class _Header extends ConsumerWidget {
     final name = (agency?['displayName'] as String?)?.trim().isNotEmpty == true ? agency!['displayName'] as String : 'Your agency';
     final insets = EdgeInsets.only(top: mq.padding.top, left: showMenu ? mq.padding.left : 0, right: mq.padding.right);
 
-    final agencyChip = InkWell(
-      borderRadius: BorderRadius.circular(99), onTap: (user?.role == 'SALESMAN' || user?.role == 'CUSTOMER') ? null : () => context.go('/agency'),   // only staff can open the Agency Profile; others just see the branding
-      child: Container(
-        constraints: BoxConstraints(maxWidth: phone ? 168 : 280), padding: const EdgeInsets.fromLTRB(5, 4, 12, 4),
-        decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          agency?['logoFileId'] != null
-              ? Container(key: const ValueKey('header-logo'), width: 30, height: 30, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: StoredImage(viewable: false, fileId: '${agency!['logoFileId']}', name: name, size: 30, round: true))
-              : CircleAvatar(radius: 15, backgroundColor: InaivoColors.forest, child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
-          const SizedBox(width: 8),
-          Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+    final canOpenProfile = !(user?.role == 'SALESMAN' || user?.role == 'CUSTOMER');   // only staff can open the Agency Profile; others just see the branding
+    final logoId = agency?['logoFileId'] != null ? '${agency!['logoFileId']}' : null;
+    final agencyChip = Container(
+      constraints: BoxConstraints(maxWidth: phone ? 168 : 280), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        // the logo has its own tap target (it opens the preview); the name beside it opens the profile
+        Semantics(button: true, label: logoId != null ? 'View $name logo' : '$name: no logo uploaded', excludeSemantics: true, child: InkWell(
+          key: const ValueKey('header-logo-btn'), borderRadius: BorderRadius.circular(99), onTap: () => showAgencyLogo(context, ref, fileId: logoId, name: name),
+          child: Padding(padding: const EdgeInsets.fromLTRB(5, 4, 8, 4), child: logoId != null
+              ? Container(key: const ValueKey('header-logo'), width: 30, height: 30, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: StoredImage(viewable: false, fileId: logoId, name: name, size: 30, round: true))
+              : CircleAvatar(radius: 15, backgroundColor: InaivoColors.forest, child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)))))),
+        Flexible(child: InkWell(
+          borderRadius: BorderRadius.circular(99), onTap: canOpenProfile ? () => context.go('/agency') : null,
+          child: Padding(padding: const EdgeInsets.fromLTRB(0, 4, 12, 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: InaivoColors.forest)),
             if (!phone) Text((agency?['ownerName'] as String?)?.trim().isNotEmpty == true ? 'Owner: ${agency!['ownerName']}' : 'Agency', key: const ValueKey('header-agency-sub'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: InaivoColors.inkMuted)),   // hidden on a phone, as on the web
-          ])),
-        ]),
-      ),
+          ])))),
+      ]),
     );
 
     final account = PopupMenuButton<String>(

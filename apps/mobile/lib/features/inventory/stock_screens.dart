@@ -8,6 +8,9 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'qty_lines.dart';
+import 'inward_parts.dart';
+import '../catalogue/product_kit.dart' show ProdSection;
+import '../dashboard/dash_kit.dart' show DashTone;
 import 'stock_card.dart';
 import '../common/qty.dart';
 import '../common/qty_fields.dart';
@@ -48,7 +51,7 @@ class GodownStockScreen extends ConsumerStatefulWidget {
   @override ConsumerState<GodownStockScreen> createState() => _GodownState();
 }
 class _GodownState extends ConsumerState<GodownStockScreen> {
-  String? _status, _category; String _search = ''; int _gen = 0; List<Json> _categories = const [];
+  String? _status, _category; String _search = ''; int _gen = 0, _defaultCases = 10; List<Json> _categories = const [];
   @override
   Widget build(BuildContext context) {
     final write = canDo(ref, 'inventory:write');
@@ -68,6 +71,7 @@ class _GodownState extends ConsumerState<GodownStockScreen> {
           header: (raw) {
             final sum = (raw['summary'] as Map?)?.cast<String, dynamic>() ?? {}, cats = rows(raw['categories']);
             if (_categories.isEmpty && cats.isNotEmpty) { WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _categories = cats); }); }
+            _defaultCases = sum['lowStockDefaultCases'] == null ? 10 : n(sum['lowStockDefaultCases']);   // read when a product sheet opens
             final empty = n(sum['totalPieces']) == 0;   // the web banner: shown while no genuine stock inward has been approved
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (empty) ...[const InfoBanner(key: ValueKey('stock-not-verified'), tone: Tone.wait, text: 'Stock is not verified yet. No genuine stock inward has been recorded, so every product shows zero. Counts appear here only after a real stock inward is approved.'), const SizedBox(height: 12)],
@@ -75,14 +79,14 @@ class _GodownState extends ConsumerState<GodownStockScreen> {
             ]);
           },
           itemBuilder: (c, r) => StockProductCard(r: r,
-            onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ProductStockSheet(row: r, canEdit: write, onSaved: () => setState(() { _gen++; })))))
+            onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ProductStockSheet(row: r, canEdit: write, defaultCases: _defaultCases, onSaved: () => setState(() { _gen++; })))))
       ]));
   }
 }
 
 class _ProductStockSheet extends ConsumerStatefulWidget {
-  final Json row; final bool canEdit; final VoidCallback onSaved;
-  const _ProductStockSheet({required this.row, required this.canEdit, required this.onSaved});
+  final Json row; final bool canEdit; final int defaultCases; final VoidCallback onSaved;
+  const _ProductStockSheet({required this.row, required this.canEdit, required this.defaultCases, required this.onSaved});
   @override ConsumerState<_ProductStockSheet> createState() => _ProductStockSheetState();
 }
 class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
@@ -90,6 +94,7 @@ class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
   int? get _per { final v = widget.row['piecesPerCase']; return v == null || n(v) < 1 ? null : n(v); }
   late final _lowCases = TextEditingController(text: _per == null ? '0' : '${n(widget.row['lowStockAt']) ~/ _per!}'), _lowLoose = TextEditingController(text: _per == null ? '${n(widget.row['lowStockAt'])}' : '${n(widget.row['lowStockAt']) % _per!}'); bool _busy = false;
   int? get _effective => thresholdPieces(_lowCases.text, _lowLoose.text, _per);
+  bool get _custom => widget.row['lowStockCustom'] == true;
   @override void dispose() { _lowCases.dispose(); _lowLoose.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16), child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -105,6 +110,9 @@ class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
     }),
     if (widget.canEdit) ...[
       const SizedBox(height: 14),
+      Container(key: const Key('threshold-source'), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: _custom ? const Color(0xFFFFF3D6) : const Color(0xFFEEF2EF), borderRadius: BorderRadius.circular(10)),
+        child: Text(_custom ? 'Custom level for this product. It replaces the default of ${widget.defaultCases} cases${_per != null ? ' (${widget.defaultCases * _per!} pieces for this product)' : ''} here only. “Use default” removes it.' : 'Using the default of ${widget.defaultCases} cases${_per != null ? ' = ${widget.defaultCases * _per!} pieces for this product ($_per per case)' : ''}, set in Settings. Save a level below to give this product its own.', style: const TextStyle(fontSize: 13))),
+      const SizedBox(height: 10),
       QtyFields(cases: _lowCases, loose: _lowLoose, perCase: _per, casesLabel: 'Low-stock threshold (Cases)', looseLabel: 'Low-stock threshold (Loose pieces)', hideSummary: true, onChanged: () => setState(() {})),
       Padding(padding: const EdgeInsets.only(top: 6), child: Text(_effective == null ? 'Enter whole numbers.' : 'Effective alert level: ${describeQty(_effective!, _per)}. “Low” shows when available stock is at or below this.', key: const Key('effective-threshold'), style: TextStyle(color: _effective == null ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
       const SizedBox(height: 8),
@@ -114,6 +122,12 @@ class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
         if (!context.mounted) return;
         if (ok) { widget.onSaved(); Navigator.pop(context); } else { setState(() => _busy = false); }
       }, child: const Text('Save alert level')),
+      if (_custom) Padding(padding: const EdgeInsets.only(top: 8), child: OutlinedButton(key: const Key('use-default'), style: OutlinedButton.styleFrom(minimumSize: const Size(120, 48)), onPressed: _busy ? null : () async {
+        setState(() => _busy = true);
+        final ok = await runAction(context, () => ref.read(apiProvider).put('/inventory/products/${widget.row['productId']}/low-stock', <String, dynamic>{}), success: 'Now using the default (${widget.defaultCases} cases).');
+        if (!context.mounted) return;
+        if (ok) { widget.onSaved(); Navigator.pop(context); } else { setState(() => _busy = false); }
+      }, child: const Text('Use default'))),
     ],
   ])));
 }
@@ -173,7 +187,37 @@ class InwardFormScreen extends ConsumerStatefulWidget {
 class _InwardFormState extends ConsumerState<InwardFormScreen> {
   final _lines = <QtyLine>[]; final _invoice = TextEditingController(), _notes = TextEditingController(); String? _supplier; bool _busy = false; late Future<List<Json>> _suppliers = ref.read(apiProvider).list('/inventory/suppliers');
   @override void dispose() { _invoice.dispose(); _notes.dispose(); for (final l in _lines) { l.dispose(); } super.dispose(); }
-  bool get _ok => _lines.isNotEmpty && _lines.every((l) => l.c + l.l > 0);
+  bool _confirmed = false, _inFlight = false;
+  /// Any change to what is being confirmed takes the tick away, so the person confirms what is now on screen.
+  void _edited() => setState(() => _confirmed = false);
+  /// Everything that stops a submit, in words. Empty = ready.
+  List<String> get _problems {
+    final out = <String>[];
+    if (_lines.isEmpty) out.add('Add at least one product.');
+    for (final l in _lines) { final p = inwardLineProblem(l); if (p != null) out.add('${l.name}: $p'); }
+    return out;
+  }
+  bool get _ok => _problems.isEmpty;
+  Future<void> _addProducts() async {
+    final picked = await pickInwardProducts(context, taken: {for (final l in _lines) l.productId});
+    if (picked == null || picked.isEmpty || !mounted) return;
+    setState(() {
+      for (final p in picked) {
+        if (_lines.any((l) => l.productId == '${p['id']}')) continue;   // a product can be on an inward only once
+        _lines.add(QtyLine(productId: '${p['id']}', name: s(p['name']), code: s(p['productCode'], ''), perCase: n(p['piecesPerCase'])));
+      }
+      _confirmed = false;
+    });
+  }
+  Future<void> _submit() async {
+    if (_inFlight || !_ok || !_confirmed) return;
+    _inFlight = true; setState(() => _busy = true);
+    try {
+      final d = await ref.read(apiProvider).post('/inventory/inwards', {if (_supplier != null) 'supplierId': _supplier, if (_invoice.text.trim().isNotEmpty) 'supplierInvoiceNumber': _invoice.text.trim(), if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(), 'items': [for (final l in _lines) l.toJson(withCost: true)]}) as Json;
+      if (mounted) { notify(context, 'Inward submitted for approval.'); context.go('/inventory/inwards/${d['id']}'); }
+    } catch (e) { if (mounted) { notify(context, failureText(e), error: true); setState(() => _busy = false); } }
+    finally { _inFlight = false; }
+  }
   /// Adds a supplier from this form and selects it. The server refuses duplicates and checks the permission.
   Future<void> _addSupplier() async {
     final name = await showDialog<String>(context: context, builder: (_) => const _AddSupplierDialog());
@@ -190,25 +234,38 @@ class _InwardFormState extends ConsumerState<InwardFormScreen> {
     } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
   }
   @override
-  Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'New stock inward', subtitle: 'Submitted for approval. Stock changes when it is approved.', actions: [TextButton.icon(onPressed: () => context.go('/inventory/inwards'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SectionCard(title: 'Details', child: Column(children: [
-        FutureBuilder<List<Json>>(future: _suppliers, builder: (c, snap) => DropdownButtonFormField<String>(key: ValueKey('supplier-${_supplier ?? ''}-${snap.connectionState == ConnectionState.done}'), initialValue: (snap.data ?? const <Json>[]).any((x) => '${x['id']}' == _supplier) ? _supplier : null, isExpanded: true, decoration: deco('Supplier', help: snap.hasError ? 'Suppliers could not be loaded' : null),
-          items: [for (final x in snap.data ?? const <Json>[]) DropdownMenuItem(value: '${x['id']}', child: Text(s(x['name'])))], onChanged: (v) => setState(() => _supplier = v))),
-        if (canDo(ref, 'inventory:write')) Align(alignment: Alignment.centerLeft, child: TextButton.icon(key: const Key('add-supplier'), onPressed: _addSupplier, icon: const Icon(Icons.add, size: 18), label: const Text('Add supplier'))),
-        const SizedBox(height: 10), TextField(controller: _invoice, maxLength: 80, decoration: deco('Supplier invoice number')), const SizedBox(height: 4), TextField(controller: _notes, maxLength: 1000, maxLines: 2, decoration: deco('Notes')),
-      ])),
-      const SizedBox(height: 16),
-      SectionCard(title: 'Products received', child: QtyLinesEditor(lines: _lines, withCost: true, onChanged: () => setState(() {}))),
-      const SizedBox(height: 16),
-      Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(200, 48)), icon: const Icon(Icons.send_outlined), label: Text(_busy ? 'Submitting…' : 'Submit for approval'), onPressed: _ok && !_busy ? () async {
-        setState(() => _busy = true);
-        try {
-          final d = await ref.read(apiProvider).post('/inventory/inwards', {if (_supplier != null) 'supplierId': _supplier, if (_invoice.text.trim().isNotEmpty) 'supplierInvoiceNumber': _invoice.text.trim(), if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(), 'items': [for (final l in _lines) l.toJson(withCost: true)]}) as Json;
-          if (context.mounted) { notify(context, 'Inward submitted for approval.'); context.go('/inventory/inwards/${d['id']}'); }
-        } catch (e) { if (context.mounted) { notify(context, failureText(e), error: true); setState(() => _busy = false); } }
-      } : null)),
-    ]));
+  Widget build(BuildContext context) {
+    final problems = _problems, ready = problems.isEmpty, canSubmit = ready && _confirmed && !_busy;
+    return PageScaffold(refreshable: false, title: 'New stock inward', subtitle: 'Submitted for approval. Stock changes when it is approved.', actions: [TextButton.icon(onPressed: () => context.go('/inventory/inwards'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InfoBanner(tone: Tone.info, margin: const EdgeInsets.only(bottom: 14), text: 'The reference number is created for you. Stock is added only after an administrator approves this inward.'),
+        ProdSection(tone: DashTone.slate, icon: Icons.local_shipping_outlined, title: 'Supplier and invoice', subtitle: 'Who the goods came from. All three are optional.', child: Column(children: [
+          FutureBuilder<List<Json>>(future: _suppliers, builder: (c, snap) => DropdownButtonFormField<String>(key: ValueKey('supplier-${_supplier ?? ''}-${snap.connectionState == ConnectionState.done}'), initialValue: (snap.data ?? const <Json>[]).any((x) => '${x['id']}' == _supplier) ? _supplier : null, isExpanded: true,
+            decoration: deco('Supplier'), items: [for (final x in snap.data ?? const <Json>[]) DropdownMenuItem(value: '${x['id']}', child: Text(s(x['name'])))], onChanged: (v) { setState(() => _supplier = v); _edited(); })),
+          if (canDo(ref, 'inventory:write')) Align(alignment: Alignment.centerLeft, child: TextButton.icon(key: const Key('add-supplier'), onPressed: _addSupplier, icon: const Icon(Icons.add, size: 18), label: const Text('Add supplier'))),
+          const SizedBox(height: 10), TextField(controller: _invoice, maxLength: 80, onChanged: (_) => _edited(), decoration: deco('Supplier invoice number')), const SizedBox(height: 4), TextField(controller: _notes, maxLength: 1000, maxLines: 2, decoration: deco('Notes')),
+        ])),
+        const SizedBox(height: 16),
+        ProdSection(tone: DashTone.blue, icon: Icons.inventory_2_outlined, title: 'Products received', subtitle: 'Pick all the products on this delivery at once, then fill in each one.', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_lines.isEmpty) Container(key: const Key('no-products'), padding: const EdgeInsets.all(16), decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: DashTone.blue.border)),
+            child: const Row(children: [Icon(Icons.inbox_outlined, color: Color(0xFF1F5FA8)), SizedBox(width: 12), Expanded(child: Text('No products added yet. Choose the products that arrived, then enter their quantities.', style: TextStyle(color: InaivoColors.inkMuted)))]))
+          else for (final l in _lines) InwardProductCard(key: ObjectKey(l), line: l, onChanged: _edited, onRemove: () { setState(() { _lines.remove(l); _confirmed = false; }); l.dispose(); }),
+          const SizedBox(height: 6),
+          Align(alignment: Alignment.centerLeft, child: (_lines.isEmpty ? FilledButton.icon : OutlinedButton.icon)(key: const Key('add-products'), style: ButtonStyle(minimumSize: WidgetStateProperty.all(const Size(180, 46))), icon: const Icon(Icons.add), label: Text(_lines.isEmpty ? 'Add products' : 'Add more products'), onPressed: _addProducts)),
+        ])),
+        const SizedBox(height: 16),
+        ProdSection(tone: DashTone.green, icon: Icons.fact_check_outlined, title: 'Summary', child: InwardSummary(_lines)),
+        const SizedBox(height: 16),
+        if (!ready) Container(key: const Key('blockers'), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: DashTone.amber.bg, borderRadius: BorderRadius.circular(12), border: Border.all(color: DashTone.amber.border)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Before you can submit', style: TextStyle(fontWeight: FontWeight.w700, color: DashTone.amber.fg)), const SizedBox(height: 4), for (final m in problems.take(6)) Text('• $m', style: TextStyle(color: DashTone.amber.fg, fontSize: 13)), if (problems.length > 6) Text('…and ${problems.length - 6} more.', style: TextStyle(color: DashTone.amber.fg, fontSize: 13))]))
+        else if (!_confirmed) Container(key: const Key('blockers'), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: DashTone.green.bg, borderRadius: BorderRadius.circular(12), border: Border.all(color: DashTone.green.border)), child: Text('Everything is filled in. Tick the confirmation below to submit.', style: TextStyle(color: DashTone.green.fg))),
+        const SizedBox(height: 8),
+        CheckboxListTile(key: const Key('confirm-inward'), value: _confirmed, onChanged: ready && !_busy ? (v) => setState(() => _confirmed = v ?? false) : null, controlAffinity: ListTileControlAffinity.leading, contentPadding: EdgeInsets.zero,
+          title: const Text('I confirm that all product quantities and purchase details entered above are correct.', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+        const SizedBox(height: 8),
+        Align(alignment: Alignment.centerLeft, child: FilledButton.icon(key: const Key('submit-inward'), style: FilledButton.styleFrom(minimumSize: const Size(220, 50)), icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_outlined), label: Text(_busy ? 'Submitting…' : 'Submit for approval'), onPressed: canSubmit ? _submit : null)),
+      ]));
+  }
 }
 
 

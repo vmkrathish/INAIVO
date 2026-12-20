@@ -176,7 +176,7 @@ class StockProductCard extends StatelessWidget {
       ])),
       const SizedBox(height: 8),
       Container(padding: const EdgeInsets.only(top: 8), decoration: const BoxDecoration(border: Border(top: BorderSide(color: InaivoColors.line))), child: Wrap(spacing: 14, runSpacing: 3, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        _Note(Icons.notifications_none, 'Alert threshold: ${thresholdText(n(r['lowStockAt']), per)}', InaivoColors.inkMuted),
+        _Note(Icons.notifications_none, 'Alert threshold: ${thresholdText(n(r['lowStockAt']), per)} · ${r['lowStockCustom'] == true ? 'Custom' : 'Default'}', InaivoColors.inkMuted),
         if (locationLabel(r['location']).isNotEmpty) _Note(Icons.place_outlined, locationLabel(r['location']), InaivoColors.inkMuted),
       ])),
     ]))))));

@@ -71,15 +71,16 @@ def test_customers_cannot_write_outside_their_own_records(world):
             run(c, "insert into orders (order_number, customer_id, created_by, subtotal, grand_total) values (:n, :c, :u, 1, 1)", n="ORD-" + uuid.uuid4().hex[:10], c=world.cust2, u=world.cust_user1)
 
 
-def test_a_salesman_sees_only_assigned_customers_their_orders_and_their_vehicle(world):
+def test_a_salesman_sees_every_customer_but_only_their_own_vehicle_and_stock(world):
     ids = seed(world)
     world.stock(world.product, 50)
     with app_conn(user_id=world.salesman, role="SALESMAN") as c:
-        assert [r[0] for r in run(c, "select id from customers")] == [world.cust1]  # customer 2 is on no route of theirs
-        assert [r[0] for r in run(c, "select id from orders")] == [ids["order1"]]
+        seen = {r[0] for r in run(c, "select id from customers")}
+        assert {world.cust1, world.cust2} <= seen  # 0061: every customer, whatever the route
+        assert ids["order1"] in {r[0] for r in run(c, "select id from orders")}
         assert count(c, "stock_locations") == 1 and run(c, "select id from stock_locations")[0][0] == world.vloc  # the godown is not theirs
         assert count(c, "stock_balances", "stock_location_id = :g", g=world.godown) == 0
-        assert count(c, "invoices") == 1 and count(c, "audit_logs") == 0 and count(c, "suppliers") == 0
+        assert count(c, "invoices") >= 1 and count(c, "audit_logs") == 0 and count(c, "suppliers") == 0
 
 
 def test_staff_visibility_and_the_audit_log(world):

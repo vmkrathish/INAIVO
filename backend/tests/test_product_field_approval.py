@@ -72,7 +72,7 @@ def test_mixed_submission_saves_the_allowed_fields_and_queues_the_rest(client, w
     assert cr["requestType"] == "Product Modification" and cr["status"] == "PENDING" and cr["requestedByName"] == "Office User" and cr["productCode"]
     assert set(cr["proposedData"]) == {"description", "brand_id"} and "_base" not in cr["proposedData"]          # the internal snapshot is not exposed
     fields = {c["field"]: c for c in cr["changes"]}
-    assert fields["description"]["requested"] == "Wanted text" and fields["brand_id"]["requested"] == f"Brand {world.s}" and {"category_id", "manufacturer_id"} <= set(fields)
+    assert fields["description"]["requested"] == "Wanted text" and fields["brand_id"]["requested"] == f"Brand {world.s}" and "manufacturer_id" in fields and "category_id" not in fields   # the brand brings its manufacturer; the category is not part of a brand request
     assert not cr["conflict"] and not any(c["conflict"] for c in cr["changes"])
     # a repeat of the same request is not a second request
     client.patch(f"/api/v1/products/{pid}", headers=office, json={"description": "Wanted text", "brandId": brand})

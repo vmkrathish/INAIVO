@@ -101,7 +101,7 @@ void main() {
       expect(inTile('tile-physical', '100 cases'), findsOneWidget); expect(inTile('tile-physical', '1,200 pieces'), findsOneWidget);
       expect(inTile('tile-reserved', '0 pieces'), findsOneWidget); expect(find.textContaining('Damaged ('), findsNothing);       // damaged shows only when there is some
       expect(inTile('tile-available', '100 cases'), findsOneWidget); expect(inTile('tile-available', '1,200 pieces'), findsOneWidget);
-      expect(find.text('Alert threshold: 1 case (12 pieces)'), findsOneWidget);
+      expect(find.text('Alert threshold: 1 case (12 pieces) · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextField, 'Low-stock threshold (Cases)'), '2');
       await t.enterText(find.widgetWithText(TextField, 'Low-stock threshold (Loose pieces)'), '4');
@@ -117,7 +117,7 @@ void main() {
       final server = Server({'/inventory/stock': {'items': [stockRow(low: 28)], 'total': 1, 'categories': [], 'summary': {}}, '/inventory/stock/p1': {'godown': [stockRow(low: 28)], 'vehicles': []}});
       await t.pumpWidget(host(const GodownStockScreen(), salesUser.copyWithPerms(['inventory:read']), server));
       await t.pumpAndSettle();
-      expect(find.text('Alert threshold: 2 cases + 4 pieces (28 pieces)'), findsOneWidget);
+      expect(find.text('Alert threshold: 2 cases + 4 pieces (28 pieces) · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();
       expect(find.text('Save alert level'), findsNothing);
     });
@@ -158,12 +158,14 @@ void main() {
     final route = {'id': 'r1', 'name': 'Salem North', 'code': 'R001', 'description': null, 'active': true, 'vehicleName': 'TN 01 AA 1', 'stopCount': 2, 'customerCount': 3, 'salesmanNames': ['Ravi']};
     testWidgets('admin can create; office staff and salesmen cannot', (t) async {
       size(t, 420, 1800);
-      for (final (user, canCreate, title) in [(adminUser, true, 'Routes'), (officeUser, false, 'Routes'), (salesUser, false, 'My Route')]) {
+      for (final (user, canCreate, title) in [(adminUser, true, 'Routes'), (officeUser, false, 'Routes'), (salesUser, false, 'Routes')]) {
         await t.pumpWidget(host(const RoutesScreen(), user, Server({'/routes': [route]})));
         await t.pumpAndSettle();
         expect(find.text('R001 · Salem North'), findsOneWidget);
         expect(find.text('New route'), canCreate ? findsOneWidget : findsNothing, reason: user.role);
         expect(find.text(title), findsWidgets);
+        expect(find.textContaining('3 customers'), findsOneWidget, reason: '${user.role} sees the customer count of every active route');
+        expect(find.textContaining('Salesman:'), findsNothing, reason: 'salesmen are not assigned to routes');
       }
     });
     testWidgets('creating a route posts the upper-cased code', (t) async {

@@ -10,6 +10,7 @@ import '../../data/auth_repository.dart';
 import '../../data/identifier.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/password_field.dart';
+import '../legal/legal_kit.dart' show LegalLinks;
 import 'auth_shell.dart';
 
 class SignInScreen extends ConsumerStatefulWidget {
@@ -71,6 +72,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
         onPressed: (_busy || validateIdentifier(_id.text) != null) ? null : _submit,
         child: _busy ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: InaivoColors.inkMuted)), SizedBox(width: 10), Text('Signing in')]) : const Text('Sign in'),
       ),
+      const LegalLinks(),
     ])));
   }
 }

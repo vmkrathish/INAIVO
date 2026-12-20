@@ -217,7 +217,7 @@ load("L4", V2, [("BIS-500ML", 20)], office, decision="PENDING")           # stil
 load("L5", V1, [("CC-ORIGINAL-740ML", 5)], office, decision="REJECT")
 load("L6", V2, [("LIM-250ML", 2)], admin, direction="UNLOAD")             # two cases back to the godown
 
-# ---- the salesmen's own stock, then bill requests (draft -> submit -> office approve -> office post) ---------------------------------------------------------------------------------------
+# ---- the salesmen's own stock, then direct route sales (the salesman records each one himself) ---------------------------------------------------------------------------------------
 cid_of = {}
 for token in (sm1, sm2):
     for c in ok(call("GET", "/sales/customers", token), "sales customers"):
@@ -234,49 +234,28 @@ def unit_of(token, code, unit):
     raise SystemExit(f"{code} has no {unit} unit")
 
 
-def bill(ref, token, shop, lines, end):
-    key = f"d3k-bill-{ref}"
-    status, existing = call("POST", "/bill-requests", token, {"customerId": cid_of[shop], "notes": f"D3K {ref}",
-                                                              "items": [{"productId": pid[c], "packagingOptionId": unit_of(token, c, u), "quantity": q} for c, u, q in lines]}, key=key)
-    if status == 200 and existing.get("replayed"):
-        return existing["id"]                                               # a re-run: the same Idempotency-Key finds the original
-    if status != 201:
-        raise SystemExit(f"FAILED bill {ref}: {status} {existing}")
-    rid = existing["id"]
-    if end == "DRAFT":
-        return rid
-    if end == "CANCELLED":
-        ok(call("POST", f"/bill-requests/{rid}/cancel", token, {"reason": "Customer changed the order"}), "cancel")
-        return rid
-    ok(call("POST", f"/bill-requests/{rid}/submit", token), f"submit {ref}")
-    if end == "SUBMITTED":
-        return rid
-    if end == "REJECTED":
-        ok(call("POST", f"/bill-requests/{rid}/reject", office, {"reason": "Customer is over the credit period"}), "reject")
-        return rid
-    ok(call("POST", f"/bill-requests/{rid}/approve", office, {}), f"approve {ref}")
-    if end == "APPROVED":
-        return rid
-    ok(call("POST", f"/bill-requests/{rid}/post", office), f"post {ref}")
-    note(f"sale   {ref} {shop}: posted")
-    return rid
+def bill(ref, token, shop, lines, end="FULFILLED"):
+    """A direct route sale, recorded by the salesman himself (bill requests no longer exist). `end` is kept so the call list below reads as before: only FULFILLED sales exist now."""
+    if end != "FULFILLED":
+        return None
+    key = f"d3k-sale-{ref}"
+    status, res = call("POST", "/sales", token, {"customerId": cid_of[shop], "notes": f"D3K {ref}",
+                                                 "items": [{"productId": pid[c], "packagingOptionId": unit_of(token, c, u), "quantity": q} for c, u, q in lines]}, key=key)
+    if status not in (200, 201):
+        raise SystemExit(f"FAILED sale {ref}: {status} {res}")
+    note(f"sale   {ref} {shop}: recorded")
+    return res["id"]
 
 
 if PRICE_FREE:
-    note('PRICE_FREE: bill requests, orders and returns skipped (they need approved prices)')
+    note('PRICE_FREE: sales, orders and returns skipped (they need approved prices)')
 else:
     bill("B1", sm1, "[DEMO] Anbu Stores", [("BIS-1L", "CASE", 3), ("BIS-500ML", "CASE", 2), ("CC-ORIGINAL-250ML", "PIECE", 5)], "FULFILLED")
     bill("B2", sm1, "[DEMO] Bala Traders", [("BIS-500ML", "CASE", 4), ("TILO-BLACK-200ML", "CASE", 2)], "FULFILLED")
     bill("B3", sm1, "[DEMO] Chitra Mart", [("SPR-250ML", "CASE", 2), ("TU-250ML", "CASE", 1), ("FAN-ORANGE-250ML", "PIECE", 6)], "FULFILLED")
-    bill("B4", sm1, "[DEMO] Anbu Stores", [("BIS-1L", "CASE", 2)], "SUBMITTED")
-    bill("B5", sm1, "[DEMO] Bala Traders", [("CC-ORIGINAL-740ML", "CASE", 1)], "APPROVED")
-    bill("B6", sm1, "[DEMO] Chitra Mart", [("TILO-MANGO-200ML", "CASE", 1)], "DRAFT")
-    bill("B7", sm1, "[DEMO] Anbu Stores", [("BIS-250ML", "CASE", 2)], "REJECTED")
-    bill("B8", sm1, "[DEMO] Bala Traders", [("TU-250ML", "CASE", 1)], "CANCELLED")
     bill("B9", sm2, "[DEMO] Dev Provisions", [("BIS-1L", "CASE", 4), ("CC-ORIGINAL-1.25L", "CASE", 2)], "FULFILLED")
     bill("B10", sm2, "[DEMO] Esha Cool Corner", [("BIS-2L", "CASE", 3), ("SPR-740ML", "CASE", 2)], "FULFILLED")
     bill("B11", sm2, "[DEMO] Farook Refreshments", [("TILO-LEMON-200ML", "CASE", 2), ("LIM-250ML", "PIECE", 12)], "FULFILLED")
-    bill("B12", sm2, "[DEMO] Dev Provisions", [("TU-740ML", "CASE", 1)], "SUBMITTED")
 
     # ---- customer orders: reservation at confirmation, deduction once at delivery ------------------------------------------------------------------------------------------------------------------
     cust_tok = {shop: login(phone) for shop, phone, _ in SHOPS if shop in ("[DEMO] Anbu Stores", "[DEMO] Dev Provisions")}

@@ -6,6 +6,7 @@ import { CustomersPage } from "../features/customers/CustomersPage.tsx";
 import { CustomerDetailPage } from "../features/customers/CustomerDetailPage.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 import { ToastProvider } from "../components/ui.tsx";
+import { dialHref } from "../features/customers/phone.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -30,7 +31,7 @@ function serve() {
     if (p === "/routes") return json([{ id: R1, name: "Route A" }, { id: R2, name: "Route B" }].map(r => ({ ...r, code: null, description: null, active: true, stopCount: 0, customerCount: 1, salesmanNames: [] })));
     if (p === "/customers") {
       if (listStatus !== 200) return json({ code: listCode, message: listStatus === 404 ? "Not Found" : "boom" }, listStatus);
-      const rows = listRows.filter(r => (!q.get("routeId") || r.routeId === q.get("routeId")) && (!q.get("status") || r.status === q.get("status")) && (!q.get("search") || `${r.ownerName} ${r.shopName}`.toLowerCase().includes(q.get("search")!.toLowerCase())));
+      const rows = listRows.filter(r => (!q.get("routeId") || r.routeId === q.get("routeId")) && (!q.get("status") || r.status === q.get("status")) && (!q.get("search") || `${r.ownerName} ${r.shopName} ${r.phone}`.toLowerCase().includes(q.get("search")!.toLowerCase())));
       const sales = useAuth.getState().user?.role === "SALESMAN";
       return json({ items: rows.map(r => sales ? { ...r, outstanding: null, creditBalance: null, openInvoiceCount: null } : r), total: rows.length, limit: 25, offset: 0, summary: sales ? { ...summary, totalOutstanding: null, totalCredit: null, customersWithDues: null } : summary });
     }
@@ -66,17 +67,44 @@ describe("Customers list", () => {
     for (const l of ["Total active customers", "Total outstanding balance", "Total customer credit", "Customers with outstanding dues"]) expect(within(cards).getByText(l)).toBeTruthy();
     await waitFor(() => expect(within(cards).getByText("₹1,420.00")).toBeTruthy()); expect(within(cards).getByText("₹250.00")).toBeTruthy();
     const table = await screen.findByTestId("customer-table");
-    for (const h of ["Customer ID", "Shop / business", "Contact", "Route", "Outstanding", "Credit balance", "Status", "Last invoice", "Actions"]) expect(within(table).getByText(h)).toBeTruthy();
+    for (const h of ["Owner", "Phone", "Route", "Address", "Outstanding", "Credit balance", "Payment"]) expect(within(table).getAllByText(h).length).toBeGreaterThan(0);
+    for (const t of ["CUS-1", "Owner 1", "900000001", "Salem"]) expect(within(table).getAllByText(t).length).toBeGreaterThan(0);
     expect(within(table).getAllByText("Due").length).toBeGreaterThan(0);        // red is never the only signal
     expect(within(table).getByText("Credit")).toBeTruthy();
     expect(within(table).getByText("No invoice yet")).toBeTruthy();
   });
 
-  it("does not reuse the Customer dashboard's page-level class on its table (it turned the table into a grid and misaligned the header from the rows)", async () => {
+  it("shows each customer as a card (not a table) and does not reuse the Customer dashboard's page-level class", async () => {
     mountList();
-    const table = await screen.findByTestId("customer-table");
-    expect(table.classList.contains("x-cust")).toBe(false);
-    expect(table.classList.contains("x-custlist")).toBe(true);
+    const list = await screen.findByTestId("customer-table");
+    expect(list.classList.contains("x-cust")).toBe(false);
+    expect(list.querySelector("table")).toBeNull();
+    expect(within(list).getAllByTestId("customer-card").length).toBeGreaterThan(0);
+  });
+
+  it("gives every card an initial avatar, the ID under the name, and a clear fallback for missing values", async () => {
+    listRows = [row(1, { shopName: "  afshi Stores", address: "Anaikapalayam", ownerName: "-", routeName: null }), row(2, { shopName: "Indian Bakes (IBEE)", address: null, city: null, outstanding: "0.00" }), row(3, { shopName: "", ownerName: "" })];
+    mountList();
+    const cards = await screen.findAllByTestId("customer-card");
+    expect(cards.length).toBe(3);
+    expect(cards[0].querySelector(".x-avatar")!.textContent).toBe("A");
+    expect(cards[1].querySelector(".x-avatar")!.textContent).toBe("I");
+    expect(cards[2].querySelector(".x-avatar svg")).toBeTruthy();                          // no name: neutral icon, never a blank or "undefined"
+    expect(within(cards[2]).getByText("Unnamed customer")).toBeTruthy();
+    expect(within(cards[0]).getByText("Anaikapalayam, Salem")).toBeTruthy();                // address and city, not the route
+    expect(within(cards[0]).getByText("No route")).toBeTruthy();
+    expect(within(cards[0]).getAllByText("Not recorded").length).toBe(1);                   // a placeholder dash owner
+    expect(within(cards[1]).queryAllByText("Salem").length).toBe(0); expect(within(cards[1]).getAllByText("Not recorded").length).toBe(1);   // no invented address
+    expect(cards[0].querySelector(".x-avatar")!.className).toContain("tone-1");             // the colour comes from the initial (A = 65, 65 % 4 = 1), so it never changes between renders
+    expect(cards[1].querySelector(".x-avatar")!.className).toContain("tone-1");             // I = 73, 73 % 4 = 1
+  });
+
+  it("marks only a customer who owes money as due, and keeps a zero balance neutral", async () => {
+    listRows = [row(1, { outstanding: "510.00" }), row(2, { outstanding: "0.00" })];
+    mountList();
+    const [owing, clear] = await screen.findAllByTestId("customer-card");
+    expect(owing.querySelector(".x-cf.owed")).toBeTruthy(); expect(within(owing).getByText("Dues pending")).toBeTruthy(); expect(within(owing).getByText("Due")).toBeTruthy();
+    expect(clear.querySelector(".x-cf.owed")).toBeNull(); expect(within(clear).queryByText("Due")).toBeNull();
   });
 
   it("asks for ACTIVE customers by default, and the filters combine into one request", async () => {
@@ -143,7 +171,8 @@ describe("Customers list", () => {
 
   it("gives a salesman the list without balances, credit or money cards", async () => {
     as(SALES); mountList(); const t = await screen.findByTestId("customer-table");
-    expect(within(t).queryByText("Outstanding")).toBeNull(); expect(within(t).queryByText("Credit balance")).toBeNull();
+    expect(within(t).queryByText("Outstanding")).toBeNull(); expect(within(t).queryByText("Credit balance")).toBeNull(); expect(within(t).queryByText("Payment")).toBeNull();
+    expect(within(t).getAllByText("Phone").length).toBeGreaterThan(0);
     expect(screen.queryByText("Total outstanding balance")).toBeNull(); expect(screen.queryByRole("button", { name: "Outstanding dues" })).toBeNull();
     expect(screen.getByText("Total active customers")).toBeTruthy();
   });
@@ -259,12 +288,100 @@ describe("Customers list: payment state", () => {
   it("shows dues / credit for each customer to staff, and nothing for a salesman", async () => {
     mountList();
     await screen.findByText("Shop 1");
-    expect(screen.getByText("Payment")).toBeTruthy();
+    expect(screen.getAllByText("Payment").length).toBeGreaterThan(0);
     expect(screen.getByText("Dues pending")).toBeTruthy();
     expect(screen.getByText("In credit")).toBeTruthy();
     cleanup(); as(SALES); mountList();
     await screen.findByText("Shop 1");
     expect(screen.queryByText("Dues pending")).toBeNull();
     expect(screen.queryByText("Payment")).toBeNull();
+  });
+});
+
+describe("Customer details redesign", () => {
+  /** Serve the same customer with some fields replaced. */
+  const withDetail = (over: Record<string, unknown>) => {
+    const f = globalThis.fetch as unknown as ReturnType<typeof vi.fn>, base = f.getMockImplementation()!;
+    f.mockImplementation(async (i: RequestInfo | URL, init?: RequestInit) => new URL(String(i), "http://x").pathname.endsWith(`/customers/${id(1)}`) && !init?.method ? json({ ...DETAIL, ...over }) : base(i, init));
+  };
+
+  it("builds a tel: link only from a dialable number", () => {
+    expect(dialHref("900000001")).toBe("tel:900000001");
+    expect(dialHref(" +91 98765-43210 ")).toBe("tel:+919876543210");
+    expect(dialHref("(044) 2345 6789")).toBe("tel:04423456789");
+    for (const bad of [null, undefined, "", "   ", "-", "12345", "call me", "9876543210 ext 5", "tel:123456789", "javascript:alert(1)", "1234567890123456", "98765+43210"]) expect(dialHref(bad as never)).toBeNull();
+  });
+
+  it("shows the profile header: initial, name, ID, status, owner and address tiles, and the existing actions", async () => {
+    mountDetail();
+    const h = await screen.findByTestId("customer-header");
+    expect(within(h).getByRole("heading", { level: 1 }).textContent).toBe("Shop 1");
+    expect(within(h).getByText("S")).toBeTruthy(); expect(within(h).getByText("CUS-1")).toBeTruthy(); expect(within(h).getByText("Active")).toBeTruthy();
+    expect(within(h).getByText("Owner")).toBeTruthy(); expect(within(h).getByText("Owner 1")).toBeTruthy(); expect(within(h).getByText("Address")).toBeTruthy();
+    expect(within(h).getByText("1 Main Rd, Salem, Tamil Nadu, 636001")).toBeTruthy();
+    expect(within(h).getByRole("link", { name: /Edit profile/ })).toBeTruthy(); expect(within(h).getByRole("button", { name: "Deactivate" })).toBeTruthy();
+  });
+
+  it("groups every identity field into labelled tiles", async () => {
+    mountDetail(); const ident = await screen.findByTestId("customer-identity");
+    for (const g of ["Basic identity", "Contact details", "Location", "Record information"]) expect(within(ident).getByLabelText(g)).toBeTruthy();
+    for (const l of ["Customer name", "Shop / business", "Customer ID", "Account status", "Phone", "Email", "Address", "Assigned route", "Created", "Last updated"]) expect(within(ident).getByText(l)).toBeTruthy();
+    expect(within(ident).getByText("Not available")).toBeTruthy();                      // email is empty in this record
+  });
+
+  it("links the phone to the right customer's number, with a Call label, and never to another field", async () => {
+    mountDetail(); const a = await screen.findByTestId("customer-phone-link");
+    expect(a.getAttribute("href")).toBe("tel:900000001"); expect(a.getAttribute("aria-label")).toBe("Call 900000001"); expect(a.textContent).toBe("900000001");
+    expect(document.querySelectorAll('a[href^="tel:"]').length).toBe(1);
+    expect(a.getAttribute("href")).not.toContain("CUS-1"); expect(a.getAttribute("href")).not.toContain("Route");
+  });
+
+  it("keeps a number that cannot be dialled as plain text, and shows 'Not recorded' for a missing one, with no tel: link", async () => {
+    withDetail({ phone: "call after 5" }); mountDetail();
+    expect(await screen.findByTestId("customer-phone-text")).toBeTruthy(); expect(document.querySelector('a[href^="tel:"]')).toBeNull();
+    cleanup(); serve(); withDetail({ phone: "" }); mountDetail();
+    const ident = await screen.findByTestId("customer-identity"); await waitFor(() => expect(within(ident).getAllByText("Not recorded").length).toBeGreaterThan(0));
+    expect(document.querySelector('a[href^="tel:"]')).toBeNull();
+  });
+
+  it("shows a long address in full and falls back safely when owner and address are missing", async () => {
+    const long = "No. 14/2B, Opposite Government Higher Secondary School, Salem Main Road, Near Old Bus Stand, Sankagiri Taluk";
+    withDetail({ address: long }); mountDetail();
+    const ident = await screen.findByTestId("customer-identity"); expect(within(ident).getByText(new RegExp(long.replace(/[./]/g, "\\$&")))).toBeTruthy();
+  });
+
+  it("falls back safely when owner, address and route are missing", async () => {
+    withDetail({ ownerName: "-", address: "-", city: "", state: null, postalCode: "", routeName: null }); mountDetail();
+    const h = await screen.findByTestId("customer-header"); expect(within(h).getByText("Owner not recorded")).toBeTruthy(); expect(within(h).getByText("Not recorded")).toBeTruthy();
+    expect(within(await screen.findByTestId("customer-identity")).getByText("No route")).toBeTruthy();
+  });
+
+  it("lays the six financial metrics out in one responsive grid with their values and hints", async () => {
+    mountDetail(); const fin = await screen.findByTestId("customer-financials");
+    await waitFor(() => expect(within(fin).getByText("₹3,640.00")).toBeTruthy());
+    const grid = fin.querySelector(".x-fin-grid")!; expect(grid).toBeTruthy(); expect(grid.querySelectorAll(".x-stat").length).toBe(6);
+    for (const l of ["Total invoiced", "Total amount paid", "Outstanding balance", "Credit balance", "Credit limit (configured)", "Awaiting verification"]) expect(within(fin).getByText(l)).toBeTruthy();
+    expect(within(fin).getByText("3 issued invoices")).toBeTruthy(); expect(within(fin).getByText("Confirmed payments received")).toBeTruthy();
+  });
+
+  it("gives a salesman the header and identity but no financial overview", async () => {
+    as(SALES); mountDetail(); await screen.findByTestId("customer-header");
+    expect(screen.queryByTestId("customer-financials")).toBeNull(); expect(screen.queryByRole("link", { name: /Edit profile/ })).toBeNull();
+    expect((await screen.findByTestId("customer-phone-link")).getAttribute("href")).toBe("tel:900000001");
+  });
+});
+
+describe("Customers for office staff and salesmen (no route limit)", () => {
+  it.each([["SALESMAN", SALES], ["OFFICE_STAFF", OFFICE]])("%s sees the customers of every route and can search by shop, owner and phone", async (_r, who) => {
+    as(who); mountList(); const t = await screen.findByTestId("customer-table");
+    expect(within(t).getAllByText("Shop 1").length).toBeGreaterThan(0); expect(within(t).getAllByText("Shop 2").length).toBeGreaterThan(0);
+    expect(within(t).getAllByText("Route A").length).toBeGreaterThan(0); expect(within(t).getAllByText("Route B").length).toBeGreaterThan(0);
+    const box = screen.getByPlaceholderText(/Search name, shop, phone/);
+    for (const [term, shown, hidden] of [["Shop 2", "Shop 2", "Shop 1"], ["Owner 1", "Shop 1", "Shop 2"], ["900000002", "Shop 2", "Shop 1"]] as const) {
+      fireEvent.change(box, { target: { value: term } });
+      await waitFor(() => expect(within(screen.getByTestId("customer-table")).queryAllByText(hidden).length).toBe(0));
+      expect(within(screen.getByTestId("customer-table")).getAllByText(shown).length).toBeGreaterThan(0);
+    }
+    expect(screen.queryByRole("button", { name: /Add customer|Deactivate/ })).toBeNull();
   });
 });

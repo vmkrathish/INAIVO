@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import audit
 from app.core.errors import bad_request
+from app.core.low_stock import LOW_STOCK_DEFAULT, LOW_STOCK_KEY, LOW_STOCK_MAX, LOW_STOCK_MIN, low_stock_default_cases
 from app.security.principal import Principal
 from app.services.inventory import translate
 
@@ -31,6 +32,7 @@ def _reg(key, group, label, help_, kind, default, lo=None, hi=None, applied=True
 _reg("delivery.max_attempts", "Deliveries", "Delivery attempts allowed", "After this many failed attempts a delivery goes to the office for review. Applies to deliveries created from now on.", "int", 3, 1, 10)
 _reg("delivery.review_extra_attempts", "Deliveries", "Extra attempts after office review", "How many more attempts the office grants when it allows another attempt.", "int", 1, 1, 5)
 _reg("delivery.stock_posting", "Deliveries", "Post stock for manual invoices on delivery", "Off by default. When on, goods delivered on a MANUAL invoice (one with no order) leave the dispatch vehicle's stock once. Invoices that came from an order are never posted again: the order already took the stock.", "bool", False)
+_reg("orders.preparation_flow", "Orders", "Order preparation and overall bill discount", "Off by default. When on: staff and salesmen can place an order for a customer, the office prepares an accepted order (quantities, then ONE overall bill discount) and generates the invoice from it, and a submitted order can be rejected with a reason. Existing orders and invoices are never rewritten; manual invoices and direct route sales are not affected.", "bool", False)
 _reg("reminders.interval_hours", "Reminders", "Hours between reminders", "After the first reminder is acknowledged, the next one follows after this many hours.", "int", 3, 1, 24)
 _reg("reminders.max_repeats", "Reminders", "Most reminders per delivery", "Reminders stop after this many.", "int", 20, 1, 200)
 _reg("reminders.quiet_start", "Reminders", "Quiet hours start", "No reminder is created from this time (HH:MM, agency time zone). PROPOSED default, awaiting the owner's decision: the requirements leave quiet hours open.", "time", "21:00")
@@ -40,7 +42,7 @@ _reg("notifications.delivery_failed", "Notifications", "Notify the office of fai
 _reg("notifications.delivery_review", "Notifications", "Notify the office when a delivery needs review", "In-app notification when all attempts are used.", "bool", True)
 _reg("notifications.delivery_reminder", "Notifications", "Send delivery reminders", "Turn off to stop the in-app reminder notifications (the reminder check still records its state).", "bool", True)
 _reg("orders.preparation_flow", "Orders", "Order preparation and overall bill discount", "Off by default. When on: staff and salesmen can place an order for a customer, the office prepares an accepted order (quantities, then ONE overall bill discount) and generates the invoice from it, and a submitted order can be rejected with a reason. Existing orders and invoices are never rewritten; manual invoices and direct route sales are not affected.", "bool", False)
-_reg("inventory.low_stock_cases", "Inventory", "Low-stock warning (cases)", "A product is shown as low on the dashboard below this many cases.", "int", 10, 1, 100000)
+_reg(LOW_STOCK_KEY, "Inventory", "Low-stock warning threshold (cases)", "The DEFAULT warning level for every product: a product is flagged as low when its godown stock is at or below this many cases (from 5 to 20). A product can have its own level in Godown Stock, which overrides this default for that product only.", "int", LOW_STOCK_DEFAULT, LOW_STOCK_MIN, LOW_STOCK_MAX)
 _reg("payments.upi_reference_required", "Payments (paused)", "UPI collections need a reference", "Saved now; applied when Payments resumes. Today a valid reference is always required.", "bool", True, applied=False)
 _reg("payments.office_verification_required", "Payments (paused)", "Office verifies every collection", "Saved now; applied when Payments resumes. Today every collection is verified by the office.", "bool", True, applied=False)
 _reg("payments.settlement_shortage_threshold", "Payments (paused)", "Settlement shortage allowed (₹)", "Saved now; applied when Payments resumes. Default 0: any shortage is flagged.", "num", 0, 0, 100000, applied=False)
@@ -87,6 +89,8 @@ def list_settings(db: Session) -> dict:
     items = []
     for key, r in REGISTRY.items():
         v = stored.get(key)
+        if key == LOW_STOCK_KEY and v is not None and low_stock_default_cases(db) != v:   # a stored value outside 5-20 is not what the app uses: show the effective default
+            v = None
         items.append({**r, "proposed": key in PROPOSED, "value": r["default"] if v is None else v, "isDefault": v is None})
     tz = db.execute(text("select coalesce(nullif((select timezone from agency_profile limit 1), ''), 'Asia/Kolkata')")).scalar()
     items.append(dict(key="agency.timezone", group="Reminders", label="Time zone", help="Used for quiet hours, working days and 'the next day'. It is the agency time zone: change it in Agency Profile.",

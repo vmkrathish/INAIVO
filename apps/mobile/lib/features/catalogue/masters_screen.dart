@@ -12,7 +12,7 @@ import 'catalogue_api.dart';
 
 const _kinds = {
   'categories': ('Categories', 'category', 'Group products so they are easy to find and filter.', Icons.sell_outlined),
-  'brands': ('Brands', 'brand', 'The brands you sell. A brand decides the Category and Manufacturer of its products.', Icons.workspace_premium_outlined),
+  'brands': ('Brands', 'brand', 'The brands you sell. A brand decides the Manufacturer of its products and is the default Category suggested for a new product.', Icons.workspace_premium_outlined),
   'manufacturers': ('Manufacturers', 'manufacturer', 'The companies that make the products.', Icons.factory_outlined),
 };
 
@@ -211,8 +211,8 @@ class _MasterDialogState extends ConsumerState<_MasterDialog> {
             items: [for (final m in opts) DropdownMenuItem(value: m['id'] as String, child: Text(m['name'] as String, overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _maker = v), validator: (v) => v == null ? 'Choose a manufacturer' : null),
           const SizedBox(height: 8),
           Text(widget.row != null && (widget.row!['productCount'] ?? 0) > 0
-            ? 'Every product of this brand takes this Category and Manufacturer. Saving a change updates the ${widget.row!['productCount']} ${widget.row!['productCount'] == 1 ? 'product' : 'products'} using it (prices, stock and images are untouched).'
-            : 'Every product of this brand takes this Category and Manufacturer automatically.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+            ? 'Every product of this brand takes this Manufacturer; the Category is only the default suggested for a new product, and a product keeps the category it has. Saving a changed Manufacturer updates the ${widget.row!['productCount']} ${widget.row!['productCount'] == 1 ? 'product' : 'products'} using it (prices, stock and images are untouched).'
+            : 'Every product of this brand takes this Manufacturer automatically; the Category is only the default suggested when a new product is added.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
         ],
         if (widget.row != null && ref.read(authUserProvider)!.can('master:deactivate')) SwitchListTile(contentPadding: EdgeInsets.zero, value: _active, onChanged: (v) => setState(() => _active = v), title: const Text('Active'), subtitle: const Text('An inactive one cannot be chosen for new products. Existing products keep it.')),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),

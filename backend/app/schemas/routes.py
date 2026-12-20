@@ -18,7 +18,6 @@ class RouteOut(CamelModel):
     responsible_name: str | None = None
     stop_count: int = 0
     customer_count: int = 0
-    salesman_names: list[str] = []
 
 
 class RouteCustomerOut(CamelModel):
@@ -45,15 +44,8 @@ class StopOut(CamelModel):
     address: str | None = None   # taken live from the customer record when the stop is a shop
 
 
-class SalesmanOut(CamelModel):
-    id: UUID
-    full_name: str
-    phone: str | None = None
-
-
 class RouteDetailOut(RouteOut):
     stops: list[StopOut] = []
-    salesmen: list[SalesmanOut] = []
 
 
 _CODE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,29}$")
@@ -113,7 +105,3 @@ class StopIn(CamelModel):
 class StopsIn(CamelModel):
     """The complete ordered list of stops: the position in this list is the sequence. A stop left out is removed."""
     stops: list[StopIn] = Field(max_length=200)
-
-
-class AssignSalesmanIn(CamelModel):
-    salesman_id: UUID

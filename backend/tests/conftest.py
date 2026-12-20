@@ -47,7 +47,7 @@ def _alembic() -> Config:
 
 
 # INAIVO_TEST_MIRROR=1 builds the PRODUCTION-EQUIVALENT schema (verified read-only against Supabase on 2026-12-16): 0007 applied before 0013 (as production did),
-# and 0018, 0042, 0055, 0057, 0058 (and 0060, which is not part of this tree) NOT applied (production has none of them). Everything else is unchanged.
+# and 0018, 0042, 0055, 0057, 0058, 0060, 0061, 0062 NOT applied (production has none of them). Everything else is unchanged.
 MIRROR = os.environ.get("INAIVO_TEST_MIRROR") == "1"
 NO_P1 = os.environ.get("INAIVO_TEST_NO_P1") == "1"   # evidence run only: the database WITHOUT any P1 migration (P1 tests then fail/skip by design; they are not part of the comparison)
 _P1_UP = ["P1_order_preparation_discount.up.sql", "P1b_order_fulfil_prepared.up.sql", "W1_discount_approval.up.sql", "D1_order_drafts.up.sql", "D2_pending_payment_flag.up.sql", "D3_order_draft_customer_state.up.sql"]   # prepared (not numbered, not executed in production); applied last in both modes
@@ -96,6 +96,9 @@ def migrated():
         if os.path.exists(_pth) and _table_exists("orders"):
             _run_sql("set local inaivo.p1_down_force = 'on';\n" + open(_pth, encoding="utf-8").read())   # test data only: the rollbacks refuse while orders use the flow
     if _table_exists("invoice_share_links"):
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0062_low_stock_threshold_range.down.sql"), encoding="utf-8").read())   # 0062 / 0061 (low-stock range, salesmen on all routes) are the newest: rolled back first
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0061_salesman_all_routes.down.sql"), encoding="utf-8").read())
+        _run_sql(open(os.path.join(_PROPOSED_DIR, "0060_product_level_category.down.sql"), encoding="utf-8").read())   # 0060 (product-level category) is the newest of all: rolled back first (function bodies only)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.down.sql"), encoding="utf-8").read())   # 0058 / 0057 (invoice tax switch removal) are the newest: rolled back first
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.down.sql"), encoding="utf-8").read())
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0056_delivery_collection.down.sql"), encoding="utf-8").read())   # 0056 (one function) is the newest: rolled back first
@@ -217,6 +220,9 @@ def migrated():
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0056_delivery_collection.up.sql"), encoding="utf-8").read())  # delivery + money collected in one transaction
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0057_remove_invoice_tax_switch.up.sql"), encoding="utf-8").read())  # the invoice functions stop reading agency_profile.tax_enabled
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.up.sql"), encoding="utf-8").read())  # the column is dropped (guarded: refuses while a function still uses it)
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0060_product_level_category.up.sql"), encoding="utf-8").read())  # a product keeps its own category (the brand's is only the default)
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0062_low_stock_threshold_range.up.sql"), encoding="utf-8").read())  # the global low-stock threshold is 5-20 cases
+        # 0061_salesman_all_routes is deliberately NOT applied: it conflicts with the approved Order-to-Cash rule (a salesman sees only customers on his routes; D3 replaces it). Pending owner decision.
         if MIRROR:   # production DATA (verified 2026-12-16): tax switched off, no HSN tax rules (no tax is calculated anywhere)
             _run_sql("alter table agency_profile alter column tax_enabled set default false; update agency_profile set tax_enabled = false; delete from hsn_tax_codes")
         for _f in ([] if NO_P1 else _P1_UP):

@@ -11,6 +11,7 @@ import { initials, ROLE_LABEL } from "../../lib/format.ts";
 import { Icon } from "../../components/Icon.tsx";
 import { ResetCount } from "../auth/PasswordResetRequestsPage.tsx";
 import { SignedImage } from "../../components/ui.tsx";
+import { AgencyLogoButton } from "./AgencyLogoPreview.tsx";
 import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
 import { PAYMENTS_PAUSED } from "../../lib/features.ts";
 
@@ -41,9 +42,14 @@ const TITLES: [string, string][] = [["/shop", "Shop"], ["/discount-requests", "D
   ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/password-reset-requests", "Password reset requests"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
 
 /** The agency name and logo in the header. Only staff can open the Agency Profile; salesmen and customers just see the branding. */
-function AgencyChip({ link, children }: { link: boolean; children: ReactNode }) {
-  return link ? <Link to="/agency" className="x-agency" title="Agency profile" aria-label="Open agency profile" style={{ textDecoration: "none", color: "inherit" }}>{children}</Link>
-    : <div className="x-agency" aria-label="Agency">{children}</div>;
+function AgencyChip({ link, logo, children }: { link: boolean; logo: ReactNode; children: ReactNode }) {
+  // the logo is its own button (it opens the preview); only the name opens the profile, so no button sits inside a link
+  return (
+    <div className="x-agency" aria-label="Agency">
+      {logo}
+      {link ? <Link to="/agency" className="x-agency-text" title="Agency profile" aria-label="Open agency profile" style={{ textDecoration: "none", color: "inherit" }}>{children}</Link> : <div className="x-agency-text">{children}</div>}
+    </div>
+  );
 }
 
 export function Layout() {
@@ -103,8 +109,7 @@ export function Layout() {
         <header className="x-header">
           {!desktop && <button ref={burgerRef} className="x-btn ghost sm x-burger" onClick={() => setOpen(o => !o)} aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="main-nav"><Icon name="menu" /></button>}
           <div className="title">{title}</div><div className="spacer" />
-          <AgencyChip link={user.role !== "SALESMAN" && user.role !== "CUSTOMER"}>
-            <span className="x-agency-logo"><SignedImage fileId={a?.logoFileId} alt={`${a?.displayName ?? "Agency"} logo`} fallback={<>{initials(a?.displayName ?? "SRS")}</>} /></span>
+          <AgencyChip link={user.role !== "SALESMAN" && user.role !== "CUSTOMER"} logo={<AgencyLogoButton fileId={a?.logoFileId} name={a?.displayName ?? "Your agency"} />}>
             <span style={{ minWidth: 0 }}><div className="x-agency-name">{a?.displayName ?? "Your agency"}</div><div className="x-agency-sub">{a?.ownerName ? `Owner: ${a.ownerName}` : "Agency"}</div></span>
           </AgencyChip>
           <div className="x-user" ref={menuRef}>

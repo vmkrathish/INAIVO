@@ -3,8 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core import quantity as qty
 from app.security.principal import Principal
-
-LOW_STOCK_DEFAULT_CASES = 2
+from app.core.low_stock import low_stock_default_cases
 
 _ACTIONS = {
     "product.created": "added a product", "product.updated": "edited a product", "product.change_requested": "submitted a product change for approval",
@@ -28,15 +27,16 @@ def build(db: Session, principal: Principal) -> dict:
     roles = {r[0]: r[1] for r in db.execute(text("select role::text, count(*) from users where status = 'ACTIVE' group by 1"))}
     out["people"] = {"customers": scalar("select count(*) from customers where status = 'ACTIVE'"), "office_staff": roles.get("OFFICE_STAFF", 0), "salesmen": roles.get("SALESMAN", 0), "admins": roles.get("ADMIN", 0)}
 
-    raw = db.execute(text("select value from (select setting_value #>> '{}' as value from app_settings where setting_key = 'inventory.low_stock_cases') s")).scalar()
-    threshold = int(raw) if raw and raw.isdigit() and int(raw) > 0 else LOW_STOCK_DEFAULT_CASES
+    threshold = low_stock_default_cases(db)   # the global default, in cases; a product's own level (products.low_stock_pieces) overrides it for that product only
     godown = db.execute(text(
-        "select p.id, p.product_code, p.name, p.status::text as status, coalesce(c.name, 'Uncategorised') as category, coalesce(sum(b.quantity_pieces) filter (where l.location_type = 'GODOWN'), 0)::bigint as pieces, "
+        "select p.id, p.product_code, p.name, p.status::text as status, p.low_stock_pieces as own_low, coalesce(c.name, 'Uncategorised') as category, coalesce(sum(b.quantity_pieces) filter (where l.location_type = 'GODOWN'), 0)::bigint as pieces, "
         "(select o.piece_quantity from product_packaging_options o where o.product_id = p.id and o.unit_code = 'CASE' and o.active) as ppc "
         "from products p left join categories c on c.id = p.category_id left join stock_balances b on b.product_id = p.id left join stock_locations l on l.id = b.stock_location_id "
         "where p.status = 'APPROVED' group by p.id, c.name order by pieces")).mappings().all()
+    def _low_at(r):   # the effective level in PIECES: the product's own level, else the default (cases) x its case size; a product with neither has no level
+        return r["own_low"] if r["own_low"] is not None else (threshold * r["ppc"] if r["ppc"] else None)
     low = [{"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "pieces": r["pieces"], "cases": r["pieces"] // r["ppc"] if r["ppc"] else None}
-           for r in godown if r["ppc"] and r["pieces"] < threshold * r["ppc"]]
+           for r in godown if _low_at(r) is not None and r["pieces"] <= _low_at(r)]
     by_cat: dict[str, int] = {}
     for r in godown:
         by_cat[r["category"]] = by_cat.get(r["category"], 0) + r["pieces"]

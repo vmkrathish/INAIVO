@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
-import { CustomerPage, RouteRow } from "@inaivo/contracts";
+import { CustomerPage, CustomerRow, RouteRow } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { formatDate, money } from "../../lib/format.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { customerError } from "./errors.ts";
-import { Button, Card, EmptyState, ErrorState, PageHeader, Pager, SearchBox, Segmented, SelectField, Skeleton, StatCard, StatusBadge } from "../../components/ui.tsx";
+import { Icon } from "../../components/Icon.tsx";
+import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, Pager, SearchBox, Segmented, SelectField, Skeleton, StatCard, StatusBadge } from "../../components/ui.tsx";
 
 const LIMIT = 25;
 export const BALANCE_OPTIONS = [{ value: "", label: "All balances" }, { value: "outstanding", label: "Outstanding dues" }, { value: "zero", label: "Zero balance" }, { value: "credit", label: "Credit balance" }];
@@ -32,6 +33,63 @@ export function PaymentState({ c }: { c: { outstanding: string | null; creditBal
   return <span className="muted">{c.lastInvoiceDate ? "Settled" : "No invoices yet"}</span>;
 }
 
+
+/** A record imported without a value can hold a placeholder dash. That is "not recorded", not a name or an address, so it is never shown as one. */
+export const real = (v: string | null | undefined): string | null => { const t = (v ?? "").trim(); return t === "" || /^[-–—.\s]+$/.test(t) ? null : t; };
+/** The first letter of the customer or store name, upper-cased; null when there is no name to take it from. */
+export const customerInitial = (name: string | null | undefined): string | null => { const t = real(name); return t ? (Array.from(t.replace(/^[^\p{L}\p{N}]+/u, ""))[0] ?? Array.from(t)[0]).toUpperCase() : null; };
+/** One of four greens, fixed by the initial itself, so a customer keeps the same colour on every render and every device. */
+export const avatarTone = (initial: string | null) => (initial ? (initial.codePointAt(0) ?? 0) % 4 : 0);
+
+export function Avatar({ name }: { name: string | null }) {
+  const i = customerInitial(name);
+  return <span className={`x-avatar tone-${avatarTone(i)}`} aria-hidden="true">{i ?? <Icon name="store" />}</span>;
+}
+
+function Field({ icon, label, value, wide }: { icon: string; label: string; value: string | null; wide?: boolean }) {
+  return <div className={wide ? "x-ci wide" : "x-ci"}><dt><Icon name={icon} size={13} />{label}</dt><dd className={value ? "" : "none"}>{value ?? "Not recorded"}</dd></div>;
+}
+
+type Row = z.infer<typeof CustomerRow>;
+function CustomerCard({ c, staff, onOpen }: { c: Row; staff: boolean; onOpen: () => void }) {
+  const name = real(c.shopName) ?? real(c.ownerName), title = name ?? "Unnamed customer";
+  const owes = c.outstanding != null && Number(c.outstanding) > 0, credit = c.creditBalance != null && Number(c.creditBalance) > 0;
+  const address = [real(c.address), real(c.city)].filter(Boolean).join(", ") || null;
+  return (
+    <article className="x-ccard x-row-click" data-testid="customer-card" onClick={onOpen}>
+      <header className="x-ccard-head">
+        <Avatar name={name} />
+        <div className="x-ccard-id">
+          <Link className="x-ccard-name" to={`/customers/${c.id}`} onClick={e => e.stopPropagation()} aria-label={`View profile of ${c.shopName}`}>{title}</Link>
+          <code className="x-ccard-code">{c.customerCode}</code>
+        </div>
+        <StatusBadge status={c.status} />
+      </header>
+      <dl className="x-ccard-info" aria-label="Contact and location">
+        <Field icon="user" label="Owner" value={real(c.ownerName)} />
+        <Field icon="phone" label="Phone" value={real(c.phone)} />
+        <Field icon="route" label="Route" value={c.routeName ?? "No route"} />
+        <Field icon="pin" label="Address" value={address} />
+      </dl>
+      {staff && (
+        <div className="x-ccard-fin" aria-label="Financial summary">
+          <div className={owes ? "x-cf owed" : "x-cf"}><span className="k">Outstanding</span><span className="v"><Owed value={c.outstanding} /></span></div>
+          <div className={credit ? "x-cf credit" : "x-cf"}><span className="k">Credit balance</span><span className="v"><Credit value={c.creditBalance} /></span></div>
+          <div className="x-cf pay"><span className="k">Payment</span><span className="v"><PaymentBadge c={c} /></span></div>
+        </div>)}
+      <footer className="x-ccard-foot"><Icon name="calendar" size={13} />{c.lastInvoiceDate ? <>Last invoice <b>{formatDate(c.lastInvoiceDate)}</b></> : "No invoice yet"}</footer>
+    </article>
+  );
+}
+
+/** The same states as PaymentState, as a badge (words as well as colour). */
+export function PaymentBadge({ c }: { c: { outstanding: string | null; creditBalance: string | null; lastInvoiceDate: string | null } }) {
+  if (c.outstanding == null) return <span className="muted">—</span>;
+  if (Number(c.outstanding) > 0) return <Badge tone="danger">Dues pending</Badge>;
+  if (Number(c.creditBalance ?? 0) > 0) return <Badge tone="success">In credit</Badge>;
+  return c.lastInvoiceDate ? <Badge tone="success">Settled</Badge> : <Badge>No invoices yet</Badge>;
+}
+
 export function CustomersPage() {
   const nav = useNavigate(), staff = useAuth(s => s.user?.role) !== "SALESMAN";
   const [search, setSearch] = useState(""), [debounced, setDebounced] = useState(""), [route, setRoute] = useState(""), [status, setStatus] = useState("ACTIVE"), [balance, setBalance] = useState(""), [offset, setOffset] = useState(0);
@@ -47,7 +105,7 @@ export function CustomersPage() {
   return (
     <>
       <PageHeader title="Customers" subtitle="Manage customer accounts, routes, outstanding balances and transaction history." />
-      <div className="x-grid cols-4" data-testid="customer-cards">
+      <div className="x-cust-stats" data-testid="customer-cards">
         <StatCard icon="store" label="Total active customers" value={s ? s.activeCustomers : wait(60)} hint={s ? `${s.allCustomers} customers in all` : undefined} />
         {staff && <StatCard icon="rupee" tone="danger" label="Total outstanding balance" value={s ? money(s.totalOutstanding) : wait(110)} hint="Owed to the agency on issued invoices" />}
         {staff && <StatCard icon="wallet" tone="info" label="Total customer credit" value={s ? money(s.totalCredit) : wait(110)} hint="Held for customers, owed to them" />}
@@ -68,23 +126,7 @@ export function CustomersPage() {
           : q.data!.items.length === 0 ? <EmptyState icon="store" title={filtered ? "No customers match these filters" : "No customers yet"} action={filtered ? <Button variant="secondary" onClick={clear}>Clear filters</Button> : undefined}>
               {filtered ? "Try a different search, route or status. Filters work together." : "Customers added by the agency appear here."}</EmptyState>
           : (
-            <div className="x-table-wrap"><table className="x-table cards x-table--rich x-custlist" data-testid="customer-table">
-              <thead><tr><th>Customer ID</th><th>Customer</th><th>Shop / business</th><th>Contact</th><th>Route</th>{staff && <th className="num">Outstanding</th>}{staff && <th className="num">Credit balance</th>}{staff && <th>Payment</th>}<th>Status</th><th>Last invoice</th><th>Actions</th></tr></thead>
-              <tbody>{q.data!.items.map(c => (
-                <tr key={c.id} className="x-row-click" onClick={() => nav(`/customers/${c.id}`)}>
-                  <td data-label="Customer ID" className="nowrap"><code className="small">{c.customerCode}</code></td>
-                  <td className="lead" data-label="Customer"><Link to={`/customers/${c.id}`} onClick={e => e.stopPropagation()}><b>{c.ownerName}</b></Link></td>
-                  <td data-label="Shop / business">{c.shopName}</td>
-                  <td data-label="Contact" className="nowrap">{c.phone}</td>
-                  <td data-label="Route">{c.routeName ?? <span className="muted">No route</span>}</td>
-                  {staff && <td data-label="Outstanding" className="num"><Owed value={c.outstanding} /></td>}
-                  {staff && <td data-label="Credit balance" className="num"><Credit value={c.creditBalance} /></td>}
-                  {staff && <td data-label="Payment"><PaymentState c={c} /></td>}
-                  <td data-label="Status"><StatusBadge status={c.status} /></td>
-                  <td data-label="Last invoice" className="muted nowrap">{c.lastInvoiceDate ? formatDate(c.lastInvoiceDate) : "No invoice yet"}</td>
-                  <td data-label="Actions"><Link className="x-btn secondary sm" to={`/customers/${c.id}`} onClick={e => e.stopPropagation()} aria-label={`View profile of ${c.shopName}`}>View</Link></td>
-                </tr>))}</tbody>
-            </table></div>)}
+            <div className="x-cust-grid" data-testid="customer-table">{q.data!.items.map(c => <CustomerCard key={c.id} c={c} staff={staff} onOpen={() => nav(`/customers/${c.id}`)} />)}</div>)}
         {q.data && <Pager offset={offset} limit={LIMIT} total={q.data.total} onPage={setOffset} />}
       </Card>
     </>

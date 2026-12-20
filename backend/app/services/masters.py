@@ -118,7 +118,8 @@ def update_master(db: Session, principal: Principal, kind: str, id_: UUID, req) 
         raise refused from None
     detail = None
     if kind == "brands" and ((req.manufacturer_id and before["manufacturer_id"] != req.manufacturer_id) or (req.category_id and before["category_id"] != req.category_id)):
-        detail = {"mappingChanged": True, "productsUpdated": before["product_count"]}   # the database carries the new mapping to every product of the brand
+        manufacturer_moved = bool(req.manufacturer_id and before["manufacturer_id"] != req.manufacturer_id)
+        detail = {"mappingChanged": True, "defaultCategoryChanged": bool(req.category_id and before["category_id"] != req.category_id), "productsUpdated": before["product_count"] if manufacturer_moved else 0}   # only the manufacturer is carried to the brand's products; a new default category never moves an existing product
     if bool(before["active"]) != bool(req.active):   # the audit trail says plainly that availability changed, and what it was before
         detail = {**(detail or {}), "availability": "activated" if req.active else "deactivated", "name": before["name"]}
     audit(db, actor_id=principal.user_id, action=f"{KINDS[kind]}.updated", entity_type=KINDS[kind], entity_id=id_, detail=detail)

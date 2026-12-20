@@ -34,7 +34,7 @@ function StockLegend() {
 export function GodownStockPage() {
   const can = useCan(), write = can("inventory:write");
   const [search, setSearch] = useState(""), q = useDebounced(search), [status, setStatus] = useState<Filter>("ALL"), [category, setCategory] = useState("ALL");
-  const [detail, setDetail] = useState<{ id: string; name: string } | null>(null), [threshold, setThreshold] = useState<{ id: string; name: string; at: number; perCase: number | null } | null>(null);
+  const [detail, setDetail] = useState<{ id: string; name: string } | null>(null), [threshold, setThreshold] = useState<{ id: string; name: string; at: number; perCase: number | null; custom: boolean; defaultCases: number } | null>(null);
   const list = useQuery({
     queryKey: [INV, "stock", q, status, category],
     queryFn: () => api(`/inventory/stock?${new URLSearchParams({ ...(q ? { search: q } : {}), ...(status !== "ALL" ? { status } : {}), ...(category !== "ALL" ? { categoryId: category } : {}) })}`, {}, StockList),
@@ -66,7 +66,7 @@ export function GodownStockPage() {
         ) : (
           <div className="x-sc-grid" aria-label="Godown stock">
             {rows.map(r => <StockCard key={`${r.productId}-${r.locationId}`} r={r} imageFileId={r.imageFileId ?? imageIds.get(r.productId)} canEdit={write}
-              onOpen={() => setDetail({ id: r.productId, name: r.productName })} onAlert={() => setThreshold({ id: r.productId, name: r.productName, at: r.lowStockAt, perCase: r.piecesPerCase })} />)}
+              onOpen={() => setDetail({ id: r.productId, name: r.productName })} onAlert={() => setThreshold({ id: r.productId, name: r.productName, at: r.lowStockAt, perCase: r.piecesPerCase, custom: r.lowStockCustom === true, defaultCases: s?.lowStockDefaultCases ?? 10 })} />)}
           </div>)}
         {!list.isLoading && rows.length > 0 && <div className="x-pager"><span>{list.data?.total} {list.data?.total === 1 ? "product" : "products"}</span></div>}
       </Card>
@@ -90,7 +90,7 @@ function ProductStockModal({ id, name, onClose }: { id: string; name: string; on
   );
 }
 
-function ThresholdModal({ id, name, at, perCase, onClose }: { id: string; name: string; at: number; perCase: number | null; onClose: () => void }) {
+function ThresholdModal({ id, name, at, perCase, custom, defaultCases, onClose }: { id: string; name: string; at: number; perCase: number | null; custom: boolean; defaultCases: number; onClose: () => void }) {
   const init = perCase ? { c: Math.floor(at / perCase), l: at % perCase } : { c: 0, l: at };
   const [cases, setCases] = useState(String(init.c)), [loose, setLoose] = useState(String(init.l)), toast = useToast(), refresh = useInventoryRefresh();
   const eff = thresholdPieces(cases, loose, perCase);
@@ -98,9 +98,17 @@ function ThresholdModal({ id, name, at, perCase, onClose }: { id: string; name: 
     mutationFn: () => apiVoid(`/inventory/products/${id}/low-stock`, { method: "PUT", body: JSON.stringify({ cases: Number(cases || 0), loose: Number(loose || 0) }) }),
     onSuccess: () => { refresh(); toast.success("Alert level saved"); onClose(); }, onError: e => toast.error(errorText(e)),
   });
+  const useDefault = useMutation({   // clearing the product's own level: it follows the global default again
+    mutationFn: () => apiVoid(`/inventory/products/${id}/low-stock`, { method: "PUT", body: JSON.stringify({}) }),
+    onSuccess: () => { refresh(); toast.success(`Now using the default (${defaultCases} cases)`); onClose(); }, onError: e => toast.error(errorText(e)),
+  });
+  const busy = save.isPending || useDefault.isPending;
   return (
-    <Modal title={`Low-stock alert: ${name}`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={eff === null || save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
+    <Modal title={`Low-stock alert: ${name}`} onClose={onClose} footer={<>{custom && <Button variant="ghost" loading={useDefault.isPending} disabled={busy} onClick={() => useDefault.mutate()}>Use default</Button>}<Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={eff === null || busy} onClick={() => save.mutate()}>Save</Button></>}>
       <div style={{ display: "grid", gap: 12 }}>
+        <div data-testid="threshold-source" className={`ip-src ${custom ? "custom" : "default"}`}>{custom
+          ? <><b>Custom level</b> for this product. It replaces the default of {defaultCases} cases{perCase ? ` (${defaultCases * perCase} pieces for this product)` : ""} here only. “Use default” removes it.</>
+          : <><b>Using the default</b> of {defaultCases} cases{perCase ? ` = ${defaultCases * perCase} pieces for this product (${perCase} per case)` : ""}, set in Settings. Save a level below to give this product its own.</>}</div>
         <QtyFields perCase={perCase} cases={cases} loose={loose} casesLabel="Low-stock threshold (Cases)" looseLabel="Low-stock threshold (Loose pieces)" onChange={(c, l) => { setCases(c); setLoose(l); }} hideSummary />
         {eff === null ? <small className="x-err" role="alert">Enter whole numbers.</small> : <small data-testid="effective">Effective alert level: <b>{describeQty(eff, perCase)}</b>. “Low stock” shows when available stock is at or below this.</small>}
         <small className="muted">Currently {describeQty(at, perCase)}. {perCase ? `Pack: ${perCase} pieces per case.` : "This product has no case size, so use loose pieces."}</small>

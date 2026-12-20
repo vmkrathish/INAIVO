@@ -6,6 +6,8 @@ import { Splash } from "./components/BrandLoader.tsx";
 import { Button } from "./components/ui.tsx";
 import { PasswordResetRequestPage } from "./features/auth/PasswordResetRequestPage.tsx";
 import { ResetPasswordPage } from "./features/auth/ResetPasswordPage.tsx";
+import { PrivacyPolicyPage } from "./features/legal/PrivacyPolicyPage.tsx";
+import { TermsPage } from "./features/legal/TermsPage.tsx";
 import { PasswordResetRequestsPage } from "./features/auth/PasswordResetRequestsPage.tsx";
 import { useAuth } from "./lib/auth-store.ts";
 import { Layout } from "./features/layout/Layout.tsx";
@@ -145,7 +147,7 @@ export function resetOpening() { openingPlayed = false; }
 function Opening({ children }: { children: JSX.Element }) {
   const token = useAuth(s => s.accessToken), loc = useLocation();
   const [show, setShow] = useState(() => {
-    return !openingPlayed && !token && startup.openingMs > 0 && loc.pathname !== "/reset-password";
+    return !openingPlayed && !token && startup.openingMs > 0 && loc.pathname !== "/reset-password" && loc.pathname !== "/privacy-policy" && loc.pathname !== "/terms-and-conditions";
   });
   useEffect(() => {
     if (!show) return;
@@ -164,6 +166,8 @@ export function App() {
       <Route path="/sign-in" element={<SignInPage />} />
       <Route path="/request-password-reset" element={<PasswordResetRequestPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+      <Route path="/terms-and-conditions" element={<TermsPage />} />
       <Route element={<Protected />}>
         <Route index element={<DashboardPage />} />
         <Route path="products" element={<ByRole salesman={<ProductMasterPage />}><ProductsPage /></ByRole>} />

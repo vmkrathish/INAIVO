@@ -1,92 +1,130 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Dashboard } from "@inaivo/contracts";
+import { CustomerPage, Dashboard, RequestCounts } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
-import { formatDateTime, money } from "../../lib/format.ts";
-import { Bars, Banner, Card, CardHead, Donut, EmptyState, ErrorState, LinkButton, PageHeader, PageLoader, Skeleton, StatCard } from "../../components/ui.tsx";
-import { Icon } from "../../components/Icon.tsx";
+import { money } from "../../lib/format.ts";
+import { Banner, Card, EmptyState, ErrorState, LinkButton, PageHeader, PageLoader } from "../../components/ui.tsx";
 import { NotificationsCard } from "./NotificationsCard.tsx";
 import { ResetCount } from "../auth/PasswordResetRequestsPage.tsx";
-
-const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
-
 import { OfficeDashboard, SalesmanDashboard } from "./RoleDashboards.tsx";
 import { CustomerDashboard } from "./CustomerDashboard.tsx";
+import { DashEmpty, DashHero, DashSection, KpiCard, MetricGroup, RankBars, SplitBar, Timeline, WarnList, greeting, type DashAction } from "./dash-kit.tsx";
 
-/** Each role lands on its own dashboard. Administrator and Customer keep the original one. */
+/** Each role lands on its own dashboard: administrator, office staff, salesman and customer are four different screens. */
 export function DashboardPage() {
   const role = useAuth(s => s.user?.role);
   return role === "CUSTOMER" ? <CustomerDashboard /> : role === "OFFICE_STAFF" ? <OfficeDashboard /> : role === "SALESMAN" ? <SalesmanDashboard /> : <AdminDashboard />;
 }
 
+const num = (v: string | null | undefined) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const pcs = (n: number | undefined) => (n ?? 0).toLocaleString("en-IN");
+const share = (part: number, whole: number) => { if (whole <= 0) return ""; const p = part / whole * 100; return p > 0 && p < 0.1 ? "<0.1% of godown" : `${p.toFixed(1)}% of godown`; };
+
+/**
+ * Administrator: the agency's position at a glance. Money first (issued invoices, collected, owed), then stock, people and the work waiting.
+ * Every figure is read from GET /dashboard, GET /requests/counts or the customer list summary; nothing is calculated here beyond scaling a bar or a percentage of a total.
+ */
 function AdminDashboard() {
   const user = useAuth(s => s.user)!, can = useCan();
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/dashboard", {}, Dashboard), enabled: can("dashboard:read"), refetchInterval: 60_000 });
   const first = user.fullName.split(" ")[0];
   const resets = useQuery({ queryKey: ["password-reset-count"], queryFn: () => api("/password-reset-requests/count", {}, ResetCount), enabled: can("user:reset-password"), refetchInterval: 30_000, retry: false });
-  const actions = <>{can("product:write") && <LinkButton to="/products/new" icon="plus">Add product</LinkButton>}{can("user:create:staff") && <LinkButton to="/users/new" variant="secondary" icon="users">Create user</LinkButton>}</>;
+  const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), enabled: can("request:review"), refetchInterval: 30_000, retry: false });
+  const owed = useQuery({ queryKey: ["customers", "dashboard-summary"], queryFn: () => api("/customers?limit=1", {}, CustomerPage), enabled: can("user:read:customer"), refetchInterval: 60_000, retry: false });
+  const actions: DashAction[] = [
+    ...(can("order:create") ? [{ to: "/create-bill", icon: "plus", label: "Create Bill", primary: true }] : can("invoice:manage") ? [{ to: "/invoices/new", icon: "file", label: "New manual invoice", primary: true }] : can("order:read") ? [{ to: "/orders", icon: "cart", label: "View orders", primary: true }] : []),
+    ...(can("user:create:staff") ? [{ to: "/users/new", icon: "users", label: "Create user" }] : []),
+  ];
   if (!can("dashboard:read")) return <><PageHeader title={`${greeting()}, ${first}`} subtitle="Browse the approved catalogue from the menu." /><Card><EmptyState icon="package" title="Welcome to INAIVO" action={<LinkButton to="/products">View products</LinkButton>}>Your dashboard is for agency staff. You can browse the approved product catalogue.</EmptyState></Card></>;
   if (q.isError) return <><PageHeader title={`${greeting()}, ${first}`} /><Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card></>;
   const d = q.data;
   if (!d) return <PageLoader label="Loading your dashboard" />;
+  const c = counts.data, outstanding = owed.data?.summary.totalOutstanding, sales = d.sales, ap = d.approvals;
+  const custWaiting = c?.customerRequestsPending ?? 0;
+  const waiting = ap.total + custWaiting;
+  const maxMoney = Math.max(num(sales.invoicedTotal), num(sales.collectedTotal), num(outstanding), 1);
   return (
     <>
-      <PageHeader title={`${greeting()}, ${first}`} subtitle="Here is what is happening across your agency right now." actions={actions} />
+      <DashHero kicker="Administrator" title={`${greeting()}, ${first}`} actions={actions}>
+        {`${d.people.customers.toLocaleString("en-IN")} active customers · ${pcs(d.stock.godownPieces)} pieces in the godown · ${waiting === 0 ? "nothing is waiting for you" : `${waiting} ${waiting === 1 ? "item is" : "items are"} waiting`}.`}
+      </DashHero>
       {(resets.data?.pending ?? 0) > 0 && <Banner tone="warn"><b>{resets.data!.pending} password reset {resets.data!.pending === 1 ? "request is" : "requests are"} waiting.</b> <Link to="/password-reset-requests">Review them now</Link></Banner>}
-      {d && d.approvals.total > 0 && can("product:approve") && <Banner tone="warn"><b>{d.approvals.total} {d.approvals.total === 1 ? "item is" : "items are"} waiting for approval.</b> <Link to="/approvals">Review them now</Link></Banner>}
-      <div style={{ marginBottom: 18 }}><NotificationsCard /></div>
-      <div className="x-grid stats" style={{ marginBottom: 18 }}>
-        {!d ? Array.from({ length: 8 }, (_, i) => <div key={i} className="x-card x-card-pad"><Skeleton h={14} w="50%" /><div style={{ height: 10 }} /><Skeleton h={28} w="35%" /></div>) : <>
-          <StatCard label="All products" value={d.products.total} icon="package" tone="teal" to="/products" hint={`${d.products.approved} approved · ${d.products.inactive} inactive · ${d.products.pending} pending · ${d.products.rejected} rejected`} />
-          <StatCard label="Approved products" value={d.products.approved} icon="check" to="/products" hint="Approved and on sale; inactive ones are not counted" />
-          <StatCard label="Customers" value={d.people.customers} icon="store" tone="violet" to="/customers" hint="Active shops" />
-          <StatCard label="Office staff" value={d.people.officeStaff} icon="briefcase" tone="info" to="/office-staff" hint="Active accounts" />
-          <StatCard label="Salesmen" value={d.people.salesmen} icon="truck" tone="rose" to="/salesmen" hint="Active accounts" />
-          <StatCard label="Godown stock" value={d.stock.godownPieces.toLocaleString("en-IN")} icon="warehouse" tone="slate" hint={<span className="x-godown-split"><span>Pieces on hand</span><small data-testid="godown-cases">{(d.stock.godownCases ?? 0).toLocaleString("en-IN")} Cases <i title="Counted product by product, each in its own pack size">(mixed packs)</i></small><small data-testid="godown-loose">{(d.stock.godownLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small></span>} to={can("inventory:read") ? "/inventory/stock" : undefined} />
-          <StatCard label="Low-stock products" value={d.stock.lowStockCount} icon="alert" tone={d.stock.lowStockCount ? "warn" : "amber"} hint={`Under ${d.stock.lowStockThresholdCases} cases in the godown`} />
-          <StatCard label="Pending approvals" value={d.approvals.total} icon="clock" tone={d.approvals.total ? "warn" : "amber"} to="/approvals" hint={`${d.approvals.products} products · ${d.approvals.prices} prices · ${d.approvals.changeRequests} changes`} />
-        </>}
+      {ap.total > 0 && can("product:approve") && <Banner tone="warn"><b>{ap.total} {ap.total === 1 ? "item is" : "items are"} waiting for approval.</b> <Link to="/approvals">Review them now</Link></Banner>}
+      <div className="d-gap"><NotificationsCard /></div>
+
+      <div className="d-gap"><DashSection title="Sales and collections" sub="All time, from recorded orders, issued invoices and confirmed payments" testId="sales-section">
+        {!sales.hasData ? <DashEmpty icon="trend" title="No sales recorded yet">Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.</DashEmpty> : (
+          <div className="d-fin">
+            <div className="d-fin-lead">
+              <div className="d-fin-primary"><span>Invoiced (issued invoices)</span><b>{money(sales.invoicedTotal)}</b></div>
+              <RankBars tone="green" max={maxMoney} rows={[
+                { label: "Issued invoices", value: num(sales.invoicedTotal), display: money(sales.invoicedTotal), tone: "green" },
+                { label: "Payments collected", value: num(sales.collectedTotal), display: money(sales.collectedTotal), tone: "green" },
+                ...(outstanding != null ? [{ label: "Outstanding (all customers)", value: num(outstanding), display: money(outstanding), tone: "red" as const }] : []),
+              ]} />
+              <p className="d-fin-scale">Each total is drawn on the same scale for comparison. Outstanding is the balance customers owe today across all customers; it is not invoiced minus collected.</p>
+            </div>
+            <div className="d-fin-side">
+              <KpiCard label="Collected" value={money(sales.collectedTotal)} icon="check" tone="green" hint="Confirmed payments received" />
+              {outstanding != null && <KpiCard label="Outstanding balances" value={money(outstanding)} icon="rupee" tone={num(outstanding) > 0 ? "red" : "slate"} to={can("user:read:customer") ? "/customers" : undefined} hint="Owed by customers on issued invoices" />}
+              <KpiCard label="Orders" value={sales.orders.toLocaleString("en-IN")} icon="cart" tone="teal" to={can("order:read") ? "/orders" : undefined} hint="Not cancelled" />
+              <KpiCard label="Payments received" value={sales.payments.toLocaleString("en-IN")} icon="wallet" tone="green" hint="Confirmed payments" />
+            </div>
+            {(sales.draftCount ?? 0) > 0 && <p className="d-fin-note muted small" data-testid="draft-note">Not counted: {sales.draftCount} draft {sales.draftCount === 1 ? "invoice" : "invoices"} worth {money(sales.draftTotal)}.</p>}
+          </div>
+        )}
+      </DashSection></div>
+
+      <div className="d-groups d-gap" data-testid="kpi-groups">
+        <MetricGroup title="Products and inventory" icon="package" tone="blue" cols={4}
+          footer={<SplitBar label="Products by approval status" parts={[{ label: "Approved", value: d.products.approved, tone: "green" }, { label: "Pending", value: d.products.pending, tone: "amber" }, { label: "Inactive", value: d.products.inactive, tone: "slate" }, { label: "Rejected", value: d.products.rejected, tone: "red" }]} />}>
+          <KpiCard label="All products" value={d.products.total} icon="package" tone="blue" to="/products" hint={`${d.products.approved} approved · ${d.products.inactive} inactive · ${d.products.pending} pending · ${d.products.rejected} rejected`} />
+          <KpiCard label="Approved products" value={d.products.approved} icon="check" tone="teal" to="/products" hint="Approved and on sale; inactive ones are not counted" />
+          <KpiCard label="Godown stock" value={pcs(d.stock.godownPieces)} icon="warehouse" tone="blue" to={can("inventory:read") ? "/inventory/stock" : undefined}
+            hint={<span className="x-godown-split"><span>Pieces on hand</span><small data-testid="godown-cases">{(d.stock.godownCases ?? 0).toLocaleString("en-IN")} Cases <i title="Counted product by product, each in its own pack size">(mixed packs)</i></small><small data-testid="godown-loose">{(d.stock.godownLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small></span>} />
+          <KpiCard label="Low-stock products" value={d.stock.lowStockCount} icon="alert" tone={d.stock.lowStockCount > 0 ? "amber" : "slate"} hot={d.stock.lowStockCount > 0} hint={`Under ${d.stock.lowStockThresholdCases} cases in the godown`} />
+        </MetricGroup>
+        <MetricGroup title="Customers and team" icon="users" tone="purple" cols={3}
+          footer={<SplitBar label="Team accounts" parts={[{ label: "Office staff", value: d.people.officeStaff, tone: "purple" }, { label: "Salesmen", value: d.people.salesmen, tone: "teal" }]} />}>
+          <KpiCard label="Customers" value={d.people.customers} icon="store" tone="purple" to="/customers" hint="Active shops" />
+          <KpiCard label="Office staff" value={d.people.officeStaff} icon="briefcase" tone="purple" to="/office-staff" hint="Active accounts" />
+          <KpiCard label="Salesmen" value={d.people.salesmen} icon="truck" tone="purple" to="/salesmen" hint="Active accounts" />
+        </MetricGroup>
+        <MetricGroup title="Waiting for a decision" icon="clock" tone="amber" cols={4}
+          footer={waiting > 0 ? <SplitBar label="Waiting items by kind" parts={[{ label: "Approvals", value: ap.total, tone: "amber" }, ...(c ? [{ label: "Customer requests", value: custWaiting, tone: "purple" as const }] : [])]} /> : undefined}>
+          <KpiCard label="Product approvals" value={ap.products} icon="package" tone="amber" hot={ap.products > 0} to="/approvals" hint="New products to approve" />
+          <KpiCard label="Price approvals" value={ap.prices} icon="rupee" tone="amber" hot={ap.prices > 0} to="/approvals" hint="Proposed prices to approve" />
+          <KpiCard label="Pending changes" value={ap.changeRequests} icon="sliders" tone="amber" hot={ap.changeRequests > 0} to="/approvals" hint="Product change requests" />
+          <KpiCard label="Stock inwards" value={ap.stockInwards} icon="inbox" tone="amber" hot={ap.stockInwards > 0} to="/approvals" hint="Waiting for approval" />
+          {c && <>
+            <KpiCard label="Customer requests" value={c.customerRequestsPending ?? 0} icon="users" tone="amber" hot={(c.customerRequestsPending ?? 0) > 0} to="/customer-requests" hint="New shops and locations" />
+          </>}
+        </MetricGroup>
       </div>
+
       <div className="x-grid main-side">
         <div className="x-stack">
-          <Card>
-            <CardHead title="Stock by category" sub="Pieces held in the godown" />
-            <div className="x-card-pad">{!d ? <Skeleton h={120} /> : d.stock.godownPieces === 0 ? <EmptyState icon="warehouse" title="No stock recorded yet">Godown stock appears here once stock inward is approved.</EmptyState> : <Bars rows={d.stock.byCategory.map(c => ({ label: c.name, value: c.pieces }))} />}</div>
-          </Card>
-          <Card>
-            <CardHead title="Low-stock products" sub={d ? `Below ${d.stock.lowStockThresholdCases} cases in the godown (default rule)` : undefined} />
-            {!d ? <div className="x-card-pad"><Skeleton h={90} /></div> : d.stock.lowStock.length === 0 ? <div className="x-card-pad"><EmptyState icon="check" title="Nothing is running low">Every approved product has at least {d.stock.lowStockThresholdCases} cases.</EmptyState></div> : (
-              <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Product</th><th className="num">In godown</th><th className="num">Cases</th></tr></thead><tbody>
-                {d.stock.lowStock.map(p => <tr key={p.productId}><td className="lead"><Link className="name" to={`/products/${p.productId}`}>{p.name}</Link><div className="muted small">{p.productCode}</div></td><td className="num" data-label="In godown">{p.pieces.toLocaleString("en-IN")} pcs</td><td className="num" data-label="Cases">{p.cases ?? "—"}</td></tr>)}
-              </tbody></table></div>)}
-          </Card>
+          <DashSection title="Stock by category" sub="Pieces held in the godown, largest categories first">
+            {d.stock.godownPieces === 0 ? <DashEmpty icon="warehouse" title="No stock recorded yet">Godown stock appears here once stock inward is approved.</DashEmpty>
+              : <RankBars tone="blue" unit=" pcs" rows={d.stock.byCategory.map(x => ({ label: x.name, value: x.pieces, sub: share(x.pieces, d.stock.godownPieces) }))} />}
+          </DashSection>
+          <DashSection title="Low-stock products" sub={`Below ${d.stock.lowStockThresholdCases} cases in the godown (default rule)`}>
+            {d.stock.lowStock.length === 0 ? <DashEmpty icon="check" title="Nothing is running low">Every approved product has at least {d.stock.lowStockThresholdCases} cases.</DashEmpty> : (
+              <WarnList rows={d.stock.lowStock.map(p => ({ key: p.productId, label: p.name, sub: p.productCode, to: `/products/${p.productId}`, value: `${p.pieces.toLocaleString("en-IN")} pcs · ${p.cases ?? "—"} cases`, severity: (p.cases ?? 1) < 1 ? "red" as const : "amber" as const, badge: (p.cases ?? 1) < 1 ? "Under one case" : "Low" }))} />)}
+          </DashSection>
         </div>
         <div className="x-stack">
-          <Card><CardHead title="Quick actions" /><div className="x-card-pad x-quick">
-            {can("product:write") && <Link to="/products/new"><Icon name="plus" />Add product</Link>}
-            {can("user:create:staff") && <Link to="/users/new"><Icon name="users" />Create user</Link>}
-            {can("user:create:customer") && <Link to="/users/new?role=CUSTOMER"><Icon name="store" />Add customer</Link>}
-            {can("inventory:write") && <Link to="/inventory/inwards/new"><Icon name="inbox" />Record stock inward</Link>}
-            <Link to="/products"><Icon name="package" />View products</Link>
-            <Link to="/agency"><Icon name="building" />Manage agency profile</Link>
-          </div></Card>
-          <Card><CardHead title="Product catalogue" sub="By approval status" /><div className="x-card-pad">{!d ? <Skeleton h={128} /> : <Donut parts={[{ label: "Approved", value: d.products.approved, color: "#0b6812" }, { label: "Pending", value: d.products.pending, color: "#d49a1a" }, { label: "Inactive", value: d.products.inactive, color: "#9aa59d" }, { label: "Rejected", value: d.products.rejected, color: "#b4412b" }]} />}</div></Card>
+          <DashSection title="Top products" sub="Best sellers by pieces ordered">
+            <RankBars ranked tone="green" unit=" pcs" rows={d.bestSellers.map(b => ({ label: b.name, sub: b.productCode, value: b.pieces, to: `/products/${b.productId}` }))}
+              empty={<DashEmpty icon="award" title="No sales data yet">The best sellers appear once customers' orders exist.</DashEmpty>} />
+          </DashSection>
+          {can("audit:read") && <DashSection title="Recent activity" sub="The latest actions by your team">
+            {!d.recentActivity || d.recentActivity.length === 0 ? <DashEmpty icon="clock" title="No activity yet" /> : <Timeline items={d.recentActivity} />}
+          </DashSection>}
         </div>
       </div>
-      <div className="x-grid cols-2" style={{ marginTop: 18 }}>
-        <Card><CardHead title="Sales and collections" sub="From recorded orders and confirmed payments" /><div className="x-card-pad">
-          {!d ? <Skeleton h={80} /> : !d.sales.hasData ? <EmptyState icon="trend" title="No sales recorded yet">Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.</EmptyState> : (
-            <div className="x-grid cols-2"><div><div className="muted small">Orders</div><div className="x-stat-value">{d.sales.orders}</div></div><div><div className="muted small">Payments received</div><div className="x-stat-value">{d.sales.payments}</div></div><div><div className="muted small">Invoiced (issued invoices)</div><div className="x-stat-value">{money(d.sales.invoicedTotal)}</div>{!!d.sales.draftCount && <div className="muted small" data-testid="draft-note">Not counted: {d.sales.draftCount} draft {d.sales.draftCount === 1 ? "invoice" : "invoices"}, {money(d.sales.draftTotal ?? "0")}</div>}</div><div><div className="muted small">Collected</div><div className="x-stat-value">{money(d.sales.collectedTotal)}</div></div></div>)}
-        </div></Card>
-        <Card><CardHead title="Best-selling products" sub="By pieces ordered" /><div className="x-card-pad">
-          {!d ? <Skeleton h={80} /> : d.bestSellers.length === 0 ? <EmptyState icon="award" title="No sales data yet">The best sellers appear once customers' orders exist.</EmptyState> : <Bars rows={d.bestSellers.map(b => ({ label: b.name, value: b.pieces }))} unit=" pcs" />}
-        </div></Card>
-      </div>
-      {can("audit:read") && <div style={{ marginTop: 18 }}><Card><CardHead title="Recent activity" sub="The latest actions by your team" /><div className="x-card-pad">
-        {!d ? <Skeleton h={120} /> : !d.recentActivity || d.recentActivity.length === 0 ? <EmptyState icon="clock" title="No activity yet" /> : <div className="x-feed">{d.recentActivity.map((a, i) => <div key={i} className="x-feed-item"><span className="x-feed-dot" /><div style={{ flex: 1 }}><b>{a.actor}</b> {a.text}</div><span className="muted small nowrap">{formatDateTime(a.at)}</span></div>)}</div>}
-      </div></Card></div>}
     </>
   );
 }

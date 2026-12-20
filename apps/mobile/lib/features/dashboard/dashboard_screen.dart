@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,7 +5,7 @@ import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
-import '../common/common.dart' show SimpleTable;
+import 'dash_kit.dart';
 import 'role_dashboards.dart';
 import 'customer_dashboard.dart';
 import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
@@ -14,10 +13,14 @@ import '../shell/notifications.dart';
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
 final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/dashboard'));
+/// Waiting-for-the-office counts (GET /requests/counts) and the customer-list summary (GET /customers): the only sources for the "waiting" and "outstanding" figures.
+final _adminCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/requests/counts'));
+final _adminOwedProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/customers', query: {'limit': 1}));
 
-String _greeting() { final h = DateTime.now().hour; return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 Map<String, dynamic> _m(Object? o) => (o as Map).cast<String, dynamic>();
 List<Map<String, dynamic>> _l(Object? o) => ((o as List?) ?? const []).cast<Map<String, dynamic>>();
+int _i(Object? o) => (o as num?)?.toInt() ?? 0;
+double _d(Object? o) => o is num ? o.toDouble() : double.tryParse('${o ?? ''}') ?? 0;
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -30,23 +33,40 @@ class DashboardScreen extends ConsumerWidget {
     if (user.role == 'OFFICE_STAFF') return const OfficeDashboard();      // each role lands on its own dashboard, as on the web
     if (user.role == 'SALESMAN') return const SalesmanDashboard();
     if (!user.can('dashboard:read')) {
-      return PageScaffold(title: '${_greeting()}, $first', subtitle: 'Browse the approved catalogue from the menu.', child: SectionCard(child: Column(children: [
+      return PageScaffold(title: '${greeting()}, $first', subtitle: 'Browse the approved catalogue from the menu.', child: SectionCard(child: Column(children: [
         const EmptyState(title: 'Welcome to INAIVO', body: 'Your dashboard is for agency staff. You can browse the approved product catalogue.', icon: Icons.inventory_2_outlined),
         FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(160, 46)), onPressed: () => context.go('/products'), child: const Text('View products')),
       ])));
     }
     final q = ref.watch(dashboardProvider);
+    final counts = user.can('request:review') ? ref.watch(_adminCountsProvider).valueOrNull : null;
+    final owed = user.can('user:read:customer') ? ref.watch(_adminOwedProvider).valueOrNull : null;
     return PageScaffold(
-      title: '${_greeting()}, $first', subtitle: 'Here is what is happening across your agency right now.',
-      actions: [
-        if (user.can('product:write')) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/products/new'), icon: const Icon(Icons.add), label: const Text('Add product')),
-        if (user.can('user:create:staff') || user.can('user:create:customer')) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/new'), icon: const Icon(Icons.group_add_outlined), label: const Text('Create user')),
-      ],
+      title: '${greeting()}, $first', refreshable: true,
+      header: _AdminHero(user: user, d: q.valueOrNull),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (user.can('product:write')) const NotificationsCard(),
-        AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(dashboardProvider), builder: (d) => _Body(d: d, user: user, resetCount: user.can('user:reset-password') ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0)),
+        AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(dashboardProvider), builder: (d) => _Body(d: d, user: user, counts: counts, owed: owed, resetCount: user.can('user:reset-password') ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0)),
       ]),
     );
+  }
+}
+
+/// The welcome band. "Create invoice" leads because it is the most frequent job and exists on the web too (`invoice:manage`); without it the admin lands on Orders.
+class _AdminHero extends StatelessWidget {
+  final AuthUser user; final Map<String, dynamic>? d;
+  const _AdminHero({required this.user, this.d});
+  @override
+  Widget build(BuildContext context) {
+    final people = d == null ? null : _m(d!['people']), stock = d == null ? null : _m(d!['stock']);
+    return DashHero(kicker: 'Administrator', title: '${greeting()}, ${user.fullName.split(' ').first}',
+      sub: d == null ? 'Loading your agency…' : '${whole(people!['customers'])} active customers · ${whole(stock!['godownPieces'])} pieces in the godown',
+      actions: [
+        if (user.can('order:create')) const DashAction('Create Bill', '/create-bill', Icons.add_shopping_cart_outlined, primary: true),
+        if (!user.can('order:create') && user.can('invoice:manage')) const DashAction('New manual invoice', '/invoices/new', Icons.receipt_long_outlined, primary: true)   // Create Bill replaces the old Create invoice shortcut
+        else if (user.can('order:read') && !user.can('order:create')) const DashAction('View orders', '/orders', Icons.shopping_cart_outlined, primary: true),
+        if (user.can('user:create:staff')) const DashAction('Create user', '/users/new', Icons.group_add_outlined),
+      ]);
   }
 }
 
@@ -56,142 +76,112 @@ List<String> godownSplitLines(Map<String, dynamic> stock) => [
   '${whole((stock['godownLoosePieces'] as num?) ?? 0)} Loose Pieces',
 ];
 
-/// The web stat tile (see [StatTile]); the dashboard passes its hint as the fourth argument.
-// ignore: non_constant_identifier_names
-Widget _Stat(String label, Object value, IconData icon, String hint, {String? to, StatTone accent = StatTone.green, List<String> extraLines = const []}) =>
-  StatTile(label, value, icon, hint: hint, to: to, tone: accent, extraLines: extraLines);
+/// The godown total's two small lines as one widget (cases and loose pieces).
+Widget godownHint(Map<String, dynamic> stock, {String lead = 'Pieces on hand'}) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Text(lead, style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+  for (final l in godownSplitLines(stock)) Text(l, style: const TextStyle(fontSize: 12, color: Color(0xFF6A776E))),
+]);
 
 class _Body extends StatelessWidget {
-  final Map<String, dynamic> d; final AuthUser user; final int resetCount;
-  const _Body({required this.d, required this.user, this.resetCount = 0});
+  final Map<String, dynamic> d; final AuthUser user; final int resetCount; final Map<String, dynamic>? counts, owed;
+  const _Body({required this.d, required this.user, this.counts, this.owed, this.resetCount = 0});
   @override
   Widget build(BuildContext context) {
     final products = _m(d['products']), people = _m(d['people']), stock = _m(d['stock']), approvals = _m(d['approvals']), sales = _m(d['sales']);
     final low = _l(stock['lowStock']), cats = _l(stock['byCategory']), best = _l(d['bestSellers']);
     final activity = d['recentActivity'] == null ? null : _l(d['recentActivity']);
-    final threshold = stock['lowStockThresholdCases'];
-    final pendingTotal = approvals['total'] as int;
-    final stats = <Widget>[
-      _Stat('All products', products['total'], Icons.inventory_2_outlined, '${products['approved']} approved · ${products['inactive']} inactive · ${products['pending']} pending · ${products['rejected']} rejected', to: '/products', accent: StatTone.teal),
-      _Stat('Approved products', products['approved'], Icons.check_circle_outline, 'Approved and on sale; inactive ones are not counted', to: '/products', accent: StatTone.green),
-      _Stat('Customers', people['customers'], Icons.storefront_outlined, 'Active shops', to: '/customers', accent: StatTone.violet),
-      _Stat('Office staff', people['officeStaff'], Icons.badge_outlined, 'Active accounts', to: '/office-staff', accent: StatTone.info),
-      _Stat('Salesmen', people['salesmen'], Icons.local_shipping_outlined, 'Active accounts', to: '/salesmen', accent: StatTone.rose),
-      _Stat('Godown stock', stock['godownPieces'], Icons.warehouse_outlined, 'Pieces on hand', accent: StatTone.slate, extraLines: godownSplitLines(stock)),
-      _Stat('Low-stock products', stock['lowStockCount'], Icons.warning_amber_outlined, 'Under $threshold cases in the godown', accent: (stock['lowStockCount'] as int) > 0 ? StatTone.warn : StatTone.amber),
-      _Stat('Pending approvals', pendingTotal, Icons.schedule, '${approvals['products']} products · ${approvals['prices']} prices · ${approvals['changeRequests']} changes', to: '/approvals', accent: pendingTotal > 0 ? StatTone.warn : StatTone.amber),
-    ];
-    final categoryCard = SectionCard(title: 'Stock by category', subtitle: 'Pieces held in the godown', child: (stock['godownPieces'] as int) == 0
-      ? const EmptyState(title: 'No stock recorded yet', body: 'Godown stock appears here once stock inward is approved.', icon: Icons.warehouse_outlined)
-      : _Bars([for (final c in cats) (c['name'] as String, (c['pieces'] as num).toDouble())]));
-    final lowCard = SectionCard(title: 'Low-stock products', subtitle: 'Below $threshold cases in the godown (default rule)', child: low.isEmpty
-      ? EmptyState(title: 'Nothing is running low', body: 'Every approved product has at least $threshold cases.', icon: Icons.check_circle_outline)
-      : SimpleTable(headers: const ['Product', 'In godown', 'Cases'], numeric: const {1, 2}, onRowTap: (i) => context.go('/products/${low[i]['productId']}'),
-          data: [for (final p in low) ['${p['name']}\n${p['productCode']}', '${whole(p['pieces'])} pcs', '${p['cases'] ?? '—'}']]));
-    final quick = SectionCard(title: 'Quick actions', child: Column(children: [
-      if (user.can('product:write')) _Quick(Icons.add, 'Add product', () => context.go('/products/new')),
-      if (user.can('user:create:staff') || user.can('user:create:customer')) _Quick(Icons.group_add_outlined, 'Create user', () => context.go('/users/new')),
-      if (user.can('user:create:customer')) _Quick(Icons.storefront_outlined, 'Add customer', () => context.go('/users/new?role=CUSTOMER')),
-      if (user.can('inventory:write')) _Quick(Icons.move_to_inbox_outlined, 'Record stock inward', () => context.go('/inventory/inwards/new')),
-      _Quick(Icons.inventory_2_outlined, 'View products', () => context.go('/products')),
-      _Quick(Icons.apartment_outlined, 'Manage agency profile', () => context.go('/agency')),
-    ]));
-    final donut = SectionCard(title: 'Product catalogue', subtitle: 'By approval status', child: _Donut([
-      ('Approved', (products['approved'] as num).toDouble(), InaivoColors.forest), ('Pending', (products['pending'] as num).toDouble(), const Color(0xFFD49A1A)),
-      ('Inactive', (products['inactive'] as num).toDouble(), const Color(0xFF9AA59D)), ('Rejected', (products['rejected'] as num).toDouble(), const Color(0xFFB4412B))]));
-    final salesCard = SectionCard(title: 'Sales and collections', subtitle: 'From recorded orders and confirmed payments', child: sales['hasData'] != true
-      ? const EmptyState(title: 'No sales recorded yet', body: 'Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.', icon: Icons.trending_up)
-      : ResponsiveGrid(maxColumns: 2, phoneColumns: 2, gap: 12, children: [_kv('Orders', '${sales['orders']}'), _kv('Payments received', '${sales['payments']}'), _kv('Invoiced (issued invoices)', money(sales['invoicedTotal'])), if ((sales['draftCount'] as num? ?? 0) > 0) _kv('Drafts, not counted (${sales['draftCount']})', money(sales['draftTotal'])), _kv('Collected', money(sales['collectedTotal']))]));
-    final bestCard = SectionCard(title: 'Best-selling products', subtitle: 'By pieces ordered', child: best.isEmpty
-      ? const EmptyState(title: 'No sales data yet', body: "The best sellers appear once customers' orders exist.", icon: Icons.emoji_events_outlined)
-      : _Bars([for (final b in best) (b['name'] as String, (b['pieces'] as num).toDouble())], unit: ' pcs'));
+    final threshold = stock['lowStockThresholdCases'], godown = _i(stock['godownPieces']);
+    final pendingTotal = _i(approvals['total']);
+    final summary = owed == null ? null : _m(owed!['summary']);
+    final outstanding = summary == null ? null : _d(summary['totalOutstanding']);
+    final maxMoney = [_d(sales['invoicedTotal']), _d(sales['collectedTotal']), outstanding ?? 0, 1.0].reduce((a, b) => a > b ? a : b);
+    final draftCount = _i(sales['draftCount']);
+    final custWaiting = counts == null ? 0 : _i(counts!['customerRequestsPending']);
+    final waiting = pendingTotal + custWaiting;
+    String share(num part) { if (godown <= 0) return ''; final p = part / godown * 100; return p > 0 && p < 0.1 ? '<0.1% of godown' : '${p.toStringAsFixed(1)}% of godown'; }
 
-    return LayoutBuilder(builder: (context, c) {
-      final wide = MediaQuery.sizeOf(context).width > 1180;   // the web breakpoint (`.x-grid.main-side` stacks at 1180 px and below), measured on the window, not the content
-      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (resetCount > 0) InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 16), child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('$resetCount password reset ${resetCount == 1 ? 'request is' : 'requests are'} waiting.', style: const TextStyle(fontWeight: FontWeight.w700)),
-          InkWell(onTap: () => context.go('/password-reset-requests'), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Review them now', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))])),
-        if (pendingTotal > 0 && user.can('product:approve')) InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 16), child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('$pendingTotal ${pendingTotal == 1 ? 'item is' : 'items are'} waiting for approval.', style: const TextStyle(fontWeight: FontWeight.w700)),
-          InkWell(onTap: () => context.go('/approvals'), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Review them now', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))])),
-        ResponsiveGrid(maxColumns: 4, tabletColumns: 3, phoneColumns: 2, gap: 12, children: stats),
-        const SizedBox(height: 18),
-        if (wide) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(flex: 2, child: Column(children: [categoryCard, const SizedBox(height: 18), lowCard])), const SizedBox(width: 18),
-          Expanded(child: Column(children: [quick, const SizedBox(height: 18), donut])),
-        ]) else Column(children: [categoryCard, const SizedBox(height: 16), lowCard, const SizedBox(height: 16), quick, const SizedBox(height: 16), donut]),
-        const SizedBox(height: 18),
-        ResponsiveGrid(maxColumns: 2, gap: 18, children: [salesCard, bestCard]),
-        if (user.can('audit:read')) ...[const SizedBox(height: 18), SectionCard(title: 'Recent activity', subtitle: 'The latest actions by your team', child: activity == null || activity.isEmpty
-          ? const EmptyState(title: 'No activity yet', icon: Icons.schedule)
-          : Column(children: [for (final a in activity) Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Padding(padding: EdgeInsets.only(top: 6, right: 10), child: CircleAvatar(radius: 4, backgroundColor: InaivoColors.forest)),
-              Expanded(child: Text.rich(TextSpan(children: [TextSpan(text: '${a['actor']} ', style: const TextStyle(fontWeight: FontWeight.w700)), TextSpan(text: '${a['text']}')]))),
-              Padding(padding: const EdgeInsets.only(left: 10), child: Text(dateText(a['at'], time: true), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)))]))]))],
+    final salesCard = SectionCard(title: 'Sales and collections', subtitle: 'All time, from recorded orders, issued invoices and confirmed payments', child: sales['hasData'] != true
+      ? const DashEmpty(icon: Icons.trending_up, title: 'No sales recorded yet', body: 'Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.')
+      : LayoutBuilder(builder: (context, c) {
+          final lead = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Invoiced (issued invoices)', style: TextStyle(fontSize: 13, color: InaivoColors.inkMuted)),
+            Padding(padding: const EdgeInsets.only(top: 2, bottom: 14), child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(money(sales['invoicedTotal']), style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: DashTone.green.fg, fontFeatures: const [FontFeature.tabularFigures()])))),
+            RankBars(max: maxMoney, rows: [
+              RankRow('Issued invoices', _d(sales['invoicedTotal']), display: money(sales['invoicedTotal'])),
+              RankRow('Payments collected', _d(sales['collectedTotal']), display: money(sales['collectedTotal'])),
+              if (outstanding != null) RankRow('Outstanding (all customers)', outstanding, display: money(summary!['totalOutstanding']), tone: DashTone.red),
+            ]),
+            const Padding(padding: EdgeInsets.only(top: 12), child: Text('Each total is drawn on the same scale for comparison. Outstanding is the balance customers owe today across all customers; it is not invoiced minus collected.', style: TextStyle(fontSize: 12, color: InaivoColors.inkMuted))),
+          ]);
+          final side = DashGrid(children: [
+            KpiCard('Collected', money(sales['collectedTotal']), Icons.check_circle_outline, tone: DashTone.green, hint: 'Confirmed payments received'),
+            if (outstanding != null) KpiCard('Outstanding balances', money(summary!['totalOutstanding']), Icons.currency_rupee, tone: outstanding > 0 ? DashTone.red : DashTone.slate, to: user.can('user:read:customer') ? '/customers' : null, hint: 'Owed by customers on issued invoices'),
+            KpiCard('Orders', _i(sales['orders']), Icons.shopping_cart_outlined, tone: DashTone.teal, to: user.can('order:read') ? '/orders' : null, hint: 'Not cancelled'),
+            KpiCard('Payments received', _i(sales['payments']), Icons.account_balance_wallet_outlined, tone: DashTone.green, hint: 'Confirmed payments'),
+          ]);
+          final note = draftCount > 0 ? Padding(key: const Key('draft-note'), padding: const EdgeInsets.only(top: 12), child: Text('Not counted: $draftCount draft ${draftCount == 1 ? 'invoice' : 'invoices'} worth ${money(sales['draftTotal'])}.', style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted))) : const SizedBox.shrink();
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            c.maxWidth >= 640 ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: lead), const SizedBox(width: 18), Expanded(flex: 2, child: side)]) : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [lead, const SizedBox(height: 14), side]),
+            note,
+          ]);
+        }));
+
+    final wideCols = MediaQuery.sizeOf(context).width >= 820;
+    final productsGroup = MetricGroup(title: 'Products and inventory', icon: Icons.inventory_2_outlined, tone: DashTone.blue, wideColumns: wideCols ? 4 : 2,
+      footer: SplitBar(label: 'Products by approval status', parts: [('Approved', _d(products['approved']), DashTone.green), ('Pending', _d(products['pending']), DashTone.amber), ('Inactive', _d(products['inactive']), DashTone.slate), ('Rejected', _d(products['rejected']), DashTone.red)]),
+      children: [
+        KpiCard('All products', _i(products['total']), Icons.inventory_2_outlined, tone: DashTone.blue, to: '/products', hint: '${products['approved']} approved · ${products['inactive']} inactive · ${products['pending']} pending · ${products['rejected']} rejected'),
+        KpiCard('Approved products', _i(products['approved']), Icons.check_circle_outline, tone: DashTone.teal, to: '/products', hint: 'Approved and on sale; inactive ones are not counted'),
+        KpiCard('Godown stock', godown, Icons.warehouse_outlined, tone: DashTone.blue, to: user.can('inventory:read') ? '/inventory/stock' : null, hint: godownHint(stock)),
+        KpiCard('Low-stock products', _i(stock['lowStockCount']), Icons.warning_amber_outlined, tone: _i(stock['lowStockCount']) > 0 ? DashTone.amber : DashTone.slate, hot: _i(stock['lowStockCount']) > 0, hint: 'Under $threshold cases in the godown'),
       ]);
-    });
-  }
+    final peopleGroup = MetricGroup(title: 'Customers and team', icon: Icons.groups_outlined, tone: DashTone.purple, wideColumns: wideCols ? 3 : 2,
+      footer: SplitBar(label: 'Team accounts', parts: [('Office staff', _d(people['officeStaff']), DashTone.purple), ('Salesmen', _d(people['salesmen']), DashTone.teal)]),
+      children: [
+        KpiCard('Customers', _i(people['customers']), Icons.storefront_outlined, tone: DashTone.purple, to: '/customers', hint: 'Active shops'),
+        KpiCard('Office staff', _i(people['officeStaff']), Icons.badge_outlined, tone: DashTone.purple, to: '/office-staff', hint: 'Active accounts'),
+        KpiCard('Salesmen', _i(people['salesmen']), Icons.local_shipping_outlined, tone: DashTone.purple, to: '/salesmen', hint: 'Active accounts'),
+      ]);
+    final waitingGroup = MetricGroup(title: 'Waiting for a decision', icon: Icons.schedule, tone: DashTone.amber, wideColumns: wideCols ? 4 : 2,
+      footer: waiting > 0 ? SplitBar(label: 'Waiting items by kind', parts: [('Approvals', pendingTotal.toDouble(), DashTone.amber), if (counts != null) ...[('Customer requests', custWaiting.toDouble(), DashTone.purple)]]) : null,
+      children: [
+        KpiCard('Product approvals', _i(approvals['products']), Icons.inventory_2_outlined, tone: DashTone.amber, hot: _i(approvals['products']) > 0, to: '/approvals', hint: 'New products to approve'),
+        KpiCard('Price approvals', _i(approvals['prices']), Icons.currency_rupee, tone: DashTone.amber, hot: _i(approvals['prices']) > 0, to: '/approvals', hint: 'Proposed prices to approve'),
+        KpiCard('Pending changes', _i(approvals['changeRequests']), Icons.tune, tone: DashTone.amber, hot: _i(approvals['changeRequests']) > 0, to: '/approvals', hint: 'Product change requests'),
+        KpiCard('Stock inwards', _i(approvals['stockInwards']), Icons.move_to_inbox_outlined, tone: DashTone.amber, hot: _i(approvals['stockInwards']) > 0, to: '/approvals', hint: 'Waiting for approval'),
+        if (counts != null) ...[
+          KpiCard('Customer requests', _i(counts!['customerRequestsPending']), Icons.person_add_alt_outlined, tone: DashTone.amber, hot: _i(counts!['customerRequestsPending']) > 0, to: '/customer-requests', hint: 'New shops and locations'),
+        ],
+      ]);
 
-  static Widget _kv(String k, String v) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(k, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)), Text(v, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600))]);
-}
+    final categoryCard = SectionCard(title: 'Stock by category', subtitle: 'Pieces held in the godown, largest categories first', child: godown == 0
+      ? const DashEmpty(icon: Icons.warehouse_outlined, title: 'No stock recorded yet', body: 'Godown stock appears here once stock inward is approved.')
+      : RankBars(tone: DashTone.blue, unit: ' pcs', rows: [for (final c in cats) RankRow('${c['name']}', _d(c['pieces']), sub: share(_d(c['pieces'])))]));
+    final lowCard = SectionCard(title: 'Low-stock products', subtitle: 'Below $threshold cases in the godown (default rule)', child: low.isEmpty
+      ? DashEmpty(icon: Icons.check_circle_outline, title: 'Nothing is running low', body: 'Every approved product has at least $threshold cases.')
+      : WarnList([for (final p in low) WarnRow('${p['name']}', '${whole(p['pieces'])} pcs · ${p['cases'] ?? '—'} cases', (p['cases'] == null || _i(p['cases']) >= 1) ? 'Low' : 'Under one case', sub: '${p['productCode']}', to: '/products/${p['productId']}', red: p['cases'] != null && _i(p['cases']) < 1)]));
+    final topCard = SectionCard(title: 'Top products', subtitle: 'Best sellers by pieces ordered', child: RankBars(ranked: true, unit: ' pcs',
+      rows: [for (final b in best) RankRow('${b['name']}', _d(b['pieces']), sub: '${b['productCode']}', to: '/products/${b['productId']}')],
+      empty: const DashEmpty(icon: Icons.emoji_events_outlined, title: 'No sales data yet', body: "The best sellers appear once customers' orders exist.")));
+    final activityCard = !user.can('audit:read') ? null : SectionCard(title: 'Recent activity', subtitle: 'The latest actions by your team', child: activity == null || activity.isEmpty
+      ? const DashEmpty(icon: Icons.schedule, title: 'No activity yet') : Timeline(activity));
 
-class _Quick extends StatelessWidget {
-  final IconData icon; final String label; final VoidCallback onTap;
-  const _Quick(this.icon, this.label, this.onTap);
-  @override
-  Widget build(BuildContext context) => ListTile(dense: true, minTileHeight: 46, contentPadding: const EdgeInsets.symmetric(horizontal: 4), onTap: onTap,
-    leading: Icon(icon, color: InaivoColors.forest), title: Text(label), trailing: const Icon(Icons.chevron_right, size: 20));
-}
+    Widget banner(String text, String to) => InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 16), child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Text(text, style: const TextStyle(fontWeight: FontWeight.w700)),
+      InkWell(onTap: () => context.go(to), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Review them now', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))]));
 
-class _Bars extends StatelessWidget {
-  final List<(String, double)> rows; final String unit;
-  const _Bars(this.rows, {this.unit = ''});
-  @override
-  Widget build(BuildContext context) {
-    final max = rows.fold<double>(0, (m, r) => math.max(m, r.$2));
-    return Column(children: [for (final (label, v) in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
-      SizedBox(width: 96, child: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
-      Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: max == 0 ? 0 : v / max, minHeight: 10, color: InaivoColors.forest, backgroundColor: InaivoColors.sunk))),
-      SizedBox(width: 74, child: Text('${whole(v)}$unit', textAlign: TextAlign.right, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-    ]))]);
-  }
-}
-
-class _Donut extends StatelessWidget {
-  final List<(String, double, Color)> parts;
-  const _Donut(this.parts);
-  @override
-  Widget build(BuildContext context) {
-    final total = parts.fold<double>(0, (s, p) => s + p.$2);
-    return Row(children: [
-      SizedBox(width: 120, height: 120, child: CustomPaint(painter: _DonutPainter(parts), child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(whole(total), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)), const Text('products', style: TextStyle(fontSize: 11, color: InaivoColors.inkMuted))])))),
-      const SizedBox(width: 18),
-      Expanded(child: Column(children: [for (final p in parts) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [
-        Container(width: 10, height: 10, decoration: BoxDecoration(color: p.$3, borderRadius: BorderRadius.circular(3))), const SizedBox(width: 8),
-        Expanded(child: Text(p.$1, style: const TextStyle(fontSize: 13))), Text(whole(p.$2), style: const TextStyle(fontWeight: FontWeight.w600))]))])),
+    final wide = MediaQuery.sizeOf(context).width > 1180;   // the web breakpoint: the main/side grid stacks at 1180 px and below
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (resetCount > 0) InfoBanner(tone: Tone.wait, margin: const EdgeInsets.only(bottom: 16), child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text('$resetCount password reset ${resetCount == 1 ? 'request is' : 'requests are'} waiting.', style: const TextStyle(fontWeight: FontWeight.w700)),
+        InkWell(onTap: () => context.go('/password-reset-requests'), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Review them now', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))])),
+      if (pendingTotal > 0 && user.can('product:approve')) banner('$pendingTotal ${pendingTotal == 1 ? 'item is' : 'items are'} waiting for approval.', '/approvals'),
+      salesCard, const SizedBox(height: 16),
+      productsGroup, const SizedBox(height: 16), peopleGroup, const SizedBox(height: 16), waitingGroup, const SizedBox(height: 16),
+      if (wide) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(flex: 2, child: Column(children: [categoryCard, const SizedBox(height: 16), lowCard])), const SizedBox(width: 16),
+        Expanded(child: Column(children: [topCard, if (activityCard != null) ...[const SizedBox(height: 16), activityCard]])),
+      ]) else Column(children: [categoryCard, const SizedBox(height: 16), lowCard, const SizedBox(height: 16), topCard, if (activityCard != null) ...[const SizedBox(height: 16), activityCard]]),
     ]);
   }
-}
-
-class _DonutPainter extends CustomPainter {
-  final List<(String, double, Color)> parts;
-  _DonutPainter(this.parts);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final total = parts.fold<double>(0, (s, p) => s + p.$2);
-    final rect = Offset.zero & size, stroke = 16.0, r = Rect.fromLTWH(stroke / 2, stroke / 2, rect.width - stroke, rect.height - stroke);
-    final base = Paint()..style = PaintingStyle.stroke..strokeWidth = stroke..color = InaivoColors.sunk;
-    canvas.drawArc(r, 0, math.pi * 2, false, base);
-    if (total == 0) return;
-    var start = -math.pi / 2;
-    for (final p in parts) {
-      if (p.$2 == 0) continue;
-      final sweep = p.$2 / total * math.pi * 2;
-      canvas.drawArc(r, start, sweep, false, Paint()..style = PaintingStyle.stroke..strokeWidth = stroke..color = p.$3);
-      start += sweep;
-    }
-  }
-  @override bool shouldRepaint(_DonutPainter o) => o.parts != parts;
 }

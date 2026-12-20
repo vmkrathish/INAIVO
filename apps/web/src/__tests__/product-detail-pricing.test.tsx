@@ -82,6 +82,7 @@ describe("product detail pricing panel", () => {
     const { container } = mount(product());
     await screen.findByLabelText("Pricing");
     expect(container.querySelector(".x-hero")).toBeNull();
-    expect(container.querySelector(".x-product-hero .x-price-grid")).not.toBeNull();
+    expect(container.querySelector(".p-pricing .x-price-grid")).not.toBeNull();   // the prices sit in their own panel under the product header
+    expect(container.querySelector(".x-product-hero")).not.toBeNull();
   });
 });

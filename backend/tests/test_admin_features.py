@@ -124,9 +124,12 @@ def test_only_an_administrator_can_deactivate_and_the_catalogue_follows(client, 
 
 def test_search_and_filters(client, world):
     admin = H(client, world, "admin")
-    b = body(world, name="Zesty Orange Squash", barcode="ZQ" + uuid.uuid4().hex[:6])
+    # A 4-character slice of a random 8-hex code matched other tests' random codes now and then (16-bit space, thousands of products), so the
+    # partial-code search uses a code with a long unique tail: the slice is still a partial match, but nothing else can contain it.
+    uniq = uuid.uuid4().hex[:12].upper()
+    b = body(world, name="Zesty Orange Squash", barcode="ZQ" + uuid.uuid4().hex[:12], productCode="SRCH" + uniq)
     client.post("/api/v1/products", headers=admin, json={**b, "approveNow": True})
-    for q in (b["productCode"][2:6], "zesty orange", b["barcode"]):
+    for q in (uniq[2:10], "zesty orange", b["barcode"]):
         assert [i["productCode"] for i in client.get("/api/v1/products", params={"search": q}, headers=admin).json()] == [b["productCode"]], q
     assert client.get("/api/v1/products", params={"search": "%"}, headers=admin).json() == []  # LIKE wildcards are escaped, not interpreted
 
@@ -203,15 +206,16 @@ def test_creating_all_four_roles_with_their_own_data(client, world):
     assert d["role"] == "CUSTOMER" and d["mustChangePassword"] is True and d["shopName"] == "Corner Shop" and d["routeName"].startswith("Test Route")
     assert d["customer"]["creditLimit"] == "25000.50" and d["customer"]["gstin"] == "33ABCDE1234F1Z5"
     assert osql("select count(*) from customer_route_assignments a join customers c on c.id = a.customer_id where c.user_id = :u", u=cust.json()["id"])[0][0] == 1
-    sal = client.post("/api/v1/users", headers=admin, json={"fullName": "Driver", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "routeId": str(route), "vehicleId": str(veh)})
+    sal = client.post("/api/v1/users", headers=admin, json={"fullName": "Driver", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "vehicleId": str(veh)})
     assert sal.status_code == 201, sal.text
     s = client.get(f"/api/v1/users/{sal.json()['id']}", headers=admin).json()["salesman"]
-    assert s["routeId"] == str(route) and s["vehicleId"] == str(veh) and s["vehicleName"] == "Van X"
+    assert s["routeMode"] == "ALL" and s["routeId"] is None and s["vehicleId"] == str(veh) and s["vehicleName"] == "Van X"   # every salesman works every active route
+    assert osql("select count(*) from salesman_route_assignments where salesman_id = :s", s=sal.json()["id"])[0][0] == 0   # nothing is stored per salesman any more
     for role in ("OFFICE_STAFF", "ADMIN"):
         assert client.post("/api/v1/users", headers=admin, json={"fullName": role.title(), "phone": phone(), "password": NEW_PW, "role": role}).status_code == 201
     assert client.post("/api/v1/users", headers=admin, json={"fullName": "x", "phone": phone(), "password": NEW_PW, "role": "OFFICE_STAFF", "vehicleId": str(veh)}).status_code == 422
     assert client.post("/api/v1/users", headers=admin, json={"fullName": "x", "phone": phone(), "password": NEW_PW, "role": "CUSTOMER"}).status_code == 422  # shop details required
-    assert client.post("/api/v1/users", headers=admin, json={"fullName": "x", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "routeId": str(uuid.uuid4())}).json()["code"] == "ROUTE_NOT_FOUND"
+    assert client.post("/api/v1/users", headers=admin, json={"fullName": "x", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "routeId": str(uuid.uuid4())}).status_code == 422   # a route belongs to a customer, never a salesman
 
 
 def test_list_search_filter_counts_and_permissions(client, world):
@@ -233,11 +237,11 @@ def test_update_assign_and_the_role_rules(client, world):
     r1 = osql("insert into routes (route_name) values (:n) returning id", n="R1 " + uuid.uuid4().hex[:5])[0][0]
     r2 = osql("insert into routes (route_name) values (:n) returning id", n="R2 " + uuid.uuid4().hex[:5])[0][0]
     v1 = osql("insert into vehicles (registration_number, vehicle_name) values (:r, 'A') returning id", r="A" + uuid.uuid4().hex[:6])[0][0]
-    sal = client.post("/api/v1/users", headers=admin, json={"fullName": "Mover", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "routeId": str(r1), "vehicleId": str(v1)}).json()["id"]
+    sal = client.post("/api/v1/users", headers=admin, json={"fullName": "Mover", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "vehicleId": str(v1)}).json()["id"]
     other = client.post("/api/v1/users", headers=admin, json={"fullName": "Other", "phone": phone(), "password": NEW_PW, "role": "SALESMAN"}).json()["id"]
     assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["code"] == "VEHICLE_IN_USE"
-    assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"routeId": str(r2)}).json()["salesman"]["routeId"] == str(r2)
-    assert osql("select count(*) from salesman_route_assignments where salesman_id = :s and (effective_to is null or effective_to >= current_date)", s=sal)[0][0] == 1
+    assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"routeId": str(r2)}).json()["code"] == "ROUTE_NOT_ASSIGNABLE"   # no per-salesman route
+    assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"clearRoute": True}).json()["code"] == "ROUTE_NOT_ASSIGNABLE"
     assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"clearVehicle": True}).json()["salesman"]["vehicleId"] is None
     assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["salesman"]["vehicleId"] == str(v1)  # free now
     cust = client.post("/api/v1/users", headers=admin, json={"fullName": "C", "phone": phone(), "password": NEW_PW, "role": "CUSTOMER", "shopName": "S", "ownerName": "O", "address": "A", "city": "C", "postalCode": "600001"}).json()["id"]
@@ -397,10 +401,9 @@ def test_dashboard_reports_real_numbers_and_nothing_invented(client, world):
     assert d["stock"]["godownPieces"] == osql("select coalesce(sum(b.quantity_pieces), 0) from stock_balances b join stock_locations l on l.id = b.stock_location_id where l.location_type = 'GODOWN'")[0][0]
     expected_low = osql("select count(*) from (select p.id from products p join product_packaging_options o on o.product_id = p.id and o.unit_code = 'CASE' and o.active "
                         "left join stock_balances b on b.product_id = p.id left join stock_locations l on l.id = b.stock_location_id and l.location_type = 'GODOWN' "
-                        "where p.status = 'APPROVED' group by p.id, o.piece_quantity having coalesce(sum(b.quantity_pieces) filter (where l.id is not null), 0) < 2 * o.piece_quantity) s")[0][0]
+                        "where p.status = 'APPROVED' group by p.id, o.piece_quantity, p.low_stock_pieces having coalesce(sum(b.quantity_pieces) filter (where l.id is not null), 0) <= coalesce(p.low_stock_pieces, 10 * o.piece_quantity)) s")[0][0]
     assert d["stock"]["lowStockCount"] == expected_low and 1 <= len(d["stock"]["lowStock"]) <= 8
-    assert all(x["pieces"] < 2 * (x["pieces"] // x["cases"] if x["cases"] else 10**9) or x["cases"] is not None for x in d["stock"]["lowStock"])
-    assert d["stock"]["lowStockThresholdCases"] == 2
+    assert d["stock"]["lowStockThresholdCases"] == 10   # the global default (5-20 cases); a product's own level overrides it
     assert d["approvals"]["products"] == osql("select count(*) from products where status = 'PENDING'")[0][0] and d["approvals"]["total"] >= 1
     assert d["sales"]["orders"] == osql("select count(*) from orders where status <> 'CANCELLED'")[0][0]
     assert isinstance(d["sales"]["invoicedTotal"], str) and isinstance(d["sales"]["collectedTotal"], str)  # money never a float
