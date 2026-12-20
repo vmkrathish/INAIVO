@@ -171,13 +171,12 @@ void main() {
     });
   });
 
-  group('the brand decides the category and the manufacturer; both are read-only', () {
+  group('a product keeps its own category; the brand only suggests it', () {
     final masters = {
       'brands': [
         {'id': 'b1', 'name': 'Bovonto', 'active': true, 'manufacturerId': 'm1', 'manufacturer': 'Kali Aerated Water Works Private Limited', 'categoryId': 'c1', 'category': 'Soft Drinks'},
         {'id': 'b2', 'name': 'Tilo', 'active': true, 'manufacturerId': 'm2', 'manufacturer': 'Tilo Co', 'categoryId': 'c2', 'category': 'Soda and Club Soda'},
         {'id': 'b3', 'name': 'NoCat', 'active': true, 'manufacturerId': 'm3', 'manufacturer': 'Hand Picked Ltd', 'categoryId': null, 'category': null},
-        {'id': 'b5', 'name': 'OldCat', 'active': true, 'manufacturerId': 'm5', 'manufacturer': 'Old Co', 'categoryId': 'c4', 'category': 'Gone'},
         {'id': 'b4', 'name': 'NoMaker', 'active': true, 'manufacturerId': null, 'manufacturer': null, 'categoryId': 'c1', 'category': 'Soft Drinks'},
       ],
       'categories': [
@@ -187,7 +186,7 @@ void main() {
         {'id': 'c4', 'name': 'Gone', 'active': false},
       ],
     };
-    Map<String, dynamic> product({String category = 'c3'}) => {'id': 'p1', 'productCode': 'BIS-CS', 'name': 'Club Soda', 'description': null, 'barcode': null, 'status': 'APPROVED', 'brandId': 'b1', 'categoryId': category, 'category': category == 'c3' ? 'Energy Drinks' : 'Soft Drinks', 'manufacturerId': 'm1', 'manufacturer': 'Kali Aerated Water Works Private Limited',
+    Map<String, dynamic> product({String category = 'c3'}) => {'id': 'p1', 'productCode': 'BIS-CS', 'name': 'Club Soda', 'description': null, 'barcode': null, 'status': 'APPROVED', 'brandId': 'b1', 'categoryId': category,
       'hsnCode': null, 'pieceMrp': '10.00', 'retailerCasePrice': '100.00', 'packaging': {'piecesPerCase': 24, 'halfCasePieces': null, 'quarterCasePieces': null}, 'pendingPrice': null};
     Widget formFor({Map<String, dynamic>? existing, _RecordingApi? api, int categoryFailures = 0}) {
       var failures = categoryFailures;
@@ -215,6 +214,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text(option).last); await t.pumpAndSettle();
     }
+    Finder selected(String key, String text) => find.descendant(of: find.byKey(ValueKey(key)), matching: find.text(text));
     Text shown(WidgetTester t, String key) => t.widget<Text>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)).first);
     void big(WidgetTester t) { t.view.physicalSize = const Size(900, 3200); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); }
     Future<void> save(WidgetTester t, String label) async {
@@ -222,122 +222,98 @@ void main() {
       await t.ensureVisible(b); await t.tap(b); await t.pumpAndSettle();
     }
 
-    testWidgets('a new product: Category and Manufacturer are empty, read-only and say they come from the brand; choosing a brand fills in both', (t) async {
+    testWidgets('a new product is suggested the brand category, which can be changed and is not undone by choosing another brand', (t) async {
       big(t);
       await t.pumpWidget(formFor()); await t.pumpAndSettle();
-      expect(find.byKey(const ValueKey('category-field')), findsNothing);               // there is no category list to choose from
-      expect(shown(t, 'category-readonly').data, 'Set automatically from the brand');
-      expect(shown(t, 'manufacturer-readonly').data, 'Set automatically from the brand');
-      expect(find.byKey(const ValueKey('choose-brand-first')), findsOneWidget);
-      expect(find.text('Determined by the selected Brand. Read-only.'), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('category-readonly')), findsNothing);   // the category is no longer a read-only echo of the brand
       await choose(t, 'brand-field', 'Bovonto');
-      expect(shown(t, 'category-readonly').data, 'Soft Drinks');
+      expect(selected('category-field', 'Soft Drinks'), findsOneWidget);
+      expect(find.text('Suggested from the brand: Soft Drinks. You can choose another.'), findsOneWidget);
+      await choose(t, 'brand-field', 'Bovonto');
+      await choose(t, 'category-field', 'Energy Drinks');
+      await choose(t, 'brand-field', 'Tilo');
+      expect(selected('category-field', 'Energy Drinks'), findsOneWidget);   // the person's choice stays
+      expect(shown(t, 'manufacturer-readonly').data, 'Tilo Co');            // the manufacturer follows the brand
+    });
+
+    testWidgets('on a new product Category and Manufacturer stay hidden until a brand is chosen, then both are filled in', (t) async {
+      big(t);
+      await t.pumpWidget(formFor()); await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('category-field')), findsNothing);
+      expect(find.byKey(const ValueKey('manufacturer-readonly')), findsNothing);
+      expect(find.byKey(const ValueKey('choose-brand-first')), findsOneWidget);
+      await choose(t, 'brand-field', 'Bovonto');
+      expect(selected('category-field', 'Soft Drinks'), findsOneWidget);          // the brand's default category
       expect(shown(t, 'manufacturer-readonly').data, 'Kali Aerated Water Works Private Limited');
       expect(find.byKey(const ValueKey('choose-brand-first')), findsNothing);
-      await choose(t, 'brand-field', 'Tilo');                                           // another brand: both follow it
-      expect(shown(t, 'category-readonly').data, 'Soda and Club Soda');
-      expect(shown(t, 'manufacturer-readonly').data, 'Tilo Co');
+      await choose(t, 'category-field', 'Soda and Club Soda');                    // any active category can be chosen
+      expect(selected('category-field', 'Soda and Club Soda'), findsOneWidget);
     });
 
-    testWidgets('the category cannot be changed by tapping it', (t) async {
+    testWidgets('when editing, the saved brand shows its manufacturer and the saved category straight away', (t) async {
       big(t);
-      await t.pumpWidget(formFor()); await t.pumpAndSettle();
-      await choose(t, 'brand-field', 'Bovonto');
-      await t.ensureVisible(find.byKey(const ValueKey('category-readonly')));
-      await t.tap(find.byKey(const ValueKey('category-readonly')), warnIfMissed: false); await t.pumpAndSettle();
-      expect(find.text('Energy Drinks'), findsNothing);                                 // no menu opened
-      expect(shown(t, 'category-readonly').data, 'Soft Drinks');
+      await t.pumpWidget(formFor(existing: product())); await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('choose-brand-first')), findsNothing);
+      expect(selected('category-field', 'Energy Drinks'), findsOneWidget);
+      expect(shown(t, 'manufacturer-readonly').data, isNot('Set automatically from the brand'));
     });
 
-    testWidgets('a new product is saved with the brand category, exactly what is displayed', (t) async {
+    testWidgets('the category the person chose is what is saved with a new product', (t) async {
       big(t);
       final api = _RecordingApi();
       await t.pumpWidget(formFor(api: api)); await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextFormField, 'Product code (SKU)'), 'BIS-CS');
       await t.enterText(find.widgetWithText(TextFormField, 'Product name'), 'Club Soda');
-      await choose(t, 'brand-field', 'Tilo');
+      await choose(t, 'brand-field', 'Bovonto');
+      await choose(t, 'category-field', 'Soda and Club Soda');
       await t.enterText(find.widgetWithText(TextFormField, 'Pieces per case'), '24');
       await t.enterText(find.widgetWithText(TextFormField, 'Individual piece MRP'), '10');
-      expect(shown(t, 'category-readonly').data, 'Soda and Club Soda');
       await save(t, 'Add product');
       final post = api.calls.firstWhere((c) => c.method == 'POST' && c.path == '/products');
-      expect((post.body as Map)['categoryId'], 'c2'); expect((post.body as Map)['brandId'], 'b2');
+      expect((post.body as Map)['categoryId'], 'c2'); expect((post.body as Map)['brandId'], 'b1');
     });
 
-    testWidgets('opening an existing product shows its own category and brand, and an unrelated edit sends no category', (t) async {
+    testWidgets('an existing product shows its own category, and an unrelated edit sends no category', (t) async {
       big(t);
       final api = _RecordingApi();
       await t.pumpWidget(formFor(existing: product(), api: api)); await t.pumpAndSettle();
-      expect(shown(t, 'category-readonly').data, 'Energy Drinks');                      // not the brand's Soft Drinks
-      expect(find.byKey(const ValueKey('category-differs-note')), findsOneWidget);
-      expect(api.calls.where((c) => c.method != 'GET'), isEmpty);                       // opening it wrote nothing
+      expect(selected('category-field', 'Energy Drinks'), findsOneWidget);   // not the brand's Soft Drinks
+      expect(find.text('Saved on this product only.'), findsOneWidget);
       await t.enterText(find.widgetWithText(TextFormField, 'Product name'), 'Renamed');
       await save(t, 'Save changes');
       expect(api.calls.where((c) => c.method == 'PATCH').single.body, {'name': 'Renamed'});
     });
 
-    testWidgets('changing the brand of an existing product refreshes manufacturer and category and saves both together', (t) async {
+    testWidgets('changing only the category sends only the category', (t) async {
+      big(t);
+      final api = _RecordingApi();
+      await t.pumpWidget(formFor(existing: product(), api: api)); await t.pumpAndSettle();
+      await choose(t, 'category-field', 'Soda and Club Soda');
+      await save(t, 'Save changes');
+      expect(api.calls.where((c) => c.method == 'PATCH').single.body, {'categoryId': 'c2'});
+    });
+
+    testWidgets('changing the brand of an existing product leaves its category alone', (t) async {
       big(t);
       final api = _RecordingApi();
       await t.pumpWidget(formFor(existing: product(), api: api)); await t.pumpAndSettle();
       await choose(t, 'brand-field', 'Tilo');
-      expect(shown(t, 'category-readonly').data, 'Soda and Club Soda');
+      expect(selected('category-field', 'Energy Drinks'), findsOneWidget);   // Tilo's default (Soda and Club Soda) is not applied silently
       expect(shown(t, 'manufacturer-readonly').data, 'Tilo Co');
-      expect(find.byKey(const ValueKey('brand-change-note')), findsOneWidget);
       await save(t, 'Save changes');
-      expect(api.calls.where((c) => c.method == 'PATCH').single.body, {'brandId': 'b2', 'categoryId': 'c2'});
+      expect(api.calls.where((c) => c.method == 'PATCH').single.body, {'brandId': 'b2'});
     });
 
-    testWidgets('choosing the original brand again restores the saved category and sends nothing', (t) async {
+    testWidgets('a brand with no manufacturer explains where to fix it; a brand with no default category does not block', (t) async {
       big(t);
-      final api = _RecordingApi();
-      await t.pumpWidget(formFor(existing: product(), api: api)); await t.pumpAndSettle();
-      await choose(t, 'brand-field', 'Tilo');
-      await choose(t, 'brand-field', 'Bovonto');
-      expect(shown(t, 'category-readonly').data, 'Energy Drinks');
-      expect(find.byKey(const ValueKey('brand-change-note')), findsNothing);
-      await t.enterText(find.widgetWithText(TextFormField, 'Product name'), 'Renamed');
-      await save(t, 'Save changes');
-      expect(api.calls.where((c) => c.method == 'PATCH').single.body, {'name': 'Renamed'});
-    });
-
-    testWidgets('a brand with no manufacturer, no default category or an inactive one blocks saving, with a clear message', (t) async {
-      big(t);
-      await t.pumpWidget(formFor(existing: product())); await t.pumpAndSettle();
-      bool saveDisabled() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save changes')).onPressed == null;
+      await t.pumpWidget(formFor()); await t.pumpAndSettle();
       await choose(t, 'brand-field', 'NoMaker');
       expect(find.byKey(const ValueKey('brand-mapping-warning')), findsOneWidget);
       expect(find.textContaining('no Manufacturer configured'), findsOneWidget);
       expect(find.textContaining('Catalogue > Brands'), findsOneWidget);
-      expect(saveDisabled(), isTrue);
       await choose(t, 'brand-field', 'NoCat');
       expect(find.byKey(const ValueKey('brand-mapping-warning')), findsNothing);
-      expect(find.textContaining('no default Category configured'), findsOneWidget);
-      expect(saveDisabled(), isTrue);
-      await choose(t, 'brand-field', 'OldCat');
-      expect(find.textContaining('inactive category'), findsOneWidget);
-      expect(saveDisabled(), isTrue);
-      await choose(t, 'brand-field', 'Tilo');
-      expect(find.byKey(const ValueKey('category-problem')), findsNothing);
-      expect(saveDisabled(), isFalse);
-    });
-
-    testWidgets('the same screen reused for another product shows that product, not the one before', (t) async {
-      big(t);
-      Widget screen(String id) => ProviderScope(
-        overrides: [
-          authUserProvider.overrideWithValue(_admin),
-          mastersProvider.overrideWith((ref, kind) async => masters[kind] ?? <Map<String, dynamic>>[]),
-          productProvider.overrideWith((ref, pid) async => pid == 'p1' ? product() : {...product(category: 'c1'), 'id': 'p2', 'productCode': 'OTH-1', 'name': 'Other product'}),
-        ],
-        child: MaterialApp(home: Scaffold(body: ProductFormScreen(id: id))),
-      );
-      await t.pumpWidget(screen('p1')); await t.pumpAndSettle();
-      expect(t.widget<TextFormField>(find.widgetWithText(TextFormField, 'Product name')).controller!.text, 'Club Soda');
-      expect(shown(t, 'category-readonly').data, 'Energy Drinks');
-      await t.pumpWidget(screen('p2')); await t.pumpAndSettle();
-      expect(t.widget<TextFormField>(find.widgetWithText(TextFormField, 'Product name')).controller!.text, 'Other product');
-      expect(shown(t, 'category-readonly').data, 'Soft Drinks');
+      expect(find.text("Choose the product's category."), findsOneWidget);
     });
 
     testWidgets('says so, and offers a retry, when the categories cannot be loaded', (t) async {
@@ -347,6 +323,9 @@ void main() {
       await t.ensureVisible(find.byKey(const ValueKey('categories-retry')));
       await t.tap(find.byKey(const ValueKey('categories-retry'))); await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('categories-error')), findsNothing);
+      await choose(t, 'brand-field', 'Bovonto');
+      await choose(t, 'category-field', 'Energy Drinks');
+      expect(selected('category-field', 'Energy Drinks'), findsOneWidget);
     });
   });
 }

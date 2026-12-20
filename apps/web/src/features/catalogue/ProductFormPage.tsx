@@ -15,8 +15,8 @@ import { Badge, Banner, Button, Card, errorText, ErrorState, Field, PageHeader, 
 import { ImagePicker } from "../../components/ImagePicker.tsx";
 import { ProdSection, PTile, RelationStrip } from "./product-kit.tsx";
 
-/** The form schema: the category is never typed in (it follows the brand), so it is optional here and checked separately; everything else is the shared contract. */
-const FormSchema = ProductForm.extend({ categoryId: z.string().optional() });
+/** The form schema is the shared contract: the product holds its own category (the brand's is only the default), so a category is required. */
+const FormSchema = ProductForm;
 
 type Values = z.input<typeof FormSchema>;
 const num = (s: string | undefined) => (s && s.trim() !== "" ? Number(s) : null);
@@ -30,27 +30,23 @@ export function ProductFormPage() {
   const { register, handleSubmit, watch, reset, setValue, formState: { errors } } = useForm<Values>({ resolver: zodResolver(FormSchema), defaultValues: { piecesPerCase: 10 as never } });
   const [file, setFile] = useState<File | null>(null), [approveNow, setApproveNow] = useState(false);
   const p = existing.data;
-  /** One rule, the same on the server and in the Flutter app: the Brand decides the Manufacturer AND the Category, and both are shown read-only. A new product takes its brand's default category.
-   *  An existing product shows the category it has and keeps it until its brand is changed; then it takes the new brand's default. What is shown is exactly what is saved. */
+  /** One rule, same on the server and in the Flutter app: the Brand decides the Manufacturer (shown read-only). The Category belongs to the product: the brand's category is only the
+   *  suggestion for a NEW product, until the person chooses one; editing a product never changes its category unless the person does. */
   const brandRow = (brandId?: string) => brands.data?.find(b => b.id === brandId);
-  const applyBrand = (brandId?: string) => { setValue("manufacturerId", brandRow(brandId)?.manufacturerId ?? "", { shouldDirty: true }); };
-  const onBrandChange = (e: { target: { value: string } }) => { applyBrand(e.target.value); };
+  const categoryTouched = useRef(false);
+  const applyBrand = (brandId?: string, suggest = false) => { const b = brandRow(brandId); setValue("manufacturerId", b?.manufacturerId ?? "", { shouldDirty: true });
+    if (suggest && !editing && !categoryTouched.current) setValue("categoryId", b?.categoryId ?? "", { shouldDirty: true }); };
+  const onBrandChange = (e: { target: { value: string } }) => { applyBrand(e.target.value, true); };
   useEffect(() => { if (!p) return; reset({ productCode: p.productCode, name: p.name, description: p.description ?? "", barcode: p.barcode ?? "", categoryId: p.categoryId ?? "", brandId: p.brandId ?? "", manufacturerId: p.manufacturerId ?? "",
     piecesPerCase: (p.packaging.piecesPerCase ?? 1) as never, halfCasePieces: p.packaging.halfCasePieces?.toString() ?? "", quarterCasePieces: p.packaging.quarterCasePieces?.toString() ?? "", pieceMrp: p.pendingPrice?.pieceMrp ?? p.pieceMrp ?? "0", retailerCasePrice: p.pendingPrice ? (p.pendingPrice.retailerCasePrice ?? "") : (p.retailerCasePrice ?? ""), hsnCode: p.hsnCode ?? "" }); }, [p, reset]);
 
   const v = watch();
   const chosen = brandRow(v.brandId), missingMapping = chosen && !chosen.manufacturerId ? "Manufacturer" : "";
-  const brandChanged = editing && !!p && !!v.brandId && v.brandId !== (p.brandId ?? "");
-  const followsBrand = !editing || brandChanged;   // false: an existing product whose brand is unchanged keeps the category it already has
-  const categoryId = followsBrand ? (chosen?.categoryId ?? "") : (p?.categoryId ?? "");
-  const categoryName = followsBrand ? (chosen?.category ?? "") : (p?.category ?? "");
-  const defaultCat = cats.data?.find(c => c.id === chosen?.categoryId);
-  const categoryProblem = followsBrand && chosen
-    ? (!chosen.categoryId ? `The brand \u2018${chosen.name}\u2019 has no default Category configured. Ask an Admin to set it under Catalogue > Brands, then choose the brand again.`
-      : defaultCat && !defaultCat.active ? `The brand \u2018${chosen.name}\u2019 belongs to the inactive category \u2018${defaultCat.name}\u2019, so it cannot be given to a product now. Ask an Admin to activate the category or move the brand to another category.` : "") : "";
-  const savedDiffers = editing && !followsBrand && !!p?.categoryId && !!chosen?.categoryId && p.categoryId !== chosen.categoryId;   // the product's saved category is not its brand's default
-  useEffect(() => { if (brands.data && v.brandId) applyBrand(v.brandId); }, [brands.data, v.brandId]);   // eslint-disable-line react-hooks/exhaustive-deps -- the brand list arrives after the form: keep the manufacturer in step
-  useEffect(() => { setValue("categoryId", categoryId, { shouldDirty: false }); }, [categoryId]);   // eslint-disable-line react-hooks/exhaustive-deps -- the saved value is always the one shown
+  useEffect(() => { if (brands.data && v.brandId) applyBrand(v.brandId, true); /* the brand list arrives after the form: keep the manufacturer in step, and suggest the category on a new product */ }, [brands.data, v.brandId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** Active categories, plus the one this product already has (shown even if it was deactivated since, so an unrelated edit never silently changes it). */
+  const catOptions = useMemo(() => { const rows = opts(cats.data); const cur = v.categoryId || p?.categoryId || ""; const known = rows.some(o => o.value === cur);
+    return !cur || known ? rows : [{ value: cur, label: `${cats.data?.find(c => c.id === cur)?.name ?? p?.category ?? "Current category"}${cats.data?.find(c => c.id === cur)?.active === false ? " (inactive)" : ""}` }, ...rows]; }, [cats.data, v.categoryId, p]);
+  const categoryName = catOptions.find(o => o.value === v.categoryId)?.label ?? "";
   const ppc = Number(v.piecesPerCase), half = num(v.halfCasePieces), quarter = num(v.quarterCasePieces);
   const caseMrp = caseMrpText(v.pieceMrp, ppc);
   const priceError = (!editing || admin) && caseMrp && toPaise(v.retailerCasePrice) !== null && toPaise(v.retailerCasePrice)! > toPaise(caseMrp)! ? "The retailer price per case cannot be higher than the case MRP." : undefined;
@@ -74,14 +70,14 @@ export function ProductFormPage() {
   };
   const inFlight = useRef(false);   // a ref, not state: two quick clicks both arrive before any re-render
   const run = (f: z.output<typeof FormSchema>) => { if (inFlight.current) return; inFlight.current = true; save.mutate(f, { onSettled: () => { inFlight.current = false; } }); };
-  const submit = (f: z.output<typeof FormSchema>) => { if (inFlight.current || categoryProblem) return; if (admin && touched(f)) setConfirm(f); else run(f); };   // never a second submit while one is running
+  const submit = (f: z.output<typeof FormSchema>) => { if (inFlight.current) return; if (admin && touched(f)) setConfirm(f); else run(f); };   // never a second submit while one is running
 
   const save = useMutation({
     mutationFn: async (f: z.output<typeof FormSchema>) => {
       let pid = id;
       const outcomes: (UpdateOutcomeT | undefined)[] = [];
       if (!editing) {
-        const created = await api("/products", { method: "POST", body: JSON.stringify({ productCode: f.productCode.trim(), name: f.name.trim(), description: f.description?.trim() || null, barcode: f.barcode?.trim() || null, categoryId,
+        const created = await api("/products", { method: "POST", body: JSON.stringify({ productCode: f.productCode.trim(), name: f.name.trim(), description: f.description?.trim() || null, barcode: f.barcode?.trim() || null, categoryId: f.categoryId,
           brandId: f.brandId, manufacturerId: f.manufacturerId || null, piecesPerCase: f.piecesPerCase, halfCasePieces: num(f.halfCasePieces), quarterCasePieces: num(f.quarterCasePieces), pieceMrp: f.pieceMrp, retailerCasePrice: f.retailerCasePrice || null, hsnCode: f.hsnCode?.trim() || null, approveNow: admin && approveNow && !!f.retailerCasePrice }) }, Product);
         pid = created.id;
       } else if (p) {
@@ -89,10 +85,8 @@ export function ProductFormPage() {
         if (f.name.trim() !== p.name) body.name = f.name.trim();
         if ((f.description ?? "").trim() !== (p.description ?? "")) body.description = f.description?.trim() || null;
         if ((f.barcode ?? "").trim() !== (p.barcode ?? "")) { if (f.barcode?.trim()) body.barcode = f.barcode.trim(); else body.clearBarcode = true; }
-        if ((f.brandId ?? "") !== (p.brandId ?? "")) {
-          body.brandId = f.brandId;   // the manufacturer is never sent: the server takes it from the brand
-          if (categoryId && categoryId !== (p.categoryId ?? "")) body.categoryId = categoryId;   // a new brand brings its default category, saved explicitly so it is exactly what was shown
-        }   // an unrelated edit never sends a category
+        if ((f.brandId ?? "") !== (p.brandId ?? "")) body.brandId = f.brandId;   // the manufacturer is never sent: the server takes it from the brand
+        if ((f.categoryId ?? "") !== (p.categoryId ?? "")) body.categoryId = f.categoryId;   // sent only when the person changed it: an unrelated edit never touches the category
         if ((f.hsnCode ?? "").trim() !== (p.hsnCode ?? "")) { if (f.hsnCode?.trim()) body.hsnCode = f.hsnCode.trim(); else body.clearHsn = true; }
         if (Object.keys(body).length) outcomes.push((await api(`/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }, ProductSaved)).updateOutcome);
         const base = p.pendingPrice;
@@ -135,21 +129,22 @@ export function ProductFormPage() {
           </div>
         </ProdSection>
         <ProdSection tone="purple" icon="tag" title="Product classification" testId="classification-section"
-          sub="The Brand decides the Manufacturer and the Category. Both are filled in for you and cannot be edited here.">
+          sub="The Brand decides the Manufacturer and suggests the Category. The Category is saved on this product only: changing it does not change the brand or any other product.">
           <RelationStrip brand={chosen?.name} manufacturer={chosen?.manufacturer} category={categoryName} />
           <div className="x-form-grid">
-            <SelectField label="Brand" required placeholder="Choose a brand" options={opts(brands.data)} {...register("brandId", { onChange: onBrandChange })} error={errors.brandId?.message} help="The only classification field you choose." />
+            <SelectField label="Brand" required placeholder="Choose a brand" options={opts(brands.data)} {...register("brandId", { onChange: onBrandChange })} error={errors.brandId?.message} help="Choose this first: it sets the manufacturer and suggests the category." />
             <div />
-            <Field label="Category" readOnly disabled tabIndex={-1} value={categoryName} placeholder="Set automatically from the brand" onChange={() => undefined} data-testid="category-readonly"
-              help={!v.brandId ? "Determined by the Brand. Choose a brand first." : savedDiffers ? `Saved on this product. The brand's default is ${chosen?.category}; this product keeps its category unless you change the brand.` : followsBrand ? "Determined by the Brand: its default category." : "Determined by the Brand. This product's saved category."} />
-            <Field label="Manufacturer" readOnly disabled tabIndex={-1} value={chosen?.manufacturer ?? ""} placeholder="Set automatically from the brand" onChange={() => undefined} help="Determined by the Brand." data-testid="manufacturer-readonly" />
-            <input type="hidden" {...register("manufacturerId")} /><input type="hidden" {...register("categoryId")} />
+            {v.brandId && <>
+              <SelectField key={cats.isSuccess ? "categories-ready" : "categories-loading"} label="Category" required placeholder={cats.isLoading ? "Loading categories…" : "Choose a category"} options={catOptions} disabled={cats.isLoading || dis}
+                help={editing ? "Saved on this product only." : chosen?.category ? `Suggested from the brand: ${chosen.category}. You can choose another.` : "Choose the product's category."}
+                {...register("categoryId", { onChange: () => { categoryTouched.current = true; } })} error={errors.categoryId?.message} data-testid="category-select" />
+              <Field label="Manufacturer" readOnly disabled tabIndex={-1} value={chosen?.manufacturer ?? ""} placeholder="Set automatically from the brand" onChange={() => undefined} help="Determined by the Brand." data-testid="manufacturer-readonly" />
+            </>}
+            <input type="hidden" {...register("manufacturerId")} />
           </div>
           {!v.brandId && <div className="p-note muted small" data-testid="choose-brand-first">Choose a brand first. Its manufacturer and default category are filled in for you.</div>}
-          {brandChanged && !categoryProblem && !missingMapping && <div className="p-note" data-testid="brand-change-note">Changing the brand also changes this product&rsquo;s manufacturer{categoryName && categoryName !== (p?.category ?? "") ? <> and category (to <b>{categoryName}</b>)</> : null}. Both are saved together.</div>}
-          {cats.isError && <div className="p-blocked"><Banner tone="danger">The categories could not be loaded, so the brand&rsquo;s category cannot be checked. <button type="button" className="x-link" onClick={() => cats.refetch()}>Try again</button></Banner></div>}
+          {cats.isError && <div className="p-blocked"><Banner tone="danger">The categories could not be loaded, so the category cannot be chosen. <button type="button" className="x-link" onClick={() => cats.refetch()}>Try again</button></Banner></div>}
           {missingMapping && <div className="p-blocked"><Banner tone="danger">The brand &lsquo;{chosen?.name}&rsquo; has no {missingMapping} configured. Ask an Admin to set it under Catalogue &gt; Brands, then choose the brand again.</Banner></div>}
-          {categoryProblem && <div className="p-blocked" data-testid="category-problem"><Banner tone="danger">{categoryProblem}</Banner></div>}
         </ProdSection>
         <ProdSection tone="amber" icon="hash" title="HSN code and tax" testId="hsn-section" sub="The Harmonized System code of this product. Optional; it is printed on invoices and kept on every bill.">
           <div className="x-form-grid">
@@ -206,7 +201,7 @@ export function ProductFormPage() {
         <div className="p-foot">
           {admin && <label className="x-check"><input type="checkbox" checked={approveNow} onChange={e => setApproveNow(e.target.checked)} /><span>{editing ? "Approve the price change immediately" : "Approve immediately"}</span></label>}
           <Button type="button" variant="secondary" disabled={dis} onClick={() => nav(editing && p ? `/products/${p.id}` : "/products")}>Cancel</Button>
-          <Button type="submit" loading={dis} disabled={!!packError || !!priceError || !!missingMapping || !!categoryProblem || (approveNow && !v.retailerCasePrice)}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
+          <Button type="submit" loading={dis} disabled={!!packError || !!priceError || !!missingMapping || (approveNow && !v.retailerCasePrice)}>{editing ? "Save changes" : admin && approveNow ? "Add and approve" : "Add product"}</Button>
         </div>
       </form>
       {confirm && (() => { return (

@@ -1240,7 +1240,6 @@ a.d-kpi:hover { box-shadow: 0 2px 10px rgba(15,61,31,.12); border-color: var(--c
 .x-steps li.done { color: var(--forest-600); } .x-steps li.done span { background: var(--forest-100); border-color: var(--forest-100); color: var(--forest-900); }
 .x-pcard { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); transition: border-color .15s, box-shadow .15s; }
 .x-pcard .x-thumb.lg { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: 10px; }
-.x-pgrid { display: grid; gap: 12px; padding: 4px 16px 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 .x-pcard { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); transition: border-color .15s, box-shadow .15s; }
 .x-pcard .x-thumb.lg { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: 10px; }
 .x-pcard-body { display: grid; gap: 4px; flex: 1; min-width: 0; }
@@ -1256,7 +1255,7 @@ a.d-kpi:hover { box-shadow: 0 2px 10px rgba(15,61,31,.12); border-color: var(--c
   .x-sticky-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -6px 18px rgba(20,32,24,.1); }
   [data-testid="order-workspace"] { padding-bottom: 64px; }
 }
-@media (max-width: 480px) { .x-pgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 4px 12px 12px; } .x-steps li { font-size: 12px; } }
+@media (max-width: 480px) { .x-steps li { font-size: 12px; } }
 
 /* Create Bill / Shop: matching products scroll sideways in one row instead of a tall list. */
 .x-hscroll { display: flex; gap: 12px; overflow-x: auto; overflow-y: hidden; padding: 4px 16px 16px; scroll-snap-type: x proximity; scroll-padding-inline: 16px; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
