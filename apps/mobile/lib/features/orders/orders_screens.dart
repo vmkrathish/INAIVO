@@ -7,6 +7,7 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../deliveries/delivery_screens.dart' show deliveryStatusLabel;
 import 'order_filters.dart';
 import 'order_prep.dart';
 
@@ -49,7 +50,7 @@ class _OrdersState extends ConsumerState<OrdersScreen> {
           PagedList(path: '/orders', query: {'status': _status, 'search': _search, ..._filters}..removeWhere((_, v) => v == null || v == ''), emptyTitle: _filters.isEmpty ? 'No orders yet' : 'No orders match', emptyBody: _filters.isNotEmpty ? 'No order matches these filters. Clear them to see everything.' : !manage && place ? 'Place your first order from the shop.' : null,
             itemBuilder: (c, r) {
               final who = [s(r['shopName']), _typeLabel[r['orderType']]].whereType<String>().where((x) => x.isNotEmpty).join(' · ');
-              final progress = '${plural(n(r['lineCount']), 'line')} · ${whole(r['fulfilledPieces'])}/${whole(r['pieces'])} pieces delivered${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}';
+              final progress = '${plural(n(r['lineCount']), 'line')} · ${whole(_deliveredOf(r))}/${whole(r['pieces'])} pieces delivered${_deliveryState(r) != null ? ' (${_deliveryState(r)})' : ''}${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}';
               void open() => context.go('/orders/${r['id']}');
               return AdaptiveRow(columns: cols, onTap: open,
                 cells: [Text(s(r['orderNumber']), style: const TextStyle(fontWeight: FontWeight.w700)), Text(who, overflow: TextOverflow.ellipsis), Text(dateText(r['orderDate'])), Text(progress, overflow: TextOverflow.ellipsis),
@@ -101,7 +102,8 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 12, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [chip(st), if (o['orderType'] == 'CUSTOMER_ORDER' && o['paymentStatus'] != null) paymentChip(o['paymentStatus'], key: const Key('payment-status')), if (o['sourceLocation'] != null) Text('${o['orderType'] == 'FIELD_SALE' ? 'Sold from' : 'Kept at'} ${o['sourceLocation']}'),
-            if (inv != null && canDo(ref, 'invoice:read')) ActionChip(label: Text('Invoice ${inv['invoiceNumber']}'), onPressed: () => context.go('/invoices/${inv['id']}')), if (o['grandTotal'] != null) Text('Total ${money(o['grandTotal'])}', style: const TextStyle(fontWeight: FontWeight.w700))]),
+            if (inv != null && canDo(ref, 'invoice:read')) ActionChip(label: Text('Invoice ${inv['invoiceNumber']}'), onPressed: () => context.go('/invoices/${inv['id']}')),
+            if (o['deliveryProgress'] is Map) _deliveryChip(context, ref, o), if (o['grandTotal'] != null) Text('Total ${money(o['grandTotal'])}', style: const TextStyle(fontWeight: FontWeight.w700))]),
           OrderProgress(order: o, manage: manage),
           if (st == 'REJECTED') Padding(padding: const EdgeInsets.only(top: 10), child: Text('Rejected${o['rejectionReason'] != null ? ': ${o['rejectionReason']}' : ''}', style: const TextStyle(color: InaivoColors.brick))),
           if (manage && (o['internal'] as Map?)?['internalRejectionNote'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Internal note: ${(o['internal'] as Map)['internalRejectionNote']}', style: const TextStyle(color: InaivoColors.inkMuted))),
@@ -118,7 +120,7 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
           ]),
         ])),
         const SizedBox(height: 16),
-        SectionCard(title: 'Items', child: SimpleTable(headers: ['Product', 'Unit', 'Pieces', if (prepared) 'Prepared', 'Delivered', 'Price', 'Total'], numeric: prepared ? const {2, 3, 4, 5, 6} : const {2, 3, 4, 5},
+        SectionCard(title: 'Items', child: SimpleTable(headers: ['Product', 'Unit', 'Pieces', if (prepared) 'Prepared', o['deliveryProgress'] is Map ? 'Released' : 'Delivered', 'Price', 'Total'], numeric: prepared ? const {2, 3, 4, 5, 6} : const {2, 3, 4, 5},
           data: [for (final i in items) [s(i['productName']), '${i['orderedQuantity']} × ${s(i['unitName'])}${n(i['unitPieces']) > 1 ? ' (${n(i['unitPieces'])} Qty / ${s(i['unitName'])})' : ''}', whole(i['quantityPieces']), if (prepared) whole(i['preparedPieces'] ?? i['quantityPieces']), whole(i['fulfilledPieces']), i['unitPrice'] == null ? 'To be confirmed' : money(i['unitPrice']), i['lineTotal'] == null ? '—' : money(i['lineTotal'])]])),
         if (!manage && canDo(ref, 'order:create')) RepAmounts(order: o),
         if (prep) PreparationCard(key: ValueKey('${o['id']}:${o['billingRev']}:${o['preparationStatus']}:${o['discountConfirmed']}:${inv?['id']}'), order: o, onChanged: _refresh) else BillSummary(order: o),
@@ -167,3 +169,14 @@ class _FulfilDialogState extends ConsumerState<_FulfilDialog> {
 /// "12 Qty / Case" (or "24 Qty / Tray"); empty when the product has no case size on record.
 String packLabel(Json p) => (p['casePieces'] is num && (p['casePieces'] as num) > 0) ? '${p['casePieces']} Qty / ${s(p['caseLabel'], 'Case')}' : '';
 String fullProductName(Json p) { final k = packLabel(p); return k.isEmpty ? s(p['name']) : '${s(p['name'])} – $k'; }
+
+
+/// What reached the door comes from the delivery records (deliveryProgress); fulfilledPieces is only what the office released from stock.
+int _deliveredOf(Map r) => r['deliveryProgress'] is Map ? n((r['deliveryProgress'] as Map)['deliveredPieces']) : n(r['fulfilledPieces']);
+String? _deliveryState(Map r) => r['deliveryProgress'] is Map ? (deliveryStatusLabel[(r['deliveryProgress'] as Map)['status']] ?? '${(r['deliveryProgress'] as Map)['status']}') : null;
+
+Widget _deliveryChip(BuildContext context, WidgetRef ref, Map o) {
+  final d = o['deliveryProgress'] as Map, done = n(d['deliveredPieces']), pcs = n(o['pieces']), released = n(o['fulfilledPieces']);
+  final text = 'Delivery ${d['deliveryNumber']}: ${_deliveryState(o)} · $done/$pcs pcs delivered${released != done ? ' · $released released from stock' : ''}';
+  return canDo(ref, 'delivery:read') ? ActionChip(key: const Key('order-delivery-chip'), label: Text(text), onPressed: () => context.go('/deliveries/${d['deliveryId']}')) : Chip(key: const Key('order-delivery-chip'), label: Text(text));
+}

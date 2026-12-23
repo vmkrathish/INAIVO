@@ -16,10 +16,16 @@ export const PreparationStatus = z.enum(["IN_PREPARATION", "PREPARED"]);
 export const PaymentStatus = z.enum(["NOT_INVOICED", "UNPAID", "PARTIALLY_PAID", "PAID", "PENDING_VERIFICATION"]);
 export type PaymentStatus = z.infer<typeof PaymentStatus>;
 
+/** What actually reached the door, read from the order's delivery records. fulfilledPieces is only what the office RELEASED from stock, so the two can differ (released 100, delivered 0, still out for delivery).
+ *  null/absent: the order has no live delivery, or this user cannot read it; clients then show the released quantity as before. */
+export const OrderDeliveryProgress = z.object({ status: z.string(), deliveryId: Id, deliveryNumber: z.string(), deliveredPieces: Int });
+export type OrderDeliveryProgress = z.infer<typeof OrderDeliveryProgress>;
+
 export const OrderRow = z.object({
   id: Id, orderNumber: z.string(), orderType: OrderType, status: OrderStatus, orderDate: z.string(), grandTotal: Money.optional(), customerId: Id, shopName: z.string().nullable(),
   salesmanId: Id.nullable(), salesmanName: z.string().nullable(), lineCount: Int, pieces: Int, fulfilledPieces: Int, invoiceNumber: z.string().nullable(), unpricedLines: Int.optional(),
   origin: OrderOrigin.nullable().optional(), preparationStatus: PreparationStatus.nullable().optional(),
+  deliveryProgress: OrderDeliveryProgress.nullable().optional(),
   /** Read-only, derived by the server from the live invoice and the ledger's CONFIRMED allocations. Separate from the order, invoice and delivery states. */
   paymentStatus: PaymentStatus.optional(),
 });

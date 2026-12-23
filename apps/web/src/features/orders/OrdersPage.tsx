@@ -8,6 +8,7 @@ import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Badge, Banner, LinkButton, Button, Card, CardHead, ConfirmDialog, EmptyState, ErrorState, errorText, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, Tabs, useToast } from "../../components/ui.tsx";
+import { STATUS_LABEL as DELIVERY_LABEL } from "../deliveries/types.ts";
 import { idem, live, ORD, PaymentBadge, rupees, StateBadge, useActionKey, useOrdersRefresh } from "./shared.tsx";
 import { activeCount, filterParams, NO_FILTERS, OrderFilters, OrderFilterValues } from "./OrderFilters.tsx";
 import { ApproveDialog, BillSummary, PreparationCard, RejectDialog, RepAmounts, useOrderFlow } from "./PreparationPanel.tsx";
@@ -36,7 +37,7 @@ export function OrdersPage() {
           {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : rows.length === 0 ? <EmptyState icon="cart" title="No orders here">{activeCount(filters) > 0 ? "No order matches these filters. Clear them to see everything." : !manage ? "Place your first order from the shop." : "Nothing to show."}</EmptyState> : (
             <div className="x-table-wrap"><table className="x-table cards" aria-label="Orders"><thead><tr><th>Order</th>{manage && <th>Shop</th>}<th>Type</th><th className="num">Items</th><th className="num">Total</th><th>Status</th><th>Payment</th></tr></thead><tbody>
               {rows.map((o: OrderRow) => <tr key={o.id}><td className="lead"><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div></td>{manage && <td data-label="Shop">{o.shopName}</td>}
-                <td data-label="Type">{TYPE_LABEL[o.orderType]}</td><td className="num" data-label="Items">{o.lineCount} · {o.fulfilledPieces}/{o.pieces} pcs</td><td className="num strong" data-label="Total">{rupees(o.grandTotal)}</td><td data-label="Status"><StateBadge status={o.status} /></td><td data-label="Payment"><PaymentBadge status={o.paymentStatus} /></td></tr>)}
+                <td data-label="Type">{TYPE_LABEL[o.orderType]}</td><td className="num" data-label="Items">{o.lineCount} · {o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces}/{o.pieces} pcs{o.deliveryProgress && <div className="muted small" data-testid="order-delivery-state">{DELIVERY_LABEL[o.deliveryProgress.status] ?? o.deliveryProgress.status}</div>}</td><td className="num strong" data-label="Total">{rupees(o.grandTotal)}</td><td data-label="Status"><StateBadge status={o.status} /></td><td data-label="Payment"><PaymentBadge status={o.paymentStatus} /></td></tr>)}
             </tbody></table></div>)}
           {q.data && <Pager offset={offset} limit={LIMIT} total={q.data.total} onPage={setOffset} />}
         </Card>)}
@@ -103,7 +104,7 @@ export function OrderDetailPage() {
       <div style={{ display: "grid", gap: 16 }}>
         <Card>
           <div style={{ padding: 16, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-            <StateBadge status={o.status} />{o.sourceLocation && <Badge>{o.orderType === "FIELD_SALE" ? "Sold from" : "Kept at"} {o.sourceLocation}</Badge>}{o.invoice && <Link to={`/invoices/${o.invoice.id}`}><Badge tone="info">Invoice {o.invoice.invoiceNumber}</Badge></Link>}{o.orderType === "CUSTOMER_ORDER" && o.paymentStatus && <span data-testid="payment-status" className="muted small">Payment: <PaymentBadge status={o.paymentStatus} /></span>}
+            <StateBadge status={o.status} />{o.sourceLocation && <Badge>{o.orderType === "FIELD_SALE" ? "Sold from" : "Kept at"} {o.sourceLocation}</Badge>}{o.invoice && <Link to={`/invoices/${o.invoice.id}`}><Badge tone="info">Invoice {o.invoice.invoiceNumber}</Badge></Link>}{o.deliveryProgress && (can("delivery:read") ? <Link to={`/deliveries/${o.deliveryProgress.deliveryId}`}>{deliveryBadge(o)}</Link> : deliveryBadge(o))}{o.orderType === "CUSTOMER_ORDER" && o.paymentStatus && <span data-testid="payment-status" className="muted small">Payment: <PaymentBadge status={o.paymentStatus} /></span>}
             {!rep && <span style={{ marginLeft: "auto" }}>Total <b>{rupees(o.grandTotal)}</b></span>}
           </div>
           <OrderProgress o={o} manage={manage} />
@@ -114,7 +115,7 @@ export function OrderDetailPage() {
         </Card>
         <Card>
           <CardHead title="Items" />
-          <div className="x-table-wrap"><table className="x-table cards" aria-label="Order items"><thead><tr><th>Product</th><th>Unit</th><th className="num">Pieces</th>{o.preparationStatus === "PREPARED" && <th className="num">Prepared</th>}<th className="num">Delivered</th>{manage && <th className="num">Kept</th>}<th className="num">Price</th><th className="num">Total</th></tr></thead><tbody>
+          <div className="x-table-wrap"><table className="x-table cards" aria-label="Order items"><thead><tr><th>Product</th><th>Unit</th><th className="num">Pieces</th>{o.preparationStatus === "PREPARED" && <th className="num">Prepared</th>}<th className="num">{o.deliveryProgress ? "Released" : "Delivered"}</th>{manage && <th className="num">Kept</th>}<th className="num">Price</th><th className="num">Total</th></tr></thead><tbody>
             {o.items.map(i => <tr key={i.id}><td className="lead">{i.productName}<div className="muted small">{i.productCode}</div></td><td data-label="Unit">{i.orderedQuantity} × {i.unitName}{i.unitPieces && i.unitPieces > 1 ? <div className="muted small">{i.unitPieces} Qty / {i.unitName}</div> : null}</td><td className="num" data-label="Pieces">{i.quantityPieces}</td>{o.preparationStatus === "PREPARED" && <td className="num" data-label="Prepared">{i.preparedPieces ?? i.quantityPieces}</td>}<td className="num" data-label="Delivered">{i.fulfilledPieces}</td>
               {manage && <td className="num" data-label="Kept">{i.reservationStatus === "ACTIVE" ? Math.max((i.reservedPieces ?? 0) - (i.consumedPieces ?? 0) - (i.releasedPieces ?? 0), 0) : "—"}</td>}<td className="num" data-label="Price">{i.unitPrice == null ? "To be confirmed" : rupees(i.unitPrice)}</td><td className="num strong" data-label="Total">{i.lineTotal == null ? "—" : rupees(i.lineTotal)}</td></tr>)}
           </tbody></table></div>
@@ -163,4 +164,10 @@ function FulfilDialog({ order, onClose }: { order: OrderDetail; onClose: () => v
       </div>
     </Modal>
   );
+}
+
+/** What reached the door (delivery records), next to the order status, which only says the office released the stock. */
+function deliveryBadge(o: OrderDetail) {
+  const d = o.deliveryProgress!;
+  return <Badge tone={d.deliveredPieces >= o.pieces ? "success" : d.status === "OUT_FOR_DELIVERY" ? "info" : "warn"}>Delivery {d.deliveryNumber}: {DELIVERY_LABEL[d.status] ?? d.status} · {d.deliveredPieces}/{o.pieces} pcs delivered{o.fulfilledPieces !== d.deliveredPieces ? ` · ${o.fulfilledPieces} released from stock` : ""}</Badge>;
 }

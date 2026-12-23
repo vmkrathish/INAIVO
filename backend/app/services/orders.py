@@ -107,6 +107,28 @@ from orders o left join users cb on cb.id = o.created_by left join lateral (sele
 """
 
 
+def _attach_delivery(db: Session, rows: list[dict]) -> list[dict]:
+    """The order's physical delivery state, read from the delivery records (the single source of truth for what reached the door).
+    order_items.fulfilled_pieces only says the office RELEASED stock (order_fulfil); a salesman's delivery attempts live in delivery_items. Orders used to show the former as
+    "delivered", so an order could read 100/100 while its delivery was still out at 0/100. delivery_progress is None when the order has no live delivery (or the caller may not read it:
+    row-level security shows a salesman only his own deliveries), and clients then keep showing the released quantity. A redelivery carries only what was not delivered before, so summing
+    over the chain counts each piece once; cancelled deliveries are ignored. Payment status is derived elsewhere and is untouched."""
+    for r in rows:
+        r["delivery_progress"] = None
+    if not rows or not bool(db.execute(text("select to_regclass('public.deliveries') is not null and to_regclass('public.delivery_items') is not null")).scalar()):
+        return rows
+    got = {x[0]: x for x in db.execute(text("""
+        select d.order_id, (array_agg(d.status order by d.created_at desc, d.id))[1], (array_agg(d.id order by d.created_at desc, d.id))[1],
+               (array_agg(d.delivery_number order by d.created_at desc, d.id))[1],
+               coalesce(sum((select coalesce(sum(i.delivered_quantity_pieces), 0) from delivery_items i where i.delivery_id = d.id)), 0)::bigint
+        from deliveries d where d.order_id = any(cast(:i as uuid[])) and d.status <> 'CANCELLED' group by d.order_id"""), {"i": [r["id"] for r in rows]}).all()}
+    for r in rows:
+        g = got.get(r["id"])
+        if g is not None:
+            r["delivery_progress"] = {"status": g[1], "delivery_id": g[2], "delivery_number": g[3], "delivered_pieces": int(g[4])}
+    return rows
+
+
 # payment_status (read-only, derived on every read, never stored): the order's single live invoice against the ledger's CONFIRMED allocations (v_invoice_payment_summary.paid_total).
 #   NOT_INVOICED = no live invoice (or only a DRAFT); PAID = confirmed >= the invoice total; PARTIALLY_PAID = some confirmed; PENDING_VERIFICATION = nothing confirmed yet but a payment is PENDING
 #   (e.g. a salesman-recorded UPI payment awaiting verification: never counted as paid); UNPAID = otherwise. Customers cannot read PENDING payment rows, so the flag comes from
@@ -201,7 +223,7 @@ def list_orders(db: Session, principal: Principal | None = None, *, status: str 
     w = " where " + " and ".join(where)
     total = db.execute(text("select count(*) from orders o left join customers c on c.id = o.customer_id" + w), p).scalar_one()
     rows = [dict(r) for r in db.execute(text(_LIST_SQL + w + " order by o.order_date desc, o.order_number desc limit :lim offset :off"), p).mappings()]
-    return {"items": order_prep.decorate_list(db, rows), "total": total}
+    return {"items": _attach_delivery(db, order_prep.decorate_list(db, rows)), "total": total}
 
 
 def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
@@ -232,7 +254,9 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
             select e.id, e.created_at, e.event, e.pieces, e.note, p.name as product_name, u.full_name as created_by_name
             from stock_reservation_events e join stock_reservations r on r.id = e.reservation_id join products p on p.id = r.product_id join users u on u.id = e.created_by
             where e.order_id = :i order by e.created_at, e.id"""), {"i": order_id}).mappings()]
-    return order_prep.decorate(db, principal, {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": dict(invoice) if invoice else None, "reservation_events": events})
+    detail = {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": dict(invoice) if invoice else None, "reservation_events": events}
+    _attach_delivery(db, [detail])
+    return order_prep.decorate(db, principal, detail)
 
 
 def list_reservations(db: Session, *, status: str | None, product_id: UUID | None, order_id: UUID | None, limit: int, offset: int) -> dict:
