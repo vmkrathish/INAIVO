@@ -43,6 +43,13 @@ def get_user(user_id: UUID, principal: Principal = Depends(require("user:read:cu
     return detail
 
 
+@router.get("/{user_id}/history")
+def user_history(user_id: UUID, principal: Principal = Depends(require("user:create:staff")), db: Session = Depends(get_db)):
+    """Administrator only. Application events about this account: kind, time, who did it and the NAMES of the fields that changed."""
+    from app.schemas.common import to_camel_dict
+    return to_camel_dict({"items": svc.get_user_history(db, user_id)})
+
+
 @router.patch("/{user_id}", response_model=UserDetail)
 def update_user(user_id: UUID, body: UpdateUserRequest, principal: Principal = Depends(require_any("user:update", "user:update:customer")), db: Session = Depends(get_db)):
     svc.update_user(db, principal, user_id, body)

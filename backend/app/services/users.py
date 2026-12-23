@@ -277,3 +277,26 @@ def reset_password(db: Session, principal: Principal, user_id: UUID, new_passwor
     db.execute(text("select revoke_user_sessions(:u)"), {"u": user.id})
     audit(db, actor_id=principal.user_id, action="user.password_reset", entity_type="user", entity_id=user.id)
     db.commit()
+
+
+# ---- account history (administrator only): who did what to this account, never why-details or network data ---------------------------------------------------------------
+_HISTORY = {"user.created": "Account created", "user.updated": "Details changed", "user.password_reset": "Password reset by an administrator", "auth.password_changed": "Password changed",
+            "auth.profile_updated": "Profile updated", "auth.photo_set": "Photo set", "auth.photo_removed": "Photo removed", "auth.login_blocked": "Sign-in blocked",
+            "auth.account_locked": "Account locked after failed sign-ins"}
+_HISTORY_FIELDS = {"fullName", "full_name", "phone", "email", "status", "role", "shopName", "shop_name", "ownerName", "owner_name", "address", "city", "postalCode", "postal_code", "state",
+                   "gstin", "latitude", "longitude", "routeId", "route_id", "routeMode", "route_mode", "assignmentMode", "mustChangePassword"}
+
+
+def get_user_history(db: Session, user_id: UUID, limit: int = 100) -> list[dict]:
+    """Application audit events about one account. Only an allow-list of event kinds and of field NAMES is returned: no values, no IP address, no request id, no secrets."""
+    if db.execute(select(Users.id).where(Users.id == user_id)).first() is None:
+        raise not_found("User")
+    rows = db.execute(text("""select l.id, l.action, l.created_at, l.after_data, coalesce(u.full_name, 'System') as actor_name from audit_logs l left join users u on u.id = l.actor_user_id
+                              where l.entity_type = 'user' and l.entity_id = :i and l.action = any(:a) order by l.created_at desc, l.id limit :n"""),
+                      {"i": user_id, "a": list(_HISTORY), "n": limit}).mappings()
+    out = []
+    for r in rows:
+        data = r["after_data"] if isinstance(r["after_data"], dict) else {}
+        fields = [f for f in (data.get("fields") or []) if isinstance(f, str) and f in _HISTORY_FIELDS] if r["action"] == "user.updated" else []
+        out.append({"id": r["id"], "action": r["action"], "label": _HISTORY[r["action"]], "created_at": r["created_at"], "actor_name": r["actor_name"], "fields": fields})
+    return out

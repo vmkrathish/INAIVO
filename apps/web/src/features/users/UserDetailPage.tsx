@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
+import { z } from "zod";
 import { DEFAULT_TEMPORARY_PASSWORD, DiscountPolicy, PASSWORD_MIN_LENGTH, UserDetail, discountError } from "@inaivo/contracts";
 import { api, apiVoid, ApiError } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth-store.ts";
@@ -61,6 +62,7 @@ export function UserDetailPage() {
           {u.customer.latitude != null && u.customer.longitude != null ? <div style={{ display: "grid", gap: 10 }}><Suspense fallback={<Skeleton h={260} />}><ShopLocationMap latitude={u.customer.latitude} longitude={u.customer.longitude} label={u.customer.shopName} /></Suspense>
             <div className="small"><span className="muted">Latitude, longitude:</span> <code>{u.customer.latitude.toFixed(6)}, {u.customer.longitude.toFixed(6)}</code> · <a href={`https://www.openstreetmap.org/?mlat=${u.customer.latitude}&mlon=${u.customer.longitude}#map=17/${u.customer.latitude}/${u.customer.longitude}`} target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a></div></div>
             : <div className="muted">No location saved for this shop yet.</div>}</div></Card>}
+        {can("user:create:staff") && <AccountHistoryCard userId={u.id} />}
       </div>
       {shown && <Card className=""><div className="x-card-pad"><Banner tone="success">Share this temporary password with {u.fullName} securely. It is shown once and they must change it when they sign in.</Banner><div style={{ display: "flex", gap: 10, alignItems: "center" }}><code style={{ fontSize: 18, letterSpacing: ".04em", background: "var(--surface-2)", padding: "8px 14px", borderRadius: 8 }}>{shown}</code><Button sm variant="secondary" icon="copy" onClick={() => navigator.clipboard?.writeText(shown).then(() => toast.success("Copied."))}>Copy</Button></div></div></Card>}
       {modal === "deactivate" && <ConfirmDialog title={`Deactivate ${u.fullName}?`} confirmLabel="Deactivate" danger busy={status.isPending} onClose={() => setModal(null)} onConfirm={() => status.mutate("INACTIVE")}><span>They will be signed out of every device immediately and will not be able to sign in again until you activate the account. Nothing is deleted.</span></ConfirmDialog>}
@@ -95,6 +97,30 @@ function DiscountPolicyCard({ userId }: { userId: string }) {
         <SelectField label="Discount type" value={t} onChange={e => setType(e.target.value as "NONE" | "FIXED" | "PERCENT")} options={[{ value: "NONE", label: "No standing discount" }, { value: "FIXED", label: "Fixed amount (₹)" }, { value: "PERCENT", label: "Percentage (%)" }]} />
         {t !== "NONE" && <Field label={t === "PERCENT" ? "Percentage off (%)" : "Amount off (₹)"} inputMode="decimal" value={v} error={err ?? undefined} onChange={e => setValue(e.target.value.replace(/[^\d.]/g, ""))} />}
         <div className="full"><Button loading={save.isPending} disabled={!dirty || !!err} onClick={() => save.mutate()}>Save discount policy</Button></div>
+      </div>
+    </Card>
+  );
+}
+
+const HistoryItem = z.object({ id: z.string(), action: z.string(), label: z.string(), createdAt: z.string(), actorName: z.string(), fields: z.array(z.string()) });
+const FIELD_LABEL: Record<string, string> = { fullName: "name", full_name: "name", shopName: "shop name", shop_name: "shop name", ownerName: "owner", owner_name: "owner", postalCode: "PIN code", postal_code: "PIN code",
+  routeId: "route", route_id: "route", routeMode: "route access", route_mode: "route access", assignmentMode: "route access", mustChangePassword: "password change required" };
+
+/** Administrator only: who did what to this account. The server returns kinds, times, people and field NAMES, never the values. */
+function AccountHistoryCard({ userId }: { userId: string }) {
+  const q = useQuery({ queryKey: ["users", "history", userId], queryFn: () => api(`/users/${userId}/history`, {}, z.object({ items: z.array(HistoryItem) })), staleTime: 15_000 });
+  return (
+    <Card>
+      <div data-testid="account-history">
+      <CardHead title="Account history" sub="Who changed this account, and when" />
+      <div className="x-card-pad">
+        {q.isLoading ? <Skeleton h={60} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
+          : (q.data?.items ?? []).length === 0 ? <div className="muted">No recorded changes yet.</div>
+          : <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 8 }}>
+            {q.data!.items.map(i => <li key={i.id}><b>{i.label}</b>{i.fields.length > 0 && <span className="muted"> ({i.fields.map(f => FIELD_LABEL[f] ?? f).join(", ")})</span>}
+              <div className="muted small">{i.actorName} · {formatDateTime(i.createdAt)}</div></li>)}
+          </ul>}
+      </div>
       </div>
     </Card>
   );
