@@ -45,15 +45,23 @@ def test_stops_keep_their_order_and_reuse_customer_addresses(client, world):
     assert client.put(f"{API}/routes/{rid}/stops", headers=adm, json={"stops": [{"name": "x", "customerId": str(uuid.uuid4())}]}).status_code == 400
 
 
-def test_every_salesman_sees_every_active_route_and_none_can_be_assigned(client, world):
-    adm, sm = H(client, world, "admin"), H(client, world, "salesman")
+def test_salesman_assignment_uses_the_dated_assignment_history(client, world):
+    adm = H(client, world, "admin")
     a = client.post(f"{API}/routes", headers=adm, json={"name": "Route A1", "code": "A1"}).json()["id"]
     b = client.post(f"{API}/routes", headers=adm, json={"name": "Route B1", "code": "B1"}).json()["id"]
-    seen = {x["id"] for x in client.get(f"{API}/routes", headers=sm).json()}
-    assert {a, b} <= seen                                                                                   # no assignment needed: every active route
-    assert client.patch(f"{API}/routes/{b}", headers=adm, json={"active": False}).status_code == 200
-    assert b not in {x["id"] for x in client.get(f"{API}/routes", headers=sm).json()} and a in {x["id"] for x in client.get(f"{API}/routes", headers=sm).json()}
-    assert client.put(f"{API}/routes/{a}/salesman", headers=adm, json={"salesmanId": str(world.salesman)}).status_code in (404, 405)   # the assignment endpoints are gone
+    r = client.put(f"{API}/routes/{a}/salesman", headers=adm, json={"salesmanId": str(world.salesman)})
+    assert r.status_code == 200 and [s["id"] for s in r.json()["salesmen"]] == [str(world.salesman)]
+    sm = H(client, world, "salesman")
+    assert [x["id"] for x in client.get(f"{API}/routes", headers=sm).json()] == [a]
+    # moving him to B closes the A row (one current route at a time)
+    client.put(f"{API}/routes/{b}/salesman", headers=adm, json={"salesmanId": str(world.salesman)})
+    assert client.get(f"{API}/routes/{a}", headers=adm).json()["salesmen"] == []
+    assert [x["id"] for x in client.get(f"{API}/routes", headers=sm).json()] == [b]
+    assert client.delete(f"{API}/routes/{a}/salesman/{world.salesman}", headers=adm).status_code == 400   # not assigned to A any more
+    assert client.delete(f"{API}/routes/{b}/salesman/{world.salesman}", headers=adm).status_code == 200
+    assert client.get(f"{API}/routes", headers=sm).json() == []
+    # a non-salesman cannot be assigned
+    assert client.put(f"{API}/routes/{a}/salesman", headers=adm, json={"salesmanId": str(world.office)}).status_code == 400
 
 
 def test_role_visibility_and_permissions(client, world):
@@ -63,13 +71,15 @@ def test_role_visibility_and_permissions(client, world):
     # office staff: view only
     assert client.get(f"{API}/routes", headers=off).status_code == 200 and client.get(f"{API}/routes/{rid}", headers=off).status_code == 200
     for method, url, body in (("post", f"{API}/routes", {"name": "Nope", "code": "NO"}), ("patch", f"{API}/routes/{rid}", {"active": False}),
-                              ("put", f"{API}/routes/{rid}/stops", {"stops": []})):
+                              ("put", f"{API}/routes/{rid}/stops", {"stops": []}), ("put", f"{API}/routes/{rid}/salesman", {"salesmanId": str(world.salesman)})):
         assert getattr(client, method)(url, headers=off, json=body).status_code == 403, url
         assert getattr(client, method)(url, headers=sm, json=body).status_code == 403, url
         assert getattr(client, method)(url, headers=cu, json=body).status_code == 403, url
-    # salesman: every active route and its stops (no assignment needed); no management data
+    # salesman: only an assigned route and its stops; never someone else's route; no management data
+    assert client.get(f"{API}/routes/{rid}", headers=sm).status_code == 403
+    client.put(f"{API}/routes/{rid}/salesman", headers=adm, json={"salesmanId": str(world.salesman)})
     mine = client.get(f"{API}/routes/{rid}", headers=sm)
-    assert mine.status_code == 200 and [s["name"] for s in mine.json()["stops"]] == ["Stop X"] and mine.json()["responsibleName"] is None
+    assert mine.status_code == 200 and [s["name"] for s in mine.json()["stops"]] == ["Stop X"] and mine.json()["salesmen"] == [] and mine.json()["responsibleName"] is None
     # customers have no route access at all
     assert client.get(f"{API}/routes", headers=cu).status_code == 403 and client.get(f"{API}/routes/{rid}", headers=cu).status_code == 403
 

@@ -53,32 +53,50 @@ const customerBasics = () => { staffBasics(); fill(/Shop name/, "Corner Shop"); 
 const submit = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const lastPost = () => sent.find(s => s.method === "POST" && s.path === "/users")!.body!;
 
-describe("salesman form: no route assignment", () => {
-  it("has no Route field; every salesman works every active route", async () => {
+describe("salesman route assignment form", () => {
+  it("offers All Routes plus every individual route", async () => {
     at("/users/new?role=SALESMAN", <UserFormPage />, "/users/new");
-    await screen.findByRole("heading", { name: "Assignments" });
-    expect(screen.queryByLabelText("Route")).toBeNull();
-    expect(screen.queryByText(/All Routes/)).toBeNull();
-    expect(screen.getByText(/can view all active routes/i)).toBeTruthy();
+    const sel = (await screen.findByLabelText("Route")) as HTMLSelectElement;
+    await waitFor(() => expect(Array.from(sel.options).map(o => o.text)).toEqual(expect.arrayContaining(["Route A", "Route B"])));
+    expect(Array.from(sel.options).map(o => o.text)[1]).toMatch(/^All Routes/);
   });
 
-  it("creating a salesman sends no route fields", async () => {
+  it("All Routes is sent as routeMode ALL, never as a route id", async () => {
     at("/users/new?role=SALESMAN", <UserFormPage />, "/users/new");
-    staffBasics(); await screen.findByRole("heading", { name: "Assignments" });
-    submit(/Create salesman/i);
+    staffBasics(); const sel = (await screen.findByLabelText("Route")) as HTMLSelectElement;
+    await waitFor(() => expect(sel.options.length).toBeGreaterThan(2));
+    fireEvent.change(sel, { target: { value: "ALL" } }); submit(/Create salesman/i);
     await waitFor(() => expect(sent.length).toBe(1));
-    expect(lastPost()).toMatchObject({ role: "SALESMAN" });
-    for (const k of ["routeMode", "routeId", "clearRoute"]) expect(lastPost()).not.toHaveProperty(k);
+    expect(lastPost()).toMatchObject({ role: "SALESMAN", routeMode: "ALL" }); expect(lastPost()).not.toHaveProperty("routeId");
   });
 
-  it("editing a salesman sends no route fields either", async () => {
+  it("a specific route is sent as that route's id only", async () => {
+    at("/users/new?role=SALESMAN", <UserFormPage />, "/users/new");
+    staffBasics(); const sel = (await screen.findByLabelText("Route")) as HTMLSelectElement;
+    await waitFor(() => expect(sel.options.length).toBeGreaterThan(2));
+    fireEvent.change(sel, { target: { value: R2 } }); submit(/Create salesman/i);
+    await waitFor(() => expect(sent.length).toBe(1));
+    expect(lastPost()).toMatchObject({ routeId: R2 }); expect(lastPost()).not.toHaveProperty("routeMode");
+  });
+
+  it("editing an All-Routes salesman shows All Routes selected, and switching to one route sends just that route", async () => {
     detail = salesman({ routeMode: "ALL", activeRouteCount: 2 });
     at(`/users/${UID}/edit`, <UserFormPage />, "/users/:id/edit");
-    await screen.findByRole("heading", { name: "Assignments" });
-    expect(screen.queryByLabelText("Route")).toBeNull();
-    submit(/Save changes/i);
+    const sel = (await screen.findByLabelText("Route")) as HTMLSelectElement;
+    await waitFor(() => expect(sel.value).toBe("ALL"));
+    expect(screen.getByText(/every active route, including routes added later/i)).toBeTruthy();
+    fireEvent.change(sel, { target: { value: R1 } }); submit(/Save changes/i);
     await waitFor(() => expect(sent.length).toBe(1));
-    for (const k of ["routeMode", "routeId", "clearRoute"]) expect(sent[0].body).not.toHaveProperty(k);
+    expect(sent[0].body).toMatchObject({ routeId: R1 }); expect(sent[0].body).not.toHaveProperty("routeMode");
+  });
+
+  it("editing keeps a specific salesman on that route, and 'No route' clears it", async () => {
+    detail = salesman({ routeMode: "SPECIFIC", routeId: R1, routeName: "Route A" });
+    at(`/users/${UID}/edit`, <UserFormPage />, "/users/:id/edit");
+    const sel = (await screen.findByLabelText("Route")) as HTMLSelectElement;
+    await waitFor(() => expect(sel.value).toBe(R1));
+    fireEvent.change(sel, { target: { value: "" } }); submit(/Save changes/i);
+    await waitFor(() => expect(sent.length).toBe(1)); expect(sent[0].body).toMatchObject({ clearRoute: true });
   });
 });
 
@@ -125,16 +143,20 @@ describe("customer shop location form", () => {
 
   it("other roles have no location section", async () => {
     at("/users/new?role=SALESMAN", <UserFormPage />, "/users/new");
-    await screen.findByRole("heading", { name: "Assignments" }); expect(screen.queryByTestId("picker")).toBeNull();
+    await screen.findByLabelText("Route"); expect(screen.queryByTestId("picker")).toBeNull();
   });
 });
 
 describe("details page", () => {
-  it("shows All routes for a salesman, whatever is stored", async () => {
+  it("shows All Routes clearly for a salesman", async () => {
+    detail = salesman({ routeMode: "ALL", activeRouteCount: 3 });
+    at(`/users/${UID}`, <UserDetailPage />, "/users/:id");
+    expect(await screen.findByText("All Routes")).toBeTruthy(); expect(screen.getByText(/3 now/)).toBeTruthy();
+  });
+  it("shows a specific route as limited to it", async () => {
     detail = salesman({ routeMode: "SPECIFIC", routeId: R1, routeName: "Route A" });
     at(`/users/${UID}`, <UserDetailPage />, "/users/:id");
-    expect(await screen.findByText("All routes")).toBeTruthy();
-    expect(screen.queryByText("Specific route")).toBeNull();
+    expect(await screen.findByText("Specific route")).toBeTruthy(); expect(screen.getByText("Route A")).toBeTruthy();
   });
   it("shows the saved shop location on a map with its coordinates", async () => {
     detail = customer({ latitude: 13.082684, longitude: 80.270693 });

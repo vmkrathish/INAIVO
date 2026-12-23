@@ -11,6 +11,7 @@ from .validators import blank_to_none, optional_gstin, phone10, pin6, required_t
 
 GSTIN = r"^[0-3][0-9][A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
 ROLES = "^(ADMIN|OFFICE_STAFF|SALESMAN|CUSTOMER)$"
+ROUTE_MODES = "^(ALL|SPECIFIC)$"
 _SIX_PLACES = Decimal("0.000001")
 
 
@@ -22,6 +23,13 @@ def _six_places(v):
         return Decimal(str(v)).quantize(_SIX_PLACES, rounding=ROUND_HALF_UP)
     except (InvalidOperation, ValueError):
         raise ValueError("Enter the coordinate as a number") from None
+
+
+def _check_route_mode(route_mode, route_id) -> None:
+    if route_mode == "ALL" and route_id:
+        raise ValueError("All Routes cannot be combined with a single route")
+    if route_mode == "SPECIFIC" and not route_id:
+        raise ValueError("Choose the route this salesman is limited to")
 
 
 def _check_location(latitude, longitude) -> None:
@@ -47,7 +55,8 @@ class CreateUserRequest(CamelModel):
     credit_limit: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90, description="Optional shop location (customers)")
     longitude: Decimal | None = Field(default=None, ge=-180, le=180)
-    route_id: UUID | None = None            # customers only: their route. Salesmen work every active route, so none is stored for them
+    route_id: UUID | None = None            # customers: their route; salesmen: the single route they are limited to
+    route_mode: str | None = Field(default=None, pattern=ROUTE_MODES, description="Salesmen: ALL = every active route, SPECIFIC = route_id only")
     vehicle_id: UUID | None = None          # salesmen only
 
     @field_validator("email", mode="before")
@@ -92,8 +101,12 @@ class CreateUserRequest(CamelModel):
             raise ValueError("A customer needs shopName, ownerName, address, city and postalCode")
         if self.role != "SALESMAN" and self.vehicle_id:
             raise ValueError("Only a salesman can be assigned a vehicle")
-        if self.role != "CUSTOMER" and self.route_id:
-            raise ValueError("A route is assigned to customers only; every salesman works all active routes")
+        if self.role in ("ADMIN", "OFFICE_STAFF") and self.route_id:
+            raise ValueError("Routes are assigned to salesmen and customers only")
+        if self.route_mode and self.role != "SALESMAN":
+            raise ValueError("An assignment mode applies to salesmen only")
+        if self.role == "SALESMAN":
+            _check_route_mode(self.route_mode, self.route_id)
         _check_location(self.latitude, self.longitude)
         if self.latitude is not None and self.role != "CUSTOMER":
             raise ValueError("Only a customer has a shop location")
@@ -118,7 +131,8 @@ class UpdateUserRequest(CamelModel):
     latitude: Decimal | None = Field(default=None, ge=-90, le=90)
     longitude: Decimal | None = Field(default=None, ge=-180, le=180)
     clear_location: bool = False
-    route_id: UUID | None = None   # customers only
+    route_id: UUID | None = None
+    route_mode: str | None = Field(default=None, pattern=ROUTE_MODES)
     vehicle_id: UUID | None = None
     clear_route: bool = False
     clear_vehicle: bool = False
@@ -155,6 +169,7 @@ class UpdateUserRequest(CamelModel):
 
     @model_validator(mode="after")
     def _combos(self):
+        _check_route_mode(self.route_mode, self.route_id)
         _check_location(self.latitude, self.longitude)
         if self.clear_location and self.latitude is not None:
             raise ValueError("Send either a location or clearLocation, not both")
@@ -206,8 +221,8 @@ class CustomerProfileOut(CamelModel):
 
 
 class SalesmanAssignmentOut(CamelModel):
-    route_mode: str = "ALL"                 # always ALL: every salesman works every active route (kept so older apps still read the response)
-    active_route_count: int | None = None   # how many active routes that covers today
+    route_mode: str = "NONE"                # ALL | SPECIFIC | NONE (no route assigned yet)
+    active_route_count: int | None = None   # with ALL: how many active routes that covers today
     route_id: UUID | None
     route_name: str | None
     vehicle_id: UUID | None

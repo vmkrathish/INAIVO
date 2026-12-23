@@ -206,7 +206,7 @@ describe("routes page", () => {
     await screen.findByText("Salem North");
     expect(screen.queryByRole("button", { name: /New route/ })).toBeNull(); expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     cleanup(); as("SALESMAN", ["route:read"]); serve(() => [{ ...route, salesmanNames: [], customerCount: 0 }]); mount(<RoutesPage />);
-    expect(await screen.findByRole("heading", { name: "Routes" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "My Route" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /New route/ })).toBeNull();
   });
   it("customers have no route screen: the guard refuses a direct URL", () => {

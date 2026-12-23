@@ -16,6 +16,7 @@ import '../shell/app_shell.dart' show roleLabel;
 import 'user_detail_screen.dart';
 import 'users_screen.dart';
 
+const allRoutes = 'ALL';   // a form value only; the API takes routeMode "ALL", never a made-up route id
 
 final routeLookupProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) => ref.watch(apiProvider).list('/lookups/routes'));
 final vehicleLookupProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) => ref.watch(apiProvider).list('/lookups/vehicles'));
@@ -67,11 +68,12 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
       _routeId = (c['routeId'] as String?) ?? '';
       if (c['latitude'] != null) { _lat = '${c['latitude']}'; _lng = '${c['longitude']}'; _hadLocation = true; }
     }
-    if (s != null) { _vehicleId = (s['vehicleId'] as String?) ?? ''; }
+    if (s != null) { _routeId = s['routeMode'] == 'ALL' ? allRoutes : ((s['routeId'] as String?) ?? ''); _vehicleId = (s['vehicleId'] as String?) ?? ''; }
   }
 
   String _t(String k) => _c[k]!.text.trim();
 
+  Map<String, dynamic> _routeBody() => _routeId == allRoutes ? (_caps.routeScope ? {'routeMode': 'ALL'} : const {}) : _routeId.isNotEmpty ? {'routeId': _routeId} : (_editing ? {'clearRoute': true} : {'routeId': null});
 
   Future<void> _save() async {
     final locErr = _role == 'CUSTOMER' && _caps.shopLocation ? locationError(_lat, _lng) : null;
@@ -87,7 +89,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
             if (_t('gstin').isNotEmpty) 'gstin': _t('gstin'), 'creditLimit': _t('creditLimit').isEmpty ? '0' : _t('creditLimit'), ..._routeId.isNotEmpty ? {'routeId': _routeId} : {'clearRoute': true}});
           if (_caps.shopLocation) { if (_lat.isNotEmpty) { body['latitude'] = double.parse(_lat); body['longitude'] = double.parse(_lng); } else if (_hadLocation) { body['clearLocation'] = true; } }
         }
-        if (_role == 'SALESMAN') body.addAll({..._vehicleId.isNotEmpty ? {'vehicleId': _vehicleId} : {'clearVehicle': true}});
+        if (_role == 'SALESMAN') body.addAll({..._routeBody(), ..._vehicleId.isNotEmpty ? {'vehicleId': _vehicleId} : {'clearVehicle': true}});
         await api.patch('/users/${widget.id}', body);
       } else {
         final body = <String, dynamic>{'role': _role, 'fullName': _t('fullName'), 'phone': _t('phone'), 'email': _t('email').isEmpty ? null : _t('email'), 'password': _c['password']!.text};
@@ -95,7 +97,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
           body.addAll({'shopName': _t('shopName'), 'ownerName': _t('ownerName'), 'address': _t('address'), 'city': _t('city'), 'postalCode': _t('postalCode'), 'gstin': _t('gstin').isEmpty ? null : _t('gstin'),
             'creditLimit': _t('creditLimit').isEmpty ? '0' : _t('creditLimit'), 'routeId': _routeId.isEmpty ? null : _routeId, if (_caps.shopLocation && _lat.isNotEmpty) ...{'latitude': double.parse(_lat), 'longitude': double.parse(_lng)}});
         }
-        if (_role == 'SALESMAN') body.addAll({'vehicleId': _vehicleId.isEmpty ? null : _vehicleId});
+        if (_role == 'SALESMAN') body.addAll({..._routeBody(), 'vehicleId': _vehicleId.isEmpty ? null : _vehicleId});
         final out = await api.post('/users', body) as Map<String, dynamic>;
         if (mounted) setState(() => _created = {'name': _t('fullName'), 'phone': _t('phone'), 'password': _c['password']!.text, 'id': out['id']});
       }
@@ -142,6 +144,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
     final routes = ref.watch(routeLookupProvider).valueOrNull ?? const [], vehicles = ref.watch(vehicleLookupProvider).valueOrNull ?? const [];
     final routeOpts = [for (final r in routes) (r['id'] as String, r['name'] as String)];
     final vehicleOpts = [for (final v in vehicles) (v['id'] as String, '${v['name']}${v['detail'] != null ? ' · ${v['detail']}' : ''}')];
+    final salesmanRoutes = [if (_caps.routeScope) (allRoutes, 'All Routes (every active route, including new ones)'), ...routeOpts];
     final name = _t('fullName');
     return PageScaffold(refreshable: false, 
       title: _editing ? 'Edit ${name.isEmpty ? 'user' : name}' : 'Create user',
@@ -171,7 +174,9 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
           ]),
           if (capsKnown && !_caps.shopLocation) _section('Shop location', 'Optional map pin.', [const _Full(Text('Shop map locations are not available on this server yet. They will appear here once the server is updated.', style: TextStyle(color: InaivoColors.inkMuted)))]),
         ],
-        if (_role == 'SALESMAN') _section('Assignments', 'Optional now; you can change them any time. A vehicle can have one salesman at a time. Every salesman can view all active routes and customer profiles.', [
+        if (_role == 'SALESMAN') _section('Assignments', 'Optional now; you can change them any time. A vehicle can have one salesman at a time.', [
+          _dropdown('Route', _routeId, salesmanRoutes, 'No route yet', (v) => setState(() => _routeId = v),
+            help: (capsKnown && !_caps.routeScope && _routeId.isEmpty) ? 'Pick a specific route. "All Routes" is not available on this server yet.' : _routeId == allRoutes ? 'Can work every active route, including routes added later.' : _routeId.isNotEmpty ? 'Limited to this route only.' : 'Nothing assigned: this salesman cannot work any route yet.'),
           _dropdown('Vehicle', _vehicleId, vehicleOpts, 'No vehicle yet', (v) => setState(() => _vehicleId = v)),
         ]),
         if (_role == 'ADMIN' && !_editing) const InfoBanner(tone: Tone.wait, margin: EdgeInsets.only(bottom: 20), text: 'An administrator can approve products and prices, create and deactivate users and change the agency profile. Create one only for someone you fully trust.'),

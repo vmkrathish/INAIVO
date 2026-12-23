@@ -404,8 +404,6 @@ _NEEDS_0061 = {
     "test_customers_module.py::test_a_salesman_sees_customers_on_every_route_and_never_a_balance",
     "test_customers_module.py::test_office_staff_and_salesmen_search_customers_of_every_route_by_shop_owner_and_phone[salesman]",
     "test_rls.py::test_a_salesman_sees_every_customer_but_only_their_own_vehicle_and_stock",
-    "test_route_scope_and_location.py::test_row_level_security_lets_a_salesman_see_every_customer_profile_and_every_active_route",
-    "test_routes_management.py::test_role_visibility_and_permissions",
     "test_salesman_customer_visibility.py::test_a_salesman_sees_the_profile_of_a_customer_outside_his_scope",
     "test_salesman_customer_visibility.py::test_a_customer_outside_his_scope_shows_no_invoices_payments_or_collections_to_the_salesman",
     "test_salesman_customer_visibility.py::test_row_level_security_separates_profile_visibility_from_financial_visibility",

@@ -35,19 +35,6 @@ describe("Vehicles & Loading", () => {
   });
 });
 
-describe("Routes for salesmen", () => {
-  const route = { id: id(5), name: "Salem North", code: "SN", description: null, active: true, stopCount: 2, customerCount: 3 };
-  it("a salesman sees every active route, with no salesman assignment or edit controls", async () => {
-    as("SALESMAN", ["route:read"]); serve(u => (u.endsWith("/routes") ? [route] : []));
-    mount(<RoutesPage />);
-    expect(await screen.findByRole("heading", { name: "Routes" })).toBeTruthy();
-    expect(await screen.findByText("Salem North")).toBeTruthy();
-    expect(screen.queryByText(/Salesman/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /New route|Edit|Assign|Remove/ })).toBeNull();
-    expect(calls.some(c => c.method !== "GET")).toBe(false);
-  });
-});
-
 describe("Settings: global low-stock default", () => {
   const item = (v: number) => ({ key: "inventory.low_stock_cases", group: "Inventory", label: "Low-stock warning threshold (cases)", help: "The DEFAULT warning level", kind: "int", default: 10, min: 5, max: 20, applied: true, value: v, isDefault: v === 10 });
   const data = (v: number, canEdit = true) => ({ canEdit, groups: ["Inventory"], items: [item(v)] });

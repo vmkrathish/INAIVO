@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require
 from app.core.db import get_db
-from app.schemas.routes import RouteCustomerOut, RouteDetailOut, RouteIn, RouteOut, RoutePatch, StopsIn
+from app.schemas.routes import AssignSalesmanIn, RouteCustomerOut, RouteDetailOut, RouteIn, RouteOut, RoutePatch, StopsIn
 from app.security.principal import Principal
 from app.services import routes as svc
 
@@ -36,6 +36,16 @@ def update_route(route_id: UUID, body: RoutePatch, principal: Principal = Depend
 @router.put("/{route_id}/stops", response_model=RouteDetailOut)
 def set_stops(route_id: UUID, body: StopsIn, principal: Principal = Depends(_MANAGE), db: Session = Depends(get_db)):
     return svc.set_stops(db, principal, route_id, body)
+
+
+@router.put("/{route_id}/salesman", response_model=RouteDetailOut)
+def assign_salesman(route_id: UUID, body: AssignSalesmanIn, principal: Principal = Depends(_MANAGE), db: Session = Depends(get_db)):
+    return svc.assign_salesman(db, principal, route_id, body.salesman_id)
+
+
+@router.delete("/{route_id}/salesman/{salesman_id}", response_model=RouteDetailOut)
+def remove_salesman(route_id: UUID, salesman_id: UUID, principal: Principal = Depends(_MANAGE), db: Session = Depends(get_db)):
+    return svc.assign_salesman(db, principal, route_id, salesman_id, remove=True)
 
 
 @router.get("/{route_id}/customers", response_model=list[RouteCustomerOut])
