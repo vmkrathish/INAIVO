@@ -188,8 +188,8 @@ export function App() {
         <Route path="users/:id" element={<Guard anyOf={["user:read:customer"]}><UserDetailPage /></Guard>} />
         <Route path="users/:id/edit" element={<Guard anyOf={["user:update", "user:update:customer"]}><UserFormPage /></Guard>} />
         <Route path="inventory/stock" element={<Guard anyOf={["inventory:read"]}><GodownStockPage /></Guard>} />
-        <Route path="inventory/inwards" element={<StockInwardPage />} />
-        <Route path="inventory/vehicles" element={<VehiclesPage />} />
+        <Route path="inventory/inwards" element={<Guard anyOf={["inventory:read"]}><StockInwardPage /></Guard>} />
+        <Route path="inventory/vehicles" element={<Guard anyOf={["inventory:read"]}><VehiclesPage /></Guard>} />
         <Route path="payments" element={PAYMENTS_PAUSED ? <Navigate to="/" replace /> : <Guard anyOf={["payment:read"]}><PaymentsPage /></Guard>} />
         <Route path="payments/:id" element={PAYMENTS_PAUSED ? <Navigate to="/" replace /> : <Guard anyOf={["payment:read"]}><PaymentDetailPage /></Guard>} />
         <Route path="settings" element={<Guard anyOf={["settings:read"]}><SettingsPage /></Guard>} />
@@ -198,29 +198,29 @@ export function App() {
         <Route path="dispatches" element={<Guard anyOf={["dispatch:read"]}><DispatchesPage /></Guard>} />
         <Route path="dispatches/new" element={<Guard anyOf={["dispatch:read"]}><DispatchPage /></Guard>} />
         <Route path="dispatches/:id" element={<Guard anyOf={["dispatch:read"]}><DispatchDetailPage /></Guard>} />
-        <Route path="inventory/movements" element={<MovementsPage />} />
-        <Route path="inventory/adjustments" element={<AdjustmentsPage />} />
-        <Route path="inventory/reports" element={<ReportsPage />} />
+        <Route path="inventory/movements" element={<Guard anyOf={["inventory:read"]}><MovementsPage /></Guard>} />
+        <Route path="inventory/adjustments" element={<Guard anyOf={["inventory:read"]}><AdjustmentsPage /></Guard>} />
+        <Route path="inventory/reports" element={<Guard anyOf={["inventory:read"]}><ReportsPage /></Guard>} />
         <Route path="create-bill" element={<Guard anyOf={["order:place", "order:create"]}><CreateBillPage /></Guard>} />
         <Route path="shop" element={<Guard anyOf={["order:place"]}><ShopPage /></Guard>} />
-        <Route path="orders" element={<OrdersPage />} />
+        <Route path="orders" element={<Guard anyOf={["order:read"]}><OrdersPage /></Guard>} />
         <Route path="discount-requests" element={<Guard anyOf={["discount:approve"]}><DiscountRequestsPage /></Guard>} />
         <Route path="orders/new" element={<Navigate to="/create-bill" replace />} />
-        <Route path="orders/:id" element={<OrderDetailPage />} />
+        <Route path="orders/:id" element={<Guard anyOf={["order:read"]}><OrderDetailPage /></Guard>} />
         <Route path="sales" element={<Navigate to="/create-bill" replace />} />
         <Route path="sales/new" element={<Guard anyOf={["sale:direct"]}><SalePage /></Guard>} />   {/* legacy Direct Route Sales: no role holds sale:direct unless the owner switches it on */}
         <Route path="customer-requests" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestsPage /></Guard>} />
         <Route path="customer-requests/new" element={<Guard anyOf={["request:customer:create"]}><CustomerRequestFormPage /></Guard>} />
         <Route path="customer-requests/:id/edit" element={<Guard anyOf={["request:customer:create"]}><CustomerRequestFormPage /></Guard>} />
         <Route path="customer-requests/:id" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestDetailPage /></Guard>} />
-                <Route path="invoices" element={<Guard anyOf={["invoice:read"]}><InvoicesPage /></Guard>} />
+        <Route path="invoices" element={<Guard anyOf={["invoice:read"]}><InvoicesPage /></Guard>} />
         <Route path="invoices/new" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
         <Route path="invoices/:id" element={<Guard anyOf={["invoice:read"]}><InvoiceDetailPage /></Guard>} />
         <Route path="invoices/:id/edit" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
-        <Route path="returns" element={<ReturnsPage />} />
-        <Route path="closing" element={<ClosingPage />} />
-        <Route path="my-stock" element={<MyStockPage />} />
-        <Route path="approvals" element={<ApprovalsPage />} />
+        <Route path="returns" element={<Guard anyOf={["return:read"]}><ReturnsPage /></Guard>} />
+        <Route path="closing" element={<Guard anyOf={["closing:read"]}><ClosingPage /></Guard>} />
+        <Route path="my-stock" element={<Guard anyOf={["stock:mine"]}><MyStockPage /></Guard>} />
+        <Route path="approvals" element={<Guard anyOf={["product:write"]}><ApprovalsPage /></Guard>} />
         <Route path="password-reset-requests" element={<Guard anyOf={["user:reset-password"]}><PasswordResetRequestsPage /></Guard>} />
         <Route path="agency" element={<Guard anyOf={["agency:write"]}><AgencyPage /></Guard>} />
         <Route path="routes" element={<Guard anyOf={["route:read", "route:manage"]}><RoutesPage /></Guard>} />
