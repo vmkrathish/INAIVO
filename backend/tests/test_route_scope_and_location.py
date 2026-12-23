@@ -4,7 +4,7 @@ import uuid
 import pytest
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from tests.conftest import app_conn, hdr, login, osql, run
+from tests.conftest import MIRROR, app_conn, hdr, login, osql, run
 
 PW = "a-Fresh-and-long-passphrase-9"
 
@@ -246,7 +246,7 @@ def test_capabilities_reports_migration_features(client, world):
     admin = H(client, world, "admin")
     r = client.get("/api/v1/capabilities", headers=admin)
     assert r.status_code == 200, r.text
-    assert r.json() == {"routeScope": True, "shopLocation": True, "agencyAddressDetail": True, "deliveryCollection": True}   # the test database has 0008, 0011 and the proposed 0042-0056 applied
+    assert r.json() == {"routeScope": True, "shopLocation": True, "agencyAddressDetail": True, "customerRequestDetails": not MIRROR, "deliveryCollection": True}   # the test database has 0008, 0011 and the proposed 0042-0056 applied
 
 
 def test_capabilities_requires_sign_in(client):

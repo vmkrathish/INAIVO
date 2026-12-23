@@ -13,18 +13,20 @@ export type AgencyCard = z.infer<typeof AgencyCard>;
 /** The few fields the header needs; both the full profile (administrator) and the card satisfy it. */
 export const AgencyHeader = z.object({ displayName: z.string(), ownerName: Txt, logoFileId: Id.nullable().optional() });
 
-export const RequestStatus = z.enum(["PENDING", "APPROVED", "REJECTED"]);
+export const RequestStatus = z.enum(["PENDING", "APPROVED", "REJECTED", "RETURNED"]);
 export const CustomerRequestType = z.enum(["NEW_CUSTOMER", "LOCATION_UPDATE"]);
 export const CustomerRequestEvent = z.object({ id: Id, event: z.string(), note: Txt, createdAt: z.string(), actorName: Txt });
 export const CustomerRequest = z.object({
-  id: Id, requestNumber: z.string(), requestType: CustomerRequestType, status: RequestStatus, requestedAt: z.string(), requestedBy: Id, requestedByName: Txt,
-  customerId: Id.nullable().optional(), customerShopName: Txt, shopName: Txt, ownerName: Txt, phone: Txt, address: Txt, city: Txt, postalCode: Txt, gstin: Txt,
-  routeId: Id.nullable().optional(), routeName: Txt, latitude: Txt, longitude: Txt, notes: Txt, reviewedBy: Id.nullable().optional(), reviewedByName: Txt, reviewedAt: Txt, reviewNote: Txt,
+  id: Id, requestNumber: z.string(), requestType: CustomerRequestType, status: RequestStatus, requestedAt: z.string(), requestedBy: Id, requestedByName: Txt, requestedByRole: Txt,
+  customerId: Id.nullable().optional(), customerShopName: Txt, shopName: Txt, ownerName: Txt, phone: Txt, altPhone: Txt, address: Txt, city: Txt, district: Txt, state: Txt, postalCode: Txt, gstin: Txt,
+  routeId: Id.nullable().optional(), routeName: Txt, latitude: Txt, longitude: Txt, notes: Txt, reviewedBy: Id.nullable().optional(), reviewedByName: Txt, reviewedAt: Txt, reviewNote: Txt, updatedAt: Txt,
+  /** Server decisions: may THIS user correct it (the person who raised it, while PENDING or RETURNED, once migration 0059 is applied) or decide it (a reviewer, while PENDING). */
+  editable: z.boolean().optional(), decidable: z.boolean().optional(),
 });
 export type CustomerRequest = z.infer<typeof CustomerRequest>;
-export const CustomerRequestDetail = CustomerRequest.extend({ events: z.array(CustomerRequestEvent), currentLatitude: Txt, currentLongitude: Txt });
+export const CustomerRequestDetail = CustomerRequest.extend({ events: z.array(CustomerRequestEvent), currentLatitude: Txt, currentLongitude: Txt, createdCustomerId: Id.nullable().optional() });
 export type CustomerRequestDetail = z.infer<typeof CustomerRequestDetail>;
-export const CustomerRequestList = z.object({ items: z.array(CustomerRequest), total: Int, pending: Int });
+export const CustomerRequestList = z.object({ items: z.array(CustomerRequest), total: Int, pending: Int, approved: Int.optional(), rejected: Int.optional(), returned: Int.optional() });
 
 /** Staff see the review queues; a salesman sees his own open items. The server decides which keys apply. */
 export const RequestCounts = z.object({ customerRequestsPending: Int.optional() });

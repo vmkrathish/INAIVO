@@ -15,8 +15,11 @@ class CustomerRequestCreate(CamelModel):
     shop_name: str | None = Field(default=None, max_length=200)
     owner_name: str | None = Field(default=None, max_length=150)
     phone: str | None = Field(default=None, max_length=20)
+    alt_phone: str | None = Field(default=None, max_length=20, description="Needs migration 0059")
     address: str | None = Field(default=None, max_length=500)
     city: str | None = Field(default=None, max_length=100)
+    district: str | None = Field(default=None, max_length=100, description="Needs migration 0059")
+    state: str | None = Field(default=None, max_length=100, description="Needs migration 0059")
     postal_code: str | None = Field(default=None, max_length=15)
     gstin: str | None = None
     route_id: UUID | None = None
@@ -24,7 +27,7 @@ class CustomerRequestCreate(CamelModel):
     longitude: Decimal | None = Field(default=None, ge=-180, le=180, max_digits=12, decimal_places=6)
     notes: str | None = Field(default=None, max_length=500)
 
-    @field_validator("shop_name", "owner_name", "address", "city", "notes", mode="before")
+    @field_validator("shop_name", "owner_name", "address", "city", "district", "state", "notes", mode="before")
     @classmethod
     def _text(cls, v):
         return blank_to_none(v)
@@ -32,6 +35,12 @@ class CustomerRequestCreate(CamelModel):
     @field_validator("phone", mode="before")
     @classmethod
     def _phone(cls, v):
+        v = blank_to_none(v)
+        return None if v is None else phone10(v)
+
+    @field_validator("alt_phone", mode="before")
+    @classmethod
+    def _alt(cls, v):
         v = blank_to_none(v)
         return None if v is None else phone10(v)
 
@@ -59,6 +68,10 @@ class CustomerRequestCreate(CamelModel):
             if self.customer_id is None or self.latitude is None or self.longitude is None:
                 raise ValueError("A location update needs customerId, latitude and longitude")
         return self
+
+
+class CustomerRequestEdit(CustomerRequestCreate):
+    """Editing a pending or returned request replaces the shop details as a whole (the kind of request and the customer of a location update cannot change)."""
 
 
 class RequestApprove(CamelModel):

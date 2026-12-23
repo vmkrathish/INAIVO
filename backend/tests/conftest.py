@@ -47,7 +47,7 @@ def _alembic() -> Config:
 
 
 # INAIVO_TEST_MIRROR=1 builds the PRODUCTION-EQUIVALENT schema (verified read-only against Supabase on 2026-12-16): 0007 applied before 0013 (as production did),
-# and 0018, 0042, 0055, 0057, 0058, 0060, 0062 NOT applied (production has none of them). Everything else is unchanged.
+# and 0018, 0042, 0055, 0057, 0058, 0059, 0060, 0062 NOT applied (production has none of them). Everything else is unchanged.
 MIRROR = os.environ.get("INAIVO_TEST_MIRROR") == "1"
 NO_P1 = os.environ.get("INAIVO_TEST_NO_P1") == "1"   # evidence run only: the database WITHOUT any P1 migration (P1 tests then fail/skip by design; they are not part of the comparison)
 _P1_UP = ["P1_order_preparation_discount.up.sql", "P1b_order_fulfil_prepared.up.sql", "W1_discount_approval.up.sql", "D1_order_drafts.up.sql", "D2_pending_payment_flag.up.sql", "D3_order_draft_customer_state.up.sql"]   # prepared (not numbered, not executed in production); applied last in both modes
@@ -96,6 +96,9 @@ def migrated():
         if os.path.exists(_pth) and _table_exists("orders"):
             _run_sql("set local inaivo.p1_down_force = 'on';\n" + open(_pth, encoding="utf-8").read())   # test data only: the rollbacks refuse while orders use the flow
     if _table_exists("invoice_share_links"):
+        if _column_exists("customer_requests", "alt_phone"):   # 0059 (customer requests workflow) is the newest of all: rolled back first (test data only: its guard has no override)
+            _run_sql("delete from customer_request_events where event in ('RETURNED', 'EDITED', 'RESUBMITTED'); delete from customer_request_events where request_id in (select id from customer_requests where status = 'RETURNED'); delete from customer_requests where status = 'RETURNED'")
+            _run_sql(open(os.path.join(_PROPOSED_DIR, "0059_requests_workflow.down.sql"), encoding="utf-8").read())
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0062_low_stock_threshold_range.down.sql"), encoding="utf-8").read())   # 0062 (low-stock range) is the newest: rolled back first
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0060_product_level_category.down.sql"), encoding="utf-8").read())   # 0060 (product-level category) is the newest of all: rolled back first (function bodies only)
         _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.down.sql"), encoding="utf-8").read())   # 0058 / 0057 (invoice tax switch removal) are the newest: rolled back first
@@ -221,6 +224,7 @@ def migrated():
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0058_drop_agency_tax_enabled.up.sql"), encoding="utf-8").read())  # the column is dropped (guarded: refuses while a function still uses it)
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0060_product_level_category.up.sql"), encoding="utf-8").read())  # a product keeps its own category (the brand's is only the default)
         if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0062_low_stock_threshold_range.up.sql"), encoding="utf-8").read())  # the global low-stock threshold is 5-20 cases
+        if not MIRROR: _run_sql(open(os.path.join(_PROPOSED_DIR, "0059_requests_workflow.up.sql"), encoding="utf-8").read())  # customer requests: more shop details, edit while pending, returned for correction
         if MIRROR:   # production DATA (verified 2026-12-16): tax switched off, no HSN tax rules (no tax is calculated anywhere)
             _run_sql("alter table agency_profile alter column tax_enabled set default false; update agency_profile set tax_enabled = false; delete from hsn_tax_codes")
         for _f in ([] if NO_P1 else _P1_UP):

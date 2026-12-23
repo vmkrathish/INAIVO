@@ -130,8 +130,19 @@ Lets a product keep its own category. Replaces the bodies of two trigger functio
 `propagate_brand_classification()` no longer rewrites every product of a brand when the brand's category changes (the manufacturer is still carried). It changes no rows: every product
 keeps the category it has today. Correcting a product (for example Bisleri Club Soda 300ml -> Soda and Club Soda) is a separate edit through the app after it is applied.
 The `.down.sql` restores the previous bodies exactly. **Apply the migration before deploying the application code that sends a category.** The test suite always applies it (see `tests/conftest.py`).
+**Deployment dependency (verified against the code and the tests):** `app/services/products.py` (`_check_category`, `_brand_classification(need_category=...)`) sends a product's own category. Without 0060 the old 0034 trigger silently overwrites it with the brand's category: nothing crashes, but the chosen category is lost. The mirror run (production-equivalent schema) shows exactly this as 4 failures in `tests/test_product_hsn_manufacturer.py`; they are kept as known, not suppressed. Keep 0060 proposed; do not apply it to production without the owner's approval and apply it BEFORE deploying this code.
 
 
 ## 0062_low_stock_threshold_range (proposed; waiting for the owner's approval)
 
 Database-side guard for the 5-20 case range of the global low-stock threshold (`inventory.low_stock_cases`): replaces only the body of `app_settings_validate()`; changes no stored value. The application already enforces the range, so this is defence in depth and can be applied later. `.down.sql` restores the 0045 body.
+
+
+## 0059_requests_workflow (proposed; waiting for the owner's approval) — Customer Requests only
+
+Recovered from PR #4 (`d8a86d0`), **without** its Bill Requests part (Bill Requests were retired by BR1; no `bill_requests` change is made). Additive: `customer_requests` gains `alt_phone`, `state`, `district`, `updated_at`, `updated_by`
+and the status `RETURNED`; `customer_request_events` gains `RETURNED`, `EDITED`, `RESUBMITTED`; two row-level-security policies let the salesman who raised a request correct it while it is PENDING or RETURNED (only back to PENDING, never touching the review fields).
+`.down.sql` refuses while any RETURNED request or edit/return event exists.
+**The application works WITHOUT it**: requests are created and decided exactly as before; `GET /capabilities` reports `customerRequestDetails: false`, the web and Flutter screens hide the extra fields and "Return for correction" and never send them, and the API answers `409 NEEDS_MIGRATION` if a client asks for them anyway.
+Apply it whenever convenient (no ordering constraint with the code); the features then switch on by themselves. The test suite applies it except in `INAIVO_TEST_MIRROR=1` (the production-equivalent schema), where a test proves the graceful behaviour.
+Not changed: who may approve (the office and the administrator, as in the release). The PR made approval administrator-only; that is a business decision left to the owner.

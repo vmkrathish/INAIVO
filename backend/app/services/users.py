@@ -120,7 +120,7 @@ def _set_state(db: Session, customer_id, state: str | None) -> None:
         raise bad_request("STATE_NOT_AVAILABLE", "The customer state cannot be saved yet: the database update that adds it has not been applied")
 
 
-def create_user(db: Session, principal: Principal, req) -> Users:
+def create_user(db: Session, principal: Principal, req, *, commit: bool = True) -> Users:
     _require(principal, "user:create:customer" if req.role == "CUSTOMER" else "user:create:staff")
     user = Users(full_name=req.full_name.strip(), phone=req.phone, email=req.email.lower() if req.email else None, password_hash=hash_password(req.password or DEFAULT_TEMPORARY_PASSWORD),
                  role=req.role, created_by=principal.user_id, must_change_password=True)  # a password somebody else chose is always temporary
@@ -149,7 +149,8 @@ def create_user(db: Session, principal: Principal, req) -> Users:
         db.rollback()
         raise conflict("ACCOUNT_EXISTS", "That phone number or email is already registered") from None
     audit(db, actor_id=principal.user_id, action="user.created", entity_type="user", entity_id=user.id, detail={"role": req.role})
-    db.commit()
+    if commit:   # False: the caller finishes a larger unit of work (approving a customer request) and commits once, so nothing is left half done
+        db.commit()
     return user
 
 
