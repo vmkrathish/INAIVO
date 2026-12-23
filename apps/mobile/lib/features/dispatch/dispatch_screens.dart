@@ -37,11 +37,34 @@ class DispatchReportView extends StatelessWidget {
       ])),
       const SizedBox(height: 12),
       SectionCard(title: 'A. Consolidated product summary', subtitle: 'Merged by product, using each product’s own pieces per case', child: Column(children: [
-        for (final p in rows(report['products'])) Padding(padding: const EdgeInsets.only(bottom: 10), child: _product(p)),
+        ..._grouped(),
       ])),
       const SizedBox(height: 12),
       SectionCard(title: 'B. Individual shop breakdown', child: Column(children: [for (final sh in rows(report['shops'])) Padding(padding: const EdgeInsets.only(bottom: 12), child: _shop(sh))])),
     ]);
+  }
+
+  /// The product summary grouped by brand: a heading, the brand's products, then a subtotal (the server sends the brand totals).
+  List<Widget> _grouped() {
+    final products = rows(report['products']), brands = rows(report['brands']);
+    final out = <Widget>[];
+    for (var i = 0; i < products.length; i++) {
+      final p = products[i], brand = p['brand'] as String?;
+      if (i == 0 || (products[i - 1]['brand'] as String?) != brand) {
+        out.add(Padding(key: ValueKey('brand-head-${brand ?? ''}'), padding: const EdgeInsets.only(bottom: 6, top: 4), child: Text(s(brand, 'No brand'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))));
+      }
+      out.add(Padding(padding: const EdgeInsets.only(bottom: 10), child: _product(p)));
+      if (i == products.length - 1 || (products[i + 1]['brand'] as String?) != brand) {
+        final b = brands.where((x) => (x['brand'] as String?) == brand).toList();
+        if (b.isNotEmpty) {
+          final x = b.first;
+          out.add(Padding(key: ValueKey('brand-subtotal-${brand ?? ''}'), padding: const EdgeInsets.only(bottom: 14), child: Text(
+              '${s(brand, 'No brand')} subtotal · ${n(x['productCount'])} ${n(x['productCount']) == 1 ? 'product' : 'products'} · ${_qty(x['cases'], x['loose'])} · ${whole(x['totalPieces'])} pcs',
+              style: const TextStyle(fontWeight: FontWeight.w700, color: InaivoColors.forest))));
+        }
+      }
+    }
+    return out;
   }
 
   static Widget _kv(String k, String v) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [

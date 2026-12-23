@@ -272,3 +272,16 @@ def test_history_search_and_the_printable_sheet(client, world, setup):
     pdf = client.get(f"{API}/dispatches/{d['id']}/sheet", headers=H(client, world, "office"))
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF" and pdf.headers["content-type"] == "application/pdf"
     assert client.get(f"{API}/dispatches/{d['id']}/sheet", headers=H(client, world, "cust_user1")).status_code == 403
+
+
+def test_the_product_summary_is_grouped_by_brand_with_a_subtotal_for_each_brand(client, world, setup):
+    s = setup
+    zeta, alpha = (osql("insert into brands (name) values (:n) returning id", n=f"{n} {uuid.uuid4().hex[:5]}")[0][0] for n in ("Zeta", "Alpha"))
+    osql("update products set brand_id = :b where id = :p", b=zeta, p=s["p24"])
+    osql("update products set brand_id = :b where id = :p", b=alpha, p=s["p12"])
+    rep = client.post(f"{API}/dispatches/preview", headers=H(client, world, "office"), json={"invoiceIds": ids(s, "A", "B", "C")}).json()
+    assert [b["brand"].split()[0] for b in rep["brands"]] == ["Alpha", "Zeta"] and [p["brand"].split()[0] for p in rep["products"]] == ["Alpha", "Zeta"]   # brand order, then name
+    alpha_row, zeta_row = rep["brands"]
+    assert (alpha_row["productCount"], alpha_row["totalPieces"], alpha_row["cases"], alpha_row["loose"]) == (1, 54, 4, 6)
+    assert (zeta_row["productCount"], zeta_row["orderedPieces"], zeta_row["complementaryPieces"], zeta_row["totalPieces"], zeta_row["cases"], zeta_row["loose"]) == (1, 198, 24, 222, 9, 6)
+    assert sum(b["totalPieces"] for b in rep["brands"]) == rep["totals"]["totalPieces"]            # the brand subtotals add up to the sheet total

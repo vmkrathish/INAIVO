@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Badge, Card, CardHead, Thumb } from "../../components/ui.tsx";
 import { formatDate } from "../../lib/format.ts";
 import { rs } from "../invoices/shared.tsx";
@@ -20,13 +21,17 @@ export function ReportView({ report }: { report: Report }) {
       <Card>
         <CardHead title="A. Consolidated product summary" sub="Merged by product (never by look-alike names), using each product's own pieces per case" />
         <div className="x-table-wrap"><table className="x-table cards" aria-label="Consolidated products"><thead><tr><th>Product</th><th className="num">Cases</th><th className="num">Loose pieces</th><th className="num">Total pieces</th><th className="num">Complimentary</th><th className="num">Total incl. complimentary</th></tr></thead><tbody>
-          {report.products.map(p => (
-            <tr key={p.productId} data-testid="product-row">
+          {report.products.map((p, i) => (
+            <Fragment key={p.productId}>
+            {(i === 0 || report.products[i - 1].brand !== p.brand) && <tr data-testid="brand-head"><th colSpan={6} scope="colgroup" style={{ textAlign: "left" }}>{p.brand ?? "No brand"}</th></tr>}
+            <tr data-testid="product-row">
               <td className="lead"><span style={{ display: "inline-flex", gap: 10, alignItems: "center" }}><Thumb fileId={p.imageFileId} name={p.name} viewable={false} /><span><span className="name">{p.name}</span><br /><span className="muted small">{[p.brand, p.code, p.piecesPerCase ? `${p.piecesPerCase} per case` : null].filter(Boolean).join(" · ")}</span></span></span></td>
               <td className="num" data-label="Cases">{p.ordered.cases}</td><td className="num" data-label="Loose pieces">{p.ordered.loose}</td><td className="num strong" data-label="Total pieces">{p.ordered.pieces}</td>
               <td className="num" data-label="Complimentary">{p.complementary.pieces ? qtyLabel(p.complementary.cases, p.complementary.loose, p.complementary.pieces) : "—"}</td>
               <td className="num" data-label="Total incl. complimentary">{qtyLabel(p.total.cases, p.total.loose)} <span className="muted small">({p.total.pieces} pcs)</span></td>
-            </tr>))}
+            </tr>
+            {(i === report.products.length - 1 || report.products[i + 1].brand !== p.brand) && (() => { const b = report.brands?.find(x => x.brand === p.brand); return b ? <tr data-testid="brand-subtotal" className="muted"><td className="lead"><b>{p.brand ?? "No brand"} subtotal</b> <span className="small">({b.productCount} {b.productCount === 1 ? "product" : "products"})</span></td><td className="num muted">—</td><td className="num muted">—</td><td className="num strong">{b.orderedPieces}</td><td className="num">{b.complementaryPieces || "—"}</td><td className="num"><b>{qtyLabel(b.cases, b.loose)}</b> <span className="small">({b.totalPieces} pcs)</span></td></tr> : null; })()}
+            </Fragment>))}
         </tbody></table></div>
       </Card>
       <Card>

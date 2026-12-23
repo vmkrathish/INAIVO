@@ -144,4 +144,17 @@ void main() {
     await t.tap(find.text('Show invoices')); await t.pumpAndSettle();
     expect(srv.calls.firstWhere((c) => c.path.contains('eligible')).uri.queryParametersAll['routeIds'], ['r1', 'r2']);
   });
+
+  testWidgets('the product summary is grouped by brand with a subtotal for each brand', (t) async {
+    size(t, 420, 6000);
+    Map<String, dynamic> prod(String id, String name, String? brand, int pieces) => {'productId': id, 'name': name, 'brand': brand, 'imageFileId': null, 'piecesPerCase': 12,
+      'ordered': {'cases': pieces ~/ 12, 'loose': pieces % 12, 'pieces': pieces}, 'complementary': {'cases': 0, 'loose': 0, 'pieces': 0}, 'total': {'cases': pieces ~/ 12, 'loose': pieces % 12, 'pieces': pieces}};
+    final grouped = {...report, 'products': [prod('a1', 'Cola 1L', 'Acme', 24), prod('a2', 'Cola 2L', 'Acme', 18), prod('n1', 'Plain water', null, 12)],
+      'brands': [{'brand': 'Acme', 'productCount': 2, 'orderedPieces': 42, 'complementaryPieces': 0, 'totalPieces': 42, 'cases': 3, 'loose': 6},
+                 {'brand': null, 'productCount': 1, 'orderedPieces': 12, 'complementaryPieces': 0, 'totalPieces': 12, 'cases': 1, 'loose': 0}]};
+    await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: DispatchReportView(report: grouped))), admin, server())); await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('brand-head-Acme')), findsOneWidget); expect(find.byKey(const ValueKey('brand-head-')), findsOneWidget);
+    expect(find.textContaining('Acme subtotal · 2 products'), findsOneWidget); expect(find.textContaining('No brand subtotal · 1 product ·'), findsOneWidget);
+    expect(keyed('product-row-'), findsNWidgets(3));
+  });
 }

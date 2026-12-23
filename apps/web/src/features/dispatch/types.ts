@@ -11,7 +11,8 @@ export const DShop = z.object({
 export const DProduct = z.object({ productId: Id, name: z.string(), code: z.string().nullish(), brand: z.string().nullish(), imageFileId: z.string().nullish(), piecesPerCase: z.number().int().nullish(), ordered: Q, complementary: Q, total: Q });
 export const DTotals = z.object({ invoiceCount: z.number().int(), shopCount: z.number().int(), invoiceTotal: z.string(), paid: z.string(), due: z.string(), paidCount: z.number().int(), partiallyPaidCount: z.number().int(), unpaidCount: z.number().int(),
   orderedPieces: z.number().int(), complementaryPieces: z.number().int(), totalPieces: z.number().int(), complementaryValue: z.string() });
-export const Report = z.object({ products: z.array(DProduct), shops: z.array(DShop), totals: DTotals });
+export const DBrand = z.object({ brand: z.string().nullable(), productCount: z.number().int(), orderedPieces: z.number().int(), complementaryPieces: z.number().int(), totalPieces: z.number().int(), cases: z.number().int(), loose: z.number().int() });
+export const Report = z.object({ products: z.array(DProduct), brands: z.array(DBrand).optional(), shops: z.array(DShop), totals: DTotals });
 export type Report = z.infer<typeof Report>;
 export type DShop = z.infer<typeof DShop>;
 

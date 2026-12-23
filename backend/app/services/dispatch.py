@@ -108,9 +108,16 @@ def build_report(db: Session, invoice_ids: list[UUID]) -> dict:
         per = p["pieces_per_case"]; tot = p["ordered"] + p["comp"]
         summary.append({"product_id": p["product_id"], "name": p["name"], "code": p["code"], "brand": p["brand"], "image_file_id": p["image_file_id"], "pieces_per_case": per,
                         "ordered": _split(p["ordered"], per), "complementary": _split(p["comp"], per), "total": _split(tot, per)})
-    summary.sort(key=lambda x: (x["name"] or "").lower())
+    summary.sort(key=lambda x: (x["brand"] is None, (x["brand"] or "").lower(), (x["name"] or "").lower()))   # grouped by brand (no brand last), then by name
+    brands: list[dict] = []
+    for x in summary:
+        if not brands or brands[-1]["brand"] != x["brand"]:
+            brands.append({"brand": x["brand"], "product_count": 0, "ordered_pieces": 0, "complementary_pieces": 0, "total_pieces": 0, "cases": 0, "loose": 0})
+        b = brands[-1]
+        b["product_count"] += 1; b["ordered_pieces"] += x["ordered"]["pieces"]; b["complementary_pieces"] += x["complementary"]["pieces"]; b["total_pieces"] += x["total"]["pieces"]
+        b["cases"] += x["total"]["cases"]; b["loose"] += x["total"]["loose"]   # each product keeps its own pieces per case; the subtotal adds the cases and the loose pieces as shown
     ordered_pieces = sum(p["ordered"] for p in products.values()); comp_pieces = sum(p["comp"] for p in products.values())
-    return {"products": summary, "shops": shops,
+    return {"products": summary, "brands": brands, "shops": shops,
             "totals": {"invoice_count": len(shops), "shop_count": len({s["customer_id"] for s in shops}), "invoice_total": _money(tot_total), "paid": _money(tot_paid),
                        "due": _money(max(tot_total - tot_paid, _Z)), "paid_count": counts["PAID"], "partially_paid_count": counts["PARTIALLY_PAID"], "unpaid_count": counts["UNPAID"],
                        "ordered_pieces": ordered_pieces, "complementary_pieces": comp_pieces, "total_pieces": ordered_pieces + comp_pieces,
