@@ -81,12 +81,12 @@ describe("invoice editor: discount belongs to order-to-invoice conversion, not C
   const open = (d: object) => { as(OFFICE); serve((u, m) => (u.endsWith(`/invoices/${id(50)}`) ? d : u.includes("/lookup/products") ? [] : u.includes("/inventory/vehicles") ? [] : null));
     mount(<Routes><Route path="/invoices/:id/edit" element={<InvoiceEditorPage />} /></Routes>, `/invoices/${id(50)}/edit`); };
 
-  it("an order draft shows the Discount card; the Create Bill screen and manual drafts do not", async () => {
+  it("an order draft shows the Discount card; a new manual invoice and manual drafts do not", async () => {
     open(draft()); expect(await screen.findByRole("heading", { name: "Discount" })).toBeTruthy(); cleanup();
     open(draft({ sourceType: "MANUAL", orderId: null })); await screen.findByLabelText("Cases for Bisleri 1L");
     expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull(); cleanup();
     as(OFFICE); serve(() => null); mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new");
-    expect(await screen.findByRole("heading", { name: "Create Bill" })).toBeTruthy(); expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "New manual invoice" })).toBeTruthy(); expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull();
   });
   it("estimates a percentage discount, refuses more than 100%, and sends the discount only after it is changed", async () => {
     open(draft());

@@ -176,8 +176,8 @@ export function InvoiceEditorPage() {
   const primary = !d && issueNow ? (payTrim ? "Save, issue and record payment" : "Save and issue invoice") : "Save draft and preview";
   return (
     <>
-      <PageHeader title={d ? `Edit draft${d.invoiceNumber ? ` ${d.invoiceNumber}` : ""}` : "Create Bill"} crumbs={[{ to: "/invoices", label: "Invoices" }, { label: d ? "Edit draft" : "New" }]}
-        subtitle={d ? `${d.shopName} · ${d.sourceType === "ORDER" ? `from order ${d.orderNumber ?? ""}` : "manual"}` : "Record a customer’s purchase: pick the shop, add the products, note any payment received. Amounts, balance and credit are calculated by the server."} />
+      <PageHeader title={d ? `Edit draft${d.invoiceNumber ? ` ${d.invoiceNumber}` : ""}` : "New manual invoice"} crumbs={[{ to: "/invoices", label: "Invoices" }, { label: d ? "Edit draft" : "New manual invoice" }]}
+        subtitle={d ? `${d.shopName} · ${d.sourceType === "ORDER" ? `from order ${d.orderNumber ?? ""}` : "manual"}` : "A manual invoice written by the office, separate from Create Bill (which submits an order): pick the shop, add the products, note any payment received. Amounts, balance and credit are calculated by the server."} />
       <div className="x-bill">
         <div className="x-bill-main">
           {!d && <Card><CardHead title="1 · Shop" sub="Search first; narrow by route if you like." /><div className="x-card-pad"><CustomerPicker value={customer} onChange={c => { setCustomer(c); setTouched(true); }} /></div></Card>}

@@ -229,6 +229,13 @@ describe("invoice editor", () => {
     expect(JSON.parse(post.body!)).toEqual({ customerId: id(20), lines: [{ productId: id(10), cases: 2, pieces: 6, lineType: "ORDERED" }] });   // the notation is split into cases and loose pieces; no rate sent: the server uses the approved price
     expect(calls.some(c => c.url.endsWith("/issue"))).toBe(false);
   });
+  it("/invoices/new is the manual invoice screen, not Create Bill (Create Bill submits an order at /create-bill)", async () => {
+    as(OFFICE);
+    serve((u) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT] : null);
+    mountNew();
+    expect(await screen.findByRole("heading", { name: "New manual invoice" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^Create Bill$/i })).toBeNull();
+  });
   it("Create Bill saves, issues through the invoice workflow and records the payment received", async () => {
     as(OFFICE);
     serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT]

@@ -22,6 +22,12 @@ Future<void> enterQty(WidgetTester t, String v) async {
 
 void main() {
   priceRuleTests();
+  testWidgets('the manual invoice screen is titled New manual invoice, never Create Bill (Create Bill submits an order)', (t) async {
+    size(t, 420, 2400); final s = server();
+    await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
+    expect(find.text('New manual invoice'), findsWidgets);
+    expect(find.text('Create bill'), findsNothing); expect(find.text('Create Bill'), findsNothing);
+  });
   testWidgets('no shops before a search; hint shown; nothing fetched', (t) async {
     size(t, 420, 2400); final s = server();
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();

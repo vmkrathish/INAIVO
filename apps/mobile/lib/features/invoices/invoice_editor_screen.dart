@@ -228,13 +228,13 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.id == null ? 'Create bill' : 'Edit draft';
+    final title = widget.id == null ? 'New manual invoice' : 'Edit draft';
     if (_loading) return PageScaffold(refreshable: false, title: title, child: const LoadingPanel());
     if (_error != null) return PageScaffold(refreshable: false, title: title, child: ErrorPanel(_error!, onRetry: _load));
     if (_notDraft) return PageScaffold(refreshable: false, title: title, child: Column(children: [const EmptyState(icon: Icons.description_outlined, title: 'This invoice is no longer a draft', body: 'An issued invoice is never edited. Cancel it and re-issue it as a new draft if something is wrong.'), FilledButton(onPressed: () => context.go('/invoices/${widget.id}'), child: const Text('View invoice'))]));
     if (!canDo(ref, 'invoice:manage')) return PageScaffold(refreshable: false, title: title, child: const EmptyState(title: 'Not allowed', body: 'Your role cannot create or edit invoices.', icon: Icons.lock_outline));
     final problems = _problems;
-    return PageScaffold(refreshable: false, title: title, subtitle: widget.id == null ? 'Record a customer’s purchase: pick the shop, add the products, note any payment received. The server calculates every amount.' : 'Amounts are calculated by the server when you save.', actions: [TextButton.icon(onPressed: () => context.go(widget.id == null ? '/invoices' : '/invoices/${widget.id}'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
+    return PageScaffold(refreshable: false, title: title, subtitle: widget.id == null ? 'A manual invoice written by the office, separate from Create Bill (which submits an order): pick the shop, add the products, note any payment received. The server calculates every amount.' : 'Amounts are calculated by the server when you save.', actions: [TextButton.icon(onPressed: () => context.go(widget.id == null ? '/invoices' : '/invoices/${widget.id}'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(title: 'Shop', child: widget.id != null ? Text('${s(_loaded?['shopName'])} · ${s(_loaded?['customerCode'], '')}', style: const TextStyle(fontWeight: FontWeight.w600))
           : _CustomerPicker(value: _customer, onChanged: (c) => setState(() { _customer = c; _touched = true; }))),
