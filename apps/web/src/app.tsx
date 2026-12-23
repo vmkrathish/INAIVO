@@ -47,7 +47,8 @@ import { ShopPage } from "./features/orders/ShopPage.tsx";
 import { OrdersPage, OrderDetailPage } from "./features/orders/OrdersPage.tsx";
 import { DiscountRequestsPage } from "./features/orders/DiscountRequestsPage.tsx";
 import { SalePage } from "./features/orders/SalePage.tsx";
-import { CustomerRequestsPage } from "./features/requests/CustomerRequests.tsx";
+import { CustomerRequestsPage, CustomerRequestDetailPage } from "./features/requests/CustomerRequests.tsx";
+import { CustomerRequestFormPage } from "./features/requests/CustomerRequestForm.tsx";
 import { ProductMasterPage } from "./features/catalogue/ProductMasterPage.tsx";
 import { useCan } from "./lib/permissions.ts";
 import { EmptyState, Card, LinkButton } from "./components/ui.tsx";
@@ -209,6 +210,9 @@ export function App() {
         <Route path="sales" element={<Navigate to="/create-bill" replace />} />
         <Route path="sales/new" element={<Guard anyOf={["sale:direct"]}><SalePage /></Guard>} />   {/* legacy Direct Route Sales: no role holds sale:direct unless the owner switches it on */}
         <Route path="customer-requests" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestsPage /></Guard>} />
+        <Route path="customer-requests/new" element={<Guard anyOf={["request:customer:create"]}><CustomerRequestFormPage /></Guard>} />
+        <Route path="customer-requests/:id/edit" element={<Guard anyOf={["request:customer:create"]}><CustomerRequestFormPage /></Guard>} />
+        <Route path="customer-requests/:id" element={<Guard anyOf={["request:customer:create", "request:review"]}><CustomerRequestDetailPage /></Guard>} />
                 <Route path="invoices" element={<Guard anyOf={["invoice:read"]}><InvoicesPage /></Guard>} />
         <Route path="invoices/new" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
         <Route path="invoices/:id" element={<Guard anyOf={["invoice:read"]}><InvoiceDetailPage /></Guard>} />
