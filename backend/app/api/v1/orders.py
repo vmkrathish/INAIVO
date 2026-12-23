@@ -136,9 +136,9 @@ def order_flow(_: Principal = Depends(require("order:read")), db: Session = Depe
 
 
 @router.get("/orders/customer-picker")
-def customer_picker(search: str | None = Query(default=None, max_length=100), limit: int = Query(default=25, ge=1, le=50), principal: Principal = Depends(require("order:create")), db: Session = Depends(get_db)):
+def customer_picker(search: str | None = Query(default=None, max_length=100), limit: int = Query(default=25, ge=1, le=50), route_id: UUID | None = Query(default=None, alias="routeId"), principal: Principal = Depends(require("order:create")), db: Session = Depends(get_db)):
     """Profile fields only (shop, owner, city, phone): choosing a customer for an order shows no balance, credit, invoice or payment."""
-    return out(prep.customer_picker(db, principal, search, limit))
+    return out(prep.customer_picker(db, principal, search, limit, route_id))
 
 
 @router.post("/orders/for-customer", status_code=201)

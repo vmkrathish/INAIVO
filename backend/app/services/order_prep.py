@@ -135,10 +135,16 @@ def _not_eligible(principal: Principal) -> AppError:
     return forbidden("That customer is not available for a new order")
 
 
-def customer_picker(db: Session, principal: Principal, search: str | None, limit: int = 25) -> list[dict]:
+def customer_picker(db: Session, principal: Principal, search: str | None, limit: int = 25, route_id: UUID | None = None) -> list[dict]:
     require_flow(db)
     try:
-        return [dict(r) for r in db.execute(text("select * from order_customer_picker(:q, :n)"), {"q": search, "n": limit}).mappings()]
+        if route_id is None:
+            return [dict(r) for r in db.execute(text("select * from order_customer_picker(:q, :n)"), {"q": search, "n": limit}).mappings()]
+        # A route filter narrows what the picker already offers (a salesman's list is already limited to his own routes, so a route that is not his returns nothing).
+        return [dict(r) for r in db.execute(text("""select p.id, p.shop_name, p.owner_name, p.city, p.phone from order_customer_picker(:q, 200) p
+                                                    where exists (select 1 from customer_route_assignments a where a.customer_id = p.id and a.route_id = :r
+                                                                  and current_date >= a.effective_from and (a.effective_to is null or current_date <= a.effective_to))
+                                                    order by p.shop_name limit :n"""), {"q": search, "r": route_id, "n": limit}).mappings()]
     except DBAPIError as e:
         db.rollback()
         raise _error(e) from e
