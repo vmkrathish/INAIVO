@@ -3,6 +3,7 @@ import { MoneySchema } from "./common.ts";
 
 const n = z.number().int();
 export const Dashboard = z.object({
+  route: z.object({ id: z.string(), name: z.string().nullable() }).optional(),
   products: z.object({ total: n, approved: n, pending: n, inactive: n, rejected: n }),
   people: z.object({ customers: n, officeStaff: n, salesmen: n, admins: n }),
   stock: z.object({

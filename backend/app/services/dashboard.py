@@ -19,13 +19,21 @@ _ACTIONS = {
 mixed_pack_split = qty.mixed_pack_split   # one shared calculation (app.core.quantity); kept under this name for callers and tests
 
 
-def build(db: Session, principal: Principal) -> dict:
+def build(db: Session, principal: Principal, route_id=None) -> dict:
+    """route_id (optional) narrows the customer and sales figures to the shops on that route today; stock and approvals stay company-wide."""
     scalar = lambda sql, **p: db.execute(text(sql), p).scalar_one()  # noqa: E731
     out: dict = {}
+    on_route = ("(select a.customer_id from customer_route_assignments a where a.route_id = :rid and current_date >= a.effective_from and (a.effective_to is null or current_date <= a.effective_to))"
+                if route_id else None)
+    f = lambda col, pre="where": f" {pre} {col} in {on_route}" if on_route else ""   # noqa: E731
+    rp = {"rid": route_id} if route_id else {}
+    if route_id:
+        name = db.execute(text("select route_name from routes where id = :r"), {"r": route_id}).scalar()
+        out["route"] = {"id": route_id, "name": name}
     out["products"] = {r[0]: r[1] for r in db.execute(text("select status::text, count(*) from products group by 1"))}
     out["products"] = {"total": sum(out["products"].values()), **{k: out["products"].get(k.upper(), 0) for k in ("approved", "pending", "inactive", "rejected")}}
     roles = {r[0]: r[1] for r in db.execute(text("select role::text, count(*) from users where status = 'ACTIVE' group by 1"))}
-    out["people"] = {"customers": scalar("select count(*) from customers where status = 'ACTIVE'"), "office_staff": roles.get("OFFICE_STAFF", 0), "salesmen": roles.get("SALESMAN", 0), "admins": roles.get("ADMIN", 0)}
+    out["people"] = {"customers": scalar("select count(*) from customers where status = 'ACTIVE'" + f("id", "and"), **rp), "office_staff": roles.get("OFFICE_STAFF", 0), "salesmen": roles.get("SALESMAN", 0), "admins": roles.get("ADMIN", 0)}
 
     threshold = low_stock_default_cases(db)   # the global default, in cases; a product's own level (products.low_stock_pieces) overrides it for that product only
     godown = db.execute(text(
@@ -49,16 +57,16 @@ def build(db: Session, principal: Principal) -> dict:
             "change_requests": scalar("select count(*) from product_change_requests where status = 'PENDING'"), "stock_inwards": scalar("select count(*) from stock_inwards where status = 'PENDING'")}
     out["approvals"] = {**pend, "total": sum(pend.values())}
 
-    orders, payments = scalar("select count(*) from orders where status <> 'CANCELLED'"), scalar("select count(*) from v_confirmed_payments")
-    invoices = scalar("select count(*) from invoices where status <> 'CANCELLED'")   # an invoice (even a draft) is a recorded sale figure: the card must not say "nothing recorded"
+    orders, payments = scalar("select count(*) from orders where status <> 'CANCELLED'" + f("customer_id", "and"), **rp), scalar("select count(*) from v_confirmed_payments" + f("customer_id"), **rp)
+    invoices = scalar("select count(*) from invoices where status <> 'CANCELLED'" + f("customer_id", "and"), **rp)   # an invoice (even a draft) is a recorded sale figure: the card must not say "nothing recorded"
     out["sales"] = {"has_data": bool(orders or payments or invoices), "orders": orders,
-                    "invoiced_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status not in ('DRAFT', 'CANCELLED')")),
-                    "draft_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status = 'DRAFT'")),
-                    "draft_count": scalar("select count(*) from invoices where status = 'DRAFT'"),
-                    "collected_total": str(scalar("select coalesce(sum(amount), 0) from v_confirmed_payments")), "payments": payments}
+                    "invoiced_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status not in ('DRAFT', 'CANCELLED')" + f("i.customer_id", "and"), **rp)),
+                    "draft_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status = 'DRAFT'" + f("i.customer_id", "and"), **rp)),
+                    "draft_count": scalar("select count(*) from invoices where status = 'DRAFT'" + f("customer_id", "and"), **rp),
+                    "collected_total": str(scalar("select coalesce(sum(amount), 0) from v_confirmed_payments" + f("customer_id"), **rp)), "payments": payments}
     out["best_sellers"] = [dict(r) for r in db.execute(text(
         "select p.id as product_id, p.product_code, p.name, sum(oi.quantity_pieces)::bigint as pieces from order_items oi join orders o on o.id = oi.order_id join products p on p.id = oi.product_id "
-        "where o.status <> 'CANCELLED' group by p.id order by pieces desc limit 5")).mappings()]
+        "where o.status <> 'CANCELLED'" + f("o.customer_id", "and") + " group by p.id order by pieces desc limit 5"), rp).mappings()]
     out["recent_activity"] = None
     if principal.has("audit:read"):
         rows = db.execute(text("select a.created_at, coalesce(u.full_name, 'System') as actor, a.action, a.entity_type from audit_logs a left join users u on u.id = a.actor_user_id "

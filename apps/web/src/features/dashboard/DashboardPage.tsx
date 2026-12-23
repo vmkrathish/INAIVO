@@ -1,7 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { CustomerPage, Dashboard, RequestCounts } from "@inaivo/contracts";
+import { CustomerPage, Dashboard, RequestCounts, RouteRow } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
+import { z } from "zod";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { money } from "../../lib/format.ts";
@@ -28,7 +30,9 @@ const share = (part: number, whole: number) => { if (whole <= 0) return ""; cons
  */
 function AdminDashboard() {
   const user = useAuth(s => s.user)!, can = useCan();
-  const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/dashboard", {}, Dashboard), enabled: can("dashboard:read"), refetchInterval: 60_000 });
+  const [route, setRoute] = useState("");
+  const q = useQuery({ queryKey: ["dashboard", route], queryFn: () => api(route ? `/dashboard?routeId=${route}` : "/dashboard", {}, Dashboard), enabled: can("dashboard:read"), refetchInterval: 60_000, placeholderData: keepPreviousData });   // the page (and the route selector) stays put while another route loads
+  const routes = useQuery({ queryKey: ["routes", "active"], queryFn: () => api("/routes", {}, z.array(RouteRow)), enabled: can("dashboard:read"), retry: false, staleTime: 60_000 });
   const first = user.fullName.split(" ")[0];
   const resets = useQuery({ queryKey: ["password-reset-count"], queryFn: () => api("/password-reset-requests/count", {}, ResetCount), enabled: can("user:reset-password"), refetchInterval: 30_000, retry: false });
   const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), enabled: can("request:review"), refetchInterval: 30_000, retry: false });
@@ -41,7 +45,7 @@ function AdminDashboard() {
   if (q.isError) return <><PageHeader title={`${greeting()}, ${first}`} /><Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card></>;
   const d = q.data;
   if (!d) return <PageLoader label="Loading your dashboard" />;
-  const c = counts.data, outstanding = owed.data?.summary.totalOutstanding, sales = d.sales, ap = d.approvals;
+  const c = counts.data, outstanding = route ? undefined : owed.data?.summary.totalOutstanding, sales = d.sales, ap = d.approvals;
   const custWaiting = c?.customerRequestsPending ?? 0;
   const waiting = ap.total + custWaiting;
   const maxMoney = Math.max(num(sales.invoicedTotal), num(sales.collectedTotal), num(outstanding), 1);
@@ -54,7 +58,11 @@ function AdminDashboard() {
       {ap.total > 0 && can("product:approve") && <Banner tone="warn"><b>{ap.total} {ap.total === 1 ? "item is" : "items are"} waiting for approval.</b> <Link to="/approvals">Review them now</Link></Banner>}
       <div className="d-gap"><NotificationsCard /></div>
 
-      <div className="d-gap"><DashSection title="Sales and collections" sub="All time, from recorded orders, issued invoices and confirmed payments" testId="sales-section">
+      {(routes.data ?? []).length > 0 && <div className="d-gap" data-testid="dashboard-route-filter"><label className="small muted">Route{" "}
+        <select aria-label="Dashboard route" value={route} onChange={e => setRoute(e.target.value)}>
+          <option value="">All routes</option>{(routes.data ?? []).filter(r => r.active !== false).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select></label>{route && <span className="small muted"> Customers, orders, invoices and payments are for shops on {d.route?.name ?? "this route"}. Stock and approvals are company-wide.</span>}</div>}
+      <div className="d-gap"><DashSection title="Sales and collections" sub={route ? `All time, for shops on ${d.route?.name ?? "this route"}` : "All time, from recorded orders, issued invoices and confirmed payments"} testId="sales-section">
         {!sales.hasData ? <DashEmpty icon="trend" title="No sales recorded yet">Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.</DashEmpty> : (
           <div className="d-fin">
             <div className="d-fin-lead">

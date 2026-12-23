@@ -1,10 +1,12 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.deps import require
 from app.core.db import get_db
+from app.core.errors import not_found
 from app.schemas.auth import PasswordResetApproved, PasswordResetCount, PasswordResetDecision, PasswordResetRequestOut
 from app.schemas.catalogue import ApprovalsOut, LookupOut, MasterIn, MasterOut
 from app.security.principal import Principal
@@ -15,10 +17,13 @@ router = APIRouter(tags=["admin"])
 
 
 @router.get("/dashboard")
-def get_dashboard(principal: Principal = Depends(require("dashboard:read")), db: Session = Depends(get_db)):
+def get_dashboard(route_id: UUID | None = Query(default=None, alias="routeId"), principal: Principal = Depends(require("dashboard:read")), db: Session = Depends(get_db)):
+    """Optional routeId narrows the customer and sales figures to the shops on that route; an unknown route is a 404."""
     from app.schemas.common import to_camel_dict
 
-    return to_camel_dict(dashboard.build(db, principal))
+    if route_id is not None and db.execute(text("select 1 from routes where id = :r"), {"r": route_id}).first() is None:
+        raise not_found("Route")
+    return to_camel_dict(dashboard.build(db, principal, route_id))
 
 
 @router.get("/approvals", response_model=ApprovalsOut)
