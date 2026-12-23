@@ -37,9 +37,24 @@ void main() {
     testWidgets('$role: no shop information and nothing invented', (t) async {
       await show(t, fullAdmin, user(role, salesman: role == 'SALESMAN' ? {'routeMode': 'NONE', 'routeId': null, 'routeName': null, 'vehicleId': null, 'vehicleRegistration': null, 'vehicleName': null} : null));
       expect(find.text('Account information'), findsOneWidget); expect(find.text('Shop information'), findsNothing); expect(find.text('Shop location'), findsNothing); expect(find.text('Discount policy'), findsNothing);
-      if (role == 'SALESMAN') { expect(find.text('Assignments'), findsOneWidget); expect(find.text('All routes'), findsOneWidget); }
+      if (role == 'SALESMAN') { expect(find.text('Assignments'), findsOneWidget); expect(find.text('No route assigned'), findsOneWidget); expect(find.text('All Routes'), findsNothing); }
     });
   }
+
+  Map<String, dynamic> salesAssign(Map<String, dynamic> over) => {'routeMode': 'NONE', 'activeRouteCount': null, 'routeId': null, 'routeName': null, 'vehicleId': null, 'vehicleRegistration': null, 'vehicleName': null, ...over};
+  testWidgets('route access ALL shows All Routes and how many routes that covers today', (t) async {
+    await show(t, fullAdmin, user('SALESMAN', salesman: salesAssign({'routeMode': 'ALL', 'activeRouteCount': 3})));
+    expect(find.text('All Routes'), findsOneWidget); expect(find.textContaining('(3 now)'), findsOneWidget);
+  });
+  testWidgets('route access SPECIFIC shows that one route as the limit, never All Routes', (t) async {
+    await show(t, fullAdmin, user('SALESMAN', salesman: salesAssign({'routeMode': 'SPECIFIC', 'routeId': 'r1', 'routeName': 'Route A'})));
+    expect(find.text('Specific route'), findsOneWidget); expect(find.text('Route A only'), findsOneWidget); expect(find.text('All Routes'), findsNothing);
+  });
+  testWidgets('an empty Owner or GSTIN reads Not provided', (t) async {
+    await show(t, fullAdmin, user('CUSTOMER', phone: '9000000001', shop: 'Corner Shop', customer: {...cust(), 'ownerName': '', 'gstin': ''}));
+    expect(find.text('Not provided'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets('click-to-call: opens the dialler with the number, keeps a leading +, shows the stored number, never calls by itself', (t) async {
     final launched = <Uri>[]; final saved = dialLauncher; dialLauncher = (u) async { launched.add(u); return true; }; addTearDown(() => dialLauncher = saved);

@@ -55,10 +55,28 @@ describe("user details redesign", () => {
       await show(ADMIN, staff(role, role === "SALESMAN" ? { salesman: { routeMode: "NONE", activeRouteCount: null, routeId: null, routeName: null, vehicleId: null, vehicleRegistration: null, vehicleName: null } } : {}));
       expect(screen.queryByTestId("shop-info")).toBeNull(); expect(screen.queryByText("Shop location")).toBeNull(); expect(screen.queryByTestId("discount-policy")).toBeNull();
       expect(screen.getByTestId("account-info")).toBeTruthy();
-      if (role === "SALESMAN") expect(screen.getByTestId("assignments").textContent).toMatch(/All routes/);
+      if (role === "SALESMAN") expect(screen.getByTestId("assignments").textContent).toMatch(/No route assigned/);   // routeMode NONE: nothing is invented
     });
   }
 
+  const sales = (salesman: Record<string, unknown>) => staff("SALESMAN", { salesman: { routeMode: "NONE", activeRouteCount: null, routeId: null, routeName: null, vehicleId: null, vehicleRegistration: null, vehicleName: null, ...salesman } });
+  it("route access ALL shows All Routes and how many routes that covers today", async () => {
+    await show(ADMIN, sales({ routeMode: "ALL", activeRouteCount: 3 }));
+    expect(screen.getByTestId("assignments").textContent).toMatch(/All Routes.*3 now/);
+  });
+  it("route access SPECIFIC shows that one route as the limit, never All Routes", async () => {
+    await show(ADMIN, sales({ routeMode: "SPECIFIC", routeId: "00000000-0000-4000-8000-0000000000a1", routeName: "Route A" }));
+    expect(screen.getByTestId("assignments").textContent).toMatch(/Specific route.*Route A.*only/); expect(screen.getByTestId("assignments").textContent).not.toMatch(/All Routes/);
+  });
+  it("a salesman with no route assigned says so, never All Routes", async () => {
+    await show(ADMIN, sales({}));
+    expect(screen.getByTestId("assignments").textContent).toMatch(/No route assigned/); expect(screen.getByTestId("assignments").textContent).not.toMatch(/All Routes/);
+  });
+  it("an empty Owner or GSTIN reads Not provided instead of a blank cell", async () => {
+    await show(ADMIN, customer({}, { ownerName: "", gstin: "" }));
+    const shop = within(screen.getByTestId("shop-info"));
+    expect(shop.getAllByText("Not provided").length).toBeGreaterThanOrEqual(2);
+  });
   it("click-to-call: a valid number is a tel: link labelled Call <number>; the displayed number is unchanged", async () => {
     await show(ADMIN, customer({ phone: "+91 98765 43210" }));
     const a = within(screen.getByTestId("account-info")).getByRole("link", { name: "Call +91 98765 43210" }) as HTMLAnchorElement;

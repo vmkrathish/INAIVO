@@ -48,12 +48,12 @@ export function UserDetailPage() {
           ["Password", u.mustChangePassword ? <Badge tone="warn">Temporary: must be changed at next sign-in</Badge> : u.passwordChangedAt ? `Changed ${formatDate(u.passwordChangedAt)}` : "Set"],
         ]} />
         {u.customer && <InfoGroup tone="purple" icon="store" title="Shop information" testId="shop-info" rows={[
-          ["Shop name", u.customer.shopName], ["Owner", u.customer.ownerName], ["GSTIN", u.customer.gstin ?? <span className="muted">Not provided</span>],
+          ["Shop name", u.customer.shopName], ["Owner", u.customer.ownerName?.trim() || <span className="muted">Not provided</span>], ["GSTIN", u.customer.gstin?.trim() || <span className="muted">Not provided</span>],
           ["Address", [u.customer.address, [u.customer.city, u.customer.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ") || <span className="muted">Not provided</span>],
           ["Route", u.customer.routeName ?? <span className="muted">Not assigned</span>], ["Credit limit", money(u.customer.creditLimit)],
         ]} />}
         {u.salesman && <InfoGroup tone="green" icon="truck" title="Assignments" testId="assignments" rows={[
-          ["Route access", <><Badge tone="info">All routes</Badge> <span className="muted small">every active route and customer profile</span></>],
+          ["Route access", u.salesman.routeMode === "ALL" ? <><Badge tone="info">All Routes</Badge> <span className="muted small">every active route{u.salesman.activeRouteCount != null ? ` (${u.salesman.activeRouteCount} now)` : ""}, including routes added later</span></> : u.salesman.routeName ? <><Badge>Specific route</Badge> {u.salesman.routeName} <span className="muted small">only</span></> : <span className="muted">No route assigned</span>],
           ["Vehicle", u.salesman.vehicleRegistration ? `${u.salesman.vehicleRegistration} · ${u.salesman.vehicleName}` : <span className="muted">No vehicle assigned</span>],
         ]} />}
         {u.customer && (me.role === "ADMIN" || me.role === "OFFICE_STAFF") && <DiscountPolicyCard userId={u.id} />}

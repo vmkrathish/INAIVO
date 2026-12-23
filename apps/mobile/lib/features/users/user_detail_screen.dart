@@ -119,7 +119,11 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
         }
         if (s != null) {
           cards.add(InfoGroup(tone: DashTone.green, icon: Icons.local_shipping_outlined, title: 'Assignments', rows: [
-            ('Route access', const Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [StatusChip('All routes', tone: Tone.info), Text('every active route and customer profile', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
+            ('Route access', s['routeMode'] == 'ALL'
+              ? Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [const StatusChip('All Routes', tone: Tone.info), Text('every active route${s['activeRouteCount'] != null ? ' (${s['activeRouteCount']} now)' : ''}, including routes added later', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])
+              : s['routeName'] != null
+                  ? Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [const StatusChip('Specific route', tone: Tone.neutral), Text('${s['routeName']} only', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])
+                  : const Text('No route assigned', style: TextStyle(color: InaivoColors.inkMuted))),
             ('Vehicle', s['vehicleRegistration'] != null ? txt('${s['vehicleRegistration']} · ${s['vehicleName']}') : const Text('No vehicle assigned', style: TextStyle(color: InaivoColors.inkMuted))),
           ]));
         }
