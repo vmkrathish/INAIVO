@@ -155,4 +155,21 @@ void main() {
     });
   });
 
+
+  testWidgets('admin dashboard: a route can be chosen, asks for that route only and hides the company-wide outstanding figure', (t) async {
+    size(t, 820, 4000);
+    final srv = Server({
+      '/dashboard': _dash(), '/notifications': {'unread': 0, 'items': <dynamic>[]}, '/requests/counts': {'customerRequestsPending': 1}, '/password-reset-requests/count': {'pending': 0},
+      '/customers': {'items': <dynamic>[], 'total': 90, 'limit': 1, 'offset': 0, 'summary': {'totalOutstanding': '5494.00', 'customersWithDues': 2}},
+      '/routes': [{'id': 'r1', 'name': 'Salem road', 'active': true}, {'id': 'r2', 'name': 'Old route', 'active': false}],
+    });
+    await t.pumpWidget(host(const DashboardScreen(), dashAdmin, srv)); await t.pumpAndSettle();
+    expect(find.byKey(const Key('dashboard-route-filter')), findsOneWidget); expect(find.text('Outstanding balances'), findsOneWidget);
+    expect(srv.calls.where((c) => c.path == '/dashboard').every((c) => !c.queryParameters.containsKey('routeId')), isTrue);
+    await t.tap(find.byKey(const Key('dashboard-route'))); await t.pumpAndSettle();
+    expect(find.text('Old route'), findsNothing);                       // only active routes are offered
+    await t.tap(find.text('Salem road').last); await t.pumpAndSettle();
+    expect(srv.calls.where((c) => c.path == '/dashboard').last.queryParameters['routeId'], 'r1');
+    expect(find.text('Outstanding balances'), findsNothing); expect(find.textContaining('Stock and approvals are company-wide'), findsOneWidget);
+  });
 }

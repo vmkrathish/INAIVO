@@ -12,7 +12,13 @@ import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
 import '../shell/notifications.dart';
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
-final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/dashboard'));
+/// The route the administrator narrowed the dashboard to (null = all routes). Only customers and sales follow it; stock and approvals stay company-wide.
+final dashRouteProvider = StateProvider<String?>((ref) => null);
+final _dashRoutesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) => ref.watch(apiProvider).list('/routes'));
+final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  final route = ref.watch(dashRouteProvider);
+  return ref.watch(apiProvider).map('/dashboard', query: {if (route != null) 'routeId': route});
+});
 /// Waiting-for-the-office counts (GET /requests/counts) and the customer-list summary (GET /customers): the only sources for the "waiting" and "outstanding" figures.
 final _adminCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/requests/counts'));
 final _adminOwedProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/customers', query: {'limit': 1}));
@@ -40,12 +46,22 @@ class DashboardScreen extends ConsumerWidget {
     }
     final q = ref.watch(dashboardProvider);
     final counts = user.can('request:review') ? ref.watch(_adminCountsProvider).valueOrNull : null;
-    final owed = user.can('user:read:customer') ? ref.watch(_adminOwedProvider).valueOrNull : null;
+    final route = ref.watch(dashRouteProvider);
+    final owed = user.can('user:read:customer') && route == null ? ref.watch(_adminOwedProvider).valueOrNull : null;   // outstanding is company-wide: not shown against one route
+    final routes = (ref.watch(_dashRoutesProvider).valueOrNull ?? const <Map<String, dynamic>>[]).where((r) => r['active'] != false).toList();
     return PageScaffold(
       title: '${greeting()}, $first', refreshable: true,
       header: _AdminHero(user: user, d: q.valueOrNull),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (user.can('product:write')) const NotificationsCard(),
+        if (routes.isNotEmpty) Padding(key: const Key('dashboard-route-filter'), padding: const EdgeInsets.only(bottom: 12), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 4, children: [
+          const Text('Route', style: TextStyle(fontSize: 13, color: InaivoColors.inkMuted)),
+          DropdownButton<String?>(key: const Key('dashboard-route'), value: routes.any((r) => r['id'] == route) ? route : null, items: [
+            const DropdownMenuItem<String?>(value: null, child: Text('All routes')),
+            for (final r in routes) DropdownMenuItem<String?>(value: '${r['id']}', child: Text('${r['name']}')),
+          ], onChanged: (v) => ref.read(dashRouteProvider.notifier).state = v),
+          if (route != null) const Text('Customers, orders, invoices and payments are for this route. Stock and approvals are company-wide.', style: TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+        ])),
         AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(dashboardProvider), builder: (d) => _Body(d: d, user: user, counts: counts, owed: owed, resetCount: user.can('user:reset-password') ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0)),
       ]),
     );
@@ -100,7 +116,7 @@ class _Body extends StatelessWidget {
     final waiting = pendingTotal + custWaiting;
     String share(num part) { if (godown <= 0) return ''; final p = part / godown * 100; return p > 0 && p < 0.1 ? '<0.1% of godown' : '${p.toStringAsFixed(1)}% of godown'; }
 
-    final salesCard = SectionCard(title: 'Sales and collections', subtitle: 'All time, from recorded orders, issued invoices and confirmed payments', child: sales['hasData'] != true
+    final salesCard = SectionCard(title: 'Sales and collections', subtitle: d['route'] != null ? 'All time, for shops on ${_m(d['route'])['name']}' : 'All time, from recorded orders, issued invoices and confirmed payments', child: sales['hasData'] != true
       ? const DashEmpty(icon: Icons.trending_up, title: 'No sales recorded yet', body: 'Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.')
       : LayoutBuilder(builder: (context, c) {
           final lead = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
