@@ -83,7 +83,7 @@ export function UserFormPage() {
       </div></Card>
     </div>
   );
-  const rLook = (routes.data ?? []).map(r => ({ value: r.id, label: r.name })), salesmanRoutes = [{ value: ALL_ROUTES, label: "All Routes (every active route, including new ones)" }, ...rLook], vLook = (vehicles.data ?? []).map(v => ({ value: v.id, label: `${v.name}${v.detail ? ` · ${v.detail}` : ""}` }));
+  const rLook = (routes.data ?? []).map(r => ({ value: r.id, label: r.name })), vLook = (vehicles.data ?? []).map(v => ({ value: v.id, label: `${v.name}${v.detail ? ` · ${v.detail}` : ""}` }));
   return (
     <>
       <PageHeader crumbs={[back?.startsWith("/customers") ? { to: "/customers", label: "Customers" } : { to: "/users", label: "Users" }, ...(back?.startsWith("/customers/") ? [{ to: back, label: u?.customer?.shopName ?? u?.fullName ?? "Customer" }] : []), { label: editing ? u!.fullName : "Create user" }]} title={editing ? `Edit ${u!.fullName}` : "Create user"} subtitle={editing ? `${ROLE_LABEL[role]}. A role cannot be changed once the account exists.` : undefined} />
@@ -107,7 +107,7 @@ export function UserFormPage() {
             <Suspense fallback={<Skeleton h={320} />}><ShopLocationPicker latitude={f.latitude} longitude={f.longitude} addressHint={[f.address, f.city, f.postalCode].filter(Boolean).join(", ")} onChange={(latitude, longitude) => { setF(s => ({ ...s, latitude, longitude })); setErrs(s => ({ ...s, latitude: undefined, longitude: undefined })); }} /></Suspense>
             {(errs.latitude || errs.longitude) && <small className="x-err">{errs.latitude ?? errs.longitude}</small>}</section>}
           {role === "SALESMAN" && <section className="x-form-section"><h3>Assignments</h3><div className="sub">Optional now; you can change them any time. A vehicle can have one salesman at a time.</div>
-            <div className="x-form-grid"><SelectField label="Route" placeholder="No route yet" options={salesmanRoutes} value={f.routeId} onChange={set("routeId")} help={f.routeId === ALL_ROUTES ? "Can work every active route, including routes added later." : f.routeId ? "Limited to this route only." : "Nothing assigned: this salesman cannot work any route yet."} /><SelectField label="Vehicle" placeholder="No vehicle yet" options={vLook} value={f.vehicleId} onChange={set("vehicleId")} /></div></section>}
+            <div className="x-form-grid"><p className="muted">Works all routes. No route needs to be chosen.</p><SelectField label="Vehicle" placeholder="No vehicle yet" options={vLook} value={f.vehicleId} onChange={set("vehicleId")} /></div></section>}
           {role === "ADMIN" && !editing && <section className="x-form-section"><Banner tone="warn">An administrator can approve products and prices, create and deactivate users and change the agency profile. Create one only for someone you fully trust.</Banner></section>}
           <div className="x-form-foot"><Link to={back ?? (editing ? `/users/${id}` : "/users")} className="x-btn secondary">Cancel</Link><Button type="submit" loading={save.isPending}>{editing ? "Save changes" : `Create ${ROLE_LABEL[role].toLowerCase()}`}</Button></div>
         </form>

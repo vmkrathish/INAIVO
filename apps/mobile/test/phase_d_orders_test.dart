@@ -21,13 +21,17 @@ const flowOn = {'/orders/flow': {'enabled': true}};
 const prepared = {'preparationStatus': 'PREPARED', 'billingRev': 7, 'preparedSubtotal': '240.00'};
 const pending = {'id': 'r1', 'status': 'PENDING', 'discountType': 'PERCENT', 'discountValue': '10.00', 'requestedAmount': '24.00', 'reason': 'bulk buyer', 'requestedByName': 'Office One'};
 
+Map<String, dynamic> preview({String? type, String off = '0.00', String payable = '240.00', bool enough = true}) => {
+  'subtotal': '240.00', 'discountType': type, 'discountValue': null, 'discountAmount': off, 'finalAmount': payable, 'defaultDiscountType': null, 'defaultDiscountValue': null,
+  'stock': [{'productName': 'Soda a', 'orderedPieces': 12, 'availablePieces': enough ? 50 : 3, 'enough': enough, 'unpriced': false}]};
+
 Finder button(String label) => find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>()).first;
 
 void main() {
   group('approval and rejection', () {
     testWidgets('staff see Approve order and Reject order on a submitted order; approving sends the optional note to confirm', (t) async {
       size(t, 900, 2400);
-      final server = Server({...flowOn, '/orders/o1': order(status: 'SUBMITTED')});
+      final server = Server({...flowOn, '/orders/o1': order(status: 'SUBMITTED'), '/orders/o1/approval-preview': preview()});
       await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, server));
       await t.pumpAndSettle();
       expect(find.text('Approve order'), findsOneWidget);
@@ -35,24 +39,76 @@ void main() {
       expect(find.text('Confirm and keep stock'), findsNothing);
       await t.tap(find.text('Approve order'));
       await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField).last, 'stock checked');
+      await t.enterText(find.byKey(const Key('approve-note')), 'stock checked');
       await t.pump();
       await t.tap(find.widgetWithText(FilledButton, 'Approve order').last);
       await t.pumpAndSettle();
       final call = server.posts('/orders/o1/confirm').single;
-      expect(call.data, {'note': 'stock checked'});
+      expect(call.data, {'note': 'stock checked', 'discount': {'mode': 'NONE'}});
     });
 
-    testWidgets('approving with no note sends an empty body', (t) async {
+    testWidgets('approving with no note sends only the discount choice', (t) async {
       size(t, 900, 2400);
-      final server = Server({...flowOn, '/orders/o1': order(status: 'SUBMITTED')});
+      final server = Server({...flowOn, '/orders/o1': order(status: 'SUBMITTED'), '/orders/o1/approval-preview': preview()});
       await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, server));
       await t.pumpAndSettle();
       await t.tap(find.text('Approve order'));
       await t.pumpAndSettle();
       await t.tap(find.widgetWithText(FilledButton, 'Approve order').last);
       await t.pumpAndSettle();
-      expect(server.posts('/orders/o1/confirm').single.data, <String, dynamic>{});
+      expect(server.posts('/orders/o1/confirm').single.data, {'discount': {'mode': 'NONE'}});
+    });
+
+    testWidgets('office staff see the server amounts for a percent discount and are told it needs the administrator', (t) async {
+      size(t, 900, 2400);
+      final server = Server({...flowOn, '/orders/o1': order(status: 'SUBMITTED'), '/orders/o1/approval-preview': preview(type: 'PERCENT', off: '24.00', payable: '216.00')});
+      await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, server));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Approve order'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Percent (%)'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('approve-discount-value')), '10');
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('approval-amounts')), findsOneWidget);
+      expect(find.text('Payable if approved'), findsOneWidget);
+      expect(find.textContaining("needs the administrator's approval"), findsOneWidget);
+      await t.tap(find.widgetWithText(FilledButton, 'Approve order').last);
+      await t.pumpAndSettle();
+      expect(server.posts('/orders/o1/confirm').single.data, {'discount': {'mode': 'PERCENT', 'value': '10'}});
+    });
+
+    for (final (type, value, off, payable, label) in [('PERCENT', '10.00', '24.00', '216.00', 'Discount (10%)'), ('FIXED', '50.00', '50.00', '190.00', 'Discount −'), (null, null, '0', '240.00', '')]) {
+      testWidgets('the header total is the payable amount (${type ?? 'no'} discount)', (t) async {
+        size(t, 400, 2400);
+        final server = Server({...flowOn, '/orders/o1': order(over: {'discountType': type, 'discountValue': value, 'discountAmount': off, 'grossAmount': '240.00', 'payableAmount': payable})});
+        await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, server));
+        await t.pumpAndSettle();
+        final total = find.byKey(const Key('order-total'));
+        String text() => t.widgetList<Text>(find.descendant(of: total, matching: find.byType(Text))).map((w) => w.data).join('|');
+        expect(text(), contains(payable));
+        if (type == null) {
+          expect(text(), startsWith('Total '));
+          expect(text(), isNot(contains('Gross')));
+        } else {
+          expect(text(), startsWith('Payable '));
+          expect(text(), contains('Gross '));
+          expect(text(), contains(label));
+        }
+      });
+    }
+
+    testWidgets('approval is blocked while stock is short', (t) async {
+      size(t, 900, 2400);
+      final server = Server({...flowOn, '/orders/o1': order(status: 'SUBMITTED'), '/orders/o1/approval-preview': preview(enough: false)});
+      await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, server));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Approve order'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('not enough stock'), findsOneWidget);
+      expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve order').last).onPressed, isNull);
+      expect(server.posts('/orders/o1/confirm'), isEmpty);
     });
 
     for (final (name, user) in [('salesman', salesUser), ('customer', customerUser)]) {

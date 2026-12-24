@@ -226,7 +226,9 @@ def test_orders_history_shows_products_and_status(client, world):
     assert get(client, world, "admin", f"/{world.cust2}/orders").json()["total"] == 0
     assert get(client, world, "admin", f"/{world.cust1}/orders", status="CANCELLED").json()["total"] == 0
     assert get(client, world, "office", f"/{world.cust1}/orders", search=o["items"][0]["orderNumber"]).json()["total"] == 1
-    assert get(client, world, "salesman", f"/{world.cust1}/orders").json()["total"] == 0              # a salesman sees orders he took himself, not the customer's own
+    mine = get(client, world, "salesman", f"/{world.cust1}/orders").json()
+    assert mine["total"] == 1 and mine["items"][0]["id"] == str(oid)          # the shop is on his route and placed this order itself: he may read it
+    assert "grandTotal" not in mine["items"][0]
 
 
 # ---- editing, activity -------------------------------------------------------------------------------------------------------------------------------------------

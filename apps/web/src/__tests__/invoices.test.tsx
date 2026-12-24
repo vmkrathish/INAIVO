@@ -195,142 +195,25 @@ describe("invoice detail", () => {
 });
 
 describe("invoice editor", () => {
-  const PRODUCT = { productId: id(10), productCode: "COCA", name: "Coca-Cola 600ml", hsnCode: null, piecesPerCase: 24, ratePerCase: "910.00" };
-  const CUST = { id: id(20), shopName: "Anbu Stores", ownerName: "Anbu", customerCode: "CUS-100000000001", city: "Salem", phone: "9700001001" };
-  const fillBill = async () => {
-    expect(screen.queryByRole("button", { name: /Anbu Stores/ })).toBeNull();   // no shop list before a search
-    fireEvent.change(screen.getByLabelText("Find a shop"), { target: { value: "anbu" } });
-    fireEvent.click(await screen.findByRole("button", { name: /Anbu Stores/ }));
-    fireEvent.change(screen.getByLabelText("Add a product"), { target: { value: "coca" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
-    expect((screen.getByLabelText("Case rate for Coca-Cola 600ml") as HTMLInputElement).placeholder).toContain("910.00");   // the approved price is shown, never typed in for them
-  };
-  const mountNew = () => mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /><Route path="/invoices/:id" element={<div>detail page</div>} /></Routes>, "/invoices/new");
-  it("builds a manual draft: one Qty field gives cases, loose pieces and the amount, and the server prices it", async () => {
-    as(OFFICE);
-    serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT] : m === "POST" && u.endsWith("/invoices") ? detail({ id: id(52), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null }) : null)
-    mountNew();
-    const save = () => screen.getByRole("button", { name: /Save and issue invoice|Save draft and preview/ }) as HTMLButtonElement;
-    expect(save().disabled).toBe(true);
-    await fillBill();
-    fireEvent.click(screen.getByLabelText(/Save as draft/));   // keep it as a draft
-    const NAME = "Coca-Cola 600ml";
-    expect(screen.getByTestId("line-description").textContent).toBe("Coca-Cola 600ml 24qty");
-    putQty(NAME, "1.30");                                                                            // 30 loose pieces at 24 per case become 2 cases + 6 pieces at once
-    expect(getQty(NAME)).toBe("2.06"); expect(screen.getByTestId("qty-hint").textContent).toBe("2 cases + 6 pieces = 54 pieces");
-    putQty(NAME, "2.06");
-    expect(screen.getByTestId("qty-hint").textContent).toBe("2 cases + 6 pieces = 54 pieces");
-    expect(screen.getByTestId("piece-rate").textContent).toBe("₹37.92");
-    expect(screen.getByTestId("line-total").textContent).toBe("₹2,047.52");                           // 2 x 910 + 6 x 37.92, never 2.06 x 910
-    await waitFor(() => expect(save().disabled).toBe(false));
-    fireEvent.click(save());
-    expect(await screen.findByText("detail page")).toBeTruthy();
-    const post = calls.find(c => c.method === "POST" && c.url.endsWith("/invoices"))!;
-    expect(JSON.parse(post.body!)).toEqual({ customerId: id(20), lines: [{ productId: id(10), cases: 2, pieces: 6, lineType: "ORDERED" }] });   // the notation is split into cases and loose pieces; no rate sent: the server uses the approved price
-    expect(calls.some(c => c.url.endsWith("/issue"))).toBe(false);
-  });
-  it("/invoices/new is the manual invoice screen, not Create Bill (Create Bill submits an order at /create-bill)", async () => {
-    as(OFFICE);
-    serve((u) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT] : null);
-    mountNew();
-    expect(await screen.findByRole("heading", { name: "New manual invoice" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: /^Create Bill$/i })).toBeNull();
-  });
-  it("Create Bill saves, issues through the invoice workflow and records the payment received", async () => {
-    as(OFFICE);
-    serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT]
-      : m === "POST" && u.endsWith("/invoices") ? detail({ id: id(52), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null })
-      : m === "POST" && u.endsWith(`/invoices/${id(52)}/issue`) ? detail({ id: id(52) }) : m === "POST" && u.endsWith(`/invoices/${id(52)}/payments`) ? detail({ id: id(52) }) : null);
-    mountNew();
-    await fillBill();
-    putQty("Coca-Cola 600ml", "2");
-    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "500" } });
-    const btn = await screen.findByRole("button", { name: /Save, issue and record payment/ });
-    fireEvent.click(btn);
-    expect(await screen.findByText("detail page")).toBeTruthy();
-    const order = calls.filter(c => c.method === "POST").map(c => c.url.replace(/^.*\/invoices/, "/invoices"));
-    expect(order.slice(-3)).toEqual(["/invoices", `/invoices/${id(52)}/issue`, `/invoices/${id(52)}/payments`]);
-    expect(JSON.parse(calls.find(c => c.url.endsWith("/payments"))!.body!)).toEqual({ amount: "500", method: "CASH" });
-  });
-  const serveBill = () => serve((u, m) => u.includes("/invoices/lookup/customers") ? [CUST] : u.includes("/invoices/lookup/products") ? [PRODUCT]
-    : m === "POST" && u.endsWith("/invoices") ? detail({ id: id(52), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null })
-    : m === "POST" && u.endsWith(`/invoices/${id(52)}/issue`) ? detail({ id: id(52) }) : null);
-  it("Create Bill starts with a compact empty state and a summary that waits for products", async () => {
-    as(OFFICE); serveBill(); mountNew();
-    expect(screen.getByText("No products yet")).toBeTruthy();
-    expect(screen.getByLabelText("Bill summary").textContent).toContain("Add products to see the amounts");
-    expect(screen.queryByTestId("bill-summary")).toBeNull();
-    expect((screen.getByRole("button", { name: /Save and issue invoice/ }) as HTMLButtonElement).disabled).toBe(true);   // no shop and no product yet
-  });
-  it("Create Bill shows the summary from the on-screen line amounts, plus payment received and the balance", async () => {
-    as(OFFICE); serveBill(); mountNew(); await fillBill();
-    putQty("Coca-Cola 600ml", "2.06");                                       // 2 x 910 + 6 x 37.92 = 2,047.52
-    const sum = () => screen.getByTestId("bill-summary").textContent ?? "";
-    expect(sum()).toContain("Gross amount"); expect(sum()).toContain("₹2,047.52"); expect(sum()).toContain("Balance due (estimate)");
-    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "500" } });
-    expect(sum()).toContain("₹500.00"); expect(sum()).toContain("₹1,547.52");
-    expect(screen.getByLabelText("Bill summary").textContent).toMatch(/GST-inclusive/);   // the note that the server calculates the final invoice
-    expect(screen.getByTestId("line-total").textContent).toBe("₹2,047.52");
-  });
-  it("Create Bill: the Issue now / Save as draft choice changes the primary action and the explanation", async () => {
-    as(OFFICE); serveBill(); mountNew(); await fillBill();
-    const issue = screen.getByLabelText(/Issue invoice now/) as HTMLInputElement, draft = screen.getByLabelText(/Save as draft/) as HTMLInputElement;
-    expect(issue.checked).toBe(true); expect(draft.checked).toBe(false);
-    expect(screen.getByRole("button", { name: "Save and issue invoice" })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "100" } });
-    expect(screen.getByRole("button", { name: "Save, issue and record payment" })).toBeTruthy();
-    fireEvent.click(draft);
-    expect(draft.checked).toBe(true); expect(screen.getByRole("button", { name: "Save draft and preview" })).toBeTruthy();
-    expect(screen.getByText(/A payment can only be recorded on an issued invoice/)).toBeTruthy();   // the existing rule, shown as the reason Save is disabled
-    expect((screen.getByRole("button", { name: "Save draft and preview" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "" } });
-    expect((screen.getByRole("button", { name: "Save draft and preview" }) as HTMLButtonElement).disabled).toBe(false);
-  });
-  it("Create Bill validates the payment amount and names the field as optional", async () => {
-    as(OFFICE); serveBill(); mountNew(); await fillBill();
-    expect(screen.getByText(/Optional\. Leave empty if nothing was paid/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "5.555" } });
-    expect(screen.getByText(/Enter an amount such as 500/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(/Payment method/), { target: { value: "UPI" } });
-    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "250.50" } });
-    fireEvent.change(screen.getByLabelText(/Payment reference/), { target: { value: "UPI-123" } });
-    fireEvent.click(await screen.findByRole("button", { name: /Save, issue and record payment/ }));
-    expect(await screen.findByText("detail page")).toBeTruthy();
-    expect(JSON.parse(calls.find(c => c.url.endsWith("/payments"))!.body!)).toEqual({ amount: "250.50", method: "UPI", reference: "UPI-123" });
-  });
-  it("Create Bill: a UPI payment without a valid transaction reference cannot be issued (matches the server rule)", async () => {
-    as(OFFICE); serveBill(); mountNew(); await fillBill();
-    fireEvent.change(screen.getByLabelText(/Payment method/), { target: { value: "UPI" } });
-    fireEvent.change(screen.getByLabelText(/Amount received/), { target: { value: "250.50" } });
-    expect(screen.getByText(/Enter the UPI transaction reference/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(/Payment reference/), { target: { value: "ab" } });
-    expect((screen.getByRole("button", { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(/Payment reference/), { target: { value: "UPI-123" } });
-    expect(screen.queryByText(/Enter the UPI transaction reference/)).toBeNull();
-  });
-  it("Create Bill: each product is a card with quantity boxes, rates and a line total; removing it brings the empty state back", async () => {
-    as(OFFICE); serveBill(); mountNew(); await fillBill();
-    const line = screen.getByTestId("invoice-line");
-    expect(within(line).getByText("Cases")).toBeTruthy(); expect(within(line).getByText("Loose Pieces")).toBeTruthy();
-    for (const l of ["Piece MRP", "Piece rate", "Case rate", "Line total"]) expect(within(line).getByText(l)).toBeTruthy();
-    expect(screen.queryByRole("table")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Remove line 1" }));
-    expect(screen.getByText("No products yet")).toBeTruthy();
-  });
+  const van = (n: number, registrationNumber: string, vehicleName: string, active: boolean) => ({ id: id(n), registrationNumber, vehicleName, active, locationId: null, salesmanId: null, salesmanName: null, totalPieces: 0, productCount: 0 });
+  const VEHICLES = [van(41, "TN 30 AB 1234", "Tata Ace", true), van(42, "TN 30 ZZ 9999", "Retired Van", false)];
   it("reopening a draft rebuilds the exact Qty notation and saves the same cases and loose pieces back", async () => {
     as(OFFICE);
     const L = (n: number, productId: string, name: string, pieces: number, ppc: number, rate: string) => ({ lineNo: n, productId, productCode: `P${n}`, productName: name, hsnCode: null, quantityPieces: pieces, piecesPerCase: ppc, ratePerCase: rate, unitPrice: "0", pieceMrp: null, pieceRate: null, lineTotal: "0", taxRate: "0", cgstAmount: "0", sgstAmount: "0", igstAmount: "0", lineType: "ORDERED", orderItemId: null });
     const draftInv = detail({ id: id(54), status: "DRAFT", displayStatus: "DRAFT", invoiceNumber: null, isSnapshot: false,
       lines: [L(1, id(81), "Bisleri 1L", 62, 12, "150.00"), L(2, id(82), "Coca-Cola Original 2.25L", 3, 9, "810.00"), L(3, id(83), "Tilo Citrus Lemon 200ml", 131, 12, "150.00"), L(4, id(84), "Bisleri Club Soda 300ml", 48, 24, "480.00")] });
-    serve((u, m) => u.endsWith(`/invoices/${id(54)}`) && m === "GET" ? draftInv : m === "PUT" && u.endsWith(`/invoices/${id(54)}`) ? draftInv : u.includes("/invoices/lookup/products") ? [] : null);
+    serve((u, m) => u.endsWith(`/invoices/${id(54)}`) && m === "GET" ? draftInv : m === "PUT" && u.endsWith(`/invoices/${id(54)}`) ? draftInv : u.includes("/invoices/lookup/products") ? [] : u.includes("/inventory/vehicles") ? VEHICLES : null);
     mount(<Routes><Route path="/invoices/:id/edit" element={<InvoiceEditorPage />} /><Route path="/invoices/:id" element={<div>detail page</div>} /></Routes>, `/invoices/${id(54)}/edit`);
     const qty = async (name: string) => { await screen.findByLabelText(`Cases for ${name}`); return { value: getQty(name) }; };
     expect((await qty("Bisleri 1L")).value).toBe("5.02"); expect((await qty("Coca-Cola Original 2.25L")).value).toBe("0.03");
     expect((await qty("Tilo Citrus Lemon 200ml")).value).toBe("10.11"); expect((await qty("Bisleri Club Soda 300ml")).value).toBe("2");
     expect(screen.getAllByTestId("line-description").map(e => e.textContent)).toEqual(["Bisleri 1L 12qty", "Coca-Cola Original 2.25L 9qty", "Tilo Citrus Lemon 200ml 12qty", "Bisleri Club Soda 300ml 24qty"]);
     expect(screen.getAllByTestId("line-total").map(e => e.textContent)).toEqual(["₹775.00", "₹270.00", "₹1,637.50", "₹960.00"]);
+    fireEvent.click(screen.getByLabelText("Vehicle"));   // a draft keeps its vehicle picker: active vehicles only, plus "No vehicle"
+    const vehicles = await screen.findByRole("listbox", { name: "Vehicles" });
+    await waitFor(() => expect(within(vehicles).getByText("TN 30 AB 1234")).toBeTruthy());
+    expect(within(vehicles).queryByText("TN 30 ZZ 9999")).toBeNull();
+    fireEvent.click(within(vehicles).getByRole("option", { name: "No vehicle" }));
     fireEvent.click(screen.getByRole("button", { name: /Save draft and preview/ }));
     expect(await screen.findByText("detail page")).toBeTruthy();
     const put = JSON.parse(calls.find(c => c.method === "PUT")!.body!);

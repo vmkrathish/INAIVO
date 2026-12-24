@@ -146,6 +146,23 @@ _INVOICE_SQL = {   # exists / does not exist, by the state of the (single) live 
 }
 
 
+def _attach_schedule(db: Session, rows: list[dict]) -> None:
+    """The Order Schedule's staff-only columns: who to call, what was ordered, who approved it and when."""
+    ids = [r["id"] for r in rows]
+    if not ids:
+        return
+    head = {x[0]: x for x in db.execute(text("""select o.id, c.phone, o.confirmed_at, u.full_name from orders o left join customers c on c.id = o.customer_id
+                                                left join users u on u.id = o.confirmed_by where o.id = any(cast(:i as uuid[]))"""), {"i": ids}).all()}
+    what: dict = {}
+    for oid, name, qty, unit in db.execute(text("""select i.order_id, i.product_name_snapshot, i.ordered_quantity, po.display_name from order_items i
+                                                   join product_packaging_options po on po.id = i.packaging_option_id where i.order_id = any(cast(:i as uuid[])) order by i.product_name_snapshot, i.id"""), {"i": ids}).all():
+        what.setdefault(oid, []).append(f"{name}: {qty} × {unit}")
+    for r in rows:
+        x = head.get(r["id"])
+        r["customer_phone"], r["confirmed_at"], r["confirmed_by_name"] = (x[1], x[2], x[3]) if x else (None, None, None)
+        r["item_summary"] = what.get(r["id"], [])
+
+
 def _discount_status_sql(db: Session) -> dict[str, str] | None:
     """Discount approval status filters exist only once W1 is installed; before that the filter is refused rather than silently ignored."""
     if not bool(db.execute(text("select to_regclass('public.order_discount_requests') is not null")).scalar()):
@@ -223,7 +240,9 @@ def list_orders(db: Session, principal: Principal | None = None, *, status: str 
     w = " where " + " and ".join(where)
     total = db.execute(text("select count(*) from orders o left join customers c on c.id = o.customer_id" + w), p).scalar_one()
     rows = [dict(r) for r in db.execute(text(_LIST_SQL + w + " order by o.order_date desc, o.order_number desc limit :lim offset :off"), p).mappings()]
-    return {"items": _attach_delivery(db, order_prep.decorate_list(db, rows)), "total": total}
+    if principal is not None and principal.is_staff:
+        _attach_schedule(db, rows)
+    return {"items": _attach_delivery(db, order_prep.decorate_list(db, rows, money=principal is not None and principal.role != "SALESMAN")), "total": total}
 
 
 def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
@@ -233,7 +252,7 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
     if head is None:
         raise not_found("Order")
     items = [dict(r) for r in db.execute(text("""
-        select i.id, i.product_id, i.product_code_snapshot as product_code, i.product_name_snapshot as product_name, po.display_name as unit_name, po.piece_quantity as unit_pieces, i.ordered_quantity, i.quantity_pieces,
+        select i.id, i.product_id, i.product_code_snapshot as product_code, i.product_name_snapshot as product_name, i.packaging_option_id, po.display_name as unit_name, (i.quantity_pieces / i.ordered_quantity)::int as unit_pieces, i.ordered_quantity, i.quantity_pieces,
                i.fulfilled_pieces, i.unit_price, i.line_total, r.reserved_pieces, r.consumed_pieces, r.released_pieces, r.status as reservation_status
         from order_items i join product_packaging_options po on po.id = i.packaging_option_id left join stock_reservations r on r.order_item_id = i.id
         where i.order_id = :i order by i.product_name_snapshot, i.id"""), {"i": order_id}).mappings()]
@@ -255,6 +274,8 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
             from stock_reservation_events e join stock_reservations r on r.id = e.reservation_id join products p on p.id = r.product_id join users u on u.id = e.created_by
             where e.order_id = :i order by e.created_at, e.id"""), {"i": order_id}).mappings()]
     detail = {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": dict(invoice) if invoice else None, "reservation_events": events}
+    if staff:
+        detail["customer_phone"] = db.execute(text("select c.phone from orders o join customers c on c.id = o.customer_id where o.id = :i"), {"i": order_id}).scalar()
     _attach_delivery(db, [detail])
     return order_prep.decorate(db, principal, detail)
 
@@ -282,13 +303,13 @@ def _vehicle_location(db: Session) -> UUID | None:
                               and app_salesman_has_location(sl.id) limit 1""")).scalar()
 
 
-def order_catalogue(db: Session, principal: Principal, *, search: str | None, in_stock_only: bool, limit: int) -> list[dict]:
+def order_catalogue(db: Session, principal: Principal, *, search: str | None, in_stock_only: bool, limit: int, offset: int = 0) -> list[dict]:
     customer = principal.role == "CUSTOMER"
     q = f"%{search.strip()}%" if search and search.strip() else None
     prods = [dict(r) for r in db.execute(text("""
         select p.id, p.product_code, p.name, p.image_file_id, br.name as brand from products p left join brands br on br.id = p.brand_id
         where p.status = 'APPROVED' and (cast(:q as text) is null or p.name ilike cast(:q as text) or p.product_code ilike cast(:q as text) or br.name ilike cast(:q as text))
-        order by p.name limit :lim"""), {"q": q, "lim": limit}).mappings()]
+        order by p.name, p.id limit :lim offset :off"""), {"q": q, "lim": limit, "off": offset}).mappings()]
     ids = [r["id"] for r in prods]
     if not ids:
         return []
@@ -427,7 +448,11 @@ def cancel_order(db: Session, principal: Principal, order_id: UUID, reason: str 
 
 
 def confirm_order(db: Session, principal: Principal, order_id: UUID, godown_id: UUID | None, note: str | None = None) -> dict:
-    _price_pending_lines(db, order_id)      # a price approved since the customer asked is applied now; lines still unpriced stay visible to the agency and block the invoice
+    unpriced = _price_pending_lines(db, order_id)      # a price approved since the customer asked is applied now
+    from app.services import order_prep
+    if unpriced and order_prep.e1_installed(db):       # an approved order is locked, so it must be complete before approval
+        db.commit()
+        raise bad_request("NO_APPROVED_PRICE", "Some products on this order have no approved price yet. Approve their prices, then approve the order.")
     _call(db, principal, "select order_confirm(:o, :g)", {"o": order_id, "g": godown_id}, action="order.confirmed", order_id=order_id,
           detail={"note": (note or "").strip() or None, "godownId": str(godown_id) if godown_id else None})   # who approved and when is also on the order (confirmed_by / confirmed_at)
     return get_order(db, principal, order_id)

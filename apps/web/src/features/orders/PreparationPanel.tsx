@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { DiscountDecisionResult, OrderDetail, OrderFlow } from "@inaivo/contracts";
+import { ApprovalPreview, DiscountDecisionResult, OrderDetail, OrderFlow } from "@inaivo/contracts";
 import { useCan } from "../../lib/permissions.ts";
 import { api } from "../../lib/api.ts";
-import { Badge, Banner, Button, Card, CardHead, errorText, Field, Modal, Segmented, TextareaField, useToast } from "../../components/ui.tsx";
+import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, Field, Modal, Segmented, TextareaField, useToast } from "../../components/ui.tsx";
 import { idem, ORD, rupees, useActionKey, useOrdersRefresh } from "./shared.tsx";
 
 /** True only while the agency has switched order preparation on (a server setting). Screens show their P1 controls only then; the server enforces it again. */
@@ -50,17 +50,46 @@ export function RepAmounts({ o }: { o: OrderDetail }) {
   );
 }
 
+type Mode = "NONE" | "DEFAULT" | "PERCENT" | "FIXED";
+
+/** Approval: review stock, choose the one overall discount, approve. With order preparation off it stays a plain approval. Amounts and stock come from the server's preview. */
 export function ApproveDialog({ order, onClose }: { order: OrderDetail; onClose: () => void }) {
-  const toast = useToast(), refresh = useOrdersRefresh();
-  const [note, setNote] = useState(""), [err, setErr] = useState("");
+  const toast = useToast(), refresh = useOrdersRefresh(), flow = useOrderFlow() && order.orderType === "CUSTOMER_ORDER", isAdmin = useCan()("discount:approve");
+  const def = order.defaultDiscountType ?? null;
+  const asked = order.pendingDiscountRequest ?? null;   // office staff's proposal: the administrator starts from it
+  const was = order.replacedDiscount ?? null;           // a replacement starts from the discount the replaced order had (none stays none)
+  const [note, setNote] = useState(""), [err, setErr] = useState(""), [mode, setMode] = useState<Mode>(asked ? asked.discountType : was?.type ? was.type : def && !(was && isAdmin) ? "DEFAULT" : "NONE"), [value, setValue] = useState(asked ? String(asked.discountValue) : was?.type ? String(was.value) : ""), [reason, setReason] = useState(asked?.reason ?? "");
+  const typed = mode === "PERCENT" || mode === "FIXED", ready = !typed || Number(value) > 0;
+  const preview = useQuery({ queryKey: [ORD, "approval-preview", order.id, mode, typed ? value : ""], enabled: flow && ready, retry: false,
+    queryFn: () => api(`/orders/${order.id}/approval-preview?${new URLSearchParams({ type: mode, ...(typed ? { value } : {}) })}`, {}, ApprovalPreview) });
+  const p = preview.data, short = p?.stock.filter(s => !s.enough) ?? [];
+  const request = typed && !isAdmin;
   const save = useMutation({
-    mutationFn: () => send(order.id, "POST", "confirm", note.trim() ? { note: note.trim() } : {}),
-    onSuccess: () => { refresh(); toast.success("Order approved. Stock is now kept for it."); onClose(); }, onError: e => { refresh(); setErr(errorText(e)); },
+    mutationFn: () => send(order.id, "POST", "confirm", { ...(note.trim() ? { note: note.trim() } : {}), ...(flow ? { discount: { mode, ...(typed ? { value, ...(reason.trim() ? { reason: reason.trim() } : {}) } : {}) } } : {}) }),
+    onSuccess: () => { refresh(); toast.success(!request ? "Order approved. Stock is now kept for it." : "Discount sent to the administrator. The order stays waiting for approval."); onClose(); }, onError: e => { refresh(); setErr(errorText(e)); },
   });
+  const options = [...(!def || isAdmin ? [{ value: "NONE" as Mode, label: "No discount" }] : []), ...(def ? [{ value: "DEFAULT" as Mode, label: "Customer default" }] : []), { value: "PERCENT" as Mode, label: "Percent (%)" }, { value: "FIXED" as Mode, label: "Fixed amount (₹)" }];
+  const row = (label: string, v: string, big = false) => <div style={{ display: "flex", justifyContent: "space-between", fontSize: big ? "1.1em" : undefined }}><span>{label}</span><b>{v}</b></div>;
   return (
-    <Modal title="Approve this order" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Not yet</Button><Button icon="check" loading={save.isPending} onClick={() => save.mutate()}>Approve order</Button></>}>
+    <Modal title="Approve this order" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Not yet</Button><Button icon="check" loading={save.isPending} disabled={flow && (!ready || !p || short.length > 0)} onClick={() => save.mutate()}>Approve order</Button></>}>
       <div style={{ display: "grid", gap: 12 }}>
         <Banner tone="info">{order.orderNumber}: approving keeps stock for the ordered quantities and moves the order to Confirmed. It records who approved it and when.</Banner>
+        {flow && (<>
+          {p && <ul className="x-list" aria-label="Stock check">{p.stock.map(s => <li key={s.productName}><span>{s.productName}: {s.orderedPieces} pieces ordered, {s.availablePieces} available</span>{!s.enough && <b className="x-err"> · not enough</b>}</li>)}</ul>}
+          <b>Overall bill discount</b>
+          {was && !asked && <small className="muted">The replaced order {order.replacesOrderNumber} had {was.type ? (was.type === "PERCENT" ? `a ${Number(was.value)}% discount` : `a discount of ${rupees(was.value ?? "0")}`) : "no discount"}.</small>}
+          <Segmented value={mode} onChange={v => { setMode(v); setErr(""); }} options={options} />
+          {typed && <Field label={mode === "PERCENT" ? "Discount percent" : "Discount amount (₹)"} inputMode="decimal" value={value} onChange={e => setValue(e.target.value.replace(/[^\d.]/g, ""))} />}
+          {typed && <TextareaField label="Reason (internal: never shown to customers or salesmen)" value={reason} maxLength={300} onChange={e => setReason(e.target.value)} />}
+          {request && <Banner tone="warn">This discount needs the administrator's approval. The invoice can be issued after the administrator decides.</Banner>}
+          {preview.isError && <small className="x-err" role="alert">{errorText(preview.error)}</small>}
+          {p && ready && <div style={{ display: "grid", gap: 4 }} data-testid="approval-amounts">
+            {row("Subtotal", rupees(p.subtotal))}
+            {p.discountType && row(`Discount · ${p.discountType === "PERCENT" ? `${Number(p.discountValue)}%` : "fixed amount"}`, `− ${rupees(p.discountAmount)}`)}
+            {row(request ? "Payable if approved" : "Payable", rupees(p.finalAmount), true)}
+          </div>}
+          {short.length > 0 && <small className="x-err" role="alert">There is not enough stock. Reject the order, or add stock first.</small>}
+        </>)}
         <TextareaField label="Note (staff only, optional)" value={note} maxLength={300} onChange={e => setNote(e.target.value)} />
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>
@@ -202,6 +231,29 @@ export function PreparationCard({ o }: { o: OrderDetail }) {
           : <span><Badge tone="info">Invoice draft</Badge> <Link to={`/invoices/${o.invoice.id}`}>Open the draft to review and issue it</Link></span>)}
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>
+    </Card>
+  );
+}
+
+/** E1: an approved order is read-only. What is left: issue its invoice, or (before any invoice) cancel it and place a corrected copy. */
+export function ApprovedOrderCard({ o }: { o: OrderDetail }) {
+  const toast = useToast(), refresh = useOrdersRefresh(), key = useActionKey(), nav = useNavigate();
+  const [replacing, setReplacing] = useState(false), [err, setErr] = useState("");
+  const fail = (e: unknown) => { refresh(); setReplacing(false); setErr(errorText(e)); };
+  const issue = useMutation({ mutationFn: () => send(o.id, "POST", "issue-invoice", { expectedRev: o.billingRev ?? 0 }, idem(key.get())), onSuccess: () => { key.reset(); refresh(); toast.success("Invoice issued."); }, onError: fail });
+  const replace = useMutation({ mutationFn: (reason: string) => send(o.id, "POST", "replace", { reason }), onSuccess: n => { refresh(); toast.success(`Order cancelled. ${n.orderNumber} is waiting for approval.`); nav(`/orders/${n.id}`); }, onError: fail });
+  const open = o.status === "CONFIRMED" && o.fulfilledPieces === 0;
+  return (
+    <Card>
+      <CardHead title="Approved order" sub="Products, quantities, discount and totals are locked. To correct something, cancel it and place a replacement." />
+      <div style={{ padding: 16, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        {!o.invoice && ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && <Button icon="file" loading={issue.isPending} onClick={() => issue.mutate()}>Issue invoice</Button>}
+        {o.invoice && <Link to={`/invoices/${o.invoice.id}`}><Badge tone="success">{o.invoice.status === "ISSUED" ? `Invoice ${o.invoice.invoiceNumber}` : "Invoice draft"}</Badge></Link>}
+        {open && !o.invoice && <Button variant="secondary" onClick={() => setReplacing(true)}>Cancel and replace</Button>}
+        {err && <small className="x-err" role="alert">{err}</small>}
+      </div>
+      {replacing && <ConfirmDialog title="Cancel and replace this order?" confirmLabel="Cancel and replace" danger busy={replace.isPending} reason={{ label: "Reason", min: 3 }} onClose={() => setReplacing(false)} onConfirm={r => replace.mutate(r ?? "")}>
+        <span>{o.orderNumber} is cancelled and its kept stock released. A copy is created waiting for approval, where you can correct it.</span></ConfirmDialog>}
     </Card>
   );
 }

@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
+import { api } from "../../lib/api.ts";
 import { Badge, Button, Field, SelectField } from "../../components/ui.tsx";
 
 /** The Orders list filters. Every one maps to a filter the server already has; the server decides what each role may use (staff-only ones are refused for everybody else).
  *  Dates are whole business days: the server reads them as Asia/Kolkata days, so the page sends the plain yyyy-mm-dd the person picked and never converts it. */
-export type OrderFilterValues = { orderNumber: string; shop: string; dateFrom: string; dateTo: string; orderType: string; deliveryStatus: string; invoiceStatus: string; origin: string; preparationStatus: string; discountStatus: string };
-export const NO_FILTERS: OrderFilterValues = { orderNumber: "", shop: "", dateFrom: "", dateTo: "", orderType: "", deliveryStatus: "", invoiceStatus: "", origin: "", preparationStatus: "", discountStatus: "" };
+export type OrderFilterValues = { orderNumber: string; shop: string; dateFrom: string; dateTo: string; orderType: string; deliveryStatus: string; invoiceStatus: string; origin: string; preparationStatus: string; discountStatus: string; routeId: string };
+export const NO_FILTERS: OrderFilterValues = { orderNumber: "", shop: "", dateFrom: "", dateTo: "", orderType: "", deliveryStatus: "", invoiceStatus: "", origin: "", preparationStatus: "", discountStatus: "", routeId: "" };
 
 const DELIVERY = [{ value: "NOT_DISPATCHED", label: "Not dispatched" }, { value: "PARTIALLY_DELIVERED", label: "Partly delivered" }, { value: "DELIVERED", label: "Delivered" }, { value: "CANCELLED", label: "Cancelled" }];
 const INVOICE = [{ value: "NONE", label: "No invoice" }, { value: "DRAFT", label: "Draft" }, { value: "ISSUED", label: "Issued" }];
@@ -25,6 +28,7 @@ export const activeCount = (v: OrderFilterValues) => Object.keys(filterParams(v)
 export function OrderFilters({ value, onApply, manage, rep, flow }: { value: OrderFilterValues; onApply: (v: OrderFilterValues) => void; manage: boolean; rep: boolean; flow: boolean }) {
   const [open, setOpen] = useState(false), [d, setD] = useState<OrderFilterValues>(value);
   const set = (k: keyof OrderFilterValues) => (e: { target: { value: string } }) => setD(p => ({ ...p, [k]: e.target.value }));
+  const routes = useQuery({ queryKey: ["routes", "order-filter"], enabled: manage && open, queryFn: () => api("/routes", {}, z.array(z.object({ id: z.string(), name: z.string(), active: z.boolean() }))), staleTime: 60_000 });
   const backwards = !!d.dateFrom && !!d.dateTo && d.dateFrom > d.dateTo;
   const n = activeCount(value);
   return (
@@ -38,6 +42,7 @@ export function OrderFilters({ value, onApply, manage, rep, flow }: { value: Ord
         <form id="order-filters" aria-label="Order filters" onSubmit={e => { e.preventDefault(); if (!backwards) onApply(d); }} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginTop: 12 }}>
           <Field label="Order number" value={d.orderNumber} onChange={set("orderNumber")} maxLength={40} />
           {(manage || rep) && <Field label="Shop" value={d.shop} onChange={set("shop")} maxLength={100} />}
+          {manage && <SelectField label="Route" value={d.routeId} onChange={set("routeId")} placeholder="All routes" options={(routes.data ?? []).filter(r => r.active).map(r => ({ value: r.id, label: r.name }))} />}
           <Field label="From date" type="date" value={d.dateFrom} onChange={set("dateFrom")} />
           <Field label="To date" type="date" value={d.dateTo} onChange={set("dateTo")} error={backwards ? "The start date is after the end date" : undefined} />
           <SelectField label="Delivery" value={d.deliveryStatus} onChange={set("deliveryStatus")} placeholder="Any" options={DELIVERY} />

@@ -48,7 +48,9 @@ void main() {
     expect(find.byKey(const Key('remove-p2')), findsNothing);
     expect(find.byKey(const Key('select-p2')), findsOneWidget);
     await chooseCustomer(t, 'hill', 'Hill Shop');
-    await t.tap(find.text('Submit Order')); await t.pumpAndSettle();
+    final box = find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Cases of Bisleri 1L');
+    await t.ensureVisible(box); await t.enterText(box, ''); await t.pumpAndSettle();       // the tick added one case: clear it
+    await t.ensureVisible(find.text('Submit Order')); await t.tap(find.text('Submit Order')); await t.pumpAndSettle();
     expect(find.textContaining('Bisleri 1L'), findsWidgets);
     expect(find.byKey(const Key('order-error')), findsOneWidget);
     expect(s.orderPosts, isEmpty);

@@ -1,3 +1,4 @@
+import 'invoice_editor_test.dart' show catalogueRow;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -101,33 +102,29 @@ void main() {
   const product = {'productId': 'p1', 'name': 'Bisleri 1L', 'productCode': 'BIS-1L', 'brand': 'Bisleri', 'piecesPerCase': 12, 'ratePerCase': '150.00', 'pieceMrp': '20.00', 'sellablePieces': 6000};
   testWidgets('one Qty field gives cases, loose pieces and the amount; bad input shows a message', (t) async {
     size(t, 420, 3000);
-    final s = Server({'/invoices/lookup/products': [product], '/invoices/lookup/customers': [], '/routes': [], '/inventory/vehicles': []});
+    final s = Server({'/orders/flow': {'enabled': true}, '/orders/catalogue': [catalogueRow(product)], '/invoices/lookup/customers': [], '/routes': [], '/inventory/vehicles': []});
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).at(1), 'bis'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const Key('select-p1'))); await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
     final qty = find.byKey(const Key('cases-field')); await t.ensureVisible(qty);
     expect(find.text('Bisleri 1L 12qty'), findsWidgets);
     String total() => t.widget<Text>(find.byKey(const Key('line-total'))).data!;
     await enterQty(t, '3'); expect(total(), '₹450.00');
     await enterQty(t, '0.03'); expect(total(), '₹37.50');
     await enterQty(t, '5.02'); expect(total(), '₹775.00'); expect(find.text('5 cases + 2 pieces = 62 pieces'), findsOneWidget);
-    expect(t.widget<Text>(find.byKey(const Key('piece-rate'))).data, '₹12.50');
     await enterQty(t, '10.11'); expect(total(), '₹1,637.50');
     await enterQty(t, '1.12'); expect(total(), '₹300.00'); expect(find.text('2 cases = 24 pieces'), findsOneWidget);       // 12 loose pieces became a case
     await enterQty(t, '0'); expect(find.textContaining('greater than zero'), findsWidgets);
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('cases and loose pieces are two labelled boxes with their own placeholders, and the pack size is explained', (t) async {
+  testWidgets('cases and loose pieces are two labelled boxes side by side, with the pack size under them', (t) async {
     size(t, 420, 3000);
-    final s = Server({'/invoices/lookup/products': [product], '/invoices/lookup/customers': [], '/routes': [], '/inventory/vehicles': []});
+    final s = Server({'/orders/flow': {'enabled': true}, '/orders/catalogue': [catalogueRow(product)], '/invoices/lookup/customers': [], '/routes': [], '/inventory/vehicles': []});
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).at(1), 'bis'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const Key('select-p1'))); await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
     await t.ensureVisible(find.byKey(const Key('cases-field')));
-    expect(find.text('Cases'), findsOneWidget); expect(find.text('Loose Pieces'), findsOneWidget);
-    expect(find.text('Enter number of cases'), findsOneWidget); expect(find.text('Enter number of pieces'), findsOneWidget);
-    expect(t.widget<Text>(find.byKey(const Key('pack-size'))).data, '1 case = 12 pieces. Extra loose pieces turn into cases automatically.');
+    expect(find.text('Cases'), findsOneWidget); expect(find.text('Loose pieces'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('pack-size'))).data, '1 case = 12 pieces · ₹150.00 / case');
     await t.enterText(find.byKey(const Key('cases-field')), '2a-'); await t.pump();
     expect(t.widget<TextField>(find.byKey(const Key('cases-field'))).controller!.text, '2');          // digits only
     String cs() => t.widget<TextField>(find.byKey(const Key('cases-field'))).controller!.text;

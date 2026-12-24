@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -11,6 +12,26 @@ import '../common/common.dart';
 final orderFlowProvider = FutureProvider.autoDispose<bool>((ref) async {
   try { return (await ref.watch(apiProvider).map('/orders/flow'))['enabled'] == true; } catch (_) { return false; }
 });
+
+/// The order total as the server works it out: the payable amount first, then the gross and the discount when there is one.
+class OrderTotal extends StatelessWidget {
+  final Map order;
+  const OrderTotal({super.key, required this.order});
+  @override
+  Widget build(BuildContext context) {
+    final o = order, payable = o['payableAmount'] ?? o['finalAmount'] ?? o['grandTotal'], gross = o['grossAmount'] ?? o['grandTotal'];
+    final off = double.tryParse('${o['discountAmount'] ?? 0}') ?? 0;
+    final percent = o['discountType'] == 'PERCENT' ? ' (${double.tryParse('${o['discountValue']}')?.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%)' : '';
+    final roundOff = off > 0 ? (double.tryParse('$payable') ?? 0) - ((double.tryParse('$gross') ?? 0) - off) : 0.0;
+    const small = TextStyle(fontSize: 12, color: InaivoColors.inkMuted);
+    return Column(key: const Key('order-total'), crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text('${off > 0 ? 'Payable' : 'Total'} ${money(payable)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+      if (off > 0) Text('Gross ${money(gross)}', style: small),
+      if (off > 0) Text('Discount$percent − ${money(o['discountAmount'])}', style: small),
+      if (roundOff.abs() >= 0.005) Text('Round off ${roundOff < 0 ? '−' : '+'} ${money(roundOff.abs().toStringAsFixed(2))}', style: small),
+    ]);
+  }
+}
 
 /// The customer-facing bill. Every figure comes from the server; nothing is calculated here.
 class BillSummary extends StatelessWidget {
@@ -54,13 +75,105 @@ class RepAmounts extends StatelessWidget {
   }
 }
 
-/// Staff: approve a submitted order (stock is kept for it). The note is optional, staff only, and goes into the audit trail with who approved and when.
+/// Staff: approve a submitted order (stock is kept for it). With order preparation on, the same step reviews stock and sets the one overall bill discount; with it off it is a plain approval.
 Future<void> approveOrder(BuildContext context, WidgetRef ref, Json o, VoidCallback done) async {
+  final flow = o['orderType'] == 'CUSTOMER_ORDER' && await ref.read(orderFlowProvider.future);
+  if (!context.mounted) return;
+  if (flow) {
+    final ok = await showDialog<bool>(context: context, builder: (_) => _ApproveDialog(order: o));
+    if (ok == true) done();
+    return;
+  }
   final note = await reasonDialog(context, title: 'Approve this order?', label: 'Note (staff only, optional)', optional: true, confirm: 'Approve order',
       body: '${o['orderNumber']}: stock is kept for the ordered quantities and the order moves to Confirmed. Who approved it, and when, is recorded.');
   if (note == null || !context.mounted) return;
   await runAction(context, () => ref.read(apiProvider).post('/orders/${o['id']}/confirm', {if (note.trim().isNotEmpty) 'note': note.trim()}), success: 'Order approved. Stock is now kept for it.', done: done);
   done();
+}
+
+/// Amounts and stock are the server's preview; nothing is calculated here.
+class _ApproveDialog extends ConsumerStatefulWidget {
+  final Json order;
+  const _ApproveDialog({required this.order});
+  @override ConsumerState<_ApproveDialog> createState() => _ApproveDialogState();
+}
+
+class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
+  // office staff's proposal, when there is one: the administrator starts from it
+  late final Map? _asked0 = widget.order['pendingDiscountRequest'] as Map?;
+  // a replacement starts from the discount the replaced order had (none stays none)
+  late final Map? _was = widget.order['replacedDiscount'] as Map?;
+  late String _mode = _asked0 != null ? '${_asked0['discountType']}' : _was?['type'] != null ? '${_was?['type']}' : widget.order['defaultDiscountType'] != null && !(_was != null && canDo(ref, 'discount:approve')) ? 'DEFAULT' : 'NONE';
+  late final _value = TextEditingController(text: _asked0 != null ? '${_asked0['discountValue']}' : _was?['type'] != null ? '${_was?['value']}' : ''), _reason = TextEditingController(text: '${_asked0?['reason'] ?? ''}');
+  final _note = TextEditingController();
+  Json? _preview;
+  String? _error, _previewError;
+  bool _busy = false;
+  int _asked = 0;
+  Timer? _wait;
+  bool get _typed => _mode == 'PERCENT' || _mode == 'FIXED';
+  bool get _ready => !_typed || (double.tryParse(_value.text.trim()) ?? 0) > 0;
+  @override void initState() { super.initState(); _load(); }
+  @override void dispose() { _wait?.cancel(); _value.dispose(); _reason.dispose(); _note.dispose(); super.dispose(); }
+
+  Future<void> _load() async {
+    final asked = ++_asked;
+    if (!_ready) { setState(() { _preview = null; _previewError = null; }); return; }
+    try {
+      final p = await ref.read(apiProvider).get('/orders/${widget.order['id']}/approval-preview', query: {'type': _mode, if (_typed) 'value': _value.text.trim()}) as Json;
+      if (mounted && asked == _asked) setState(() { _preview = p; _previewError = null; });
+    } catch (e) {
+      if (mounted && asked == _asked) setState(() { _preview = null; _previewError = failureText(e); });
+    }
+  }
+
+  Future<void> _approve() async {
+    setState(() { _busy = true; _error = null; });
+    final request = _typed && !canDo(ref, 'discount:approve');
+    try {
+      await ref.read(apiProvider).post('/orders/${widget.order['id']}/confirm', {if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
+        'discount': {'mode': _mode, if (_typed) 'value': _value.text.trim(), if (_typed && _reason.text.trim().isNotEmpty) 'reason': _reason.text.trim()}});
+      if (mounted) { notify(context, request ? 'Discount sent to the administrator. The order stays waiting for approval.' : 'Order approved. Stock is now kept for it.'); Navigator.pop(context, true); }
+    } catch (e) { if (mounted) setState(() { _error = failureText(e); _busy = false; }); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = widget.order, admin = canDo(ref, 'discount:approve'), hasDefault = o['defaultDiscountType'] != null, p = _preview;
+    final stock = rows(p?['stock']), short = stock.any((x) => x['enough'] != true), request = _typed && !admin;
+    const bad = TextStyle(color: InaivoColors.brick);
+    Widget line(String a, String b, {bool bold = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: Text(a)), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, fontSize: bold ? 16 : null))]));
+    return AlertDialog(title: const Text('Approve this order?'), scrollable: true, content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('${o['orderNumber']}: stock is kept for the ordered quantities and the order moves to Confirmed. Who approved it, and when, is recorded.', style: const TextStyle(color: InaivoColors.inkMuted)),
+      const SizedBox(height: 10),
+      for (final x in stock) Text('${s(x['productName'])}: ${whole(x['orderedPieces'])} pieces ordered, ${whole(x['availablePieces'])} available${x['enough'] == true ? '' : ' · not enough'}', style: x['enough'] == true ? null : bad),
+      const SizedBox(height: 12),
+      const Text('Overall bill discount', style: TextStyle(fontWeight: FontWeight.w700)),
+      if (_was != null && _asked0 == null) Text('The replaced order ${s(o['replacesOrderNumber'], '')} had ${_was['type'] == null ? 'no discount' : _was['type'] == 'PERCENT' ? 'a ${_was['value']}% discount' : 'a discount of ${money(_was['value'])}'}.', style: const TextStyle(color: InaivoColors.inkMuted)),
+      const SizedBox(height: 6),
+      ChoiceRow(options: [if (!hasDefault || admin) ('NONE', 'No discount'), if (hasDefault) ('DEFAULT', 'Customer default'), ('PERCENT', 'Percent (%)'), ('FIXED', 'Fixed amount (₹)')], value: _mode,
+          onChanged: (v) { setState(() { _mode = v ?? _mode; _error = null; _preview = null; }); _load(); }),
+      if (_typed) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(key: const Key('approve-discount-value'), controller: _value, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))], decoration: deco(_mode == 'PERCENT' ? 'Discount percent' : 'Discount amount (₹)'),
+          onChanged: (_) { setState(() => _preview = null); _wait?.cancel(); _wait = Timer(const Duration(milliseconds: 350), _load); })),
+      if (_typed) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _reason, maxLength: 300, decoration: deco('Reason (internal, staff only)'))),
+      if (request) const Text("This discount needs the administrator's approval. The invoice can be issued after the administrator decides.", style: TextStyle(color: InaivoColors.inkMuted)),
+      if (_previewError != null) Text(_previewError!, style: bad),
+      if (p != null) Padding(key: const Key('approval-amounts'), padding: const EdgeInsets.only(top: 10), child: Column(children: [
+        line('Subtotal', money(p['subtotal'])),
+        if (p['discountType'] != null) line('Discount', '− ${money(p['discountAmount'])}'),
+        line(request ? 'Payable if approved' : 'Payable', money(p['finalAmount']), bold: true),
+      ])),
+      if (short) const Text('There is not enough stock. Reject the order, or add stock first.', style: bad),
+      const SizedBox(height: 10),
+      TextField(key: const Key('approve-note'), controller: _note, maxLength: 300, decoration: deco('Note (staff only, optional)')),
+      if (_error != null) Text(_error!, style: bad),
+    ])), actions: [
+      TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Not yet')),
+      FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(140, 44)), onPressed: _busy || p == null || !_ready || short ? null : _approve, child: const Text('Approve order')),
+    ]);
+  }
 }
 
 /// Where the order is, in plain steps. Staff also see who did each step and when. Every fact is the server's.
@@ -264,18 +377,59 @@ class _CustomerSearchFieldState extends ConsumerState<CustomerSearchField> {
       return Card(margin: EdgeInsets.zero, child: ListTile(key: const Key('picked-customer'), title: Text(s(sel['shopName']), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(_who(sel)),
         trailing: TextButton(onPressed: () { _text.clear(); setState(() { _rows = null; _term = ''; _error = null; _loading = false; }); widget.onChanged(null); }, child: const Text('Change'))));
     }
-    final long = _text.text.trim().length >= kMinSearch, rows = _rows ?? const <Json>[], rep = !canDo(ref, 'order:manage') && canDo(ref, 'order:create');   // a salesman is offered only customers on routes he works (the server enforces it)
+    final long = _text.text.trim().length >= kMinSearch, rows = _rows ?? const <Json>[];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextField(key: const Key('customer-search'), controller: _text, onChanged: _typed, decoration: deco('Order for', hint: 'Search by customer ID, shop name, owner or phone')),
       const SizedBox(height: 6),
-      if (!long) Text('Type at least $kMinSearch characters of the customer ID, shop name, owner or phone number.${rep ? ' Only customers on your routes are listed.' : ''}', key: const Key('customer-search-hint'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))
+      if (!long) Text('Type at least $kMinSearch characters of the customer ID, shop name, owner or phone number.', key: const Key('customer-search-hint'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))
       else if (_loading) const Row(children: [SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 8), Text('Searching…')])
       else if (_error != null) Row(children: [Expanded(child: Text(failureText(_error!), style: const TextStyle(color: InaivoColors.brick))), TextButton(onPressed: () { setState(() { _loading = true; _error = null; }); _search(_text.text.trim()); }, child: const Text('Retry'))])
-      else if (_rows != null && rows.isEmpty) Text(rep ? 'No customer on your routes matches “$_term”. If the shop is not on your route, ask the office to place the order.' : 'No customer matches “$_term”. Check the spelling or try the phone number.', style: const TextStyle(color: InaivoColors.inkMuted))
+      else if (_rows != null && rows.isEmpty) Text('No customer matches “$_term”. Check the spelling or try the phone number.', style: const TextStyle(color: InaivoColors.inkMuted))
       else if (_rows != null) Card(margin: EdgeInsets.zero, child: Column(children: [
         for (final c in rows) ListTile(dense: true, title: Text(s(c['shopName']), style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text(_who(c)), onTap: () => widget.onChanged(c)),
         if (rows.length >= kSearchLimit) const Padding(padding: EdgeInsets.all(8), child: Text('Showing the first $kSearchLimit. Type more to narrow the list.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       ])),
     ]);
+  }
+}
+
+/// E1: an approved order is read-only. What is left: issue its invoice, or (before any invoice) cancel it and place a corrected copy.
+class ApprovedOrderCard extends ConsumerStatefulWidget {
+  final Json order; final VoidCallback onChanged;
+  const ApprovedOrderCard({super.key, required this.order, required this.onChanged});
+  @override ConsumerState<ApprovedOrderCard> createState() => _ApprovedOrderState();
+}
+class _ApprovedOrderState extends ConsumerState<ApprovedOrderCard> {
+  final _key = newKey();
+  String? _busy;
+
+  Future<void> _issue() async {
+    setState(() => _busy = 'issue');
+    try {
+      await ref.read(apiProvider).postWith('/orders/${widget.order['id']}/issue-invoice', {'expectedRev': widget.order['billingRev'] ?? 0}, headers: {'Idempotency-Key': _key});
+      if (mounted) notify(context, 'Invoice issued.');
+    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+    finally { if (mounted) setState(() => _busy = null); widget.onChanged(); }
+  }
+
+  Future<void> _replace() async {
+    final reason = await reasonDialog(context, title: 'Cancel and replace this order?', label: 'Reason', min: 3, confirm: 'Cancel and replace', danger: true,
+        body: '${widget.order['orderNumber']} is cancelled and its kept stock released. A copy is created waiting for approval, where you can correct it.');
+    if (reason == null || !mounted) return;
+    try {
+      final next = await ref.read(apiProvider).postWith('/orders/${widget.order['id']}/replace', {'reason': reason}) as Json;
+      widget.onChanged();
+      if (mounted) { notify(context, 'Order cancelled. ${next['orderNumber']} is waiting for approval.'); context.go('/orders/${next['id']}'); }
+    } catch (e) { if (mounted) notify(context, failureText(e), error: true); widget.onChanged(); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = widget.order, inv = o['invoice'] as Map?;
+    return SectionCard(title: 'Approved order', subtitle: 'Products, quantities, discount and totals are locked. To correct something, cancel it and place a replacement.', child: ActionRow([
+      if (inv == null && const ['CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(o['status'])) actionButton('Issue invoice', _issue, icon: Icons.description_outlined, primary: true, busy: _busy == 'issue'),
+      if (inv != null) actionButton(inv['status'] == 'ISSUED' ? 'Invoice ${inv['invoiceNumber']}' : 'Invoice draft', () => context.go('/invoices/${inv['id']}'), icon: Icons.description_outlined),
+      if (inv == null && o['status'] == 'CONFIRMED' && '${o['fulfilledPieces']}' == '0') actionButton('Cancel and replace', _replace, icon: Icons.swap_horiz),
+    ]));
   }
 }

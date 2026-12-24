@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../common/common.dart';
 
 /// The Orders list filters. Each key is a filter the server already has (`orderNumber`, `shop`, `dateFrom`, `dateTo`, `deliveryStatus`, `invoiceStatus`, `orderType`, `origin`, `preparationStatus`,
 /// `discountStatus`); the server decides what each role may use. Dates are whole business days: the server reads them as Asia/Kolkata days, so the app sends the plain yyyy-MM-dd the person picked and
@@ -20,11 +23,13 @@ String isoDay(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toS
 
 /// Opens the filter sheet; returns the new filter set (empty = cleared) or null when dismissed.
 Future<OrderFilterMap?> showOrderFilters(BuildContext context, {required OrderFilterMap current, required bool manage, required bool rep, required bool flow}) =>
-  showModalBottomSheet<OrderFilterMap>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => OrderFilterSheet(current: current, manage: manage, rep: rep, flow: flow));
+  showModalBottomSheet<OrderFilterMap>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => OrderFilterSheet(current: current, manage: manage, rep: rep, flow: flow,
+      routes: manage ? ProviderScope.containerOf(context, listen: false).read(apiProvider).list('/routes') : null));
 
 class OrderFilterSheet extends StatefulWidget {
   final OrderFilterMap current; final bool manage, rep, flow;
-  const OrderFilterSheet({super.key, required this.current, required this.manage, required this.rep, required this.flow});
+  final Future<List<Json>>? routes;   // staff only
+  const OrderFilterSheet({super.key, required this.current, required this.manage, required this.rep, required this.flow, this.routes});
   @override State<OrderFilterSheet> createState() => _OrderFilterSheetState();
 }
 class _OrderFilterSheetState extends State<OrderFilterSheet> {
@@ -52,6 +57,10 @@ class _OrderFilterSheetState extends State<OrderFilterSheet> {
       const Text('Filter orders', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)), const SizedBox(height: 14),
       Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(key: const Key('f-orderNumber'), controller: _num, maxLength: 40, onChanged: (x) => _put('orderNumber', x), decoration: deco('Order number'))),
       if (staff || widget.rep) Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(key: const Key('f-shop'), controller: _shop, maxLength: 100, onChanged: (x) => _put('shop', x), decoration: deco('Shop'))),
+      if (staff) FutureBuilder<List<Json>>(future: widget.routes, builder: (c, snap) {
+        final list = (snap.data ?? const <Json>[]).where((r) => r['active'] == true).toList();
+        return list.isEmpty ? const SizedBox.shrink() : _select('routeId', 'Route', [for (final r in list) ('${r['id']}', '${r['name']}')], any: 'All routes');
+      }),
       Row(children: [_dateBtn('dateFrom', 'From'), const SizedBox(width: 10), _dateBtn('dateTo', 'To')]),
       if (_backwards) const Padding(padding: EdgeInsets.only(top: 6), child: Text('The start date is after the end date', key: Key('f-range-error'), style: TextStyle(color: InaivoColors.brick))),
       const SizedBox(height: 12),

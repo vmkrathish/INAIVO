@@ -47,9 +47,43 @@ class CancelIn(CamelModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
+class ApproveDiscount(CamelModel):
+    """The ONE overall discount chosen while approving. DEFAULT = the customer's standing discount recorded on the order. The server calculates the amount."""
+    mode: str = Field(pattern="^(NONE|DEFAULT|PERCENT|FIXED)$")
+    value: Decimal = Field(default=Decimal("0"), ge=0, le=100_000_000, max_digits=14, decimal_places=2)
+    reason: str | None = Field(default=None, max_length=300)   # internal: staff only
+
+
 class ConfirmIn(CamelModel):
     godown_id: UUID | None = None
     note: str | None = Field(default=None, max_length=300)   # optional approval note: kept in the audit trail, staff only
+    discount: ApproveDiscount | None = None               # needs order preparation switched on; without it, approval behaves as before
+
+
+class EditLineIn(CamelModel):
+    """A line that stays (itemId + quantity in ITS OWN unit) or a new one (product + unit + quantity). Prices are never accepted from the client."""
+    item_id: UUID | None = None
+    product_id: UUID | None = None
+    packaging_option_id: UUID | None = None
+    quantity: int = Field(ge=1, le=1_000_000, strict=True)
+
+    @model_validator(mode="after")
+    def _one_kind(self):
+        if (self.item_id is None) == (self.product_id is None or self.packaging_option_id is None):
+            raise ValueError("Send either the line being kept or a product and its unit")
+        return self
+
+
+class OrderEditIn(CamelModel):
+    """The whole of an order still waiting for approval, as it should read after the edit."""
+    items: list[EditLineIn] = Field(min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=500)
+    staff_note: str | None = Field(default=None, max_length=500)
+    expected_rev: int = Field(ge=0)
+
+
+class ReplaceIn(CamelModel):
+    reason: str = Field(min_length=3, max_length=300)
 
 
 class FulfilLine(CamelModel):

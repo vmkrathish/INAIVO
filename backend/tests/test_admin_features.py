@@ -209,7 +209,7 @@ def test_creating_all_four_roles_with_their_own_data(client, world):
     sal = client.post("/api/v1/users", headers=admin, json={"fullName": "Driver", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "routeId": str(route), "vehicleId": str(veh)})
     assert sal.status_code == 201, sal.text
     s = client.get(f"/api/v1/users/{sal.json()['id']}", headers=admin).json()["salesman"]
-    assert s["routeId"] == str(route) and s["vehicleId"] == str(veh) and s["vehicleName"] == "Van X"
+    assert s["routeMode"] == "ALL" and s["routeId"] is None and s["vehicleId"] == str(veh) and s["vehicleName"] == "Van X"
     for role in ("OFFICE_STAFF", "ADMIN"):
         assert client.post("/api/v1/users", headers=admin, json={"fullName": role.title(), "phone": phone(), "password": NEW_PW, "role": role}).status_code == 201
     assert client.post("/api/v1/users", headers=admin, json={"fullName": "x", "phone": phone(), "password": NEW_PW, "role": "OFFICE_STAFF", "vehicleId": str(veh)}).status_code == 422
@@ -239,7 +239,7 @@ def test_update_assign_and_the_role_rules(client, world):
     sal = client.post("/api/v1/users", headers=admin, json={"fullName": "Mover", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "routeId": str(r1), "vehicleId": str(v1)}).json()["id"]
     other = client.post("/api/v1/users", headers=admin, json={"fullName": "Other", "phone": phone(), "password": NEW_PW, "role": "SALESMAN"}).json()["id"]
     assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["code"] == "VEHICLE_IN_USE"
-    assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"routeId": str(r2)}).json()["salesman"]["routeId"] == str(r2)
+    assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"routeId": str(r2)}).json()["salesman"]["routeMode"] == "ALL"
     assert osql("select count(*) from salesman_route_assignments where salesman_id = :s and (effective_to is null or effective_to >= current_date)", s=sal)[0][0] == 1
     assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"clearVehicle": True}).json()["salesman"]["vehicleId"] is None
     assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["salesman"]["vehicleId"] == str(v1)  # free now

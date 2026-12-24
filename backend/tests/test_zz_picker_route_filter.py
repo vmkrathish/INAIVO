@@ -1,6 +1,7 @@
 """Create Bill: the customer picker can be narrowed to one route (routeId). The filter only narrows what the picker already offers: a salesman never reaches a customer outside his own routes."""
 import uuid
 
+import pytest
 from tests.conftest import osql
 from tests.test_zz_p1_order_preparation_api import get
 from tests.test_zz_p1_order_preparation_db import flow_on  # noqa: F401  (fixture)
@@ -10,6 +11,7 @@ def route_of(world):
     return osql("select route_id from salesman_route_assignments where salesman_id = :s", s=world.salesman)[0][0]
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_route_filter_narrows_the_picker_and_never_widens_it(client, world, flow_on):
     mine = route_of(world)
     other = osql("insert into routes (route_name) values (:n) returning id", n=f"Picker Route {uuid.uuid4().hex[:6]}")[0][0]

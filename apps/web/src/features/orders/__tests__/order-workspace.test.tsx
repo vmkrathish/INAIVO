@@ -8,6 +8,9 @@ import { Guard } from "../../../app.tsx";
 import { CreateBillPage } from "../CreateBillPage.tsx";
 import { ShopPage } from "../ShopPage.tsx";
 import { stockText } from "../OrderWorkspace.tsx";
+import { z } from "zod";
+import { CatalogueItem } from "@inaivo/contracts";
+import { wholeCatalogue } from "../../invoices/ProductCarousel.tsx";
 
 // The multi-product workflow: select SEVERAL products first, then enter cases and loose pieces for all of them in one table, review the server's amounts, Submit Order.
 // Nothing here may invoice, take a payment, choose a vehicle, reserve or deduct stock, or send a price.
@@ -65,7 +68,7 @@ const Where = () => <span data-testid="where">{useLocation().pathname}</span>;
 const open = (path: string) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={[path]}><Where />
   <Routes><Route path="/create-bill" element={<Guard anyOf={["order:place", "order:create"]}><CreateBillPage /></Guard>} /><Route path="/shop" element={<Guard anyOf={["order:place"]}><ShopPage /></Guard>} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
 const STAFF = ["order:read", "order:manage", "order:create", "catalogue:read"], SALES = ["order:read", "order:create", "catalogue:read"], CUSTOMER = ["order:read", "order:place", "catalogue:read"];
-const select = async (name: string) => fireEvent.click(await screen.findByRole("button", { name: `Select ${name}` }));
+const select = async (name: string) => fireEvent.click(await screen.findByLabelText(new RegExp(`^(Select|Add) ${name}$`)));
 const qty = async (name: string, cases: string, loose?: string) => { fireEvent.change(await screen.findByLabelText(`Cases of ${name}`), { target: { value: cases } }); if (loose !== undefined) fireEvent.change(screen.getByLabelText(`Loose pieces of ${name}`), { target: { value: loose } }); };
 const pickShop = async () => { fireEvent.change(screen.getByLabelText(/Order for/), { target: { value: "hill" } }); fireEvent.click(await screen.findByText("Hill Shop")); await screen.findByTestId("picked-customer"); };
 const POSTS = () => calls.filter(c => c.method === "POST" && c.url === "/orders");
@@ -107,7 +110,22 @@ describe("Create Bill: select several products first, then quantities", () => {
     expect(within(rows[1]!).getByTestId("row-pieces").textContent).toMatch(/24/);
     fireEvent.click(screen.getByRole("button", { name: "Remove Mango Juice" }));
     expect(screen.getAllByTestId("cart-row")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Select Mango Juice" })).toBeTruthy();                 // and it is selectable again
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "Add Mango Juice" }) as HTMLInputElement).checked).toBe(false), { timeout: 2000 });                 // and it is selectable again
+  });
+
+  it("Create Bill: the box clears after adding, a second tick raises the same line, and the search filters without asking the server again", async () => {
+    login("OFFICE_STAFF", STAFF); stub(); open("/create-bill");
+    await select("Club Soda");
+    const box = () => screen.getByRole("checkbox", { name: "Add Club Soda" }) as HTMLInputElement;
+    expect(box().checked).toBe(true); expect(box().disabled).toBe(true);
+    await waitFor(() => expect(box().checked).toBe(false), { timeout: 2000 });
+    fireEvent.click(box());
+    expect(screen.getAllByTestId("cart-row")).toHaveLength(1);
+    expect((screen.getByLabelText("Cases of Club Soda") as HTMLInputElement).value).toBe("2");
+    fireEvent.change(screen.getByPlaceholderText(/Search by product name/), { target: { value: "zzz" } });
+    expect(screen.queryAllByTestId("product-card")).toHaveLength(0);
+    fireEvent.change(screen.getByPlaceholderText(/Search by product name/), { target: { value: "" } });
+    expect(screen.getAllByTestId("product-card").length).toBeGreaterThan(1);
   });
 
   it("a search that hides a selected product does not drop it from the cart", async () => {
@@ -292,5 +310,68 @@ describe("customer Shop is separate from staff Create Bill", () => {
     expect((await screen.findByLabelText("Cases of Club Soda") as HTMLInputElement).value).toBe("2");
     expect((screen.getByRole("button", { name: "Submit Order" }) as HTMLButtonElement).disabled).toBe(true);
     expect(calls.some(c => c.url.endsWith("/submit"))).toBe(false);
+  });
+});
+
+// Staff bill only priced products (the same rule as New order), and no product is cut off by the server's page size.
+describe("Create Bill: price eligibility and a catalogue larger than one page", () => {
+  const RAW = { ...mk(40, "Raw Water", 12, "1.00"), priced: false, units: [{ id: U(41), unitCode: "CASE", displayName: "Case", pieceQuantity: 12, unitPrice: null }] };
+  beforeEach(() => { CATALOGUE.push(RAW as never); });
+  afterEach(() => { CATALOGUE.pop(); });
+
+  for (const [role, perms] of [["ADMIN", STAFF], ["OFFICE_STAFF", STAFF]] as const) {
+    it(`${role}: a product without an approved price is shown but cannot be ticked`, async () => {
+      login(role, perms); stub(); open("/create-bill");
+      const box = await screen.findByLabelText("Add Raw Water") as HTMLInputElement;
+      expect(box.disabled).toBe(true);
+      expect(within(box.closest("label")!).getByText("No price yet")).toBeTruthy();
+    });
+  }
+
+  it("a saved draft that holds an unpriced product cannot be submitted", async () => {
+    login("OFFICE_STAFF", STAFF); stub(); open("/create-bill");
+    await select("Club Soda"); await qty("Club Soda", "1"); await pickShop();
+    fireEvent.click(screen.getByRole("button", { name: "Save as draft" })); await screen.findByTestId("draft-banner");
+    drafts[0].lines = [{ ...drafts[0].lines[0], productId: RAW.productId, packagingOptionId: U(41), name: "Raw Water", productCode: "P-40" }];   // saved before the price rule applied
+    cleanup(); stub2keep(); open("/create-bill");
+    fireEvent.click(await screen.findByRole("button", { name: /^Open draft/ }));
+    await screen.findByLabelText("Cases of Raw Water");
+    fireEvent.click(screen.getByRole("button", { name: "Submit Order" }));
+    expect(await screen.findByText(/Raw Water has no approved price yet/)).toBeTruthy();
+    expect(submits).toBe(0);
+  });
+
+  it("a tick adds whole cases only: a line is never topped up with a part case", async () => {
+    CATALOGUE.push(mk(60, "Tail Stock", 12, "240.00", { orderablePieces: 30 }) as never);
+    try {
+      login("ADMIN", STAFF); stub(); open("/create-bill");
+      const box = () => screen.getByLabelText("Add Tail Stock") as HTMLInputElement;
+      await screen.findByLabelText("Add Tail Stock");
+      for (const n of ["1", "2"]) {
+        fireEvent.click(box());
+        await waitFor(() => expect((screen.getByLabelText("Cases of Tail Stock") as HTMLInputElement).value).toBe(n));
+        await waitFor(() => expect(box().checked).toBe(false), { timeout: 3000 });
+      }
+      fireEvent.click(box());
+      await waitFor(() => expect(screen.getByTestId("select-message").textContent).toContain("only 6 more pieces available, less than a case"));
+      expect(box().checked).toBe(false);
+      expect((screen.getByLabelText("Cases of Tail Stock") as HTMLInputElement).value).toBe("2");
+      expect((screen.getByLabelText("Loose pieces of Tail Stock") as HTMLInputElement).value).toBe("");
+      expect(screen.getAllByTestId("cart-row")).toHaveLength(1);
+    } finally { CATALOGUE.pop(); }
+  });
+
+  it("reads every page, and stops for a server that ignores offset", async () => {
+    const all = Array.from({ length: 503 }, (_, i) => mk(1000 + i * 3, `Item ${i}`, 12, "1.00"));
+    const asked: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async url => { const u = String(url); asked.push(u);
+      const off = Number(new URLSearchParams(u.split("?")[1]).get("offset") ?? 0); return json(all.slice(off, off + 500)); });
+    login("ADMIN", STAFF);
+    expect((await wholeCatalogue(z.array(CatalogueItem))).length).toBe(503);
+    expect(asked.length).toBe(2);
+    asked.length = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async url => { asked.push(String(url)); return json(all.slice(0, 500)); });
+    expect((await wholeCatalogue(z.array(CatalogueItem))).length).toBe(500);
+    expect(asked.length).toBe(2);
   });
 });

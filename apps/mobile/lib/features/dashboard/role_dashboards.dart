@@ -40,9 +40,8 @@ class OfficeDashboard extends ConsumerWidget {
       header: DashHero(kicker: 'Office desk', title: '${greeting()}, ${user.fullName.split(' ').first}',
         sub: counts.isLoading ? 'Checking what is waiting…' : todo == 0 ? 'Nothing is waiting for you right now.' : '$todo ${todo == 1 ? 'item is' : 'items are'} waiting for the office.',
         actions: [
-          if (user.can('order:create')) const DashAction('Create Bill', '/create-bill', Icons.add_shopping_cart_outlined, primary: true),
-          if (user.can('invoice:manage')) DashAction('New manual invoice', '/invoices/new', Icons.receipt_long_outlined, primary: !user.can('order:create')),
           DashAction('Record stock inward', '/inventory/inwards', Icons.move_to_inbox_outlined, primary: !user.can('invoice:manage') && !user.can('order:create')),
+          if (user.can('order:create')) const DashAction('Create Bill', '/create-bill', Icons.add_shopping_cart_outlined, primary: true),
         ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const NotificationsCard(),   // the web office dashboard shows the person's notifications first

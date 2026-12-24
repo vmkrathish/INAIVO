@@ -69,7 +69,7 @@ create table if not exists order_billing_internal (
 create unique index if not exists uq_order_billing_internal_invoice on order_billing_internal (invoice_id) where invoice_id is not null;
 alter table order_billing_internal enable row level security;
 drop policy if exists staff_select on order_billing_internal;
-create policy staff_select on order_billing_internal for select using (app_is_staff());      -- customers and salesmen read NOTHING here; writes happen only inside the functions below
+create policy staff_select on order_billing_internal for select to inaivo_app using (app_is_staff());      -- customers and salesmen read NOTHING here; writes happen only inside the functions below
 grant select on order_billing_internal to inaivo_app;
 
 -- ---- 3. helpers ------------------------------------------------------------------------------------------------------------------------------------------
@@ -161,7 +161,7 @@ create trigger trg_order_items_p1_guard before insert or update on order_items f
 
 -- a salesman may place a CUSTOMER order for any active customer while the flow is on; the guard above pins origin / role, the policy pins everything else.
 drop policy if exists salesman_create_order on orders;
-create policy salesman_create_order on orders for insert with check (app_role() = 'SALESMAN' and order_type = 'CUSTOMER_ORDER' and status = 'SUBMITTED' and salesman_id = app_user_id()
+create policy salesman_create_order on orders for insert to inaivo_app with check (app_role() = 'SALESMAN' and order_type = 'CUSTOMER_ORDER' and status = 'SUBMITTED' and salesman_id = app_user_id()
   and created_by = app_user_id() and order_flow_enabled() and app_salesman_can_order_for(customer_id));
 
 -- ---- 4a. the customer-facing rejection reason: staff and the order's creator only ---------------------------------------------------------------------------------
@@ -174,7 +174,7 @@ alter table order_rejection enable row level security;
 revoke all on order_rejection from public;
 grant select on order_rejection to inaivo_app;
 drop policy if exists creator_or_staff_select on order_rejection;
-create policy creator_or_staff_select on order_rejection for select using (app_is_staff() or app_is_order_creator(order_id));
+create policy creator_or_staff_select on order_rejection for select to inaivo_app using (app_is_staff() or app_is_order_creator(order_id));
 grant execute on function app_is_order_creator(uuid) to inaivo_app;
 
 -- ---- 4b. the invoicing permit (replaces a forgeable session setting) --------------------------------------------------------------------------------------------

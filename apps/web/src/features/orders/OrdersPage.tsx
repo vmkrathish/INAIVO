@@ -11,7 +11,7 @@ import { Badge, Banner, LinkButton, Button, Card, CardHead, ConfirmDialog, Empty
 import { STATUS_LABEL as DELIVERY_LABEL } from "../deliveries/types.ts";
 import { idem, live, ORD, PaymentBadge, rupees, StateBadge, useActionKey, useOrdersRefresh } from "./shared.tsx";
 import { activeCount, filterParams, NO_FILTERS, OrderFilters, OrderFilterValues } from "./OrderFilters.tsx";
-import { ApproveDialog, BillSummary, PreparationCard, RejectDialog, RepAmounts, useOrderFlow } from "./PreparationPanel.tsx";
+import { ApproveDialog, ApprovedOrderCard, BillSummary, PreparationCard, RejectDialog, RepAmounts, useOrderFlow } from "./PreparationPanel.tsx";
 
 const LIMIT = 25;
 const TYPE_LABEL: Record<string, string> = { CUSTOMER_ORDER: "Customer order", FIELD_SALE: "Field sale" };
@@ -21,27 +21,63 @@ const OPEN = ["SUBMITTED", "CONFIRMED", "INVOICED", "PARTIALLY_DELIVERED"];
 export function OrdersPage() {
   const can = useCan(), manage = can("order:manage"), rep = !manage && can("order:create"), flow = useOrderFlow(), [view, setView] = useState<"ORDERS" | "RESERVATIONS">("ORDERS");
   const [tab, setTab] = useState("OPEN"), [offset, setOffset] = useState(0), [search, setSearch] = useState(""), [filters, setFilters] = useState<OrderFilterValues>(NO_FILTERS);
-  const status = tab === "OPEN" || tab === "ALL" ? undefined : tab;
-  const q = useQuery({ queryKey: [ORD, "list", tab, offset, search, filters], queryFn: () => api(`/orders?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset), ...(status ? { status } : {}), ...(search ? { search } : {}), ...filterParams(filters) })}`, {}, OrderList), ...live });
+  const status = tab === "OPEN" || tab === "ALL" || tab === "INVOICED_TAB" ? undefined : tab;
+  const q = useQuery({ queryKey: [ORD, "list", tab, offset, search, filters], queryFn: () => api(`/orders?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset), ...(status ? { status } : {}), ...(search ? { search } : {}), ...filterParams(filters), ...(tab === "INVOICED_TAB" ? { invoiceStatus: "ISSUED" } : {}) })}`, {}, OrderList), ...live });
   const rows = (q.data?.items ?? []).filter(o => tab !== "OPEN" || OPEN.includes(o.status));
   return (
     <>
-      <PageHeader title={manage ? "Orders" : rep ? "My submitted orders" : "My orders"} subtitle={manage ? "Confirm orders to keep stock for them, then deliver. Stock leaves the godown only when you record the delivery." : rep ? "The orders you submitted and where each one stands. The agency reviews, prepares and delivers them." : "Your orders and their progress."}
+      <PageHeader title={manage ? "Orders" : rep ? "Route orders" : "My orders"} subtitle={manage ? "Confirm orders to keep stock for them, then deliver. Stock leaves the godown only when you record the delivery." : rep ? "Orders for all shops, plus orders you submitted or are delivering. View only: the agency reviews and prepares them." : "Your orders and their progress."}
         actions={!manage && can("order:place") ? <LinkButton to="/create-bill" icon="cart">New order</LinkButton> : flow && can("order:create") ? <LinkButton to="/create-bill" icon="plus">Create Bill</LinkButton> : undefined} />
       {manage && <div style={{ marginBottom: 12 }}><Tabs value={view} onChange={setView} tabs={[{ value: "ORDERS", label: "Orders" }, { value: "RESERVATIONS", label: "Reserved stock" }]} /></div>}
       {view === "RESERVATIONS" && manage ? <Reservations /> : (
         <Card>
           <OrderFilters value={filters} manage={manage} rep={rep} flow={flow} onApply={f => { setFilters(f); setOffset(0); }} />
-          <div className="x-toolbar"><Segmented value={tab} onChange={t => { setTab(t); setOffset(0); }} options={[{ value: "OPEN", label: "Open" }, { value: "SUBMITTED", label: "New" }, { value: "DELIVERED", label: "Delivered" }, { value: "CANCELLED", label: "Cancelled" }, ...(flow ? [{ value: "REJECTED", label: "Rejected" }] : []), { value: "ALL", label: "All" }]} />
+          <div className="x-toolbar"><Segmented value={tab} onChange={t => { setTab(t); setOffset(0); }} options={[{ value: "OPEN", label: "Open" }, { value: "SUBMITTED", label: manage ? "Pending approval" : "New" }, ...(manage ? [{ value: "CONFIRMED", label: "Approved" }, { value: "INVOICED_TAB", label: "Invoiced" }] : []), { value: "DELIVERED", label: "Delivered" }, { value: "CANCELLED", label: "Cancelled" }, ...(flow ? [{ value: "REJECTED", label: "Rejected" }] : []), { value: "ALL", label: "All" }]} />
             {manage && <input className="x-input" aria-label="Search orders" placeholder="Search order or shop" value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} />}</div>
           {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : rows.length === 0 ? <EmptyState icon="cart" title="No orders here">{activeCount(filters) > 0 ? "No order matches these filters. Clear them to see everything." : !manage ? "Place your first order from the shop." : "Nothing to show."}</EmptyState> : (
-            <div className="x-table-wrap"><table className="x-table cards" aria-label="Orders"><thead><tr><th>Order</th>{manage && <th>Shop</th>}<th>Type</th><th className="num">Items</th><th className="num">Total</th><th>Status</th><th>Payment</th></tr></thead><tbody>
-              {rows.map((o: OrderRow) => <tr key={o.id}><td className="lead"><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div></td>{manage && <td data-label="Shop">{o.shopName}</td>}
-                <td data-label="Type">{TYPE_LABEL[o.orderType]}</td><td className="num" data-label="Items">{o.lineCount} · {o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces}/{o.pieces} pcs{o.deliveryProgress && <div className="muted small" data-testid="order-delivery-state">{DELIVERY_LABEL[o.deliveryProgress.status] ?? o.deliveryProgress.status}</div>}</td><td className="num strong" data-label="Total">{rupees(o.grandTotal)}</td><td data-label="Status"><StateBadge status={o.status} /></td><td data-label="Payment"><PaymentBadge status={o.paymentStatus} /></td></tr>)}
+            manage ? <Schedule rows={rows} /> :
+            <div className="x-table-wrap"><table className="x-table cards" aria-label="Orders"><thead><tr>{rep && <th>Shop</th>}<th>Order</th><th>Type</th><th className="num">Items</th><th className="num">Total</th><th>Status</th><th>Payment</th></tr></thead><tbody>
+              {rows.map((o: OrderRow) => <tr key={o.id}>{rep ? <><td className="lead" data-label="Shop"><div><Link to={`/orders/${o.id}`}><b>{o.shopName ?? "Unnamed shop"}</b></Link>{o.customerCode && <div className="muted small">{o.customerCode}</div>}{o.routeName && <div className="muted small">{o.routeName}</div>}</div></td>
+                <td data-label="Order"><div><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div></div></td></>
+                : <td className="lead"><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div></td>}
+                <td data-label="Type">{TYPE_LABEL[o.orderType]}</td><td className="num" data-label="Items">{o.lineCount} · {o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces}/{o.pieces} pcs{o.deliveryProgress && <div className="muted small" data-testid="order-delivery-state">{DELIVERY_LABEL[o.deliveryProgress.status] ?? o.deliveryProgress.status}</div>}</td><td className="num" data-label="Total"><OrderAmount o={o} /></td><td data-label="Status"><StateBadge status={o.status} /></td><td data-label="Payment"><PaymentBadge status={o.paymentStatus} /></td></tr>)}
             </tbody></table></div>)}
           {q.data && <Pager offset={offset} limit={LIMIT} total={q.data.total} onPage={setOffset} />}
         </Card>)}
     </>
+  );
+}
+
+/** The order total as the server works it out: the payable amount first, then the gross and the discount when there is one. */
+function OrderAmount({ o, big }: { o: OrderRow; big?: boolean }) {
+  const payable = o.payableAmount ?? o.finalAmount ?? o.grandTotal, gross = o.grossAmount ?? o.grandTotal, off = Number(o.discountAmount ?? 0);
+  const percent = "discountType" in o && o.discountType === "PERCENT" ? ` (${Number((o as { discountValue?: unknown }).discountValue)}%)` : "";
+  const roundOff = off > 0 ? Number(payable) - (Number(gross) - off) : 0;
+  return (
+    <div>
+      <b style={big ? { fontSize: 22 } : undefined}>{rupees(payable)}</b>
+      {off > 0 && <><div className="muted small">Gross {rupees(gross)}</div><div className="muted small">Discount{percent} − {rupees(o.discountAmount)}</div>
+        {Math.abs(roundOff) >= 0.005 && <div className="muted small">Round off {roundOff < 0 ? "−" : "+"} {rupees(Math.abs(roundOff).toFixed(2))}</div>}</>}
+    </div>
+  );
+}
+
+/** The agency's Order Schedule: who ordered what, the amounts, who approved it and the invoice. Every figure is the server's. */
+function Schedule({ rows }: { rows: OrderRow[] }) {
+  return (
+    <div className="x-table-wrap"><table className="x-table cards" aria-label="Orders"><thead><tr><th>Order</th><th>Shop</th><th>Products</th><th className="num">Amount</th><th>Approval</th><th>Invoice</th></tr></thead><tbody>
+      {rows.map(o => { const items = o.itemSummary ?? [];
+        return (
+          <tr key={o.id}>
+            <td className="lead"><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div><div className="muted small">{TYPE_LABEL[o.orderType]}</div>{(o.origin || o.createdByName) && <div className="muted small" data-testid="row-source">{sourceText(o)}</div>}</td>
+            <td data-label="Shop">{o.shopName}{o.customerPhone && <div className="small"><a href={`tel:${o.customerPhone}`}>{o.customerPhone}</a></div>}{o.routeName && <div className="muted small">{o.routeName}</div>}</td>
+            <td data-label="Products">{items.slice(0, 3).map((t, n) => <div key={n} className="small">{t}</div>)}{items.length > 3 && <div className="muted small">+{items.length - 3} more</div>}
+              <div className="muted small">{o.lineCount} · {o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces}/{o.pieces} pcs delivered</div></td>
+            <td className="num" data-label="Amount"><OrderAmount o={o} /></td>
+            <td data-label="Approval"><StateBadge status={o.status} />{o.confirmedByName && <div className="muted small">{o.confirmedByName}{o.confirmedAt ? ` · ${formatDateTime(o.confirmedAt)}` : ""}</div>}</td>
+            <td data-label="Invoice">{o.invoiceNumber ? <><div>{o.invoiceNumber}</div>{o.paymentStatus && <PaymentBadge status={o.paymentStatus} />}</> : <span className="muted small">Not invoiced</span>}</td>
+          </tr>); })}
+    </tbody></table></div>
   );
 }
 
@@ -77,6 +113,9 @@ function OrderProgress({ o, manage }: { o: OrderDetail; manage: boolean }) {
   );
 }
 
+const SOURCE: Record<string, string> = { CUSTOMER: "Customer order", OFFICE: "Office order", SALESMAN: "Salesman order" };
+const sourceText = (o: { origin?: string | null; createdByName?: string | null }) => [o.origin ? SOURCE[o.origin] ?? o.origin : null, o.createdByName ? `placed by ${o.createdByName}` : null].filter(Boolean).join(" · ");
+
 export function OrderDetailPage() {
   const { id = "" } = useParams(), can = useCan(), manage = can("order:manage"), toast = useToast(), refresh = useOrdersRefresh(), nav = useNavigate();
   const [cancelling, setCancelling] = useState(false), [fulfilling, setFulfilling] = useState(false), [rejecting, setRejecting] = useState(false), [approving, setApproving] = useState(false), flow = useOrderFlow();
@@ -88,12 +127,13 @@ export function OrderDetailPage() {
   const o = q.data, open = ["CONFIRMED", "INVOICED", "PARTIALLY_DELIVERED"].includes(o.status), mine = !manage, rep = mine && can("order:create");
   const canCancel = can("order:cancel") && (manage ? ["SUBMITTED", "CONFIRMED"].includes(o.status) : o.status === "SUBMITTED" && o.orderType === "CUSTOMER_ORDER");   // a salesman never cancels (the server refuses it too)
   const delivered = o.fulfilledPieces > 0;
-  const prep = flow && manage && o.orderType === "CUSTOMER_ORDER" && ["CONFIRMED", "INVOICED"].includes(o.status) && o.fulfilledPieces === 0;
+  const prep = !o.lockedAt && flow && manage && o.orderType === "CUSTOMER_ORDER" && ["CONFIRMED", "INVOICED"].includes(o.status) && o.fulfilledPieces === 0;
   const orderLinked = !!o.preparationStatus;   // an order in the preparation flow bills through its preparation, not through the generic invoice button
   return (
     <>
-      <PageHeader title={o.orderNumber} crumbs={[{ to: "/orders", label: can("order:place") ? "My orders" : manage ? "Orders" : "My submitted orders" }, { label: o.orderNumber }]} subtitle={<>{o.shopName} · {TYPE_LABEL[o.orderType]} · {formatDateTime(o.orderDate)}</>}
+      <PageHeader title={o.orderNumber} crumbs={[{ to: "/orders", label: can("order:place") ? "My orders" : manage ? "Orders" : "Route orders" }, { label: o.orderNumber }]} subtitle={<>{o.shopName}{o.customerPhone ? ` · ${o.customerPhone}` : ""}{o.routeName ? ` · ${o.routeName}` : ""} · {TYPE_LABEL[o.orderType]} · {formatDateTime(o.orderDate)}</>}
         actions={<span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
+          {manage && o.editable && <LinkButton variant="secondary" to={`/orders/${o.id}/edit`} icon="file">Edit order</LinkButton>}
           {manage && o.status === "SUBMITTED" && <Button icon="check" onClick={() => setApproving(true)}>Approve order</Button>}
           {manage && open && <Button icon="truck" onClick={() => setFulfilling(true)}>Record delivery</Button>}
           {manage && !orderLinked && !flow && ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && !o.invoice && <LinkButton variant="secondary" to={`/invoices/new?orderId=${o.id}`} icon="file">Create invoice</LinkButton>}
@@ -105,9 +145,14 @@ export function OrderDetailPage() {
         <Card>
           <div style={{ padding: 16, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
             <StateBadge status={o.status} />{o.sourceLocation && <Badge>{o.orderType === "FIELD_SALE" ? "Sold from" : "Kept at"} {o.sourceLocation}</Badge>}{o.invoice && <Link to={`/invoices/${o.invoice.id}`}><Badge tone="info">Invoice {o.invoice.invoiceNumber}</Badge></Link>}{o.deliveryProgress && (can("delivery:read") ? <Link to={`/deliveries/${o.deliveryProgress.deliveryId}`}>{deliveryBadge(o)}</Link> : deliveryBadge(o))}{o.orderType === "CUSTOMER_ORDER" && o.paymentStatus && <span data-testid="payment-status" className="muted small">Payment: <PaymentBadge status={o.paymentStatus} /></span>}
-            {!rep && <span style={{ marginLeft: "auto" }}>Total <b>{rupees(o.grandTotal)}</b></span>}
+            {!rep && <div style={{ marginLeft: "auto", textAlign: "right" }} data-testid="order-total"><span className="muted small">{Number(o.discountAmount ?? 0) > 0 ? "Payable" : "Total"}</span><OrderAmount o={o} big /></div>}
           </div>
           <OrderProgress o={o} manage={manage} />
+          {manage && (o.origin || o.createdByName) && <div style={{ padding: "0 16px 16px" }} className="muted small" data-testid="order-source">{sourceText(o)}</div>}
+          {o.replacesOrderNumber && <div style={{ padding: "0 16px 16px" }} className="muted small">Replaces {o.replacesOrderNumber}</div>}
+          {o.replacedByOrderNumber && <div style={{ padding: "0 16px 16px" }} className="muted small">Replaced by {o.replacedByOrderNumber}</div>}
+          {manage && o.status === "SUBMITTED" && o.pendingDiscountRequest && <div style={{ padding: "0 16px 16px" }}><Banner tone="warn">A {o.pendingDiscountRequest.discountType === "PERCENT" ? `${Number(o.pendingDiscountRequest.discountValue)}%` : rupees(o.pendingDiscountRequest.discountValue)} discount is waiting for the administrator, who applies it by approving the order.</Banner></div>}
+          {manage && o.staffNote && <div style={{ padding: "0 16px 16px" }} className="muted small">Internal note: {o.staffNote}</div>}
           {o.cancelReason && <div style={{ padding: "0 16px 16px" }}><Banner tone="danger">Cancelled: {o.cancelReason}</Banner></div>}
           {o.status === "REJECTED" && <div style={{ padding: "0 16px 16px" }}><Banner tone="danger">Rejected{o.rejectionReason ? `: ${o.rejectionReason}` : "."}</Banner></div>}
           {manage && o.internal?.internalRejectionNote && <div style={{ padding: "0 16px 16px" }} className="muted small">Internal note: {o.internal.internalRejectionNote}</div>}
@@ -123,6 +168,10 @@ export function OrderDetailPage() {
         {rep && <RepAmounts o={o} />}
         {prep && <PreparationCard key={`${o.id}:${o.billingRev ?? 0}:${o.preparationStatus ?? "none"}:${o.discountConfirmed ? 1 : 0}:${o.invoice?.id ?? ""}`} o={o} />}
         {!prep && <BillSummary o={o} />}
+        {manage && o.lockedAt && o.status !== "CANCELLED" && <ApprovedOrderCard o={o} />}
+        {!!o.editHistory?.length && <Card><CardHead title="Edit history" sub="Changes made before approval. Removed lines are kept here." />
+          <ul className="x-list" style={{ padding: 16 }}>{o.editHistory.map(h => <li key={h.at}><b>{new Date(h.at).toLocaleString("en-IN")}{h.by ? ` · ${h.by}` : ""}</b>
+            {h.entries.map(e => <div key={e} className="small">{e}</div>)}{h.entries.length === 0 && <div className="small muted">Notes only.</div>}</li>)}</ul></Card>}
         {o.fulfilments.length > 0 && <Card><CardHead title="Deliveries" /><ul className="x-list">{o.fulfilments.map(f => <li key={f.id}>{formatDateTime(f.createdAt)} · {f.pieces} pieces from {f.sourceLocation ?? f.sourceType.toLowerCase()} · {f.createdByName}</li>)}</ul></Card>}
         {manage && o.reservationEvents.length > 0 && <Card><CardHead title="Stock kept for this order" /><ul className="x-list">{o.reservationEvents.map(e => <li key={e.id}>{formatDateTime(e.createdAt)} · {e.event === "RESERVED" ? "Kept" : e.event === "RELEASED" ? "Released" : "Delivered"} {e.pieces} × {e.productName} · {e.createdByName}</li>)}</ul></Card>}
       </div>

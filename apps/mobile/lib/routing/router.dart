@@ -25,6 +25,7 @@ import '../features/common/common.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/inventory/ops_screens.dart';
 import '../features/inventory/stock_screens.dart';
+import '../features/orders/edit_order_screen.dart';
 import '../features/invoices/invoice_editor_screen.dart';
 import '../features/invoices/invoice_screens.dart';
 import '../features/orders/orders_screens.dart';
@@ -150,6 +151,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/shop', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['order:place'], child: ShopScreen()))),   // the customer's own Shop
           GoRoute(path: '/orders', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['order:read'], child: OrdersScreen()))),
           GoRoute(path: '/orders/new', redirect: (_, __) => '/create-bill', pageBuilder: (_, s) => _page(s, const SizedBox.shrink())),
+          GoRoute(path: '/orders/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:manage'], child: EditOrderScreen(key: ValueKey('edit-${s.pathParameters['id']}'), id: s.pathParameters['id']!)))),
           GoRoute(path: '/orders/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:read'], child: OrderDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/sales/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['sale:direct'], child: SaleScreen()))),
           GoRoute(path: '/customer-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['request:customer:create', 'request:review'], child: CustomerRequestsScreen()))),

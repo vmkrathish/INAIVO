@@ -57,6 +57,7 @@ import { ClosingPage } from "./features/orders/ClosingPage.tsx";
 import { InvoicesPage } from "./features/invoices/InvoicesPage.tsx";
 import { InvoiceDetailPage } from "./features/invoices/InvoiceDetailPage.tsx";
 import { InvoiceEditorPage } from "./features/invoices/InvoiceEditorPage.tsx";
+import { EditOrderPage } from "./features/orders/EditOrderPage.tsx";
 import { RoutesPage } from "./features/routes/RoutesPage.tsx";
 import { MyProfilePage } from "./features/auth/MyProfilePage.tsx";
 
@@ -206,6 +207,7 @@ export function App() {
         <Route path="orders" element={<Guard anyOf={["order:read"]}><OrdersPage /></Guard>} />
         <Route path="discount-requests" element={<Guard anyOf={["discount:approve"]}><DiscountRequestsPage /></Guard>} />
         <Route path="orders/new" element={<Navigate to="/create-bill" replace />} />
+        <Route path="orders/:id/edit" element={<Guard anyOf={["order:manage"]}><EditOrderPage /></Guard>} />
         <Route path="orders/:id" element={<Guard anyOf={["order:read"]}><OrderDetailPage /></Guard>} />
         <Route path="sales" element={<Navigate to="/create-bill" replace />} />
         <Route path="sales/new" element={<Guard anyOf={["sale:direct"]}><SalePage /></Guard>} />   {/* legacy Direct Route Sales: no role holds sale:direct unless the owner switches it on */}

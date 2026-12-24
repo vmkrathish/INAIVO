@@ -196,7 +196,28 @@ void main() {
       expect(find.textContaining('Direct route sales are switched off'), findsOneWidget);
       expect(find.text('Record sale'), findsNothing);
     });
-    testWidgets('a salesman\'s Orders screen is "My submitted orders": read-only, no money, no cancel', (t) async {
+    for (final view in const [('phone', 390.0), ('desktop', 1280.0)]) {
+      testWidgets('salesman order list on a ${view.$1}: the shop leads with its code and route, and opens the order', (t) async {
+        final server = SearchServer();
+        final row = {'id': 'o1', 'orderNumber': 'ORD-1', 'orderType': 'CUSTOMER_ORDER', 'status': 'SUBMITTED', 'shopName': 'Hill Shop With A Rather Long Trading Name', 'customerCode': 'CUS-0002', 'routeName': 'Hill Route',
+          'orderDate': '2026-12-16T05:00:00Z', 'lineCount': 1, 'pieces': 24, 'fulfilledPieces': 0, 'invoiceNumber': null};
+        server.routes['/orders'] = {'items': [row], 'total': 1};
+        server.routes['/orders/o1'] = {...row, 'items': [], 'fulfilments': [], 'reservationEvents': []};
+        size(t, view.$2, 900);
+        await t.pumpWidget(routedHost(salesWithCreate, server));
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        final shop = find.text('Hill Shop With A Rather Long Trading Name');
+        expect(shop, findsOneWidget);
+        expect(find.textContaining('CUS-0002'), findsOneWidget);
+        expect(find.textContaining('Hill Route'), findsOneWidget);
+        expect(t.getTopLeft(shop).dy, lessThanOrEqualTo(t.getTopLeft(find.text('ORD-1')).dy));
+        await t.tap(shop); await t.pumpAndSettle();
+        expect(find.text('ORD-1'), findsWidgets);
+        expect(find.text('Cancel order'), findsNothing);
+      });
+    }
+    testWidgets('a salesman\'s Orders screen is "Route orders": read-only, no money, no cancel', (t) async {
       final server = SearchServer();
       server.routes['/orders'] = {'items': [{'id': 'o1', 'orderNumber': 'ORD-1', 'orderType': 'CUSTOMER_ORDER', 'status': 'SUBMITTED', 'shopName': 'Hill Shop', 'orderDate': '2026-12-16T05:00:00Z', 'lineCount': 1, 'pieces': 24, 'fulfilledPieces': 0, 'invoiceNumber': null}], 'total': 1};
       server.routes['/orders/o1'] = {'id': 'o1', 'orderNumber': 'ORD-1', 'orderType': 'CUSTOMER_ORDER', 'status': 'SUBMITTED', 'shopName': 'Hill Shop', 'orderDate': '2026-12-16T05:00:00Z', 'lineCount': 1, 'pieces': 24, 'fulfilledPieces': 0, 'invoiceNumber': null,
@@ -204,7 +225,7 @@ void main() {
       size(t, 900, 1800);
       await t.pumpWidget(routedHost(salesWithCreate, server));
       await t.pumpAndSettle();
-      expect(find.text('My submitted orders'), findsWidgets);
+      expect(find.text('Route orders'), findsWidgets);
       expect(find.text('ORD-1'), findsOneWidget);
       expect(find.text('Total'), findsNothing);
       expect(find.textContaining('₹'), findsNothing);

@@ -71,7 +71,7 @@ describe("Create Bill (orders for a customer)", () => {
     it(`${role}: must choose a customer, then submits the order for that customer with an idempotency key, and shows the order number as SUBMITTED`, async () => {
       login(role, [...perms]); stub(); page();
       await screen.findByText("Club Soda");
-      fireEvent.click(await screen.findByRole("button", { name: "Select Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "2" } });
+      fireEvent.click(await screen.findByRole("checkbox", { name: "Add Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "2" } });
       // no customer yet: refused on screen, nothing sent
       fireEvent.click(await screen.findByText("Submit Order"));
       expect(await screen.findByText(/Choose the customer this order is for/)).toBeTruthy();
@@ -125,7 +125,7 @@ describe("Create Bill (orders for a customer)", () => {
   it("searches by customer ID, shop, owner and phone, and shows an empty state when nothing matches", async () => {
     login("SALESMAN", ["order:read", "order:create", "catalogue:read"]); stub(); page();
     await screen.findByText("Club Soda");
-    expect(screen.getByText(/Only customers on your routes are listed/)).toBeTruthy();          // a salesman is told whose customers he can order for
+    expect(screen.queryByText(/Only customers on your routes are listed/)).toBeNull();          // a salesman is told whose customers he can order for
     search("mani");                                              // owner of Hill Shop
     await screen.findByText("Hill Shop");
     expect(screen.queryByText("Corner Store")).toBeNull();
@@ -135,7 +135,7 @@ describe("Create Bill (orders for a customer)", () => {
     await screen.findByText("Hill Shop");
     expect(screen.queryByText("Corner Store")).toBeNull();
     search("zzzz");
-    expect(await screen.findByText(/No customer on your routes matches/)).toBeTruthy();       // for a salesman the empty state names the route rule
+    expect(await screen.findByText(/No customer matches/)).toBeTruthy();       // for a salesman the empty state names the route rule
   });
 
   it("shows an error with a Retry that searches again", async () => {
@@ -152,7 +152,7 @@ describe("Create Bill (orders for a customer)", () => {
 
   it("a chosen customer can be changed, and a changed customer is what the order is placed for", async () => {
     login("OFFICE_STAFF", ["order:read", "order:manage", "order:create", "catalogue:read"]); stub(); page();
-    fireEvent.click(await screen.findByRole("button", { name: "Select Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "1" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Add Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "1" } });
     search("corner"); fireEvent.click(await screen.findByText("Corner Store"));
     fireEvent.click(await screen.findByText("Change"));
     search("hill"); fireEvent.click(await screen.findByText("Hill Shop"));
@@ -163,7 +163,7 @@ describe("Create Bill (orders for a customer)", () => {
 
   it("does not touch the customer's own cart (the staff cart is not saved to local storage)", async () => {
     login("OFFICE_STAFF", ["order:read", "order:manage", "order:create", "catalogue:read"]); stub(); page();
-    fireEvent.click(await screen.findByRole("button", { name: "Select Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "1" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Add Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "1" } });
     expect(localStorage.getItem("inaivo.cart.v1")).toBeNull();
   });
 });

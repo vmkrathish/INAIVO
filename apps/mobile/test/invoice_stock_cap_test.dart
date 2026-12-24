@@ -2,15 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/features/invoices/invoice_editor_screen.dart';
 import 'role_parity_test.dart' show Server, adminUser, host, size;
-import 'invoice_editor_test.dart' show shop, product;
+import 'invoice_editor_test.dart' show shop, product, catalogueRow;
 
 /// Create Bill hard cap on Flutter: the boxes are rewritten to the available maximum, per the product's own pack size (mirrors the web tests).
 Future<void> open(WidgetTester t, int per, int stock) async {
   size(t, 420, 3000);
-  final s = Server({'/invoices/lookup/customers': [shop], '/invoices/lookup/products': [{...product, 'piecesPerCase': per, 'sellablePieces': stock}], '/routes': [], '/inventory/vehicles': []});
+  final s = Server({'/invoices/lookup/customers': [shop], '/orders/flow': {'enabled': true}, '/orders/catalogue': [catalogueRow({...product, 'piecesPerCase': per, 'sellablePieces': stock})], '/routes': [], '/inventory/vehicles': []});
   await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
-  await t.enterText(find.byType(TextField).at(1), 'coke'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-  await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
+  await t.ensureVisible(find.byKey(const Key('select-p1'))); await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
   await t.ensureVisible(find.byKey(const Key('cases-field')));
 }
 String cases(WidgetTester t) => t.widget<TextField>(find.byKey(const Key('cases-field'))).controller!.text;
@@ -50,7 +49,6 @@ void main() {
   });
   testWidgets('the amount follows the corrected quantity', (t) async {
     await open(t, 12, 600);                                      // stock: 50 cases at ₹480 a case
-    await t.enterText(find.byKey(const Key('case-rate-field')), '480'); await t.pump();
     await type(t, '500000', '');
     expect(cases(t), '50'); expect(find.textContaining('24,000.00'), findsWidgets);
   });

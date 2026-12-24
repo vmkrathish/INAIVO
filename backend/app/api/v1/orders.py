@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Response
@@ -8,7 +9,7 @@ from app.api.deps import require, require_any
 from app.core.db import get_db
 from app.core.errors import AppError, bad_request, forbidden
 from app.schemas.common import to_camel_dict
-from app.schemas.orders import (CancelIn, ClosingCreate, ClosingReview, ConfirmIn, DiscountDecisionIn, DiscountIn, DiscountRequestIn, FulfilIn, OrderCreate, OrderDraftIn, OrderDraftSubmit, OrderDraftUpdate, OrderForCustomerCreate, PrepareIn, RejectIn, ReturnCreate,
+from app.schemas.orders import (OrderEditIn, ReplaceIn, CancelIn, ClosingCreate, ClosingReview, ConfirmIn, DiscountDecisionIn, DiscountIn, DiscountRequestIn, FulfilIn, OrderCreate, OrderDraftIn, OrderDraftSubmit, OrderDraftUpdate, OrderForCustomerCreate, PrepareIn, RejectIn, ReturnCreate,
                                 ReturnResolve, RevIn, SaleCreate)
 from app.security.principal import Principal
 from app.services import customer_dashboard as cust_dash
@@ -27,9 +28,9 @@ def out(value):
 
 # ---- catalogue for ordering (customer) and selling (salesman) ------------------------------------------------------------------------------------------------
 @router.get("/orders/catalogue")
-def order_catalogue(search: str | None = Query(default=None, max_length=100), in_stock_only: bool = Query(default=True, alias="inStockOnly"), limit: int = Query(default=200, ge=1, le=500),
+def order_catalogue(search: str | None = Query(default=None, max_length=100), in_stock_only: bool = Query(default=True, alias="inStockOnly"), limit: int = Query(default=200, ge=1, le=500), offset: int = Query(default=0, ge=0),
                     principal: Principal = Depends(require("catalogue:read")), db: Session = Depends(get_db)):
-    return out(svc.order_catalogue(db, principal, search=search, in_stock_only=in_stock_only, limit=limit))
+    return out(svc.order_catalogue(db, principal, search=search, in_stock_only=in_stock_only, limit=limit, offset=offset))
 
 
 @router.get("/customer/dashboard")
@@ -229,7 +230,30 @@ def cancel_order(order_id: UUID, body: CancelIn, principal: Principal = Depends(
 
 @router.post("/orders/{order_id}/confirm")
 def confirm_order(order_id: UUID, body: ConfirmIn, principal: Principal = Depends(require("order:manage")), db: Session = Depends(get_db)):
+    if body.discount is not None or prep.lock_applies(db, order_id):   # with E1 installed every approval of a customer order goes through approve(), which locks it
+        return out(prep.approve(db, principal, order_id, body.godown_id, body.note, body.discount))
     return out(svc.confirm_order(db, principal, order_id, body.godown_id, body.note))
+
+
+@router.post("/orders/{order_id}/edit-preview")
+def edit_preview(order_id: UUID, body: OrderEditIn, principal: Principal = Depends(require("order:manage")), db: Session = Depends(get_db)):
+    return out(prep.edit_preview(db, order_id, body))
+
+
+@router.put("/orders/{order_id}")
+def edit_order(order_id: UUID, body: OrderEditIn, principal: Principal = Depends(require("order:manage")), db: Session = Depends(get_db)):
+    return out(prep.edit_submitted(db, principal, order_id, body))
+
+
+@router.post("/orders/{order_id}/replace", status_code=201)
+def replace_order(order_id: UUID, body: ReplaceIn, principal: Principal = Depends(require("order:manage")), db: Session = Depends(get_db)):
+    return out(prep.replace(db, principal, order_id, body.reason))
+
+
+@router.get("/orders/{order_id}/approval-preview")
+def approval_preview(order_id: UUID, type: str = Query(default="NONE", pattern="^(NONE|DEFAULT|PERCENT|FIXED)$"), value: Decimal = Query(default=Decimal("0"), ge=0, le=100_000_000),
+                     principal: Principal = Depends(require("order:manage")), db: Session = Depends(get_db)):
+    return out(prep.approval_preview(db, order_id, type, value))
 
 
 @router.post("/orders/{order_id}/invoice")
@@ -246,13 +270,14 @@ def fulfil_order(order_id: UUID, body: FulfilIn, key: str = _KEY, principal: Pri
 
 
 # ---- salesman sales ------------------------------------------------------------------------------------------------------------------------------------------
+# The two reads below are view-only ("sale:view"): the salesman dashboard and the shop list of the location request use them even while Direct Route Sales are off.
 @router.get("/sales/dashboard")
-def sales_dashboard(principal: Principal = Depends(require("sale:direct")), db: Session = Depends(get_db)):
+def sales_dashboard(principal: Principal = Depends(require("sale:view")), db: Session = Depends(get_db)):
     return out(svc.sales_dashboard(db, principal))
 
 
 @router.get("/sales/customers")
-def sale_customers(search: str | None = Query(default=None, max_length=100), _: Principal = Depends(require("sale:direct")), db: Session = Depends(get_db)):
+def sale_customers(search: str | None = Query(default=None, max_length=100), _: Principal = Depends(require("sale:view")), db: Session = Depends(get_db)):
     return out(svc.sale_customers(db, search))
 
 

@@ -9,6 +9,7 @@ import re
 import uuid
 from decimal import Decimal
 
+import pytest
 from tests.conftest import osql
 from tests.test_zz_b1_common_order_path import body, create
 from tests.test_zz_b2_order_visibility import COST_LIKE, all_keys, lifecycle_order
@@ -112,6 +113,7 @@ def test_a_salesman_is_offered_and_may_order_only_for_customers_on_his_route(cli
     assert create(client, world, "cust_user2", None).status_code == 201                      # a customer still orders for his own account
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_a_customer_on_a_route_the_salesman_does_not_work_is_not_eligible(client, world, flow_on):
     world.stock(world.product, 500)
     other = osql("insert into routes (route_name, route_code) values ('Other route', :c) returning id", c="O" + uuid.uuid4().hex[:8].upper())[0][0]
@@ -120,6 +122,7 @@ def test_a_customer_on_a_route_the_salesman_does_not_work_is_not_eligible(client
     assert str(world.cust2) not in picker_ids(client, world, "salesman", code_of(world.cust2))
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_the_assignment_dates_and_customer_status_decide_eligibility(client, world, flow_on):
     world.stock(world.product, 500)
     assert create(client, world, "salesman", world.cust1).status_code == 201
@@ -134,6 +137,7 @@ def test_the_assignment_dates_and_customer_status_decide_eligibility(client, wor
     assert create(client, world, "office", world.cust1).status_code in (403, 409, 422)                                                                  # nor to staff
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_an_ALL_routes_assignment_reaches_every_customer_that_has_a_current_route_and_still_not_one_without(client, world, flow_on):
     world.stock(world.product, 500)
     other = osql("insert into routes (route_name, route_code) values ('Far route', :c) returning id", c="F" + uuid.uuid4().hex[:8].upper())[0][0]
@@ -146,6 +150,7 @@ def test_an_ALL_routes_assignment_reaches_every_customer_that_has_a_current_rout
     assert create(client, world, "salesman", world.cust2).status_code == 403
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_the_eligibility_rule_is_the_database_rule_so_a_direct_call_cannot_bypass_it(client, world, flow_on):
     world.stock(world.product, 500)
     from tests.conftest import app_conn, run
@@ -164,3 +169,22 @@ def test_the_order_catalogue_carries_each_products_picture_reference_for_every_r
         rows = r.json()
         assert rows and all("imageFileId" in p for p in rows), who                      # null when the product has no picture; never a URL or a price field the role may not see
         assert not any(k in p for p in rows for k in ("costPrice", "unitCost", "margin")), who
+
+
+def test_the_order_catalogue_pages_through_every_product_without_gaps_or_repeats(client, world, flow_on):
+    def page(**q):
+        r = get(client, world, "admin", "/orders/catalogue", inStockOnly="false", **q)
+        assert r.status_code == 200, r.text
+        return [p["productId"] for p in r.json()]
+    def walk(size):
+        seen, offset = [], 0
+        while True:
+            chunk = page(limit=size, offset=offset)
+            seen += chunk
+            if len(chunk) < size:
+                return seen
+            offset += size
+    everything = walk(500)          # the shared test database can hold more products than one page
+    assert len(set(everything)) == len(everything)
+    assert walk(7) == everything
+    assert page(limit=7, offset=len(everything)) == []

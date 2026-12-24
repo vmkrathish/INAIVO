@@ -68,7 +68,7 @@ const SALES = ["order:read", "order:create", "catalogue:read"];
 const CUSTOMER = ["order:read", "order:place", "order:cancel", "catalogue:read"];
 const addProduct = async (name: string, cases?: string, pieces?: string) => {
   // The workspace is multi-select: select the product card, then type its quantities in the cart table.
-  fireEvent.click(await screen.findByRole("button", { name: `Select ${name}` }));
+  fireEvent.click(await screen.findByLabelText(new RegExp(`^(Select|Add) ${name}$`)));
   if (cases !== undefined) fireEvent.change(await screen.findByLabelText(`Cases of ${name}`), { target: { value: cases } });
   if (pieces !== undefined) fireEvent.change(screen.getByLabelText(`Loose pieces of ${name}`), { target: { value: pieces } });
 };
@@ -267,7 +267,7 @@ describe("navigation and the Orders screen", () => {
   it("a salesman gets his own submitted orders, with no management or cancel action and no money; staff keep the full Orders screen", async () => {
     hideMoney = true; login("SALESMAN", SALES); stub();
     wrap(<Routes><Route path="/orders" element={<OrdersPage />} /></Routes>, "/orders");
-    expect(await screen.findByText("My submitted orders")).toBeTruthy();
+    expect(await screen.findByText("Route orders")).toBeTruthy();
     expect(await screen.findByText("ORD-2612-00050")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /cancel order/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /confirm/i })).toBeNull();
@@ -276,6 +276,26 @@ describe("navigation and the Orders screen", () => {
     cleanup(); useAuth.getState().clear(); hideMoney = false; login("OFFICE_STAFF", STAFF); stub();
     wrap(<Routes><Route path="/orders" element={<OrdersPage />} /></Routes>, "/orders");
     expect(await screen.findByRole("heading", { name: "Orders" })).toBeTruthy();
+  });
+});
+
+describe("salesman order list: the shop leads", () => {
+  it("shows the shop with its code and route, and the shop name opens the order; the same markup is the phone card", async () => {
+    hideMoney = true; login("SALESMAN", SALES); stub();
+    const row = { id: U(50), orderNumber: "ORD-2612-00050", orderType: "CUSTOMER_ORDER", status: "SUBMITTED", orderDate: "2026-12-16T05:00:00Z", customerId: U(70), shopName: "Hill Shop", customerCode: "CUS-0002",
+      routeName: "Hill Route", salesmanId: null, salesmanName: null, lineCount: 1, pieces: 24, fulfilledPieces: 0, invoiceNumber: null };
+    (globalThis.fetch as unknown as { mockImplementation: (f: (u: unknown) => Promise<Response>) => void }).mockImplementation(async url => {
+      const u = String(url).replace(/^.*\/api\/v1/, "");
+      return u.startsWith("/orders/flow") ? json({ enabled: true }) : json({ items: [row], total: 1 });
+    });
+    wrap(<Routes><Route path="/orders" element={<OrdersPage />} /></Routes>, "/orders");
+    const link = await screen.findByRole("link", { name: "Hill Shop" });
+    expect(link.getAttribute("href")).toBe(`/orders/${U(50)}`);
+    const cell = link.closest("td")!;
+    expect(cell.className).toContain("lead");                                   // the card title on a phone (styles.css .x-table.cards)
+    expect(cell.textContent).toContain("CUS-0002"); expect(cell.textContent).toContain("Hill Route");
+    expect(screen.getAllByRole("columnheader")[0].textContent).toBe("Shop");
+    expect(screen.getByRole("table", { name: "Orders" }).className).toContain("cards");
   });
 });
 

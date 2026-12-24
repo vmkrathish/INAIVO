@@ -40,12 +40,12 @@ export function CustomerSearch({ value, onChange }: { value: PickedCustomer | nu
     <div className="x-field">
       <label className="x-label" htmlFor="customer-search">Order for <span aria-hidden="true">*</span></label>
       {choices.length > 0 && <select aria-label="Route" className="x-input" style={{ marginBottom: 6 }} value={route} onChange={e => setRoute(e.target.value)}>
-        <option value="">All routes{rep ? " (yours)" : ""}</option>{choices.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
+        <option value="">All routes</option>{choices.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
       <input id="customer-search" className="x-input" type="search" autoComplete="off" placeholder="Search by customer ID, shop name, owner or phone" value={text} onChange={e => setText(e.target.value)} />
-      {!long ? <small className="muted">Type at least {MIN_SEARCH} characters of the customer ID, shop name, owner or phone number.{rep ? " Only customers on your routes are listed." : ""}</small>
+      {!long ? <small className="muted">Type at least {MIN_SEARCH} characters of the customer ID, shop name, owner or phone number.</small>
         : (typing && !route) || (!ready && !route) || q.isLoading ? <small className="muted" role="status">Searching…</small>
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
-        : rows.length === 0 ? <small className="muted" role="status">{rep ? `No customer on your routes matches “${term}”. If the shop is not on your route, ask the office to place the order.` : `No customer matches “${term}”. Check the spelling or try the phone number.`}</small>
+        : rows.length === 0 ? <small className="muted" role="status">{`No customer matches “${term}”. Check the spelling or try the phone number.`}</small>
         : <ul className="x-list" aria-label="Matching customers" style={{ maxHeight: 240, overflow: "auto", margin: "6px 0 0", padding: 0, listStyle: "none" }}>
           {rows.map(c => <li key={c.id}><button type="button" className="x-input" style={{ width: "100%", textAlign: "left", cursor: "pointer" }} onClick={() => onChange(c)}>
             <b>{c.shopName}</b> <span className="muted small">{c.customerCode ? `${c.customerCode} · ` : ""}{c.ownerName} · {c.city} · {c.phone}</span></button></li>)}

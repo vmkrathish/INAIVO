@@ -20,7 +20,7 @@ let order: Record<string, unknown> = base();
 const stub = () => { calls.length = 0; vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
   const u = String(url).replace(/^.*\/api\/v1/, ""), method = String(init?.method ?? "GET");
   calls.push({ url: u, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-  return u.startsWith("/orders/flow") ? json({ enabled: true }) : json(order);
+  return u.startsWith("/orders/flow") ? json({ enabled: true }) : u.includes("/approval-preview") ? json({ subtotal: "240.00", discountType: null, discountValue: null, discountAmount: "0", finalAmount: "240", defaultDiscountType: null, defaultDiscountValue: null, stock: [{ productName: "Cola", orderedPieces: 24, availablePieces: 100, enough: true, unpriced: false }] }) : json(order);
 }); };
 const page = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={[`/orders/${U(50)}`]}>
   <Routes><Route path="/orders/:id" element={<OrderDetailPage />} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
@@ -38,9 +38,11 @@ describe("order review by role", () => {
     expect(await screen.findByText("Approve this order")).toBeTruthy();
     order = base({ status: "CONFIRMED" });
     fireEvent.change(screen.getByLabelText(/Note/), { target: { value: "checked" } });
+    await waitFor(() => expect((screen.getAllByRole("button", { name: "Approve order" }).pop() as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByLabelText("Stock check").textContent).toContain("24 pieces ordered, 100 available");
     fireEvent.click(screen.getAllByRole("button", { name: "Approve order" }).pop()!);
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === `/orders/${U(50)}/confirm`)).toBe(true));
-    expect(calls.find(c => c.method === "POST")!.body).toEqual({ note: "checked" });
+    expect(calls.find(c => c.method === "POST")!.body).toEqual({ note: "checked", discount: { mode: "NONE" } });
   });
 
   it("the progress strip names who approved and when for staff, and only the steps for a customer", async () => {
@@ -79,5 +81,63 @@ describe("order review by role", () => {
     order = base({ status: "INVOICED", confirmedAt: "2026-12-16T06:30:00Z", invoice: { id: U(7), invoiceNumber: "INV-1", status: "ISSUED", invoiceDate: "2026-12-16" } });
     login("CUSTOMER", CUSTOMER); stub(); page();
     expect((await screen.findByLabelText("Order progress")).textContent).toContain("✓ Invoice issued");
+  });
+});
+
+describe("approval with a discount", () => {
+  it("shows the server's payable amount and sends the chosen discount; office staff are told it needs the administrator", async () => {
+    login("OFFICE_STAFF", STAFF); stub(); page();
+    fireEvent.click(await screen.findByRole("button", { name: "Approve order" }));
+    fireEvent.click(screen.getByRole("button", { name: "Percent (%)" }));
+    fireEvent.change(screen.getByLabelText("Discount percent"), { target: { value: "5" } });
+    expect(screen.getByText(/needs the administrator's approval/)).toBeTruthy();
+    expect((await screen.findByTestId("approval-amounts")).textContent).toContain("Payable if approved");
+    await waitFor(() => expect((screen.getAllByRole("button", { name: "Approve order" }).pop() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve order" }).pop()!);
+    await waitFor(() => expect(calls.some(c => c.method === "POST")).toBe(true));
+    expect(calls.find(c => c.method === "POST")!.body).toEqual({ discount: { mode: "PERCENT", value: "5" } });
+  });
+
+  it.each([["PERCENT", "10.00", "24.00", "216.00", "Discount (10%)"], ["FIXED", "50.00", "50.00", "190.00", "Discount −"]])("the header total is the payable amount after a %s discount, with gross and discount below", async (type, value, off, payable, label) => {
+    login("OFFICE_STAFF", STAFF); order = base({ status: "CONFIRMED", discountType: type, discountValue: value, discountAmount: off, finalAmount: payable, grossAmount: "240.00", payableAmount: payable }); stub(); page();
+    const total = await screen.findByTestId("order-total");
+    expect(total.querySelector("b")!.textContent).toContain(payable);
+    expect(total.textContent).toContain("Gross");
+    expect(total.textContent).toContain(label);
+  });
+
+  it("with no discount the header total is the gross amount and shows no breakdown", async () => {
+    login("OFFICE_STAFF", STAFF); order = base({ grossAmount: "240.00", payableAmount: "240.00" }); stub(); page();
+    const total = await screen.findByTestId("order-total");
+    expect(total.querySelector("b")!.textContent).toContain("240.00");
+    expect(total.textContent).not.toContain("Discount");
+  });
+});
+
+describe("edit before approval, locked after it", () => {
+  it("staff get Edit order only while the server says the order is editable, with its source", async () => {
+    order = base({ editable: true, lockedAt: null, origin: "CUSTOMER", createdByName: "Shop Owner", billingRev: 0 });
+    login("ADMIN", STAFF); stub(); page();
+    expect((await screen.findByRole("link", { name: /Edit order/ })).getAttribute("href")).toBe(`/orders/${U(50)}/edit`);
+    expect(screen.getByTestId("order-source").textContent).toBe("Customer order · placed by Shop Owner");
+    expect(screen.queryByText("Approved order")).toBeNull();
+  });
+
+  it("an approved order offers only the invoice or cancel-and-replace, even to the administrator", async () => {
+    order = base({ status: "CONFIRMED", editable: false, lockedAt: "2026-12-16T06:30:00Z", preparationStatus: "PREPARED", discountConfirmed: true, billingRev: 4 });
+    login("ADMIN", [...STAFF, "discount:approve", "invoice:manage"]); stub(); page();
+    expect(await screen.findByText("Approved order")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Issue invoice/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel and replace" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Edit order/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Change quantities|Start preparation|Confirm discount/ })).toBeNull();
+  });
+
+  it("a customer never sees the edit or approved-order controls", async () => {
+    order = base({ status: "CONFIRMED", lockedAt: "2026-12-16T06:30:00Z" });
+    login("CUSTOMER", CUSTOMER); stub(); page();
+    expect(await screen.findByText("ORD-2612-00050")).toBeTruthy();
+    expect(screen.queryByText("Approved order")).toBeNull();
+    expect(screen.queryByRole("link", { name: /Edit order/ })).toBeNull();
   });
 });

@@ -80,6 +80,23 @@ void main() {
     expect(find.text('Filters'), findsOneWidget);
   });
 
+  testWidgets('the staff schedule shows contact, products, discount and approver, and the Invoiced tab asks for issued invoices', (t) async {
+    size(t, 1400, 2400);
+    final s = api(items: const [{'id': 'o1', 'orderNumber': 'ORD-9', 'orderType': 'CUSTOMER_ORDER', 'status': 'CONFIRMED', 'orderDate': '2026-12-20', 'shopName': 'Hill Stores', 'grandTotal': '1000.00', 'discountAmount': '100.00',
+      'finalAmount': '900.00', 'customerPhone': '9000000001', 'routeName': 'North', 'itemSummary': ['Soda: 2 × Case'], 'confirmedByName': 'Office One', 'lineCount': 1, 'pieces': 24, 'fulfilledPieces': 0}]);
+    await t.pumpWidget(host(const OrdersScreen(), officeUser, s));
+    await t.pumpAndSettle();
+    expect(find.textContaining('9000000001 · North'), findsOneWidget);
+    expect(find.text('Soda: 2 × Case'), findsOneWidget);
+    expect(find.textContaining('Gross '), findsOneWidget);
+    expect(find.textContaining('Approved by Office One'), findsOneWidget);
+    expect(find.text('Pending approval'), findsOneWidget);
+    await t.tap(find.text('Invoiced'));
+    await t.pumpAndSettle();
+    expect(lists(s).last['invoiceStatus'], 'ISSUED');
+    expect(lists(s).last.containsKey('status'), isFalse);
+  });
+
   testWidgets('a backwards date range is refused and Apply is disabled', (t) async {
     size(t, 800, 3000);
     await t.pumpWidget(MaterialApp(home: Scaffold(body: OrderFilterSheet(current: const {'dateFrom': '2026-12-16', 'dateTo': '2026-12-01'}, manage: true, rep: false, flow: true))));

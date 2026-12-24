@@ -144,7 +144,7 @@ def test_customer_balance_and_credit_come_from_other_issued_invoices(client, wor
 
 # ======================================= 2. drafts, numbering, issue =====================================================================================
 
-def test_order_invoice_draft_is_idempotent_editable_and_never_touches_stock(client, world, agency):
+def test_order_invoice_draft_is_idempotent_locked_to_the_approval_and_never_touches_stock(client, world, agency):
     stock_godown(client, world, 90)
     o = order(client, world, cases=3).json()
     confirm(client, world, o["id"])
@@ -158,18 +158,9 @@ def test_order_invoice_draft_is_idempotent_editable_and_never_touches_stock(clie
     assert d["orderNumber"] and d["sourceType"] == "ORDER" and d["grandTotal"] == "900.00" and d["lines"][0]["orderItemId"] and d["lines"][0]["ratePerCase"] == "300.00"
     assert osql("select status from orders where id = :o", o=o["id"])[0][0] == "CONFIRMED"   # a draft does not move the order
     item = d["lines"][0]["orderItemId"]
-    saved = client.put(f"{API}/invoices/{d['id']}", headers=H(client, world, "office"),
-                       json={"lines": [L(world.product, cases=2, rate="310.00", order_item=item), L(world.product, cases=1, line_type="COMPLEMENTARY")], "vehicleNumber": "TN 52 L 1392",
-                             "notes": "Deliver before noon", "expectedUpdatedAt": d["updatedAt"]})
-    assert saved.status_code == 200, saved.text
-    s = saved.json()
-    assert s["grandTotal"] == "620.00" and s["vehicleNumber"] == "TN 52 L 1392" and len(s["lines"]) == 2
-    stale = client.put(f"{API}/invoices/{d['id']}", headers=H(client, world, "office"), json={"vehicleNumber": "X", "expectedUpdatedAt": d["updatedAt"]})
-    assert stale.status_code == 409 and stale.json()["code"] == "STALE_DRAFT"
-    over = client.put(f"{API}/invoices/{d['id']}", headers=H(client, world, "office"), json={"lines": [L(world.product, cases=4, rate="300.00", order_item=item)]})
-    assert over.status_code == 409 and "ordered" in over.json()["message"]               # cannot invoice more than was ordered
-    loose = client.put(f"{API}/invoices/{d['id']}", headers=H(client, world, "office"), json={"lines": [L(world.product, cases=1, rate="300.00")]})
-    assert loose.status_code == 409                                                       # order invoices keep their lines tied to the order
+    changed = client.put(f"{API}/invoices/{d['id']}", headers=H(client, world, "admin"),
+                         json={"lines": [L(world.product, cases=2, rate="310.00", order_item=item)], "expectedUpdatedAt": d["updatedAt"]})
+    assert changed.status_code == 409 and changed.json()["code"] == "ORDER_APPROVED"       # the approved quantities and price cannot be changed through the draft either
     done = issue(client, world, d["id"])
     assert done.status_code == 200, done.text
     assert bal(world.godown, world.product) == before                                     # issuing deducts nothing, and does not reserve again

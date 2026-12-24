@@ -72,13 +72,15 @@ def test_a_salesman_cannot_reach_any_discount_request_or_configuration_endpoint(
     assert osql("select discount_type, discount_amount from orders where id = :o", o=oid)[0] == ("PERCENT", 60)      # nothing changed by those attempts
 
 
-def test_a_salesman_reads_only_orders_he_submitted_not_other_peoples(client, world, flow_on):
+def test_a_salesman_reads_the_orders_of_route_shops_and_no_other_shops(client, world, flow_on):
     world.stock(world.product, 500)
     staff_order = create(client, world, "office", world.cust1).json()["id"]
     mine = create(client, world, "salesman", world.cust1).json()["id"]
-    assert get(client, world, "salesman", f"/orders/{staff_order}").status_code in (403, 404)
+    elsewhere = create(client, world, "office", world.cust2).json()["id"]          # cust2 is on no route he works
+    assert get(client, world, "salesman", f"/orders/{staff_order}").status_code == 200
+    assert get(client, world, "salesman", f"/orders/{elsewhere}").status_code == 404
     ids = [o["id"] for o in get(client, world, "salesman", "/orders", limit=200).json()["items"]]
-    assert mine in ids and staff_order not in ids
+    assert mine in ids and staff_order in ids and elsewhere not in ids
 
 
 def test_a_customer_reads_only_his_own_orders_and_never_staff_internals(client, world, flow_on):

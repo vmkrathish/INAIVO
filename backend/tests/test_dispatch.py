@@ -250,6 +250,7 @@ def test_roles_are_enforced_by_the_api(client, world, setup):
         assert client.post(f"{API}/dispatches/{d['id']}/cancel", headers=H(client, world, who), json={"reason": "not needed"}).status_code == code
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_a_salesman_sees_only_his_own_shops_and_his_own_vehicles_dispatches(client, world, setup):
     s = setup
     mine = create(client, world, ids(s, "A"), world.vehicle).json()      # world.vehicle is assigned to world.salesman; shop A is on a route he does not serve unless assigned

@@ -45,7 +45,7 @@ create unique index if not exists uq_order_discount_one_pending on order_discoun
 create index if not exists ix_order_discount_requests_order on order_discount_requests (order_id, created_at desc);
 alter table order_discount_requests enable row level security;
 drop policy if exists staff_select on order_discount_requests;
-create policy staff_select on order_discount_requests for select using (app_is_admin() or requested_by = app_user_id());   -- customers and salesmen read nothing here
+create policy staff_select on order_discount_requests for select to inaivo_app using (app_is_admin() or requested_by = app_user_id());   -- customers and salesmen read nothing here
 revoke all on order_discount_requests from public;
 grant select on order_discount_requests to inaivo_app;                                                                      -- writes happen only inside the functions below
 

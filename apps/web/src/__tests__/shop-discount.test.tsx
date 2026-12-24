@@ -14,7 +14,7 @@ const U = "00000000-0000-4000-8000-0000000000";
 const id = (n: number) => `${U}${String(n).padStart(2, "0")}`;
 const base = { id: id(1), fullName: "Test Person", email: null, phone: "9000000000", mustChangePassword: false };
 const as = (u: { role: string; permissions: string[] }) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: { ...base, ...u } as never });
-const OFFICE = { role: "OFFICE_STAFF", permissions: ["invoice:read", "invoice:manage", "agency:read"] };
+const OFFICE = { role: "OFFICE_STAFF", permissions: ["invoice:read", "invoice:manage", "agency:read", "order:create"] };   // as the server grants them
 const CUSTOMER = { role: "CUSTOMER", permissions: ["invoice:read"] };
 const mount = (ui: React.ReactNode, at = "/") => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={[at]}>{ui}</MemoryRouter></ToastProvider></QueryClientProvider>);
 
@@ -86,7 +86,7 @@ describe("invoice editor: discount belongs to order-to-invoice conversion, not C
     open(draft({ sourceType: "MANUAL", orderId: null })); await screen.findByLabelText("Cases for Bisleri 1L");
     expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull(); cleanup();
     as(OFFICE); serve(() => null); mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new");
-    expect(await screen.findByRole("heading", { name: "New manual invoice" })).toBeTruthy(); expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "New order" })).toBeTruthy(); expect(screen.queryByRole("heading", { name: "Discount" })).toBeNull();
   });
   it("estimates a percentage discount, refuses more than 100%, and sends the discount only after it is changed", async () => {
     open(draft());

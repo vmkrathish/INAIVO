@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { RouteCustomer, RouteDetail, RouteRow, UserPage, Vehicle } from "@inaivo/contracts";
-import { api, apiVoid } from "../../lib/api.ts";
+import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { Icon } from "../../components/Icon.tsx";
@@ -81,8 +81,7 @@ function RouteView({ id, manage, role, onClose }: { id: string; manage: boolean;
   const toast = useToast(), refresh = useRefreshRoutes(), staff = role !== "SALESMAN";
   const q = useQuery({ queryKey: [RT, "detail", id], queryFn: () => api(`/routes/${id}`, {}, RouteDetail) });
   const customers = useQuery({ queryKey: [RT, "customers", id], enabled: staff, queryFn: () => api(`/routes/${id}/customers`, {}, z.array(RouteCustomer)) });
-  const men = useQuery({ queryKey: [RT, "salesmen"], enabled: manage, queryFn: () => api("/users?role=SALESMAN&status=ACTIVE&limit=200", {}, UserPage), staleTime: 30_000 });
-  const [stops, setStops] = useState<StopDraft[]>([]), [dirty, setDirty] = useState(false), [pick, setPick] = useState(""), [err, setErr] = useState("");
+  const [stops, setStops] = useState<StopDraft[]>([]), [dirty, setDirty] = useState(false), [err, setErr] = useState("");
   const d = q.data;
   useEffect(() => { if (d && !dirty) setStops(d.stops.map(s => ({ id: s.id, name: s.name, area: s.area ?? "", notes: s.notes ?? "", customerId: s.customerId ?? "" }))); }, [d, dirty]);
   const set = (i: number, patch: Partial<StopDraft>) => { setDirty(true); setStops(s => s.map((x, k) => (k === i ? { ...x, ...patch } : x))); };
@@ -90,14 +89,6 @@ function RouteView({ id, manage, role, onClose }: { id: string; manage: boolean;
   const saveStops = useMutation({
     mutationFn: () => api(`/routes/${id}/stops`, { method: "PUT", body: JSON.stringify({ stops: stops.map(s => ({ id: s.id, name: s.name.trim(), area: s.area.trim() || null, notes: s.notes.trim() || null, customerId: s.customerId || null })) }) }, RouteDetail),
     onSuccess: () => { setDirty(false); refresh(); toast.success("Stops saved"); }, onError: e => setErr(errorText(e)),
-  });
-  const assign = useMutation({
-    mutationFn: (salesmanId: string) => api(`/routes/${id}/salesman`, { method: "PUT", body: JSON.stringify({ salesmanId }) }, RouteDetail),
-    onSuccess: () => { setPick(""); refresh(); toast.success("Salesman assigned"); }, onError: e => setErr(errorText(e)),
-  });
-  const unassign = useMutation({
-    mutationFn: (salesmanId: string) => apiVoid(`/routes/${id}/salesman/${salesmanId}`, { method: "DELETE" }),
-    onSuccess: () => { refresh(); toast.success("Salesman removed from this route"); }, onError: e => setErr(errorText(e)),
   });
   const stopsValid = stops.every(s => s.name.trim().length > 0);
   return (
@@ -108,14 +99,7 @@ function RouteView({ id, manage, role, onClose }: { id: string; manage: boolean;
           {staff && (
             <section aria-label="Salesmen">
               <h4 style={{ margin: "0 0 6px" }}>Salesman</h4>
-              {d.salesmen.length === 0 ? <span className="muted small">No salesman assigned.</span> : d.salesmen.map(m => (
-                <div key={m.id} style={{ display: "flex", gap: 8, alignItems: "center" }}><span>{m.fullName}{m.phone ? ` · ${m.phone}` : ""}</span>{manage && <Button sm variant="ghost" loading={unassign.isPending} onClick={() => unassign.mutate(m.id)}>Remove</Button>}</div>))}
-              {manage && d.active && (
-                <div style={{ display: "flex", gap: 8, alignItems: "end", marginTop: 8, flexWrap: "wrap" }}>
-                  <SelectField label="Assign a salesman" value={pick} onChange={e => setPick(e.target.value)} placeholder="Choose a salesman" options={(men.data?.items ?? []).filter(u => !d.salesmen.some(m => m.id === u.id)).map(u => ({ value: u.id, label: u.fullName }))} />
-                  <Button disabled={!pick} loading={assign.isPending} onClick={() => assign.mutate(pick)}>Assign</Button>
-                </div>)}
-              {manage && <small className="muted">A salesman works one route at a time: assigning him here replaces his previous route (the history is kept).</small>}
+              <span className="muted small">All salesmen work this route.</span>
             </section>)}
           <section aria-label="Stops">
             <h4 style={{ margin: "0 0 6px" }}>Stops (in delivery order)</h4>

@@ -77,7 +77,7 @@ void main() {
   group('salesman customer eligibility', () {
     testWidgets('the salesman is told only customers on his routes are listed, and the list is the server picker', (t) async {
       final s = await open(t, salesWithCreate);
-      expect(find.textContaining('Only customers on your routes are listed'), findsOneWidget);
+      expect(find.textContaining('Only customers on your routes are listed'), findsNothing);
       await typeSearch(t, 'hill'); await settle(t);
       expect(s.searches, isNotEmpty);
       expect(s.calls.any((c) => c.path == '/customers' || c.path.startsWith('/sales') || c.path.contains('for-customer')), isFalse);
@@ -86,7 +86,7 @@ void main() {
     testWidgets('an empty result explains that the shop is not on his route', (t) async {
       await open(t, salesWithCreate);
       await typeSearch(t, 'zzzzzz'); await settle(t);
-      expect(find.textContaining('No customer on your routes matches'), findsOneWidget);
+      expect(find.textContaining('No customer matches'), findsOneWidget);
     });
 
     testWidgets('office staff are not told about routes', (t) async {

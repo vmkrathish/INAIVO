@@ -50,8 +50,8 @@ def _alembic() -> Config:
 # and 0018, 0042, 0055, 0057, 0058, 0059, 0060, 0062 NOT applied (production has none of them). Everything else is unchanged.
 MIRROR = os.environ.get("INAIVO_TEST_MIRROR") == "1"
 NO_P1 = os.environ.get("INAIVO_TEST_NO_P1") == "1"   # evidence run only: the database WITHOUT any P1 migration (P1 tests then fail/skip by design; they are not part of the comparison)
-_P1_UP = ["P1_order_preparation_discount.up.sql", "P1b_order_fulfil_prepared.up.sql", "W1_discount_approval.up.sql", "D1_order_drafts.up.sql", "D2_pending_payment_flag.up.sql", "D3_order_draft_customer_state.up.sql"]   # prepared (not numbered, not executed in production); applied last in both modes
-_P1_DOWN = ["D3_order_draft_customer_state.down.sql", "D2_pending_payment_flag.down.sql", "D1_order_drafts.down.sql", "W1_discount_approval.down.sql", "P1b_order_fulfil_prepared.down.sql", "P1_order_preparation_discount.down.sql"]
+_P1_UP = ["P1_order_preparation_discount.up.sql", "P1b_order_fulfil_prepared.up.sql", "W1_discount_approval.up.sql", "D1_order_drafts.up.sql", "D2_pending_payment_flag.up.sql", "D3_order_draft_customer_state.up.sql", "E1_order_edit_and_lock.up.sql", "E2_salesman_route_order_visibility.up.sql", "E3_salesman_all_routes.up.sql"]   # prepared (not numbered, not executed in production); applied last in both modes
+_P1_DOWN = ["E3_salesman_all_routes.down.sql", "E2_salesman_route_order_visibility.down.sql", "E1_order_edit_and_lock.down.sql", "D3_order_draft_customer_state.down.sql", "D2_pending_payment_flag.down.sql", "D1_order_drafts.down.sql", "W1_discount_approval.down.sql", "P1b_order_fulfil_prepared.down.sql", "P1_order_preparation_discount.down.sql"]
 PROPOSED = os.environ.get("INAIVO_TEST_PROPOSED") == "1"  # also apply the proposed (not yet live) migration 0006
 _PROPOSED_SQL = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed", "0007_function_search_path.up.sql")
 _PROPOSED_DIR = os.path.join(os.path.dirname(__file__), "..", "alembic", "proposed")
@@ -397,3 +397,33 @@ class World:
 def world() -> World:
     return World()
 
+
+
+# Orders approved before E1 (no locked_at) keep the older "prepare after approval" workflow. These modules cover that workflow, so they approve the pre-E1 way; the lock itself is
+# covered by test_zz_order_edit_and_lock.py and test_zz_order_approval_discount.py.
+_LEGACY_APPROVAL = {"test_zz_d_approval_and_invoice", "test_zz_d_audit_cancelled_order_draft", "test_zz_d_cancel_drafts", "test_zz_g_drafts_payment_stock", "test_zz_h_d2_pending_flag_security",
+                    "test_zz_p1_guc_bypass", "test_zz_p1_order_preparation_api", "test_zz_p1_order_preparation_db", "test_zz_w1_default_discount_and_filters", "test_zz_w1_discount_approval"}
+
+
+@pytest.fixture(autouse=True)
+def _pre_e1_approval(request, monkeypatch):
+    if request.module.__name__.rsplit(".", 1)[-1] in _LEGACY_APPROVAL:
+        monkeypatch.setattr("app.services.order_prep.e1_installed", lambda db: False)
+        locking = _function_exists("orders_autolock")
+        if locking:
+            _run_sql("alter table orders disable trigger trg_orders_autolock")
+        yield
+        if locking:
+            _run_sql("alter table orders enable trigger trg_orders_autolock")
+        return
+    yield
+
+
+@pytest.fixture()
+def route_limits():
+    """The route-limited rule E3 replaces, restored for one test: tests of that rule now prove E3's rollback still works."""
+    def run(name):
+        _run_sql(open(os.path.join(_PROPOSED_DIR, name), encoding="utf-8").read())
+    run("E3_salesman_all_routes.down.sql")
+    yield
+    run("E3_salesman_all_routes.up.sql")

@@ -1,24 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { InvoiceDetail, RouteRow, Vehicle, discountError } from "@inaivo/contracts";
 import { api, ApiError } from "../../lib/api.ts";
 import { Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, Field, PageHeader, SelectField, SkeletonRows, TextareaField, Thumb, useToast } from "../../components/ui.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { INV, rs, useInvoicesRefresh } from "./shared.tsx";
+import { ProductCarousel, ProductHit, catalogueKey, useCatalogue, type CardHit } from "./ProductCarousel.tsx";
+import { useCan } from "../../lib/permissions.ts";
+import { useOrderFlow } from "../orders/PreparationPanel.tsx";
 import { newKey } from "../orders/shared.tsx";
 import { reconcile, describe as describeQty, describeProduct, formatQty, lineAmountPaise, parseQty, pieceRatePaise, piecesText } from "../../lib/qty.ts";
 import { fromPaise, toPaise } from "../../lib/format.ts";
-import { validUpiRef } from "../payments/types.ts";
 
-const ProductHit = z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), hsnCode: z.string().nullable(), piecesPerCase: z.number().int(), ratePerCase: z.string().nullable(), pieceMrp: z.string().nullable().optional(),
-  brand: z.string().nullable().optional(), imageFileId: z.string().uuid().nullable().optional(), sellablePieces: z.number().int().optional() });
 const CustomerHit = z.object({ id: z.string().uuid(), shopName: z.string(), ownerName: z.string().nullable().optional(), customerCode: z.string(), city: z.string().nullable().optional(), phone: z.string().nullable().optional(),
   routeId: z.string().uuid().nullable().optional(), routeName: z.string().nullable().optional(), routeCode: z.string().nullable().optional() });
-type Hit = z.infer<typeof ProductHit>;
 
-interface Line { key: string; productId: string; name: string; code: string; brand?: string | null; imageFileId?: string | null; perCase: number; qty: string; pieceMrp: string | null; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string; note?: string }
+interface Line { key: string; productId: string; name: string; code: string; brand?: string | null; imageFileId?: string | null; perCase: number; qty: string; pieceMrp: string | null; rate: string; defaultRate: string | null; lineType: "ORDERED" | "COMPLEMENTARY"; orderItemId?: string; note?: string; caseUnitId?: string; pieceUnitId?: string | null }
 /** The bill keeps one quantity string in the cases.pieces notation (5.02 = 5 cases and 2 pieces); the two boxes edit its two halves, so every rule that reads it is unchanged. */
 const splitQty = (qty: string) => { const i = qty.indexOf("."); return i < 0 ? { cases: qty, loose: "" } : { cases: qty.slice(0, i), loose: qty.slice(i + 1).replace(/^0+(?=\d)/, "") }; };
 const joinQty = (cases: string, loose: string) => { const c = cases.replace(/\D/g, "").slice(0, 6), l = loose.replace(/\D/g, "").slice(0, 3); return l === "" ? c : `${c}.${l}`; };
@@ -45,13 +44,15 @@ function useDebounced<T>(value: T, ms = 250): T {
   return v;
 }
 
-/** New invoice: from an order (the lines come from there) or by hand. Edit: only a draft. A rate left empty uses the product's approved price. The server computes every amount. */
+/** New: an ORDER for a shop (POST /orders: no invoice and no payment here), or the draft invoice of an existing order (?orderId). Edit: only a draft. A rate left empty uses the product's approved price. The server computes every amount. */
 export function InvoiceEditorPage() {
-  const { id } = useParams(), [params] = useSearchParams(), nav = useNavigate(), toast = useToast(), refresh = useInvoicesRefresh();
+  const { id } = useParams(), can = useCan(), [params] = useSearchParams(), nav = useNavigate(), toast = useToast(), refresh = useInvoicesRefresh();
   const orderId = params.get("orderId");
   const existing = useQuery({ queryKey: [INV, "detail", id], enabled: !!id, queryFn: () => api(`/invoices/${id}`, {}, InvoiceDetail), staleTime: 0, refetchOnWindowFocus: false });
-  const key = useRef(newKey());
-
+  const key = useRef(newKey()), sent = useRef("");
+  const isOrder = !id && !orderId, flow = useOrderFlow(), qc = useQueryClient();
+  // the order catalogue the cards load is also where a new order's stock figures come from
+  const catalogue = useCatalogue("order", isOrder);
   // an order: make the draft once, then continue in the editor
   const fromSource = useMutation({
     mutationFn: () => api("/invoices", { method: "POST", headers: { "Idempotency-Key": key.current }, body: JSON.stringify({ orderId }) }, InvoiceDetail),
@@ -61,7 +62,6 @@ export function InvoiceEditorPage() {
   useEffect(() => { if (!id && orderId && !started.current) { started.current = true; fromSource.mutate(); } }, [id, orderId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [customer, setCustomer] = useState<z.infer<typeof CustomerHit> | null>(null), [lines, setLines] = useState<Line[]>([]), [vehicle, setVehicle] = useState(""), [notes, setNotes] = useState("");
-  const [payMethod, setPayMethod] = useState("CASH"), [payAmount, setPayAmount] = useState(""), [payRef, setPayRef] = useState(""), [issueNow, setIssueNow] = useState(true);
   const [loadedFor, setLoadedFor] = useState<string | null>(null), [touched, setTouched] = useState(false);
   const [discType, setDiscType] = useState<"NONE" | "FIXED" | "PERCENT">("NONE"), [discValue, setDiscValue] = useState(""), [discReason, setDiscReason] = useState(""), [discDirty, setDiscDirty] = useState(false);
   useEffect(() => {
@@ -78,9 +78,10 @@ export function InvoiceEditorPage() {
 
   const checkStock = !existing.data || existing.data.sourceType === "MANUAL";
   const codes = useMemo(() => [...new Set(lines.map(l => l.code).filter(Boolean))], [lines]);
-  const stockQs = useQueries({ queries: codes.map(c => ({ queryKey: [INV, "lookup", "products", c], enabled: checkStock, queryFn: () => api(`/invoices/lookup/products?${new URLSearchParams({ search: c })}`, {}, z.array(ProductHit)), staleTime: 15_000, refetchInterval: 30_000 })) });
+  const stockQs = useQueries({ queries: codes.map(c => ({ queryKey: [INV, "lookup", "products", c], enabled: checkStock && !isOrder, queryFn: () => api(`/invoices/lookup/products?${new URLSearchParams({ search: c })}`, {}, z.array(ProductHit)), staleTime: 15_000, refetchInterval: 30_000 })) });
   const sellable = (productId: string): number | undefined => {
     if (!checkStock) return undefined;
+    if (isOrder) return catalogue.data?.find(x => x.productId === productId)?.sellablePieces;
     for (const q of stockQs) { const h = q.data?.find(x => x.productId === productId); if (h?.sellablePieces !== undefined) return h.sellablePieces; }
     return undefined;
   };
@@ -93,7 +94,7 @@ export function InvoiceEditorPage() {
     return Math.max(0, av - others);
   };
   // when the stock figures arrive or change, lines already on the bill are brought within them too (idempotent: a fitted line is left alone)
-  const stockKey = stockQs.map(q => (q.data ?? []).map(h => `${h.productId}:${h.sellablePieces}`).join(",")).join("|");
+  const stockKey = [...stockQs.map(q => q.data ?? []), catalogue.data ?? []].map(d => d.map(h => `${h.productId}:${h.sellablePieces}`).join(",")).join("|");
   useEffect(() => {
     if (!checkStock) return;
     setLines(ls => {
@@ -129,38 +130,35 @@ export function InvoiceEditorPage() {
       if (!q.ok) out.push(`Line ${i + 1}: ${q.message}.`);
       else { const av = capFor(lines, l); if (av !== undefined && q.total > av) out.push(`Line ${i + 1}: only ${describeQty(av, l.perCase)} available in the godown.`); }
       if (!rateOk(l.rate)) out.push(`Line ${i + 1}: the rate can have at most 2 decimals.`);
-      if (l.lineType === "ORDERED" && !l.rate.trim() && l.defaultRate === null && !existing.data) out.push(`Line ${i + 1}: ${l.name} has no approved price, so enter a rate.`);
+      if (isOrder && q.ok && q.loose > 0 && !l.pieceUnitId) out.push(`Line ${i + 1}: loose pieces cannot be ordered for this product.`);
     });
     return out;
   })();
-  const payTrim = payAmount.trim(), payValid = payTrim === "" || /^\d+(\.\d{1,2})?$/.test(payTrim) && Number(payTrim) > 0;
-  if (!id && !payValid) problems.push("Enter the payment received as a number with at most 2 decimals.");
-  const upiRefBad = !id && payTrim !== "" && payMethod === "UPI" && !validUpiRef(payRef);   // the database requires a 6-40 character UPI transaction reference (migration 0043)
-  if (upiRefBad) problems.push("A UPI payment needs its transaction reference: 6-40 letters, digits or . _ @ / -");
-  if (!id && payTrim !== "" && !issueNow) problems.push("A payment can only be recorded on an issued invoice. Choose “Issue invoice now”.");
   const dupes = new Set(lines.map(l => `${l.productId}|${l.lineType}|${l.orderItemId ?? ""}`)).size !== lines.length;
 
   const save = useMutation({
     mutationFn: async () => {
-      if (id) return { inv: await api(`/invoices/${id}`, { method: "PUT", body: JSON.stringify({ ...body(), expectedUpdatedAt: existing.data!.updatedAt }) }, InvoiceDetail), step: "saved" as const };
-      let inv = await api("/invoices", { method: "POST", headers: { "Idempotency-Key": key.current }, body: JSON.stringify({ customerId: customer!.id, ...body() }) }, InvoiceDetail);
-      if (!issueNow) return { inv, step: "saved" as const };
-      try { inv = await api(`/invoices/${inv.id}/issue`, { method: "POST" }, InvoiceDetail); } catch (e) { return { inv, step: "issue-failed" as const, error: errorText(e) }; }
-      if (payTrim === "") return { inv, step: "issued" as const };
-      try { inv = await api(`/invoices/${inv.id}/payments`, { method: "POST", body: JSON.stringify({ amount: payTrim, method: payMethod, reference: payRef.trim() || undefined }) }, InvoiceDetail); } catch (e) { return { inv, step: "pay-failed" as const, error: errorText(e) }; }
-      return { inv, step: "paid" as const };
+      if (id) return await api(`/invoices/${id}`, { method: "PUT", body: JSON.stringify({ ...body(), expectedUpdatedAt: existing.data!.updatedAt }) }, InvoiceDetail);
+      return null;
     },
-    onSuccess: r => {
-      refresh();
-      if (r.step === "saved") toast.success("Draft saved. Check the preview, then issue it.");
-      else if (r.step === "issue-failed") toast.error(`The draft was saved but could not be issued: ${r.error}`);
-      else if (r.step === "pay-failed") toast.error(`Invoice ${r.inv.invoiceNumber} was issued, but the payment was not recorded: ${r.error}`);
-      else toast.success(r.step === "paid" ? `Invoice ${r.inv.invoiceNumber} issued and payment recorded.` : `Invoice ${r.inv.invoiceNumber} issued.`);
-      nav(`/invoices/${r.inv.id}`);
-    },
+    onSuccess: inv => { refresh(); toast.success("Draft saved. Check the preview, then issue it."); nav(`/invoices/${inv!.id}`); },
     onError: e => { if (e instanceof ApiError && e.code === "STALE_DRAFT") { existing.refetch(); setLoadedFor(null); } toast.error(errorText(e)); },
   });
+  const orderItems = () => lines.flatMap(l => { const q = parseQty(l.qty, l.perCase); if (!q.ok) return [];
+        return [...(q.cases ? [{ productId: l.productId, packagingOptionId: l.caseUnitId, quantity: q.cases }] : []), ...(q.loose ? [{ productId: l.productId, packagingOptionId: l.pieceUnitId, quantity: q.loose }] : [])]; });
+  const place = useMutation({
+    mutationFn: () => {
+      const items = orderItems();
+      const payload = JSON.stringify({ customerId: customer!.id, notes: notes.trim() || undefined, items });
+      if (sent.current && sent.current !== payload) key.current = newKey();   // the same order sent twice keeps its key; a changed one is a new request
+      sent.current = payload;
+      return api("/orders", { method: "POST", headers: { "Idempotency-Key": key.current }, body: payload }, z.object({ id: z.string(), orderNumber: z.string() }));
+    },
+    onSuccess: o => { refresh(); qc.invalidateQueries({ queryKey: catalogueKey("order") }); toast.success(`Order ${o.orderNumber} placed.`); nav(`/orders/${o.id}`); },
+    onError: e => toast.error(errorText(e)),
+  });
 
+  if (isOrder && !can("order:create")) return <Card><EmptyState icon="file" title="Ordering is not available for this account" action={<Link className="x-btn" to="/">Back to Home</Link>}>The server has not given this account permission to create orders. Sign out and in again; if it stays, the server needs to be updated.</EmptyState></Card>;
   if (fromSource.isError) return <Card><ErrorState error={fromSource.error} onRetry={() => { started.current = false; fromSource.reset(); }} /></Card>;
   if (!id && orderId) return <SkeletonRows />;
   if (id && existing.isLoading) return <SkeletonRows onRetry={() => existing.refetch()} />;
@@ -168,23 +166,42 @@ export function InvoiceEditorPage() {
   if (existing.data && existing.data.status !== "DRAFT") return <Card><EmptyState icon="file" title="This invoice is no longer a draft" action={<Link className="x-btn" to={`/invoices/${id}`}>View invoice</Link>}>An issued invoice is never edited. Cancel it and re-issue it as a new draft if something must change.</EmptyState></Card>;
 
   const set = (k: string, patch: Partial<Line>) => { setTouched(true); setLines(ls => ls.map(l => (l.key === k ? { ...l, ...patch } : l))); };
-  const add = (h: Hit, lineType: Line["lineType"] = "ORDERED") => { setTouched(true); setLines(ls => [...ls, { key: `${h.productId}-${Date.now()}`, productId: h.productId, name: h.name, code: h.productCode, brand: h.brand, imageFileId: h.imageFileId, perCase: h.piecesPerCase, qty: "1", pieceMrp: h.pieceMrp ?? null, rate: "", defaultRate: h.ratePerCase, lineType }]); };
+  const isSelected = (productId: string) => lines.some(l => l.productId === productId);
+  /** Ticking a product card: a new line of one case (or what is left of it), or one more case on the line it already has. Returns why nothing could be added. */
+  const selectProduct = (h: CardHit): string | null => {
+    const av = checkStock ? h.sellablePieces : undefined;
+    if (av !== undefined && av <= 0) return `${h.name}: nothing is available in the godown.`;
+    const have = lines.find(l => l.productId === h.productId && l.lineType === "ORDERED"), q = have ? parseQty(have.qty, have.perCase) : null, now = q?.ok ? q : { cases: 0, loose: 0, total: 0 };
+    const per = have ? have.perCase : h.piecesPerCase;   // a tick is one WHOLE case: a part case is typed as loose pieces, never added by the box
+    // With nothing on the bill yet and under a case left, the tick still adds what exists (there is no line to type it on); it never tops a line up with a part case.
+    if (av !== undefined && (now.total >= av || (have && av - now.total < per))) return av <= now.total ? `${h.name}: all the available stock is already on the bill.` : `${h.name}: only ${av - now.total} more pieces available, less than a case. Enter loose pieces to add them.`;
+    if (have) {
+      const next = fitQty(String(now.cases + 1), now.loose ? String(now.loose) : "", have.perCase, av);
+      setTouched(true); setLines(ls => ls.map(l => (l.key === have.key ? { ...l, qty: next.qty, note: next.note } : l)));
+      return null;
+    }
+    const f = fitQty("1", "", h.piecesPerCase, av);
+    setTouched(true);
+    setLines(ls => ls.some(l => l.productId === h.productId) ? ls : [...ls, { key: `${h.productId}-${Date.now()}`, productId: h.productId, name: h.name, code: h.productCode, brand: h.brand, imageFileId: h.imageFileId, perCase: h.piecesPerCase, qty: f.qty, note: f.note,
+      pieceMrp: h.pieceMrp ?? null, rate: "", defaultRate: h.ratePerCase, lineType: "ORDERED", caseUnitId: h.caseUnitId, pieceUnitId: h.pieceUnitId }]);
+    return null;
+  };
   const d = existing.data;
-  const nLines = lines.length, recv = payTrim !== "" && payValid && !id ? (toPaise(payTrim) ?? 0n) : 0n;
-  const afterDisc = estSubtotal - estDiscount, balance = afterDisc > recv ? afterDisc - recv : 0n;
-  const blocked = problems.length > 0 || dupes || save.isPending || !!(!id && !customer);
-  const primary = !d && issueNow ? (payTrim ? "Save, issue and record payment" : "Save and issue invoice") : "Save draft and preview";
+  const nLines = lines.length, afterDisc = estSubtotal - estDiscount;
+  const flowOff = isOrder && !flow;
+  const blocked = problems.length > 0 || dupes || save.isPending || place.isPending || flowOff || (isOrder && !customer);
+  const primary = isOrder ? "Proceed Order" : "Save draft and preview";
   return (
     <>
-      <PageHeader title={d ? `Edit draft${d.invoiceNumber ? ` ${d.invoiceNumber}` : ""}` : "New manual invoice"} crumbs={[{ to: "/invoices", label: "Invoices" }, { label: d ? "Edit draft" : "New manual invoice" }]}
-        subtitle={d ? `${d.shopName} · ${d.sourceType === "ORDER" ? `from order ${d.orderNumber ?? ""}` : "manual"}` : "A manual invoice written by the office, separate from Create Bill (which submits an order): pick the shop, add the products, note any payment received. Amounts, balance and credit are calculated by the server."} />
+      <PageHeader title={d ? `Edit draft${d.invoiceNumber ? ` ${d.invoiceNumber}` : ""}` : "New order"} crumbs={d ? [{ to: "/invoices", label: "Invoices" }, { label: "Edit draft" }] : [{ to: "/orders", label: "Orders" }, { label: "New order" }]}
+        subtitle={d ? `${d.shopName} · ${d.sourceType === "ORDER" ? `from order ${d.orderNumber ?? ""}` : "manual"}` : "Choose the shop and the products, then proceed: the order goes to Orders. No invoice or payment is made here."} />
       <div className="x-bill">
         <div className="x-bill-main">
           {!d && <Card><CardHead title="1 · Shop" sub="Search first; narrow by route if you like." /><div className="x-card-pad"><CustomerPicker value={customer} onChange={c => { setCustomer(c); setTouched(true); }} /></div></Card>}
           <Card>
-            <CardHead title={d ? "Products" : "2 · Products"} sub="Enter whole cases and loose pieces in separate boxes: 3 cases; 3 loose pieces; or 5 cases and 2 pieces. Leave the case rate empty to use the approved price; it is never guessed." />
-            <div className="x-card-pad"><ProductPicker onPick={h => add(h)} onPickFree={h => add(h, "COMPLEMENTARY")} /></div>
-            {lines.length === 0 ? <div className="x-bill-empty"><span aria-hidden="true"><Icon name="package" /></span><div><b>No products yet</b><div className="muted small">Search above to add the first product.</div></div></div> : (
+            <CardHead title={d ? "Products" : "2 · Products"} sub="Select products, then set cases and loose pieces on each line." />
+            <div className="x-card-pad"><ProductCarousel source={isOrder ? "order" : "invoice"} onSelect={selectProduct} isSelected={isSelected} /></div>
+            {lines.length === 0 ? <div className="x-bill-empty"><span aria-hidden="true"><Icon name="package" /></span><div><b>No products selected yet</b><div className="muted small">Press Select on a product above.</div></div></div> : (
               <div className="x-card-pad x-bill-lines" role="group" aria-label="Invoice lines">
                 {lines.map((l, i) => { const q = parseQty(l.qty, l.perCase), est = estimateLine(l), caseP = toPaise((l.rate.trim() || l.defaultRate) ?? ""), av = capFor(lines, l);
                   const over = q.ok && av !== undefined && q.total > av, bad = !q.ok || over, free = l.lineType === "COMPLEMENTARY"; return (
@@ -203,21 +220,21 @@ export function InvoiceEditorPage() {
                             <input className="x-input x-qty-input" inputMode="numeric" maxLength={7} autoComplete="off" placeholder="Enter number of cases" aria-label={`Cases for ${l.name}`} aria-invalid={bad || undefined} value={splitQty(l.qty).cases}
                               onChange={e => { const f = fitQty(e.target.value, splitQty(l.qty).loose, l.perCase, av); set(l.key, { qty: f.qty, note: f.note }); }} /></label>
                           <label className="x-qty-box x-qty-box--loose"><span className="x-qty-tag">Loose Pieces</span>
-                            <input className="x-input x-qty-input" inputMode="numeric" maxLength={7} autoComplete="off" placeholder="Enter number of pieces" aria-label={`Loose pieces for ${l.name}`} aria-invalid={bad || undefined} value={splitQty(l.qty).loose}
+                            <input className="x-input x-qty-input" inputMode="numeric" maxLength={7} autoComplete="off" placeholder="Enter number of pieces" aria-label={`Loose pieces for ${l.name}`} disabled={isOrder && !l.pieceUnitId} aria-invalid={bad || undefined} value={splitQty(l.qty).loose}
                               onChange={e => { const f = fitQty(splitQty(l.qty).cases, e.target.value, l.perCase, av); set(l.key, { qty: f.qty, note: f.note }); }} /></label>
                         </div>
-                        <div className="muted small x-qty-pack" data-testid="pack-size">{`1 case = ${l.perCase} ${l.perCase === 1 ? "piece" : "pieces"}. Extra loose pieces turn into cases automatically.`}</div>
+                        <div className="muted small x-qty-pack" data-testid="pack-size">{`1 case = ${l.perCase} ${l.perCase === 1 ? "piece" : "pieces"}${isOrder && l.defaultRate ? ` · ${rs(l.defaultRate)} / case` : ""}`}</div>
                         <div className={`small ${bad ? "x-err" : "muted"}`} data-testid="qty-hint" role={bad ? "alert" : undefined}>{!q.ok ? q.message : over ? `Only ${describeQty(av!, l.perCase)} available in the godown. You asked for ${describeQty(q.total, l.perCase)}; reduce it to the maximum or less.` : `${casesAndPieces(q.cases, q.loose)} = ${piecesText(q.total)}`}</div>
                         {l.note && !bad && <div className="small x-qty-note" role="status" data-testid="qty-note">{l.note}</div>}
                         {over && av! > 0 && <Button variant="ghost" sm data-testid="use-max" onClick={() => set(l.key, { qty: normQty(String(Math.floor(av! / l.perCase)), String(av! % l.perCase), l.perCase), note: undefined })}>Use the maximum ({describeQty(av!, l.perCase)})</Button>}
                       </div>
-                      <dl className="x-bill-prices">
+                      {isOrder ? <div className="x-order-total"><span className="muted small">Amount</span><b data-testid="line-total">{est !== null ? rs(est) : "—"}</b></div> : <dl className="x-bill-prices">
                         <div><dt>Piece MRP</dt><dd>{l.pieceMrp ? rs(l.pieceMrp) : "—"}</dd></div>
                         <div><dt>Piece rate</dt><dd data-testid="piece-rate">{free ? rs("0.00") : caseP === null ? "—" : rs(fromPaise(pieceRatePaise(caseP, l.perCase)))}</dd></div>
                         <div className="rate"><dt>Case rate</dt><dd>{free ? <span className="muted">Free</span> :
                           <input className="x-input x-rate-input" inputMode="decimal" aria-label={`Case rate for ${l.name}`} placeholder={l.defaultRate ? rs(l.defaultRate).replace("₹", "") : "Rate"} value={l.rate} onChange={e => set(l.key, { rate: e.target.value })} />}</dd></div>
                         <div className="total"><dt>Line total</dt><dd data-testid="line-total"><b>{est !== null ? rs(est) : "—"}</b></dd></div>
-                      </dl>
+                      </dl>}
                     </div>
                   </div>); })}
               </div>)}
@@ -234,40 +251,29 @@ export function InvoiceEditorPage() {
               <div className="full small muted" data-testid="discount-estimate">Bill amount {rs(fromPaise(estSubtotal))}{estDiscount > 0n ? ` · discount ${rs(fromPaise(estDiscount))} · after discount ${rs(fromPaise(estSubtotal - estDiscount))}` : ""}. The final amounts, tax and round-off are calculated by the server when you save.</div>
             </div>
           </Card>}
-          {!d && <Card><CardHead title="3 · Payment received" sub="All optional. Leave the amount empty if nothing was paid yet. It is recorded against the invoice number once issued." /><div className="x-card-pad x-form-grid x-pay-grid">
-            <SelectField label="Payment method" value={payMethod} onChange={e => setPayMethod(e.target.value)} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank transfer" }, { value: "OTHER", label: "Other" }]} />
-            <Field label="Amount received (₹)" inputMode="decimal" value={payAmount} onChange={e => setPayAmount(e.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" error={payValid ? undefined : "Enter an amount such as 500 or 500.50"} help={payValid ? "Optional. Leave empty if nothing was paid." : undefined} />
-            <Field label="Payment reference" value={payRef} maxLength={150} onChange={e => setPayRef(e.target.value)} error={upiRefBad ? "Enter the UPI transaction reference: 6-40 letters, digits or . _ @ / -" : undefined} help={payMethod === "UPI" ? "Required for UPI when an amount is entered." : "Optional: cheque number, bank reference…"} />
-          </div></Card>}
-          {!d && <Banner tone="info">A bill recorded here creates an invoice and its payment. It does not change godown or vehicle stock; stock moves only through loading, sales and approved stock operations.</Banner>}
           <Card><CardHead title={d ? "Details" : "Details (optional)"} /><div className="x-card-pad x-form-grid">
-            <VehiclePicker value={vehicle} onChange={v => { setVehicle(v); setTouched(true); }} />
-            <div className="full"><TextareaField label="Note or reference" value={notes} maxLength={500} onChange={e => { setNotes(e.target.value); setTouched(true); }} help="Optional. Only staff see this; it is not printed." /></div>
+            {!isOrder && <VehiclePicker value={vehicle} onChange={v => { setVehicle(v); setTouched(true); }} />}
+            <div className="full"><TextareaField label="Note or reference" value={notes} maxLength={500} onChange={e => { setNotes(e.target.value); setTouched(true); }} help={isOrder ? "Optional. Saved on the order." : "Optional. Only staff see this; it is not printed."} /></div>
           </div></Card>
         </div>
-        <aside className="x-bill-side" aria-label="Bill summary">
+        <aside className="x-bill-side" aria-label={isOrder ? "Order summary" : "Bill summary"}>
           <Card className="x-bill-summary">
-            <CardHead title="Bill summary" sub={nLines ? `${nLines} ${nLines === 1 ? "product line" : "product lines"}` : "Add products to see the amounts"} />
+            <CardHead title={isOrder ? "Order summary" : "Bill summary"} sub={nLines ? `${nLines} ${nLines === 1 ? "product line" : "product lines"}` : "Add products to see the amounts"} />
             <div className="x-card-pad">
               {nLines === 0 ? <div className="muted small">Nothing to total yet.</div> : <dl className="x-sum" data-testid="bill-summary">
-                <div><dt>Gross amount</dt><dd>{rs(fromPaise(estSubtotal))}</dd></div>
+                {!isOrder && <div><dt>Gross amount</dt><dd>{rs(fromPaise(estSubtotal))}</dd></div>}
                 {converting && estDiscount > 0n && <div><dt>Discount applied</dt><dd>− {rs(fromPaise(estDiscount))}</dd></div>}
-                <div className="strong"><dt>Payable (estimate)</dt><dd>{rs(fromPaise(afterDisc))}</dd></div>
-                {!d && <div><dt>Amount received</dt><dd>{rs(fromPaise(recv))}</dd></div>}
-                {!d && <div className="due"><dt>Balance due (estimate)</dt><dd>{rs(fromPaise(balance))}</dd></div>}
+                <div className="strong"><dt>{isOrder ? "Order total (estimate)" : "Payable (estimate)"}</dt><dd>{rs(fromPaise(afterDisc))}</dd></div>
               </dl>}
-              <p className="x-sum-note small muted">Prices are GST-inclusive. These figures add up the lines on screen; the server calculates the final invoice (tax split, round-off, credit) when you save.</p>
+              <p className="x-sum-note small muted">Prices are GST-inclusive. The server calculates the final figures.</p>
             </div>
           </Card>
           {touched && (problems.length > 0 || dupes) && <Banner tone="warn"><ul className="x-inv-blockers">{problems.map(p => <li key={p}>{p}</li>)}{dupes && <li>A product can appear once per type. Combine the duplicate lines.</li>}</ul></Banner>}
           <div className="x-bill-actions">
-            {!d && <fieldset className="x-mode"><legend>What happens when you save?</legend>
-              <label className={`x-mode-opt${issueNow ? " on" : ""}`}><input type="radio" name="bill-mode" checked={issueNow} onChange={() => setIssueNow(true)} /><span><b>Issue invoice now</b><small>Creates the numbered invoice and records any payment.</small></span></label>
-              <label className={`x-mode-opt${!issueNow ? " on" : ""}`}><input type="radio" name="bill-mode" checked={!issueNow} onChange={() => setIssueNow(false)} /><span><b>Save as draft</b><small>Keeps an unnumbered draft to check and issue later. No payment can be recorded yet.</small></span></label>
-            </fieldset>}
+            {flowOff && <Banner tone="warn">Orders for a shop are not switched on yet for this agency, so this order cannot be placed.</Banner>}
             <div className="x-bill-bar">
-              <Button variant="secondary" onClick={() => nav(d ? `/invoices/${d.id}` : "/invoices")}>Cancel</Button>
-              <Button loading={save.isPending} disabled={blocked} onClick={() => save.mutate()}>{primary}</Button>
+              <Button variant="secondary" onClick={() => nav(d ? `/invoices/${d.id}` : "/orders")}>Cancel</Button>
+              <Button loading={save.isPending || place.isPending} disabled={blocked} onClick={() => isOrder ? place.mutate() : save.mutate()}>{primary}</Button>
             </div>
           </div>
         </aside>
@@ -334,26 +340,6 @@ function VehiclePicker({ value, onChange }: { value: string; onChange: (v: strin
           {vq.data && shown.length === 0 && <li className="muted small">No vehicle matches.</li>}
         </ul></div>}
       <small className="x-help">Optional. Printed on the invoice.</small>
-    </div>
-  );
-}
-
-function ProductPicker({ onPick, onPickFree }: { onPick: (h: Hit) => void; onPickFree: (h: Hit) => void }) {
-  const [text, setText] = useState(""), q = useDebounced(text.trim());
-  const r = useQuery({ queryKey: [INV, "lookup", "products", q], enabled: q.length > 0, queryFn: () => api(`/invoices/lookup/products?${new URLSearchParams({ search: q })}`, {}, z.array(ProductHit)), staleTime: 30_000 });
-  return (
-    <div className="x-inv-pick">
-      <Field label="Add a product" value={text} onChange={e => setText(e.target.value)} placeholder="Search by name, code or brand" autoComplete="off" />
-      {text.trim() && (r.isError ? <ErrorState error={r.error} onRetry={() => r.refetch()} /> : (
-        <ul className="x-inv-hits" aria-label="Products">{(r.data ?? []).map(h => { const none = h.sellablePieces === 0; return (
-          <li key={h.productId} className="x-prod-hit" data-testid="product-hit">
-            <Thumb fileId={h.imageFileId} name={h.name} />
-            <div className="info"><b>{h.name}</b>
-              <span className="muted small">{h.productCode}{h.brand ? ` · ${h.brand}` : ""} · {h.piecesPerCase} {h.piecesPerCase === 1 ? "piece" : "pieces"} per case</span>
-              <span className="muted small">{h.ratePerCase ? `Approved ${rs(h.ratePerCase)} per case` : "No approved price"}{h.sellablePieces !== undefined ? ` · ${none ? "Nothing available in the godown" : `Available: ${describeQty(h.sellablePieces, h.piecesPerCase)}`}` : ""}</span></div>
-            <div className="acts"><Button sm className="x-btn-add" icon="plus" disabled={none} onClick={() => { onPick(h); setText(""); }}>Add</Button>
-              <Button sm className="x-btn-comp" icon="gift" disabled={none} onClick={() => { onPickFree(h); setText(""); }}>Add as complementary</Button></div></li>); })}
-          {r.data && r.data.length === 0 && <li className="muted small">No product matches.</li>}</ul>))}
     </div>
   );
 }

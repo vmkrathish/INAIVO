@@ -33,6 +33,12 @@ def sales_headers(client, uid):
     return hdr(login(client, ph, PW)["accessToken"])
 
 
+def stored(uid):
+    """The assignment kept on record. The API reports ALL for every salesman since E3, so the history is read from the table."""
+    r = osql("select assignment_mode from salesman_route_assignments where salesman_id = :s and (effective_to is null or effective_to >= current_date) order by effective_from desc limit 1", s=uid)
+    return r[0][0] if r else "NONE"
+
+
 def detail(client, admin, uid):
     return client.get(f"/api/v1/users/{uid}", headers=admin).json()["salesman"]
 
@@ -64,12 +70,13 @@ def test_an_all_routes_salesman_reaches_every_active_route_including_ones_create
 
 
 # ---- Specific route -----------------------------------------------------------------------------------------------------------------------------------
+@pytest.mark.usefixtures("route_limits")
 def test_a_specific_route_salesman_is_confined_to_that_route_by_the_backend(client, world):
     admin = H(client, world, "admin")
     a, b = route(), route()
     uid = new_salesman(client, admin, routeId=str(a))
     sales = sales_headers(client, uid)
-    assert detail(client, admin, uid)["routeMode"] == "SPECIFIC"
+    assert stored(uid) == "SPECIFIC"
     assert [r["id"] for r in client.get("/api/v1/routes", headers=sales).json()] == [str(a)]
     assert client.get(f"/api/v1/routes/{a}/customers", headers=sales).status_code == 200
     r = client.get(f"/api/v1/routes/{b}/customers", headers=sales)
@@ -77,6 +84,7 @@ def test_a_specific_route_salesman_is_confined_to_that_route_by_the_backend(clie
     assert client.get(f"/api/v1/routes/{uuid.uuid4()}/customers", headers=sales).status_code == 404
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_existing_assignments_without_a_mode_are_specific_and_still_work(client, world):
     sales = H(client, world, "salesman")                                             # the fixture inserts a row with no mode, as every pre-0008 row is
     assert osql("select assignment_mode from salesman_route_assignments where salesman_id = :s", s=world.salesman)[0][0] == "SPECIFIC"
@@ -91,28 +99,30 @@ def test_customers_and_nobody_else_cannot_read_routes(client, world):
     assert str(r) in {x["id"] for x in staff}
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_a_salesman_with_no_assignment_reaches_nothing(client, world):
     admin = H(client, world, "admin")
     uid = new_salesman(client, admin)
     sales = sales_headers(client, uid)
     assert client.get("/api/v1/routes", headers=sales).json() == []
-    assert detail(client, admin, uid)["routeMode"] == "NONE"
+    assert stored(uid) == "NONE"
     assert client.get(f"/api/v1/routes/{route()}/customers", headers=sales).status_code == 403
 
 
 # ---- switching keeps history --------------------------------------------------------------------------------------------------------------------------
+@pytest.mark.usefixtures("route_limits")
 def test_switching_between_all_and_specific_closes_the_old_row_and_keeps_one_current(client, world):
     admin = H(client, world, "admin")
     a = route()
     uid = new_salesman(client, admin, routeId=str(a))
     osql("update salesman_route_assignments set effective_from = current_date - 10 where salesman_id = :s", s=uid)
     assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeMode": "ALL"}).json()["salesman"]["routeMode"] == "ALL"
-    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeId": str(a)}).json()["salesman"]["routeMode"] == "SPECIFIC"
+    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeId": str(a)}).status_code == 200 and stored(uid) == "SPECIFIC"
     rows = osql("select assignment_mode, route_id, effective_to from salesman_route_assignments where salesman_id = :s order by effective_from, assignment_mode", s=uid)
     current = [r for r in rows if r[2] is None]
     assert len(current) == 1 and current[0][0] == "SPECIFIC"
     assert any(r[0] == "SPECIFIC" and r[2] is not None for r in rows)                  # the original assignment was closed, not rewritten
-    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"clearRoute": True}).json()["salesman"]["routeMode"] == "NONE"
+    assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"clearRoute": True}).status_code == 200 and stored(uid) == "NONE"
     assert client.patch(f"/api/v1/users/{uid}", headers=admin, json={"routeMode": "ALL"}).json()["salesman"]["routeMode"] == "ALL"
 
 
@@ -154,6 +164,7 @@ def test_database_constraints_reject_a_fake_or_inconsistent_assignment(world):
         osql("insert into salesman_route_assignments (salesman_id, assignment_mode, effective_from) values (:s, 'ALL', current_date)", s=world.salesman)
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_row_level_security_follows_the_scope(world):
     """A salesman's database session sees the customers of routes he is allowed, and only those."""
     r2 = route()

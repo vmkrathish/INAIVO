@@ -224,7 +224,7 @@ describe("ApproveDialog", () => {
   });
   it("sends an empty body when no note is given, and shows the server's refusal for a duplicate approval", async () => {
     login("OFFICE_STAFF", OFFICE);
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code: "CONFLICT", message: "this order is already confirmed, it cannot be confirmed again" }), { status: 409, headers: { "Content-Type": "application/json" } }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ code: "CONFLICT", message: "this order is already confirmed, it cannot be confirmed again" }), { status: 409, headers: { "Content-Type": "application/json" } }));
     wrap(<ApproveDialog order={order({ status: "SUBMITTED" })} onClose={() => {}} />);
     fireEvent.click(screen.getAllByText("Approve order").pop()!);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/already/i));

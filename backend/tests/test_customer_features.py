@@ -58,7 +58,7 @@ def unpriced_product(world, per_case=9):
     return p
 
 
-def test_a_customer_can_request_an_available_product_whose_price_is_not_set_and_staff_price_it_at_confirmation(client, world, agency):
+def test_a_customer_can_request_an_unpriced_product_and_it_must_be_priced_before_approval(client, world, agency):
     p = unpriced_product(world)
     stock_godown(client, world, 30, p)
     cat = client.get(f"{API}/orders/catalogue", params={"inStockOnly": "false", "search": ""}, headers=H(client, world, "cust_user1")).json()
@@ -69,11 +69,11 @@ def test_a_customer_can_request_an_available_product_whose_price_is_not_set_and_
     assert r.status_code == 201, r.text
     o = r.json()
     assert o["unpricedLines"] == 2 and o["grandTotal"] == "0.00" and all(i["unitPrice"] is None and i["lineTotal"] is None for i in o["items"])
-    assert confirm(client, world, o["id"]).status_code == 200                       # stock is reserved: it does not need a price
-    inv = client.post(f"{API}/orders/{o['id']}/invoice", headers=H(client, world, "office"))
-    assert inv.status_code == 400 and inv.json()["code"] == "NO_APPROVED_PRICE"     # an unpriced line can never be invoiced
+    refused = confirm(client, world, o["id"])                                        # an approved order is locked, so it cannot be approved while a line has no price
+    assert refused.status_code == 400 and refused.json()["code"] == "NO_APPROVED_PRICE"
     assert lines(client, world, o["id"])["unpricedLines"] == 2
     osql("update product_prices set approval_status = 'APPROVED', approved_by = :a, approved_at = now() where product_id = :p", a=world.admin, p=p)
+    assert confirm(client, world, o["id"]).status_code == 200
     inv = client.post(f"{API}/orders/{o['id']}/invoice", headers=H(client, world, "office"))
     assert inv.status_code == 200, inv.text
     done = lines(client, world, o["id"])

@@ -66,7 +66,7 @@ def test_required_fields_and_coordinates_are_validated_and_gps_is_optional(clien
     inactive = osql("insert into routes (route_name, active) values (:n, false) returning id", n=f"Closed {uuid.uuid4().hex[:5]}")[0][0]
     assert post(routeId=str(inactive)).status_code == 400
     other_route = osql("insert into routes (route_name) values (:n) returning id", n=f"Elsewhere {uuid.uuid4().hex[:5]}")[0][0]
-    assert post(routeId=str(other_route)).status_code == 403                           # a salesman cannot name a route he does not work
+    assert post(routeId=str(other_route)).status_code == 201                           # every salesman works every active route
 
 
 def test_a_request_decided_by_the_office_creates_one_customer_atomically(client, world):

@@ -14,14 +14,10 @@ from app.security.principal import Principal
 
 _LIST_SQL = """
 select u.id, u.full_name, u.phone, u.email, u.role::text as role, u.status::text as status, u.last_login_at, u.created_at, u.must_change_password, u.password_changed_at, u.avatar_file_id,
-       c.shop_name, coalesce(cr.route_name, sr.route_name) as route_name
+       c.shop_name, case when u.role::text = 'SALESMAN' then 'All routes' else cr.route_name end as route_name
 from users u
 left join customers c on c.user_id = u.id
 left join routes cr on cr.id = c.route_id
-left join lateral (select case when a.assignment_mode = 'ALL' then 'All routes' else r.route_name end as route_name
-                   from salesman_route_assignments a left join routes r on r.id = a.route_id
-                   where a.salesman_id = u.id and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date)
-                   order by a.effective_from desc limit 1) sr on true
 """
 _FILTER = """
 where (cast(:role as text) is null or u.role::text = :role) and (cast(:status as text) is null or u.status::text = :status)
@@ -176,13 +172,11 @@ def get_user_detail(db: Session, user_id: UUID) -> dict:
                                "phone": c["phone"], "route_id": c["route_id"], "route_name": c["route_name"], "credit_limit": c["credit_limit"], "status": c["status"],
                                "latitude": float(c["latitude"]) if c["latitude"] is not None else None, "longitude": float(c["longitude"]) if c["longitude"] is not None else None}
     elif out["role"] == "SALESMAN":
-        r = db.execute(text("select a.route_id, r.route_name, a.assignment_mode from salesman_route_assignments a left join routes r on r.id = a.route_id where a.salesman_id = :i "
-                            "and a.effective_from <= current_date and (a.effective_to is null or a.effective_to >= current_date) order by a.effective_from desc limit 1"), {"i": user_id}).first()
         v = db.execute(text("select a.vehicle_id, v.registration_number, v.vehicle_name from vehicle_assignments a join vehicles v on v.id = a.vehicle_id where a.salesman_id = :i "
                             "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now()) limit 1"), {"i": user_id}).first()
-        mode = r[2] if r else "NONE"
-        out["salesman"] = {"route_mode": mode, "active_route_count": db.execute(text("select count(*) from routes where active")).scalar_one() if mode == "ALL" else None,
-                           "route_id": r[0] if r else None, "route_name": r[1] if r else None, "vehicle_id": v[0] if v else None,
+        # every salesman works every active route (E3): there is no per-salesman assignment to show
+        out["salesman"] = {"route_mode": "ALL", "active_route_count": db.execute(text("select count(*) from routes where active")).scalar_one(),
+                           "route_id": None, "route_name": None, "vehicle_id": v[0] if v else None,
                            "vehicle_registration": v[1] if v else None, "vehicle_name": v[2] if v else None}
     return out
 

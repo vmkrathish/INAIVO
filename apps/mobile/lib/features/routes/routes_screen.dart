@@ -91,11 +91,10 @@ class RouteSheet extends ConsumerStatefulWidget {
   @override ConsumerState<RouteSheet> createState() => _RouteSheetState();
 }
 class _RouteSheetState extends ConsumerState<RouteSheet> {
-  late Future<Json> _f = _load(); final _stops = <_Stop>[]; bool _dirty = false, _busy = false; List<Json> _customers = const []; String? _pick; List<Json> _men = const [];
+  late Future<Json> _f = _load(); final _stops = <_Stop>[]; bool _dirty = false, _busy = false; List<Json> _customers = const [];
   Future<Json> _load() async {
     final api = ref.read(apiProvider), d = await api.map('/routes/${widget.id}');
     if (!widget.salesman) { try { _customers = await api.list('/routes/${widget.id}/customers'); } catch (_) {} }
-    if (widget.manage) { try { _men = rows((await api.map('/users', query: {'role': 'SALESMAN', 'status': 'ACTIVE', 'limit': '200'}))['items']); } catch (_) {} }
     if (!_dirty) { for (final x in _stops) { x.dispose(); } _stops..clear()..addAll([for (final st in rows(d['stops'])) _Stop(id: '${st['id']}', n: s(st['name'], ''), a: s(st['area'], ''), customerId: st['customerId'] as String?)]); }
     return d;
   }
@@ -113,20 +112,13 @@ class _RouteSheetState extends ConsumerState<RouteSheet> {
   Widget build(BuildContext context) => Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16), child: SizedBox(height: MediaQuery.sizeOf(context).height * .85, child: FutureBuilder<Json>(future: _f, builder: (c, snap) {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: _refresh);
     if (!snap.hasData) return const LoadingPanel();
-    final d = snap.data!, men = rows(d['salesmen']), active = d['active'] == true;
+    final d = snap.data!, active = d['active'] == true;
     return ListView(children: [
       Row(children: [Expanded(child: Text('${s(d['name'])}${d['code'] != null ? ' · ${d['code']}' : ''}', style: InaivoType.textHeading)), if (widget.manage) TextButton(onPressed: widget.onEdit, child: const Text('Edit'))]),
       Text('${d['description'] ?? 'No description'} · Vehicle: ${d['vehicleName'] ?? 'none'}${widget.salesman ? '' : ' · Responsible: ${d['responsibleName'] ?? 'nobody'}'} · ${active ? 'Active' : 'Inactive'}', style: const TextStyle(color: InaivoColors.inkMuted)),
       if (!widget.salesman) ...[
         const SizedBox(height: 16), const Text('Salesman', style: TextStyle(fontWeight: FontWeight.w700)),
-        if (men.isEmpty) const Text('No salesman assigned.', style: TextStyle(color: InaivoColors.inkMuted)),
-        for (final m in men) ListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(s(m['fullName'])), subtitle: m['phone'] == null ? null : Text(s(m['phone'])),
-          trailing: widget.manage ? TextButton(onPressed: () async { await runAction(context, () => ref.read(apiProvider).delete('/routes/${widget.id}/salesman/${m['id']}'), success: 'Salesman removed from this route.'); _refresh(); }, child: const Text('Remove')) : null),
-        if (widget.manage && active) Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(child: DropdownButtonFormField<String>(initialValue: _pick, isExpanded: true, decoration: deco('Assign a salesman'), items: [for (final u in _men.where((u) => !men.any((m) => '${m['id']}' == '${u['id']}'))) DropdownMenuItem(value: '${u['id']}', child: Text(s(u['fullName']), overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _pick = v))),
-          const SizedBox(width: 8), FilledButton(onPressed: _pick == null ? null : () async { await runAction(context, () => ref.read(apiProvider).put('/routes/${widget.id}/salesman', {'salesmanId': _pick}), success: 'Salesman assigned.'); _pick = null; _refresh(); }, child: const Text('Assign')),
-        ]),
-        if (widget.manage) const Padding(padding: EdgeInsets.only(top: 4), child: Text('A salesman works one route at a time: assigning him here replaces his previous route (the history is kept).', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
+        const Text('All salesmen work this route.', style: TextStyle(color: InaivoColors.inkMuted)),
       ],
       const SizedBox(height: 16), const Text('Stops (in delivery order)', style: TextStyle(fontWeight: FontWeight.w700)),
       if (_stops.isEmpty) const Text('No stops yet.', style: TextStyle(color: InaivoColors.inkMuted)),

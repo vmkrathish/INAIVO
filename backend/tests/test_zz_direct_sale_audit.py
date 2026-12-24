@@ -3,6 +3,7 @@ deduction (retry, duplicate key, concurrent duplicate key), consistency with inv
 import threading
 import uuid
 
+import pytest
 from tests.conftest import hdr, login, osql
 from tests.test_invoices import agency  # noqa: F401  (fixture)
 from tests.test_zz_p1_order_preparation_db import flow_on  # noqa: F401  (fixture)
@@ -32,6 +33,7 @@ def _second_salesman(world, with_vehicle=True):
     return phone, uid
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_only_a_salesman_can_sell_and_only_to_his_own_route_from_his_own_vehicle(client, world):
     stock_godown(client, world, 60)
     load_vehicle(client, world, 30)

@@ -57,8 +57,9 @@ def create_draft(body: InvoiceDraftCreate, response: Response, key: str | None =
 
 
 @router.get("/invoices/lookup/products")
-def lookup_products(search: str | None = Query(default=None, max_length=100), principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
-    return out(svc.lookup_products(db, search))
+def lookup_products(search: str | None = Query(default=None, max_length=100), all_products: bool = Query(default=False, alias="all"), principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
+    """all=true returns the whole billable catalogue (approved products with a case size); otherwise the first 40 matches."""
+    return out(svc.lookup_products(db, search, limit=None if all_products else 40))
 
 
 @router.get("/invoices/lookup/customers")

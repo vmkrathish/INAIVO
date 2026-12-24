@@ -106,7 +106,8 @@ def check_manual_stock(db: Session, lines) -> None:
             raise conflict("INSUFFICIENT_STOCK", f"{name}: only {qty.describe(have, int(ppc) if ppc else None)} {'is' if have == 1 else 'are'} available in the godown. Requested quantity exceeds available stock.")
 
 
-def lookup_products(db: Session, search: str | None, limit: int = 40) -> list[dict]:
+def lookup_products(db: Session, search: str | None, limit: int | None = 40) -> list[dict]:
+    # limit=None returns every matching product (SQL "limit null"): the invoice screen shows the whole billable catalogue
     """Approved products that have a case size, with the approved rate per case when one exists (never a guess), brand, picture and the pieces the godown can still sell.
     Used by Create Bill and the draft editor."""
     like = f"%{(search or '').strip()}%"

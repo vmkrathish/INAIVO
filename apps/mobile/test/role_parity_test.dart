@@ -199,11 +199,11 @@ void main() {
       await t.pumpWidget(host(const InvoicesScreen(), officeUser, rows));
       await t.pumpAndSettle();
       expect(find.text('SRS/001'), findsOneWidget);
-      expect(find.text('New manual invoice'), findsOneWidget);
+      expect(find.text('New order'), findsOneWidget);
       await t.pumpWidget(host(const InvoicesScreen(), salesUser, Server({'/invoices': {'items': <dynamic>[], 'total': 0, 'issuedTotal': '0'}})));
       await t.pumpAndSettle();
       expect(find.text('No invoices match'), findsOneWidget);
-      expect(find.text('New manual invoice'), findsNothing);
+      expect(find.text('New order'), findsNothing);
     });
 
     testWidgets('an error shows a retry that refetches', (t) async {

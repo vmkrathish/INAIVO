@@ -20,7 +20,7 @@ function useDebounced<T>(value: T, ms = 300): T {
 
 /** Staff see every invoice (drafts too); a salesman sees invoices for his shops; a customer sees only his own issued invoices. The server enforces all of it. */
 export function InvoicesPage() {
-  const can = useCan(), manage = can("invoice:manage"), customer = !can("order:manage") && !manage && !can("sale:read");
+  const can = useCan(), manage = can("invoice:manage"), canOrder = can("order:create"), customer = !can("order:manage") && !manage && !can("sale:read");
   const [status, setStatus] = useState<Filter>("ALL"), [search, setSearch] = useState(""), [source, setSource] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState(""), [offset, setOffset] = useState(0);
   const q = useDebounced(search.trim());
   useEffect(() => setOffset(0), [status, q, source, from, to]);
@@ -35,7 +35,7 @@ export function InvoicesPage() {
   return (
     <>
       <PageHeader title={customer ? "My invoices" : "Invoices"} subtitle={manage ? "Create a draft from an order or by hand, check it, then issue it. An issued invoice is never edited: cancel and re-issue instead. Invoices never change stock." : "Invoices issued to your shops. Open one to view, print, download or share it."}
-        actions={manage ? <LinkButton to="/invoices/new" icon="plus">New manual invoice</LinkButton> : undefined} />
+        actions={manage && canOrder ? <LinkButton to="/invoices/new" icon="plus">New order</LinkButton> : undefined} />
       <Card>
         <div className="x-toolbar x-inv-filters">
           <SearchBox value={search} onChange={setSearch} placeholder={customer ? "Search invoice number" : "Search invoice number, shop or order"} />
@@ -47,7 +47,7 @@ export function InvoicesPage() {
           </div>
         </div>
         {list.isLoading ? <SkeletonRows onRetry={() => list.refetch()} /> : list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : (list.data?.items.length ?? 0) === 0 ? (
-          <EmptyState icon="file" title={filtered ? "No invoices match" : "No invoices yet"} action={manage && !filtered ? <LinkButton to="/invoices/new" icon="plus">New manual invoice</LinkButton> : undefined}>
+          <EmptyState icon="file" title={filtered ? "No invoices match" : "No invoices yet"} action={manage && canOrder && !filtered ? <LinkButton to="/invoices/new" icon="plus">New order</LinkButton> : undefined}>
             {filtered ? "Try a different filter or date range." : manage ? "Create one from an order, or start a manual invoice." : "Invoices issued to you will appear here."}</EmptyState>
         ) : (
           <div className="x-table-wrap"><table className="x-table cards x-table--rich" aria-label="Invoices"><thead><tr><th>Invoice</th>{!customer && <th>Shop</th>}<th>Date</th><th>Order</th><th className="num">Gross</th><th className="num">Payable</th><th>Status</th></tr></thead><tbody>

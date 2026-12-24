@@ -543,13 +543,6 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-shop-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 16px; margin: 0; }
 .x-shop-facts div { min-width: 0; } .x-shop-facts dt { font-size: 12px; color: var(--muted); } .x-shop-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .x-inv-hits li.shop button { display: grid; gap: 2px; padding: 2px 0; }
-.x-prod-hit { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; padding: 12px 14px; align-items: start; }
-.x-prod-hit .info { min-width: 0; display: grid; gap: 2px; } .x-prod-hit .info b { overflow-wrap: anywhere; }
-.x-prod-hit .acts { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; padding-top: 4px; }
-.x-prod-hit .acts .x-btn { flex: 1 1 140px; justify-content: center; }
-.x-btn.x-btn-add { background: var(--forest); border-color: var(--forest); color: #fff; } .x-btn.x-btn-add:hover:not(:disabled) { background: var(--forest-600); }
-.x-btn.x-btn-comp { background: #0e7490; border-color: #0e7490; color: #fff; } .x-btn.x-btn-comp:hover:not(:disabled) { background: #0b5e75; }
-.x-inv-hits .x-prod-hit { display: grid; }
 .x-line-head { display: flex; gap: 12px; align-items: flex-start; } .x-line-head .info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* Pricing form: three price kinds that must never be mistaken for one another */
@@ -776,7 +769,6 @@ a.x-stat:hover { text-decoration: none; box-shadow: var(--shadow); border-color:
 .x-bill-line-body { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 @media (min-width: 900px) { .x-bill-line-body { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; } }
 .x-bill-line .x-qty-cell { min-width: 0; text-align: left; } .x-bill-line .x-qty-pair { grid-template-columns: 1fr 1fr; }
-@media (max-width: 420px) { .x-bill-line .x-qty-pair { grid-template-columns: 1fr; } }
 .x-bill-prices { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .x-bill-prices > div { border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: var(--surface-2, #f4f3ee); min-width: 0; }
 .x-bill-prices dt { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; } .x-bill-prices dd { margin: 2px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -1261,3 +1253,28 @@ a.d-kpi:hover { box-shadow: 0 2px 10px rgba(15,61,31,.12); border-color: var(--c
 .x-hscroll { display: flex; gap: 12px; overflow-x: auto; overflow-y: hidden; padding: 4px 16px 16px; scroll-snap-type: x proximity; scroll-padding-inline: 16px; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .x-hscroll > .x-pcard { flex: 0 0 min(78vw, 250px); scroll-snap-align: start; min-width: 0; }
 .x-hscroll:focus-visible { outline: 2px solid var(--primary, #0b6b0f); outline-offset: -2px; }
+
+/* invoice screen: every billable product in one sideways-scrolling row; only the row scrolls, never the page */
+.x-pcar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.x-pcar-state { display: flex; align-items: center; gap: 10px; padding: 18px 4px; }
+.x-pcar-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.x-pcar-arrows { display: inline-flex; gap: 6px; } .x-pcar-arrows .x-btn { min-width: 40px; justify-content: center; font-size: 20px; line-height: 1; }
+.x-pcar-said { margin: 0; min-height: 1.4em; color: var(--forest-600, #2d7a4f); font-weight: 600; } .x-pcar-said.x-err { color: var(--danger, #a23b2a); }
+.x-pcar-track { display: flex; gap: 12px; list-style: none; margin: 0; padding: 2px 2px 12px; overflow-x: auto; max-width: 100%; min-width: 0; scroll-snap-type: x proximity; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.x-pcar-card { flex: 0 0 min(236px, 74vw); scroll-snap-align: start; display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
+.x-pcar-card.on { border-color: var(--forest-600, #2d7a4f); box-shadow: inset 0 0 0 1px var(--forest-600, #2d7a4f); }
+.x-pcar-card.none { opacity: .66; }
+.x-pcar-head { display: flex; gap: 10px; align-items: center; min-height: 48px; }
+.x-pcar-head b { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.x-pcar-card dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 10px; margin: 0; flex: 1; align-content: start; }
+.x-pcar-card dl .wide { grid-column: 1 / -1; }
+.x-pcar-card dt { font-size: 11.5px; color: var(--ink-muted, #5f6b63); } .x-pcar-card dd { margin: 0; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.x-pcar-card dd.price { font-size: 16px; color: var(--forest-600, #2d7a4f); }
+.x-btn.x-pcar-pick { width: 100%; justify-content: center; min-height: 44px; }
+.x-order-total { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+
+/* Product card checkbox: a full-width touch target. */
+.x-pick { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border: 1px solid var(--line, #e4e8e2); border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: auto; }
+.x-pick input { width: 20px; height: 20px; accent-color: #1b6b32; margin: 0; }
+.x-pick.added { background: #e8f4ea; border-color: #2f8f4e; color: #1b6b32; }
+.x-pick.off { opacity: .55; cursor: default; }

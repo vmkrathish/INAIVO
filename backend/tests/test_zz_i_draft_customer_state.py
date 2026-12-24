@@ -57,6 +57,7 @@ def test_own_draft_customer_on_route_is_ok_and_no_customer_row_is_readable_after
     assert can_read_customer(world.salesman, "SALESMAN", world.cust1) == 0                      # the read boundary did not move: he still cannot see the customer
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_inactive_wins_over_route_and_route_changes_are_followed(client, world, flow_on):
     world.stock(world.product, 500)
     new_draft(client, world, "salesman", world.cust1, cases=1)
@@ -80,6 +81,7 @@ def test_arbitrary_ids_customers_without_a_draft_and_null_get_nothing(client, wo
     assert state(world.salesman, "SALESMAN", None) is None
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_another_salesman_cannot_learn_anything_about_a_customer_drafted_by_someone_else(client, world, flow_on):
     world.stock(world.product, 500)
     new_draft(client, world, "salesman", world.cust1, cases=1)

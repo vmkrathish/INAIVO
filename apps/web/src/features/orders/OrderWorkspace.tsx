@@ -1,3 +1,4 @@
+import { PickBox, wholeCatalogue } from "../invoices/ProductCarousel.tsx";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
@@ -59,11 +60,14 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
   const preFound = pre.data?.find(c => c.id === wanted);
   useEffect(() => { if (preFound && !picked) { setPicked(preFound); setCustomer(preFound.id); } }, [preFound, picked]);
 
-  const cat = useQuery({ queryKey: [ORD, "catalogue", mode, q], queryFn: () => api(`/orders/catalogue?${new URLSearchParams({ ...(q ? { search: q } : {}), inStockOnly: "false" })}`, {}, z.array(CatalogueItem)), ...live });
+  // Create Bill loads the whole catalogue once and filters it here, so a search never empties the row while the server answers. The customer's Shop searches on the server.
+  const sent = office ? "" : q;
+  const cat = useQuery({ queryKey: [ORD, "catalogue", mode, sent], queryFn: () => office ? wholeCatalogue(z.array(CatalogueItem)) : api(`/orders/catalogue?${new URLSearchParams({ ...(sent ? { search: sent } : {}), inStockOnly: "false" })}`, {}, z.array(CatalogueItem)), ...live });
   // Selected products stay in the cart even when a search hides them from the grid, so remember each one's catalogue row.
   const known = useRef(new Map<string, CatalogueItem>());
   for (const p of cat.data ?? []) known.current.set(p.productId, p);
-  const items = cat.data ?? [];
+  const needle = office ? search.trim().toLowerCase() : "";
+  const items = (cat.data ?? []).filter(p => !needle || [p.name, p.productCode, p.brand].some(v => (v ?? "").toLowerCase().includes(needle)));
   const limitOf = (p: CatalogueItem) => (office ? undefined : p.orderablePieces);
   const rows = order.flatMap(id => { const p = known.current.get(id); return p ? [{ p, e: sel[id] ?? { cases: "", loose: "" }, c: compute(p, sel[id] ?? { cases: "", loose: "" }, limitOf(p)) }] : []; });
   const lines = rows.flatMap(r => (r.c.error ? [] : r.c.items.map(i => ({ productId: r.p.productId, packagingOptionId: i.unitId, quantity: i.qty }))));
@@ -111,7 +115,7 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
   const openDraft = useMutation({
     mutationFn: async (id: string) => {
       const d = await api(`/order-drafts/${id}`, {}, OrderDraft);
-      const all = await api(`/orders/catalogue?${new URLSearchParams({ inStockOnly: "false", limit: "500" })}`, {}, z.array(CatalogueItem));
+      const all = await wholeCatalogue(z.array(CatalogueItem));
       return { d, all };
     },
     onSuccess: ({ d, all }) => {
@@ -148,12 +152,31 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
     if (order.length === 0) return setErr("Select at least one product.");
     const bad = rows.find(r => r.c.error);
     if (bad) return setErr(`${bad.p.name}: ${bad.c.error}`);
+    const unpriced = office ? rows.find(r => !r.p.priced) : undefined;   // staff never bill a product without an approved price (same rule as New order)
+    if (unpriced) return setErr(`${unpriced.p.name} has no approved price yet. Remove it, or have its price approved, before submitting.`);
     place.mutate();
   };
 
   const toggle = (p: CatalogueItem) => { setErr(""); key.reset(); known.current.set(p.productId, p);
     if (order.includes(p.productId)) { setOrder(o => o.filter(x => x !== p.productId)); setSel(s => { const n = { ...s }; delete n[p.productId]; return n; }); }
     else { setOrder(o => [...o, p.productId]); setSel(s => ({ ...s, [p.productId]: { cases: "", loose: "" } })); } };
+  /** Create Bill's checkbox: one more case (one piece for a product sold loose only), never past what is available to order. The product keeps a single line. */
+  const addOne = (p: CatalogueItem): string | null => {
+    if (!p.priced) return `${p.name} has no approved price yet.`;
+    const caseUnit = p.units.find(u => u.unitCode === "CASE") ?? p.units.find(u => u.unitCode !== "PIECE"), pieceUnit = p.units.find(u => u.unitCode === "PIECE");
+    const per = caseUnit ? (caseUnit.pieceQuantity ?? p.casePieces ?? null) : null, e = sel[p.productId] ?? { cases: "", loose: "" };
+    const have = (Number(e.cases) || 0) * (per ?? 0) + (Number(e.loose) || 0), avail = p.orderablePieces, step = per ?? 1;
+    if (avail !== undefined && have >= avail) return avail <= 0 ? `${p.name}: nothing is available to order.` : `${p.name}: all the available stock is already on the bill.`;
+    // Under a case left: the first tick takes what exists (there is no line to type it on); a line is never topped up with a part case.
+    if (avail !== undefined && have > 0 && avail - have < step) return `${p.name}: only ${avail - have} more pieces available, less than a case. Enter loose pieces to add them.`;   // a tick is one WHOLE case
+    const n = split(have + (avail === undefined ? step : Math.min(step, avail - have)), per);
+    if (n.loose > 0 && !p.units.some(u => u.unitCode === "PIECE")) return `${p.name}: less than a full case is available.`;
+    setErr(""); key.reset(); known.current.set(p.productId, p);
+    setOrder(o => (o.includes(p.productId) ? o : [...o, p.productId]));
+    setSel(s => ({ ...s, [p.productId]: { cases: n.cases ? String(n.cases) : "", loose: n.loose ? String(n.loose) : "" } }));
+    return null;
+  };
+  const [refused, setRefused] = useState("");
   const setQty = (id: string, cases: string, loose: string) => { key.reset(); setSel(s => ({ ...s, [id]: { cases, loose } })); };
   const remove = (id: string) => { key.reset(); setOrder(o => o.filter(x => x !== id)); setSel(s => { const n = { ...s }; delete n[id]; return n; }); };
 
@@ -180,9 +203,11 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
           <Card>
             <CardHead title="Select products" sub={order.length ? `${order.length} selected. Choose as many as you need, then enter quantities.` : "Choose as many products as you need, then enter quantities. Prices are the agency's approved prices."} />
             <div className="x-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search by product name, code or brand" /></div>
+            {office && <p className="x-pcar-said small x-err" role="status" data-testid="select-message">{refused}</p>}
             {cat.isLoading ? <SkeletonRows onRetry={() => cat.refetch()} /> : cat.isError ? <ErrorState error={cat.error} onRetry={() => cat.refetch()} /> : items.length === 0 ? (
               <EmptyState icon="package" title={q ? "No products match" : "No products yet"}>{q ? "Try a different search." : "Products appear here once the agency adds them."}</EmptyState>
-            ) : <div className="x-hscroll" data-testid="product-scroller" role="list" aria-label="Matching products" tabIndex={0}>{items.map(p => <ProductCard key={p.productId} p={p} selected={order.includes(p.productId)} onToggle={() => toggle(p)} />)}</div>}
+            ) : <div className="x-hscroll" data-testid="product-scroller" role="list" aria-label="Matching products" tabIndex={0}>{items.map(p => <ProductCard key={p.productId} p={p} selected={order.includes(p.productId)} onToggle={() => toggle(p)}
+              onAdd={office ? () => { const why = addOne(p); setRefused(why ?? ""); return why; } : undefined} />)}</div>}
           </Card>
           <Card>
             <CardHead title="Quantities" sub={order.length ? "Enter cases and loose pieces for each selected product." : "Selected products appear here."} />
@@ -241,7 +266,7 @@ export function stockText(pieces: number, per: number | null | undefined): strin
   return `${n(c)} ${c === 1 ? "case" : "cases"}${r ? ` + ${n(r)} ${r === 1 ? "piece" : "pieces"}` : ""} (${n(pieces)} pieces)`;
 }
 
-function ProductCard({ p, selected, onToggle }: { p: CatalogueItem; selected: boolean; onToggle: () => void }) {
+function ProductCard({ p, selected, onToggle, onAdd }: { p: CatalogueItem; selected: boolean; onToggle: () => void; onAdd?: () => string | null }) {
   const out = p.availability === "OUT_OF_STOCK", caseUnit = p.units.find(u => u.unitCode === "CASE") ?? p.units.find(u => u.unitCode !== "PIECE");
   // The figure an order is checked against: godown stock not already reserved (the same for every role). Vehicle stock is a different thing and is not shown here.
   const pieces = p.orderablePieces, stock = pieces == null ? null : stockText(pieces, p.casePieces);
@@ -251,14 +276,15 @@ function ProductCard({ p, selected, onToggle }: { p: CatalogueItem; selected: bo
       <div className="x-pcard-body">
         <b>{p.name}</b>
         <div className="muted small">Code: {p.productCode}</div>
-        {p.brand && <div className="muted small">Brand: {p.brand}</div>}
+        {(p.brand || onAdd) && <div className="muted small">Brand: {p.brand || "No brand"}</div>}
         {p.casePieces ? <div className="muted small">{p.casePieces} pieces per case</div> : null}
-        <div className="small">{caseUnit?.unitPrice ? <>Approved case price: <b>{rupees(caseUnit.unitPrice)}</b></> : <span className="muted">Price to be confirmed</span>}</div>
+        <div className="small">{caseUnit?.unitPrice ? <>{onAdd ? "Retail price per case" : "Approved case price"}: <b>{rupees(caseUnit.unitPrice)}</b></> : <span className="muted">Price to be confirmed</span>}</div>
         {stock != null && <div className="small" data-testid="card-stock">Available to order: {stock}</div>}
         {p.godownPhysicalPieces != null && <div className="muted small" data-testid="card-godown">In godown: {stockText(p.godownPhysicalPieces, p.casePieces)} · Reserved: {(p.godownReservedPieces ?? 0).toLocaleString("en-IN")} pieces</div>}
         <div>{p.availability && <Badge tone={out ? "danger" : "success"}>{out ? "Out of stock" : "Available"}</Badge>}</div>
       </div>
-      <Button sm variant={selected ? "primary" : "secondary"} aria-pressed={selected} aria-label={`${selected ? "Deselect" : "Select"} ${p.name}`} disabled={out && !selected} onClick={onToggle}>{selected ? "Selected ✓" : "Select"}</Button>
+      {onAdd ? <PickBox name={p.name} disabled={out || !p.priced} label={out ? "Out of stock" : !p.priced ? "No price yet" : selected ? "Add more" : "Add to bill"} onPick={onAdd} />
+        : <Button sm variant={selected ? "primary" : "secondary"} aria-pressed={selected} aria-label={`${selected ? "Deselect" : "Select"} ${p.name}`} disabled={out && !selected} onClick={onToggle}>{selected ? "Selected ✓" : "Select"}</Button>}
     </div>
   );
 }

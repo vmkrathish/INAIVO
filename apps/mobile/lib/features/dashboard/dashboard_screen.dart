@@ -79,8 +79,7 @@ class _AdminHero extends StatelessWidget {
       sub: d == null ? 'Loading your agency…' : '${whole(people!['customers'])} active customers · ${whole(stock!['godownPieces'])} pieces in the godown',
       actions: [
         if (user.can('order:create')) const DashAction('Create Bill', '/create-bill', Icons.add_shopping_cart_outlined, primary: true),
-        if (!user.can('order:create') && user.can('invoice:manage')) const DashAction('New manual invoice', '/invoices/new', Icons.receipt_long_outlined, primary: true)   // Create Bill replaces the old Create invoice shortcut
-        else if (user.can('order:read') && !user.can('order:create')) const DashAction('View orders', '/orders', Icons.shopping_cart_outlined, primary: true),
+        if (user.can('order:read') && !user.can('order:create')) const DashAction('View orders', '/orders', Icons.shopping_cart_outlined, primary: true),
         if (user.can('user:create:staff')) const DashAction('Create user', '/users/new', Icons.group_add_outlined),
       ]);
   }

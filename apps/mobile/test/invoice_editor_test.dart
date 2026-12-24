@@ -6,7 +6,16 @@ import 'role_parity_test.dart' show Server, adminUser, host, size;
 const shop = {'id': 'c1', 'shopName': 'Sri Venkateswara Super Market and General Stores Annex', 'ownerName': 'Venkatesan Ramasamy', 'phone': '9876543210', 'customerCode': 'SRS-CUST-000123456789', 'routeId': 'r1', 'routeName': 'Salem North', 'routeCode': 'R001'};
 const product = {'productId': 'p1', 'name': 'Coca-Cola Original Taste 1.25 Litre Pet Bottle', 'productCode': 'COKE125', 'brand': 'Coca-Cola', 'piecesPerCase': 12, 'ratePerCase': '480.00', 'imageFileId': null, 'sellablePieces': 600};
 
+/// The same product as a row of the order catalogue (GET /orders/catalogue): units, approved price and orderable stock.
+Map<String, dynamic> catalogueRow(Map<String, dynamic> p) {
+  final per = p['piecesPerCase'] as int, rate = p['ratePerCase'] as String?;
+  return {'productId': p['productId'], 'productCode': p['productCode'], 'name': p['name'], 'brand': p['brand'], 'imageFileId': p['imageFileId'], 'casePieces': per, 'orderablePieces': p['sellablePieces'],
+    'units': [{'id': '${p['productId']}-case', 'unitCode': 'CASE', 'pieceQuantity': per, 'unitPrice': rate}, {'id': '${p['productId']}-piece', 'unitCode': 'PIECE', 'pieceQuantity': 1, 'unitPrice': rate}]};
+}
+
 Server server() => Server({
+  '/orders/flow': {'enabled': true},
+  '/orders/catalogue': [catalogueRow(product)],
   '/invoices/lookup/customers': [shop],
   '/invoices/lookup/products': [product],
   '/routes': [{'id': 'r1', 'name': 'Salem North', 'code': 'R001', 'active': true}, {'id': 'r2', 'name': 'Attur', 'code': 'R002', 'active': true}, {'id': 'r3', 'name': 'Old', 'code': 'R003', 'active': false}],
@@ -22,11 +31,12 @@ Future<void> enterQty(WidgetTester t, String v) async {
 
 void main() {
   priceRuleTests();
-  testWidgets('the manual invoice screen is titled New manual invoice, never Create Bill (Create Bill submits an order)', (t) async {
+  testWidgets('the screen is titled New order and offers no invoice, draft, payment or vehicle controls', (t) async {
     size(t, 420, 2400); final s = server();
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
-    expect(find.text('New manual invoice'), findsWidgets);
-    expect(find.text('Create bill'), findsNothing); expect(find.text('Create Bill'), findsNothing);
+    expect(find.text('New order'), findsWidgets); expect(find.text('Proceed Order'), findsOneWidget);
+    for (final gone in ['Issue invoice now', 'Save as draft', 'Save and issue invoice', 'Payment received (optional)', 'Amount received', 'Payment reference']) { expect(find.text(gone), findsNothing, reason: gone); }
+    expect(find.byKey(const Key('vehicle-field')), findsNothing);
   });
   testWidgets('no shops before a search; hint shown; nothing fetched', (t) async {
     size(t, 420, 2400); final s = server();
@@ -61,8 +71,8 @@ void main() {
     expect(t.takeException(), isNull);
   });
   testWidgets('vehicle list shows active vehicles with names, offers No vehicle and creates nothing', (t) async {
-    size(t, 420, 3000); final s = server();
-    await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
+    size(t, 420, 3000); final s = server()..routes['/invoices/d1'] = {'id': 'd1', 'status': 'DRAFT', 'sourceType': 'MANUAL', 'shopName': 'Anbu Stores', 'lines': <dynamic>[]};   // the vehicle is printed on an invoice, so only a draft has it
+    await t.pumpWidget(host(const InvoiceEditorScreen(id: 'd1'), adminUser, s)); await t.pumpAndSettle();
     await t.ensureVisible(find.byKey(const Key('vehicle-field'))); await t.tap(find.byKey(const Key('vehicle-field'))); await t.pumpAndSettle();
     expect(find.text('TN 30 AB 1234'), findsOneWidget); expect(find.text('Tata Ace'), findsOneWidget); expect(find.text('TN 30 ZZ 9999'), findsNothing); expect(find.byKey(const Key('vehicle-none')), findsOneWidget);
     await t.tap(find.text('TN 30 AB 1234')); await t.pumpAndSettle();
@@ -71,16 +81,32 @@ void main() {
     expect(find.text('No vehicle'), findsOneWidget);
     expect(s.calls.where((c) => c.method != 'GET'), isEmpty);
   });
-  testWidgets('product card: details, distinct Add / complementary buttons, initials when there is no picture, stock cap on the line', (t) async {
+  testWidgets('product card: listed on open; a tick adds one case and clears itself, a second tick raises the same line; stock cap on the line', (t) async {
     size(t, 420, 3000); final s = server();
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).at(1), 'coke'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-    expect(find.text('Coca-Cola Original Taste 1.25 Litre Pet Bottle'), findsOneWidget);
-    expect(find.textContaining('COKE125 · Coca-Cola · 12 pieces per case'), findsOneWidget);
-    expect(find.textContaining('Approved'), findsWidgets); expect(find.textContaining('Available: 50 cases (600 pieces)'), findsOneWidget);
-    final add = t.widget<FilledButton>(find.byKey(const Key('add-product'))), comp = t.widget<FilledButton>(find.byKey(const Key('add-complementary')));
-    expect(add.style!.backgroundColor!.resolve({}), isNot(comp.style!.backgroundColor!.resolve({})));
-    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
+    expect(find.text('Coca-Cola Original Taste 1.25 Litre Pet Bottle'), findsOneWidget);                 // nothing typed
+    for (final v in ['Coca-Cola', '12 pieces', '50 cases (600 pieces)', '₹480.00 / case']) { expect(find.text(v), findsOneWidget, reason: v); }
+    expect(find.textContaining('omplement'), findsNothing);
+    final search = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Search products'));
+    await t.enterText(search, 'zzz'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    expect(find.text('No product matches.'), findsOneWidget);
+    await t.enterText(search, ''); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
+    final button = find.byKey(const Key('select-p1'));
+    Checkbox box() => t.widget<Checkbox>(find.descendant(of: button, matching: find.byType(Checkbox)));
+    String cases() => t.widget<TextField>(find.byKey(const Key('cases-field'))).controller!.text;
+    await t.ensureVisible(button); await t.tap(button); await t.pumpAndSettle();
+    expect(find.text('Added'), findsOneWidget); expect(box().value, isTrue); expect(box().onChanged, isNull);
+    await t.tap(button, warnIfMissed: false); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cases-field')), findsOneWidget); expect(cases(), '1');
+    await t.pump(const Duration(seconds: 1)); expect(box().value, isFalse);
+    await t.ensureVisible(button); await t.tap(button); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cases-field')), findsOneWidget); expect(cases(), '2');
+    await t.pump(const Duration(seconds: 1));
+    final remove = find.byTooltip('Remove Coca-Cola Original Taste 1.25 Litre Pet Bottle');
+    await t.ensureVisible(remove); await t.tap(remove); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cases-field')), findsNothing);
+    await t.ensureVisible(button); await t.tap(button); await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 1));
     final qty = find.byKey(const Key('cases-field')); await t.ensureVisible(qty);
     expect(t.widget<TextField>(qty).controller!.text, '1'); expect(t.widget<TextField>(find.byKey(const Key('loose-field'))).controller!.text, '');                       // a new line starts at one case
     await enterQty(t, '53');
@@ -96,42 +122,10 @@ void main() {
 }
 
 void priceRuleTests() {
-  testWidgets('a new bill needs a rate when the product has no approved price; entering one clears the problem', (t) async {
-    size(t, 420, 3000);
-    final s = Server({'/invoices/lookup/customers': [shop], '/invoices/lookup/products': [{...product, 'ratePerCase': null}], '/routes': <dynamic>[], '/inventory/vehicles': <dynamic>[]});
+  testWidgets('a product with no approved price cannot be selected for an order', (t) async {
+    size(t, 420, 3000); final s = server()..routes['/orders/catalogue'] = [catalogueRow({...product, 'ratePerCase': null})];
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).first, 'sri'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('shop-c1'))); await t.pumpAndSettle();
-    await t.enterText(find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Add a product')), 'coke'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Save and issue invoice'));
-    await t.tap(find.text('Save and issue invoice'), warnIfMissed: false); await t.pumpAndSettle();
-    expect(find.textContaining('has no approved price, so enter a rate.'), findsWidgets);
-    expect(t.widget<FilledButton>(find.byType(FilledButton).last).onPressed, isNull);
-    final rate = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.labelText == 'Case rate' || w.decoration?.hintText == 'Approved price'));
-    await t.ensureVisible(rate.first); await t.enterText(rate.first, '480'); await t.pumpAndSettle();
-    expect(find.textContaining('has no approved price'), findsNothing);
-  });
-  testWidgets('a UPI payment needs a valid transaction reference before the bill can be issued (the server enforces the same rule)', (t) async {
-    size(t, 420, 3000);
-    final s = Server({'/invoices/lookup/customers': [shop], '/invoices/lookup/products': [product], '/routes': <dynamic>[], '/inventory/vehicles': <dynamic>[]});
-    await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).first, 'sri'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('shop-c1'))); await t.pumpAndSettle();
-    await t.enterText(find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Add a product')), 'coke'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('add-product'))); await t.pumpAndSettle();
-    final amount = find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Amount received');
-    final ref = find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Payment reference');
-    await t.ensureVisible(amount); await t.enterText(amount, '100'); await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Cash').last); await t.tap(find.text('Cash').last); await t.pumpAndSettle();
-    await t.tap(find.text('UPI').last); await t.pumpAndSettle();
-    await t.ensureVisible(find.byType(FilledButton).last);
-    await t.tap(find.byType(FilledButton).last, warnIfMissed: false); await t.pumpAndSettle();
-    expect(find.textContaining('A UPI payment needs its transaction reference'), findsWidgets);
-    expect(t.widget<FilledButton>(find.byType(FilledButton).last).onPressed, isNull);
-    await t.ensureVisible(ref); await t.enterText(ref, 'ab'); await t.pumpAndSettle();
-    expect(find.textContaining('A UPI payment needs its transaction reference'), findsWidgets);
-    await t.enterText(ref, 'UPI-123456'); await t.pumpAndSettle();
-    expect(find.textContaining('A UPI payment needs its transaction reference'), findsNothing);
+    expect(find.text('No price yet'), findsOneWidget);
+    expect(t.widget<Checkbox>(find.descendant(of: find.byKey(const Key('select-p1')), matching: find.byType(Checkbox))).onChanged, isNull);
   });
 }

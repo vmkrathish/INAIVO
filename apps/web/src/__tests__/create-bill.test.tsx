@@ -16,7 +16,7 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const U = "00000000-0000-4000-8000-0000000000";
 const id = (n: number) => `${U}${String(n).padStart(2, "0")}`;
 const base = { id: id(1), fullName: "Test Person", email: null, phone: "9000000000", mustChangePassword: false };
-const OFFICE = { role: "OFFICE_STAFF", permissions: ["invoice:read", "invoice:manage", "invoice:share", "order:read", "agency:read"] };
+const OFFICE = { role: "OFFICE_STAFF", permissions: ["invoice:read", "invoice:manage", "invoice:share", "order:read", "order:create", "agency:read"] };
 const ADMIN = { role: "ADMIN", permissions: [...OFFICE.permissions, "invoice:cancel"] };
 const CUSTOMER = { role: "CUSTOMER", permissions: ["invoice:read", "invoice:share", "order:read"] };
 const as = (u: { role: string; permissions: string[] }) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: { ...base, ...u } as never });
@@ -48,7 +48,10 @@ const NOPIC = { ...PRODUCT, productId: id(11), productCode: "SPR125", name: "Spr
 const ROUTES = [{ id: id(31), name: "Salem North", code: "R001", active: true, stopCount: 0, customerCount: 1, salesmanNames: [] }, { id: id(32), name: "Attur", code: "R002", active: true, stopCount: 0, customerCount: 0, salesmanNames: [] }, { id: id(33), name: "Closed", code: "R003", active: false, stopCount: 0, customerCount: 0, salesmanNames: [] }];
 const VEHICLES = [{ id: id(41), registrationNumber: "TN 30 AB 1234", vehicleName: "Tata Ace", active: true, locationId: null, salesmanId: null, salesmanName: null, totalPieces: 0, productCount: 0 },
   { id: id(42), registrationNumber: "TN 30 ZZ 9999", vehicleName: "Retired Van", active: false, locationId: null, salesmanId: null, salesmanName: null, totalPieces: 0, productCount: 0 }];
-const handler = (u: string) => u.includes("/invoices/lookup/customers") ? [SHOP] : u.includes("/invoices/lookup/products") ? [PRODUCT, NOPIC] : u.includes("/routes") ? ROUTES : u.includes("/inventory/vehicles") ? VEHICLES : null;
+/** A product as GET /orders/catalogue returns it. */
+const row = (p: typeof PRODUCT | typeof NOPIC, extra: Record<string, unknown> = {}) => ({ productId: p.productId, productCode: p.productCode, name: p.name, brand: p.brand, imageFileId: p.imageFileId, priced: true, casePieces: p.piecesPerCase, orderablePieces: p.sellablePieces,
+  units: [{ id: `${p.productId}-case`, unitCode: "CASE", pieceQuantity: p.piecesPerCase, unitPrice: p.ratePerCase }, { id: `${p.productId}-piece`, unitCode: "PIECE", pieceQuantity: 1, unitPrice: "40.00" }], ...extra });
+const handler = (u: string) => u.includes("/invoices/lookup/customers") ? [SHOP] : u.includes("/orders/flow") ? { enabled: true } : u.includes("/orders/catalogue") ? [row(PRODUCT), row(NOPIC)] : u.includes("/routes") ? ROUTES : u.includes("/inventory/vehicles") ? VEHICLES : null;
 const mountNew = () => { as(OFFICE); serve(handler); return mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new"); };
 const lookups = () => calls.filter(c => c.url.includes("/invoices/lookup/customers"));
 
@@ -91,48 +94,82 @@ describe("Create Bill: shop search", () => {
   });
 });
 
-describe("Create Bill: vehicle", () => {
-  it("lists active vehicles with names, offers No vehicle, never creates a vehicle", async () => {
+describe("New order: product cards", () => {
+  const cards = () => screen.findAllByTestId("product-card");
+  const pick = (name: string) => screen.getByRole("checkbox", { name: `Add ${name}` }) as HTMLInputElement;
+  const caseBoxes = () => screen.getAllByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement[];
+  const open = (h: (u: string, m: string) => unknown) => { as(OFFICE); serve(h); mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /><Route path="/orders/:id" element={<div>order page</div>} /></Routes>, "/invoices/new"); };
+  it("loads the whole catalogue on open, and has no vehicle, payment, issue or draft controls", async () => {
     mountNew();
-    const field = await screen.findByLabelText("Vehicle"); expect(field.textContent).toBe("No vehicle"); fireEvent.click(field);
-    const list = await screen.findByRole("listbox", { name: "Vehicles" });
-    await waitFor(() => expect(within(list).getByText("TN 30 AB 1234")).toBeTruthy());
-    expect(within(list).getByText("Tata Ace")).toBeTruthy(); expect(within(list).queryByText("TN 30 ZZ 9999")).toBeNull(); expect(within(list).getByText("No vehicle")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Search vehicles"), { target: { value: "ace" } });
-    expect(within(list).getAllByRole("option")).toHaveLength(2);   // No vehicle + the matching one
-    fireEvent.click(within(list).getByRole("option", { name: /TN 30 AB 1234/ }));
-    await waitFor(() => expect(screen.getByLabelText("Vehicle").textContent).toBe("TN 30 AB 1234 · Tata Ace"));
-    fireEvent.click(screen.getByLabelText("Vehicle"));
-    fireEvent.click(within(await screen.findByRole("listbox", { name: "Vehicles" })).getByRole("option", { name: "No vehicle" }));
-    await waitFor(() => expect(screen.getByLabelText("Vehicle").textContent).toBe("No vehicle"));
-    expect(calls.filter(c => c.method !== "GET")).toHaveLength(0);
+    const list = await cards(); expect(list).toHaveLength(2);
+    expect(calls.some(c => c.url.endsWith("/orders/catalogue?inStockOnly=false&limit=500"))).toBe(true);
+    for (const part of [PRODUCT.name, "Coca-Cola", "12 pieces", "50 cases (600 pieces)", "\u20b9480.00 / case"]) expect(list[0]!.textContent).toContain(part);
+    expect(screen.getByRole("heading", { name: "New order" })).toBeTruthy(); expect(screen.getByRole("button", { name: "Proceed Order" })).toBeTruthy();
+    expect(screen.queryByText(/complementary|complimentary/i)).toBeNull(); expect(screen.queryByRole("button", { name: /^Add / })).toBeNull(); expect(screen.queryByLabelText("Vehicle")).toBeNull();
+    expect(screen.queryByText(/payment received|amount received|issue invoice|save as draft/i)).toBeNull();
   });
-});
-
-describe("Create Bill: product cards", () => {
-  it("shows the stored picture request, a neutral fallback without one, full details and two distinct buttons", async () => {
-    mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "litre" } });
-    const hits = await screen.findAllByTestId("product-hit"); expect(hits).toHaveLength(2);
-    expect(within(hits[0]!).getByText(PRODUCT.name)).toBeTruthy();
-    expect(within(hits[0]!).getByText(/COKE125 · Coca-Cola · 12 pieces per case/)).toBeTruthy();
-    expect(within(hits[0]!).getByText(/Approved ₹480\.00 per case · Available: 50 cases \(600 pieces\)/)).toBeTruthy();
-    await waitFor(() => expect(calls.some(c => (c.url + (c.body ?? "")).includes(FILE))).toBe(true));   // the real stored file is requested
-    expect(within(hits[1]!).queryByRole("img")).toBeNull();                                                // no dummy picture
-    const add = within(hits[0]!).getByRole("button", { name: "Add" }), comp = within(hits[0]!).getByRole("button", { name: /Add as complementary/ });
-    expect(add.className).toContain("x-btn-add"); expect(comp.className).toContain("x-btn-comp"); expect(add.className).not.toContain("x-btn-comp");
+  it("search filters what is loaded without another request", async () => {
+    mountNew(); await cards();
+    const asked = () => calls.filter(c => c.url.includes("/orders/catalogue")).length, before = asked();
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "sprite" } });
+    expect(await cards()).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "zzz" } });
+    expect(screen.queryAllByTestId("product-card")).toHaveLength(0); expect(screen.getByText("No product matches.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "" } });
+    expect(await cards()).toHaveLength(2); expect(asked()).toBe(before);
   });
-  it("complementary lines are free and carry no rate", async () => {
-    mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "sprite" } });
-    fireEvent.click((await screen.findAllByRole("button", { name: /Add as complementary/ }))[1]!);
-    const lineCard = await screen.findByTestId("invoice-line");
-    expect(within(lineCard).getByText(/Complementary/)).toBeTruthy(); expect(within(lineCard).queryByLabelText(/Case rate for/)).toBeNull();
+  it("ticking adds one case and the box clears itself; ticking again raises the same line, never a second one", async () => {
+    mountNew(); await cards();
+    fireEvent.click(pick(PRODUCT.name)); fireEvent.click(pick(PRODUCT.name));   // the second click lands while it still shows "Added"
+    expect(screen.getAllByTestId("invoice-line")).toHaveLength(1); expect(caseBoxes()[0]!.value).toBe("1");
+    expect(pick(PRODUCT.name).checked).toBe(true); expect(pick(PRODUCT.name).disabled).toBe(true);
+    await waitFor(() => expect(pick(PRODUCT.name).checked).toBe(false), { timeout: 2000 }); expect(pick(PRODUCT.name).disabled).toBe(false);
+    fireEvent.click(pick(PRODUCT.name));
+    expect(screen.getAllByTestId("invoice-line")).toHaveLength(1); expect(caseBoxes()[0]!.value).toBe("2");
+    fireEvent.click(screen.getByRole("button", { name: "Remove line 1" }));
+    expect(screen.queryByTestId("invoice-line")).toBeNull();
+  });
+  it("never adds past the available stock, and says so instead of showing success", async () => {
+    open(u => u.includes("/orders/catalogue") ? [row(PRODUCT, { orderablePieces: 12 })] : handler(u));
+    await cards(); fireEvent.click(pick(PRODUCT.name));
+    await waitFor(() => expect(pick(PRODUCT.name).checked).toBe(false), { timeout: 2000 });
+    fireEvent.click(pick(PRODUCT.name));
+    expect(caseBoxes()[0]!.value).toBe("1"); expect(pick(PRODUCT.name).checked).toBe(false);
+    expect(screen.getByTestId("select-message").textContent).toContain("already on the bill");
+  });
+  it("a product with no stock or no approved price cannot be selected", async () => {
+    open(u => u.includes("/orders/catalogue") ? [row(PRODUCT, { orderablePieces: 0 }), row(NOPIC, { units: [{ id: "c", unitCode: "CASE", pieceQuantity: 12, unitPrice: null }] })] : handler(u));
+    await cards();
+    expect(pick(PRODUCT.name).disabled).toBe(true); expect(pick(NOPIC.name).disabled).toBe(true); expect(pick(NOPIC.name).closest("label")!.textContent).toBe("No price yet");
+  });
+  it("says why when the products cannot be loaded, and when there are none", async () => {
+    open(u => u.includes("/orders/catalogue") ? null : handler(u));
+    expect(await screen.findByRole("button", { name: /try again|retry/i })).toBeTruthy(); expect(screen.queryByTestId("products-none")).toBeNull();
+    cleanup(); vi.restoreAllMocks();
+    open(u => u.includes("/orders/catalogue") ? [] : handler(u));
+    expect(await screen.findByTestId("products-none")).toBeTruthy();
+  });
+  it("Proceed Order places an order (cases and loose pieces, no invoice or payment) and opens it", async () => {
+    open((u, m) => m === "POST" && u.endsWith("/orders") ? { id: id(90), orderNumber: "ORD-1" } : handler(u));
+    fireEvent.change(await screen.findByLabelText("Find a shop"), { target: { value: "sri" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Sri Venkateswara/ }));
+    await cards(); fireEvent.click(pick(PRODUCT.name)); putQty(PRODUCT.name, "2.03");
+    const go = screen.getByRole("button", { name: "Proceed Order" }) as HTMLButtonElement;
+    await waitFor(() => expect(go.disabled).toBe(false)); fireEvent.click(go);
+    expect(await screen.findByText("order page")).toBeTruthy();
+    const posts = calls.filter(c => c.method !== "GET" && !c.url.includes("/files")); expect(posts.map(c => new URL(c.url, "http://x").pathname.replace(/^.*\/api\/v1/, ""))).toEqual(["/orders"]);
+    expect(JSON.parse(posts[0]!.body!)).toEqual({ customerId: SHOP.id, items: [{ productId: PRODUCT.productId, packagingOptionId: `${PRODUCT.productId}-case`, quantity: 2 }, { productId: PRODUCT.productId, packagingOptionId: `${PRODUCT.productId}-piece`, quantity: 3 }] });
+  });
+  it("cannot proceed while orders for a shop are switched off", async () => {
+    open(u => u.includes("/orders/flow") ? { enabled: false } : handler(u));
+    await cards();
+    expect(screen.getByText(/not switched on yet/)).toBeTruthy(); expect((screen.getByRole("button", { name: "Proceed Order" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
 describe("Create Bill: separate Cases and Loose Pieces boxes and the godown stock", () => {
   const addCoke = async () => {
-    mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
+    mountNew();    fireEvent.click((await screen.findAllByRole("checkbox", { name: /^Add / }))[0]!);
     await screen.findByLabelText("Cases for " + PRODUCT.name);
     expect(getQty(PRODUCT.name)).toBe("1");                     // a new line starts at one case
     return { type: (v: string) => putQty(PRODUCT.name, v), value: () => getQty(PRODUCT.name), invalid: () => (screen.getByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement).getAttribute("aria-invalid") };
@@ -167,10 +204,9 @@ describe("Create Bill: separate Cases and Loose Pieces boxes and the godown stoc
 describe("Create Bill: hard cap by pack size and partial stock", () => {
   const withProduct = async (per: number, stock: number) => {
     const p = { ...PRODUCT, productId: id(60 + per), productCode: `P${per}`, name: `Item ${per} pack`, piecesPerCase: per, sellablePieces: stock };
-    as(OFFICE); serve(u => u.includes("/invoices/lookup/products") ? [p] : u.includes("/invoices/lookup/customers") ? [SHOP] : u.includes("/routes") ? ROUTES : u.includes("/inventory/vehicles") ? VEHICLES : null);
+    as(OFFICE); serve(u => u.includes("/orders/flow") ? { enabled: true } : u.includes("/orders/catalogue") ? [row(p)] : u.includes("/invoices/lookup/customers") ? [SHOP] : u.includes("/routes") ? ROUTES : u.includes("/inventory/vehicles") ? VEHICLES : null);
     mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new");
-    fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "item" } });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
+    fireEvent.click((await screen.findAllByRole("checkbox", { name: /^Add / }))[0]!);
     await screen.findByLabelText(`Cases for ${p.name}`);
     return { type: (v: string) => putQty(p.name, v), value: () => getQty(p.name), name: p.name };
   };
@@ -197,20 +233,6 @@ describe("Create Bill: hard cap by pack size and partial stock", () => {
     expect(screen.getByTestId("qty-hint").textContent).toMatch(/Enter a quantity/);
     q.type("0"); expect(screen.getByTestId("qty-hint").textContent).toMatch(/greater than zero/);
   });
-  it("two lines of the same product share the stock: the second is cut back to what the first leaves", async () => {
-    as(OFFICE); serve(handler);
-    mount(<Routes><Route path="/invoices/new" element={<InvoiceEditorPage />} /></Routes>, "/invoices/new");
-    fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!); await screen.findByLabelText("Cases for " + PRODUCT.name);
-    fireEvent.change(screen.getByLabelText("Add a product"), { target: { value: "coke" } });
-    fireEvent.click((await screen.findAllByRole("button", { name: /Add as complementary/ }))[0]!);
-    await waitFor(() => expect(screen.getAllByLabelText("Cases for " + PRODUCT.name)).toHaveLength(2));
-    const cases = screen.getAllByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement[];
-    fireEvent.change(cases[0]!, { target: { value: "40" } });
-    fireEvent.change(cases[1]!, { target: { value: "30" } });
-    await waitFor(() => expect((screen.getAllByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement[])[1]!.value).toBe("10"));   // 50 in the godown, 40 used
-    expect((screen.getAllByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement[])[0]!.value).toBe("40");
-  });
 });
 
 describe("shared reconcile()", () => {
@@ -233,17 +255,15 @@ describe("shared reconcile()", () => {
 
 describe("Create Bill: the two quantity boxes", () => {
   it("labels, placeholders and the pack-size line make cases and loose pieces unmistakable", async () => {
-    mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
+    mountNew();    fireEvent.click((await screen.findAllByRole("checkbox", { name: /^Add / }))[0]!);
     const cases = await screen.findByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement, loose = screen.getByLabelText("Loose pieces for " + PRODUCT.name) as HTMLInputElement;
     expect(cases.placeholder).toBe("Enter number of cases"); expect(loose.placeholder).toBe("Enter number of pieces");
     expect(screen.getByText("Cases")).toBeTruthy(); expect(screen.getByText("Loose Pieces")).toBeTruthy();
-    expect(screen.getByTestId("pack-size").textContent).toContain("1 case = 12 pieces"); expect(screen.getByTestId("pack-size").textContent).toContain("turn into cases automatically");
+    expect(screen.getByTestId("pack-size").textContent).toContain("1 case = 12 pieces"); expect(screen.getByTestId("pack-size").textContent).toContain("\u20b9480.00 / case");
     expect(cases.closest("label")!.className).not.toBe(loose.closest("label")!.className);          // different treatment
   });
   const mountCoke = async () => {
-    mountNew(); fireEvent.change(await screen.findByLabelText("Add a product"), { target: { value: "coke" } });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add" }))[0]!);
+    mountNew();    fireEvent.click((await screen.findAllByRole("checkbox", { name: /^Add / }))[0]!);
     await screen.findByLabelText("Cases for " + PRODUCT.name);
     return { cases: screen.getByLabelText("Cases for " + PRODUCT.name) as HTMLInputElement, loose: screen.getByLabelText("Loose pieces for " + PRODUCT.name) as HTMLInputElement };
   };

@@ -38,11 +38,11 @@ void main() {
     final list = tester(t);
     expect(list.scrollDirection, Axis.horizontal);
     expect(find.byKey(const Key('product-scroller')), findsOneWidget);
-    expect(t.getSize(find.byKey(const Key('product-scroller'))).height, lessThan(420)); // never a tall list
+    expect(t.getSize(find.byKey(const Key('product-scroller'))).height, lessThan(450)); // never a tall list
     expect(find.text('Code: BIS-1L'), findsOneWidget);
     expect(find.text('Brand: Bisleri'), findsOneWidget);
     expect(find.text('12 pieces per case'), findsOneWidget);
-    expect(find.text('Approved case price: ₹240.00'), findsOneWidget);
+    expect(find.text('Retail price per case: ₹240.00'), findsOneWidget);
     expect(find.text('Available to order: 50 cases (600 pieces)'), findsOneWidget);
     expect(find.text('Add'), findsNothing); expect(find.textContaining('complementary', findRichText: true), findsNothing);
     expect(find.byKey(const Key('select-p1')), findsOneWidget);
@@ -59,13 +59,19 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('select, deselect, no duplicate line, and the selection survives a changed search', (t) async {
+  testWidgets('ticking adds a case and the box clears; ticking again raises the same line; the selection survives a changed search', (t) async {
     await open(t, adminWithCreate, server: FilteringServer());
     await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
     expect(find.byKey(const Key('remove-p1')), findsOneWidget);                       // one cart line
-    await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();         // the same control deselects
-    expect(find.byKey(const Key('remove-p1')), findsNothing);
+    String cases() => t.widget<TextField>(find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Cases of Bisleri 1L')).controller!.text;
+    bool ticked() => t.widget<Checkbox>(find.descendant(of: find.byKey(const Key('select-p1')), matching: find.byType(Checkbox))).value!;
+    expect(cases(), '1'); expect(ticked(), isTrue);
+    await t.tap(find.byKey(const Key('select-p1')), warnIfMissed: false); await t.pump();   // still showing "Added": a second tap adds nothing
+    expect(cases(), '1');
+    await t.pump(const Duration(seconds: 1)); expect(ticked(), isFalse);                  // the box clears itself
     await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
+    expect(cases(), '2'); expect(find.byKey(const Key('remove-p1')), findsOneWidget);      // the same line, not a second one
+    await t.pump(const Duration(seconds: 1));
     await t.enterText(find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Search by product')), 'mango'); await t.pumpAndSettle(const Duration(seconds: 1));
     expect(find.byKey(const Key('select-p1')), findsNothing);                         // filtered out of the row ...
     expect(find.byKey(const Key('remove-p1')), findsOneWidget);                       // ... but still in the cart

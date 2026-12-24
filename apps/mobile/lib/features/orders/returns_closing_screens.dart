@@ -110,7 +110,7 @@ class _NewReturnState extends ConsumerState<_NewReturn> {
     FutureBuilder<Json>(future: _orders, builder: (c, snap) {
       final list = rows(snap.data?['items']).where((o) => n(o['fulfilledPieces']) > 0 && o['orderType'] == 'CUSTOMER_ORDER').toList();
       return DropdownButtonFormField<String>(initialValue: list.any((o) => o['id'] == _order) ? _order : null, isExpanded: true, decoration: deco('Order', help: snap.hasError ? 'Orders could not be loaded' : null),
-        items: [for (final o in list) DropdownMenuItem(value: '${o['id']}', child: Text('${s(o['orderNumber'])} · ${money(o['grandTotal'])}', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() { _order = v; _qty.clear(); _eligible = v == null ? null : ref.read(apiProvider).list('/returns/eligible', query: {'orderId': v}); }));
+        items: [for (final o in list) DropdownMenuItem(value: '${o['id']}', child: Text('${s(o['orderNumber'])} · ${money(o['payableAmount'] ?? o['grandTotal'])}', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() { _order = v; _qty.clear(); _eligible = v == null ? null : ref.read(apiProvider).list('/returns/eligible', query: {'orderId': v}); }));
     }),
     if (_eligible != null) FutureBuilder<List<Json>>(future: _eligible, builder: (c, snap) {
       if (snap.hasError) return ErrorPanel(snap.error!);

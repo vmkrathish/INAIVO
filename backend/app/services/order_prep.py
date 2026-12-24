@@ -6,6 +6,7 @@ Everything is OFF until the app_settings key `orders.preparation_flow` is true, 
 deployed before the migration without breaking an existing screen.
 """
 import json
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -13,7 +14,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit.service import audit
-from app.core.errors import AppError, conflict, forbidden
+from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
+from app.schemas.orders import ApproveDiscount
 from app.security.principal import Principal
 from app.services import inventory as inv
 from app.services import notifications
@@ -61,6 +63,13 @@ def _run(db: Session, sql: str, params: dict):
 
 # ---- reading: what each role may see of the new fields (R8) ---------------------------------------------------------------------------------------------------
 
+def _amounts(grand_total, preparation_status, prepared_subtotal, final_amount) -> dict:
+    """The one source of the order total every screen shows. gross = what is billed before the discount (the prepared quantities once prepared, else the order as placed);
+    payable = the approved final amount, or the gross while no discount is confirmed. Nothing is stored and orders.grand_total is never changed."""
+    gross = prepared_subtotal if preparation_status == "PREPARED" and prepared_subtotal is not None else grand_total
+    return {"gross_amount": gross, "payable_amount": final_amount if final_amount is not None else gross}
+
+
 def decorate(db: Session, principal: Principal, order: dict) -> dict:
     """Adds the P1 fields to one order. Customers and salesmen get the customer-facing preparation and discount figures of orders they can already read (row-level security decides
     which); internal reasons, approvers, revisions and the internal rejection note exist only for staff, and the database table that holds them returns no row to anyone else."""
@@ -83,6 +92,18 @@ def decorate(db: Session, principal: Principal, order: dict) -> dict:
            "prepared_subtotal": h["prepared_subtotal"] if (staff or prepared) else None, "discount_type": h["discount_type"], "discount_value": h["discount_value"],
            "discount_amount": h["discount_amount"], "final_amount": h["final_amount"]}
     out["discount_confirmed"] = h["discount_confirmed_rev"] is not None and h["discount_confirmed_rev"] == h["billing_rev"]
+    if e1_installed(db):
+        x = db.execute(text("""select o.locked_at, p.order_number, n.order_number, o.billing_rev from orders o left join orders p on p.id = o.replaces_order_id
+                                left join orders n on n.replaces_order_id = o.id where o.id = :o limit 1"""), {"o": oid}).first()
+        out["locked_at"], out["replaces_order_number"], out["replaced_by_order_number"] = x[0], x[1], x[2]
+        out["editable"] = staff and order.get("status") == "SUBMITTED" and order.get("order_type") == "CUSTOMER_ORDER" and flow_on(db)
+        if staff:
+            out["edit_history"] = _history(db, oid)
+            was = db.execute(text("select o.discount_type, o.discount_value, o.discount_amount from orders n join orders o on o.id = n.replaces_order_id where n.id = :o"), {"o": oid}).first()
+            out["replaced_discount"] = None if was is None else {"type": was[0], "value": was[1], "amount": was[2]}
+            out["staff_note"] = db.execute(text("select staff_note from order_billing_internal where order_id = :o"), {"o": oid}).scalar()
+    if principal.role != "SALESMAN":   # a salesman has his own read-only figures below
+        out.update(_amounts(order.get("grand_total"), h["preparation_status"], h["prepared_subtotal"], h["final_amount"]))
     if principal.role == "SALESMAN":
         out["subtotal"] = h["subtotal"]   # the order's own subtotal before any discount (his detail view releases this key; the list and every other path strip it)
     if principal.role == "SALESMAN" and out["final_amount"] is None and order.get("grand_total") is not None:
@@ -117,12 +138,16 @@ def decorate(db: Session, principal: Principal, order: dict) -> dict:
     return out
 
 
-def decorate_list(db: Session, rows: list[dict]) -> list[dict]:
+def decorate_list(db: Session, rows: list[dict], *, money: bool = False) -> list[dict]:
     if not rows or not installed(db):
         return rows
-    extra = {r[0]: (r[1], r[2]) for r in db.execute(text("select id, origin, preparation_status from orders where id = any(cast(:i as uuid[]))"), {"i": [r["id"] for r in rows]}).all()}
+    extra = {r[0]: r for r in db.execute(text("select id, origin, preparation_status, discount_amount, final_amount, prepared_subtotal from orders where id = any(cast(:i as uuid[]))"), {"i": [r["id"] for r in rows]}).all()}
     for r in rows:
-        r["origin"], r["preparation_status"] = extra.get(r["id"], (None, None))
+        x = extra.get(r["id"])
+        r["origin"], r["preparation_status"] = (x[1], x[2]) if x else (None, None)
+        if money:   # staff, and a customer for their own orders; a salesman's list carries no money
+            r["discount_amount"], r["final_amount"] = (x[3], x[4]) if x else (None, None)
+            r.update(_amounts(r.get("grand_total"), r["preparation_status"], x[5] if x else None, r["final_amount"]))
     return rows
 
 
@@ -269,6 +294,12 @@ def _invoice_of(db: Session, order_id: UUID):
 def issue_invoice(db: Session, principal: Principal, order_id: UUID, expected_rev: int, key: str | None) -> dict:
     """Phase D: generate the invoice from the approved, prepared order AND issue it, in ONE transaction. No draft is ever left behind: if anything is refused (a pending discount request, an
     unconfirmed discount, a stale revision, a mismatch between the order and the invoice), nothing is created. Repeating the request after success returns the same issued invoice."""
+    if invoice_approved_without_preparation(db, order_id):   # approved before order preparation: invoiced from its approved lines, the order is not changed
+        from app.services import orders as osvc
+        if not flow_on(db):
+            return osvc.invoice_order(db, principal, order_id)
+        _run(db, "select order_invoice_approved(:o)", {"o": order_id})
+        return _after(db, principal, order_id)
     require_flow(db)
     done = _invoice_of(db, order_id)
     if done is not None and done.status == "ISSUED":
@@ -300,6 +331,190 @@ def sync_invoice(db: Session, principal: Principal, order_id: UUID, expected_rev
     return _after(db, principal, order_id)
 
 
+# ---- approval in one step: review, stock, discount, approve -------------------------------------------------------------------------------------------------------
+
+def approval_preview(db: Session, order_id: UUID, mode: str, value) -> dict:
+    """What approving would produce. Nothing is stored or reserved. Every money figure is the database's; a discount the database would refuse is refused here the same way."""
+    from decimal import ROUND_HALF_UP, Decimal
+    require_flow(db)
+    cols = "default_discount_type, default_discount_value" if w1_installed(db) else "null as default_discount_type, null as default_discount_value"
+    o = db.execute(text(f"select status, subtotal, {cols} from orders where id = :o"), {"o": order_id}).mappings().first()
+    if o is None:
+        raise not_found("Order")
+    kind, val = (o["default_discount_type"], o["default_discount_value"]) if mode == "DEFAULT" else (None, 0) if mode == "NONE" else (mode, value)
+    try:
+        amount = db.execute(text("select bill_discount_amount(:s, :t, :v)"), {"s": o["subtotal"], "t": kind, "v": val or 0}).scalar() or Decimal("0")
+    except DBAPIError as e:
+        db.rollback()
+        raise _error(e) from e
+    rows = db.execute(text("""select product_id, product_name_snapshot as name, sum(quantity_pieces)::bigint as pieces, bool_or(unit_price is null) as unpriced
+                              from order_items where order_id = :o group by product_id, product_name_snapshot order by product_name_snapshot"""), {"o": order_id}).mappings().all()
+    free = inv.sellable_pieces(db, [r["product_id"] for r in rows])
+    stock = [{"product_name": r["name"], "ordered_pieces": int(r["pieces"]), "available_pieces": int(free.get(r["product_id"], 0)), "enough": free.get(r["product_id"], 0) >= r["pieces"],
+              "unpriced": bool(r["unpriced"])} for r in rows]
+    return {"subtotal": o["subtotal"], "discount_type": kind, "discount_value": val if kind else None, "discount_amount": amount,
+            "final_amount": (Decimal(o["subtotal"]) - amount).quantize(Decimal("1"), rounding=ROUND_HALF_UP), "default_discount_type": o["default_discount_type"],
+            "default_discount_value": o["default_discount_value"], "stock": stock}
+
+
+def e1_installed(db: Session) -> bool:
+    """E1: editing a submitted order, and the lock on an approved one."""
+    return bool(db.execute(text("select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders' and column_name = 'locked_at')")).scalar())
+
+
+def lock_applies(db: Session, order_id: UUID) -> bool:
+    return installed(db) and flow_on(db) and e1_installed(db) and db.execute(text("select order_type from orders where id = :o"), {"o": order_id}).scalar() == "CUSTOMER_ORDER"
+
+
+def _plan_edit(db: Session, order_id: UUID, req) -> tuple[list[dict], dict]:
+    """The lines after the edit and what changes, without writing anything. A line that stays keeps its own unit, pack size and agreed price; only a new line is priced today."""
+    from app.services import orders as osvc
+    require_flow(db)
+    if not e1_installed(db):
+        raise conflict("FEATURE_OFF", "Editing a submitted order is not available on this server yet")
+    head = db.execute(text("select status, order_type, billing_rev, subtotal, notes from orders where id = :o"), {"o": order_id}).first()
+    if head is None:
+        raise not_found("Order")
+    if head.order_type != "CUSTOMER_ORDER" or head.status != "SUBMITTED":
+        raise conflict("NOT_EDITABLE", "Only an order waiting for approval can be changed")
+    if head.billing_rev != req.expected_rev:
+        raise conflict("STALE_REVISION", "This order was changed by someone else. Reload it and try again.")
+    old = {r.id: r for r in db.execute(text("""select i.id, i.product_id, i.packaging_option_id, i.ordered_quantity, i.quantity_pieces, i.unit_price, i.line_total, i.product_name_snapshot as name,
+                                             po.display_name as unit_name, po.piece_quantity, po.active from order_items i join product_packaging_options po on po.id = i.packaging_option_id
+                                             where i.order_id = :o order by i.id"""), {"o": order_id}).all()}
+    kept = [i.item_id for i in req.items if i.item_id is not None]
+    if len(set(kept)) != len(kept) or any(k not in old for k in kept):
+        raise bad_request("LINE_NOT_ON_ORDER", "A line does not belong to this order")
+    new = [i for i in req.items if i.item_id is None]
+    have = {(old[k].product_id, old[k].packaging_option_id) for k in kept}
+    keys = [(i.product_id, i.packaging_option_id) for i in new]
+    if len(set(keys)) != len(keys) or have & set(keys):
+        raise bad_request("DUPLICATE_LINE", "That product and unit is already on the order. Change its quantity instead")
+    lines: list[dict] = []
+    changes: list[dict] = []
+
+    def change(kind: str, name: str, unit: str, before, after, price, total_before, total_after) -> None:
+        changes.append({"kind": kind, "productName": name, "unitName": unit, "quantityBefore": before, "quantityAfter": after, "unitPrice": price, "lineTotalBefore": total_before, "lineTotalAfter": total_after})
+
+    for i in req.items:
+        if i.item_id is None:
+            continue
+        was = old[i.item_id]
+        per = was.quantity_pieces // was.ordered_quantity
+        line = {"itemId": str(was.id), "quantity": i.quantity, "pieces": per * i.quantity, "lineTotal": None if was.line_total is None else str(was.line_total)}
+        if i.quantity != was.ordered_quantity:
+            if per != was.piece_quantity or not was.active:
+                raise conflict("PACK_SIZE_CHANGED", f"The {was.unit_name} of {was.name} has changed since this order was placed. Keep the quantity, or remove the line and add it again at today's price.")
+            if was.line_total is not None:
+                line["lineTotal"] = str((was.line_total * i.quantity / was.ordered_quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            change("QUANTITY", was.name, was.unit_name, was.ordered_quantity, i.quantity, was.unit_price, was.line_total, None if line["lineTotal"] is None else Decimal(line["lineTotal"]))
+        lines.append(line)
+    for was in old.values():
+        if was.id not in kept:
+            change("REMOVED", was.name, was.unit_name, was.ordered_quantity, None, was.unit_price, was.line_total, None)
+    for line in (osvc._price_lines(db, new, customer=False) if new else []):
+        unit = db.execute(text("select display_name from product_packaging_options where id = :i"), {"i": line["packagingOptionId"]}).scalar()
+        change("ADDED", line["name"], unit, None, line["quantity"], None if line["unitPrice"] is None else Decimal(line["unitPrice"]), None, Decimal(line["lineTotal"]))
+        lines.append(line)
+    after = sum((Decimal(line["lineTotal"]) for line in lines if line["lineTotal"] is not None), Decimal("0"))
+    return lines, {"changes": changes, "subtotalBefore": head.subtotal, "subtotalAfter": after, "notesChanged": (req.notes or "").strip() != (head.notes or "")}
+
+
+def edit_preview(db: Session, order_id: UUID, req) -> dict:
+    return _plan_edit(db, order_id, req)[1]
+
+
+def edit_submitted(db: Session, principal: Principal, order_id: UUID, req) -> dict:
+    lines, _ = _plan_edit(db, order_id, req)
+    _run(db, "select order_edit_lines(:o, cast(:l as jsonb), :n, :s, :r)", {"o": order_id, "l": json.dumps(lines), "n": req.notes, "s": req.staff_note, "r": req.expected_rev})
+    return _after(db, principal, order_id)
+
+
+def replace(db: Session, principal: Principal, order_id: UUID, reason: str) -> dict:
+    """Correction after approval: the approved order is cancelled (its stock released) and a new SUBMITTED copy is created, linked to it. One transaction."""
+    from app.services import orders as osvc
+    require_flow(db)
+    if not e1_installed(db):
+        raise conflict("FEATURE_OFF", "Replacing an order is not available on this server yet")
+    try:
+        new_id = db.execute(text("select order_replace(:o, :r, :n)"), {"o": order_id, "r": reason, "n": osvc._next(db, "doc_order_seq", "ORD")}).scalar_one()
+        audit(db, actor_id=principal.user_id, action="order.replaced", entity_type="order", entity_id=order_id, detail={"reason": reason, "replacementId": str(new_id)})
+        db.commit()
+    except DBAPIError as e:
+        db.rollback()
+        raise _error(e) from e
+    return _after(db, principal, new_id)
+
+
+def approve(db: Session, principal: Principal, order_id: UUID, godown_id: UUID | None, note: str | None, discount) -> dict:
+    """Approves a submitted order with its discount in ONE transaction: stock is reserved, the ordered quantities are taken as the prepared ones and the discount is confirmed, so the
+    order is ready to invoice. Anything refused (stock, discount, permission) leaves the order exactly as it was. Office staff cannot set a discount themselves (W1): a percentage or
+    amount they choose becomes a request for the administrator, and the order cannot be invoiced until it is decided."""
+    from app.services import orders as osvc
+    require_flow(db)
+    head = db.execute(text("select status, order_type, order_number from orders where id = :o"), {"o": order_id}).first()
+    if head is None:
+        raise not_found("Order")
+    if head.order_type != "CUSTOMER_ORDER" or head.status != "SUBMITTED":
+        raise conflict("NOT_AWAITING_APPROVAL", "Only a submitted order can be approved")
+    locking = e1_installed(db)
+    pending = db.execute(text("select discount_type, discount_value from order_discount_requests where order_id = :o and status = 'PENDING'"), {"o": order_id}).first() if locking else None
+    unpriced = osvc._price_pending_lines(db, order_id)
+    if locking and unpriced:   # an approved order is locked, so it must be complete before approval
+        db.commit()
+        raise bad_request("NO_APPROVED_PRICE", "Some products on this order have no approved price yet. Approve their prices, then approve the order.")
+    requested = None
+    if discount is None:   # no choice sent: the customer's standing discount when there is one, otherwise none
+        has_default = w1_installed(db) and db.execute(text("select default_discount_type from orders where id = :o"), {"o": order_id}).scalar() is not None
+        discount = ApproveDiscount(mode="DEFAULT" if has_default else "NONE")
+    custom = discount.mode in ("PERCENT", "FIXED")
+    if locking and principal.role != "ADMIN" and w1_installed(db):
+        if custom:   # the order stays submitted: the administrator approves it together with this discount
+            try:
+                requested = db.execute(text("select order_discount_propose(:o, :t, :v, :x)"), {"o": order_id, "t": discount.mode, "v": discount.value, "x": discount.reason}).scalar()
+                db.commit()
+            except DBAPIError as e:
+                db.rollback()
+                raise _error(e) from e
+            _notify_safe(db, lambda: notifications.notify(db, notifications.admin_ids(db), title="Discount approval needed", body=f"Order {head.order_number}: office staff requested a discount.",
+                                                          kind="DISCOUNT_REQUESTED", ref_type="order", ref_id=order_id, dedupe=f"discount-requested:{requested}"))
+            return _after(db, principal, order_id)
+        if pending is not None:
+            raise conflict("DISCOUNT_WITH_ADMIN", "A discount on this order is waiting for the administrator")
+
+    def rev() -> int:
+        return db.execute(text("select billing_rev from orders where id = :o"), {"o": order_id}).scalar_one()
+
+    def call(sql: str, **params):
+        return db.execute(text(sql), {"o": order_id, **params}).scalar()
+
+    try:
+        call("select order_confirm(:o, :g)", g=godown_id)
+        call("select order_prepare_start(:o)")
+        call("select order_prepare_confirm(:o, :r)", r=rev())
+        if discount.mode == "DEFAULT":
+            call("select order_discount_apply_default(:o, :r)", r=rev())
+        elif discount.mode != "NONE" and principal.role != "ADMIN" and w1_installed(db):
+            requested = call("select order_discount_request(:o, :t, :v, :x, :r)", t=discount.mode, v=discount.value, x=discount.reason, r=rev())
+        else:
+            call("select order_discount_set(:o, :t, :v, :x, :r)", t=discount.mode, v=discount.value, x=discount.reason, r=rev())
+            call("select order_discount_confirm(:o, :r)", r=rev())
+        if locking:
+            if pending is not None:
+                same = custom and pending[0] == discount.mode and pending[1] == discount.value
+                call("select order_discount_proposal_close(:o, :s, :n)", s="APPROVED" if same else "SUPERSEDED", n=None if same else "approved with a different discount")
+        audit(db, actor_id=principal.user_id, action="order.confirmed", entity_type="order", entity_id=order_id,
+              detail={"note": (note or "").strip() or None, "godownId": str(godown_id) if godown_id else None, "discount": discount.mode})
+        db.commit()
+    except DBAPIError as e:
+        db.rollback()
+        raise _error(e) from e
+    if requested:
+        _notify_safe(db, lambda: notifications.notify(db, notifications.admin_ids(db), title="Discount approval needed", body=f"Order {head.order_number}: office staff requested a discount.",
+                                                      kind="DISCOUNT_REQUESTED", ref_type="order", ref_id=order_id, dedupe=f"discount-requested:{requested}"))
+    return _after(db, principal, order_id)
+
+
 # ---- R5 support: an invoice generated from an order is changed only through Order Preparation ----------------------------------------------------------------------
 
 def invoice_is_order_controlled(db: Session, invoice_id: UUID) -> bool:
@@ -309,6 +524,8 @@ def invoice_is_order_controlled(db: Session, invoice_id: UUID) -> bool:
 
 
 def refuse_if_order_controlled(db: Session, invoice_id: UUID) -> None:
+    if e1_installed(db) and db.execute(text("select exists (select 1 from invoices i join orders o on o.id = i.order_id where i.id = :i and o.locked_at is not null)"), {"i": invoice_id}).scalar():
+        raise conflict("ORDER_APPROVED", "This invoice follows an approved order, so its products, quantities and discount cannot be changed.")
     if invoice_is_order_controlled(db, invoice_id):
         raise conflict("ORDER_LINKED_DRAFT_LOCKED", "This invoice follows its order. Change the quantities or the discount in Order Preparation, then synchronise the invoice.")
 
@@ -343,7 +560,16 @@ def discount_request(db: Session, principal: Principal, order_id: UUID, req) -> 
 
 def discount_decide(db: Session, principal: Principal, request_id: UUID, approve: bool, note: str | None) -> dict:
     require_flow(db)
-    result = _run(db, "select order_discount_decide(:r, :a, :n)", {"r": request_id, "a": approve, "n": note})
+    early = db.execute(text("select o.id, o.status from order_discount_requests r join orders o on o.id = r.order_id where r.id = :r and r.status = 'PENDING'"), {"r": request_id}).first()
+    if early is not None and early.status == "SUBMITTED" and e1_installed(db):
+        if approve:
+            raise conflict("APPROVE_THE_ORDER", "This order is still waiting for approval. Open it and approve it with the discount")
+        if not (note or "").strip() or len(note.strip()) < 3:
+            raise bad_request("REASON_REQUIRED", "Give a reason for rejecting the discount")
+        _run(db, "select order_discount_proposal_close(:o, 'REJECTED', :n)", {"o": early.id, "n": note})
+        result = "REJECTED"
+    else:
+        result = _run(db, "select order_discount_decide(:r, :a, :n)", {"r": request_id, "a": approve, "n": note})
     row = db.execute(text("select r.order_id, r.requested_by, o.order_number from order_discount_requests r join orders o on o.id = r.order_id where r.id = :r"), {"r": request_id}).first()
     if row is not None and result in ("APPROVED", "REJECTED"):
         verb = "approved" if result == "APPROVED" else "rejected"
@@ -402,3 +628,26 @@ def quote(db: Session, principal: Principal, req) -> dict:
         final = (sub - Decimal(discount["amount"])).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     return {"lines": lines, "product_count": len({line["productId"] for line in lines}), "total_pieces": sum(int(line["pieces"]) for line in lines), "subtotal": sub,
             "unpriced_lines": sum(1 for line in lines if line["lineTotal"] is None), "discount": discount, "final_amount": final}
+
+
+def _history(db: Session, order_id) -> list[dict]:
+    """Every edit made before approval, with the lines removed or changed exactly as they were."""
+    out = []
+    for h in db.execute(text("select order_edit_history(:o)"), {"o": order_id}).scalar() or []:
+        d = h["detail"] or {}
+        after = {line["id"]: line for line in d.get("after") or []}
+        before = {line["id"]: line for line in d.get("before") or []}
+
+        def text_of(line) -> str:
+            price = "price not set" if line["unit_price"] is None else f'₹{Decimal(str(line["unit_price"])):.2f} a piece'
+            return f'{line["product_name_snapshot"]}: {line["ordered_quantity"]} unit(s), {line["quantity_pieces"]} pieces, {price}'
+
+        entries = [f"Removed {text_of(v)}" for k, v in before.items() if k not in after]
+        entries += [f'Changed {v["product_name_snapshot"]}: {v["ordered_quantity"]} to {after[k]["ordered_quantity"]} unit(s)' for k, v in before.items() if k in after and after[k]["ordered_quantity"] != v["ordered_quantity"]]
+        entries += [f"Added {text_of(v)}" for k, v in after.items() if k not in before]
+        out.append({"at": h["at"], "by": h["by"], "totalBefore": d.get("totalBefore"), "totalAfter": d.get("totalAfter"), "entries": entries})
+    return out
+
+
+def invoice_approved_without_preparation(db: Session, order_id: UUID) -> bool:
+    return e1_installed(db) and bool(db.execute(text("select locked_at is not null and preparation_status is null from orders where id = :o"), {"o": order_id}).scalar())

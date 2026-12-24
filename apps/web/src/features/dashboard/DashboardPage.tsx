@@ -38,7 +38,7 @@ function AdminDashboard() {
   const counts = useQuery({ queryKey: ["request-counts"], queryFn: () => api("/requests/counts", {}, RequestCounts), enabled: can("request:review"), refetchInterval: 30_000, retry: false });
   const owed = useQuery({ queryKey: ["customers", "dashboard-summary"], queryFn: () => api("/customers?limit=1", {}, CustomerPage), enabled: can("user:read:customer"), refetchInterval: 60_000, retry: false });
   const actions: DashAction[] = [
-    ...(can("order:create") ? [{ to: "/create-bill", icon: "plus", label: "Create Bill", primary: true }] : can("invoice:manage") ? [{ to: "/invoices/new", icon: "file", label: "New manual invoice", primary: true }] : can("order:read") ? [{ to: "/orders", icon: "cart", label: "View orders", primary: true }] : []),
+    ...(can("order:create") ? [{ to: "/create-bill", icon: "plus", label: "Create Bill", primary: true }] : can("order:read") ? [{ to: "/orders", icon: "cart", label: "View orders", primary: true }] : []),
     ...(can("user:create:staff") ? [{ to: "/users/new", icon: "users", label: "Create user" }] : []),
   ];
   if (!can("dashboard:read")) return <><PageHeader title={`${greeting()}, ${first}`} subtitle="Browse the approved catalogue from the menu." /><Card><EmptyState icon="package" title="Welcome to INAIVO" action={<LinkButton to="/products">View products</LinkButton>}>Your dashboard is for agency staff. You can browse the approved product catalogue.</EmptyState></Card></>;

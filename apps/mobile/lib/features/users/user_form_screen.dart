@@ -144,7 +144,6 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
     final routes = ref.watch(routeLookupProvider).valueOrNull ?? const [], vehicles = ref.watch(vehicleLookupProvider).valueOrNull ?? const [];
     final routeOpts = [for (final r in routes) (r['id'] as String, r['name'] as String)];
     final vehicleOpts = [for (final v in vehicles) (v['id'] as String, '${v['name']}${v['detail'] != null ? ' · ${v['detail']}' : ''}')];
-    final salesmanRoutes = [if (_caps.routeScope) (allRoutes, 'All Routes (every active route, including new ones)'), ...routeOpts];
     final name = _t('fullName');
     return PageScaffold(refreshable: false, 
       title: _editing ? 'Edit ${name.isEmpty ? 'user' : name}' : 'Create user',
@@ -175,8 +174,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
           if (capsKnown && !_caps.shopLocation) _section('Shop location', 'Optional map pin.', [const _Full(Text('Shop map locations are not available on this server yet. They will appear here once the server is updated.', style: TextStyle(color: InaivoColors.inkMuted)))]),
         ],
         if (_role == 'SALESMAN') _section('Assignments', 'Optional now; you can change them any time. A vehicle can have one salesman at a time.', [
-          _dropdown('Route', _routeId, salesmanRoutes, 'No route yet', (v) => setState(() => _routeId = v),
-            help: (capsKnown && !_caps.routeScope && _routeId.isEmpty) ? 'Pick a specific route. "All Routes" is not available on this server yet.' : _routeId == allRoutes ? 'Can work every active route, including routes added later.' : _routeId.isNotEmpty ? 'Limited to this route only.' : 'Nothing assigned: this salesman cannot work any route yet.'),
+          const _Full(Text('Works all routes. No route needs to be chosen.', style: TextStyle(color: InaivoColors.inkMuted))),
           _dropdown('Vehicle', _vehicleId, vehicleOpts, 'No vehicle yet', (v) => setState(() => _vehicleId = v)),
         ]),
         if (_role == 'ADMIN' && !_editing) const InfoBanner(tone: Tone.wait, margin: EdgeInsets.only(bottom: 20), text: 'An administrator can approve products and prices, create and deactivate users and change the agency profile. Create one only for someone you fully trust.'),

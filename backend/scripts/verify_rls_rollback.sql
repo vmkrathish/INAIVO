@@ -11,7 +11,7 @@ do $$
 declare
   signed boolean := false; kid_ smallint; ip_ bytea; op_ bytea; ctx_adm text; ctx_off text; ctx_sal text; ctx_cu1 text;
   adm uuid; off uuid; sal uuid; cu1 uuid; cu2 uuid; c1 uuid; c2 uuid; route uuid; cat uuid; p_ok uuid; p_pend uuid; o1 uuid; o2 uuid; loc uuid; inward uuid;
-  n bigint; total_customers bigint; res text := '';
+  n bigint; total_customers bigint; routed_customers bigint; res text := '';
 begin
   insert into users (full_name, phone, password_hash, role) values ('V Admin', '+910000000011', 'x', 'ADMIN') returning id into adm;
   insert into users (full_name, phone, password_hash, role) values ('V Office', '+910000000012', 'x', 'OFFICE_STAFF') returning id into off;
@@ -38,6 +38,8 @@ begin
     end if;
   end if;
   select count(*) into total_customers from customers;   -- counted as the owner, so the check also holds on a database that already has real customers
+  select count(distinct a.customer_id) into routed_customers from customer_route_assignments a join routes r on r.id = a.route_id and r.active
+    where current_date >= a.effective_from and (a.effective_to is null or current_date <= a.effective_to);
   begin execute 'grant inaivo_app to current_user'; exception when others then res := res || 'cannot grant role membership: ' || sqlerrm || '; '; end;
 
   begin
@@ -63,7 +65,7 @@ begin
       res := res || 'office forged ledger entry ALLOWED (BAD); ';
     exception when others then res := res || 'office forged ledger entry refused; '; end;
     perform set_config('app.user_id', sal::text, true); perform set_config('app.role', 'SALESMAN', true); if signed then perform set_config('app.ctx', ctx_sal, true); perform identity_claim(ctx_sal); end if;
-    select count(*) into n from customers; res := res || 'salesman customers=' || n || ' of ' || total_customers || (case when n = total_customers then '' when n = 1 then ' (route-scoped: migration 0061 not applied yet)' else ' (BAD)' end) || '; ';   -- 0061: every salesman sees every customer
+    select count(*) into n from customers; res := res || 'salesman customers=' || n || ' of ' || total_customers || (case when n = routed_customers then '' when n = 1 then ' (route-scoped: E3 not applied yet)' else ' (BAD)' end) || '; ';   -- E3: every salesman sees every routed customer
     perform set_config('app.user_id', adm::text, true); perform set_config('app.role', 'ADMIN', true); if signed then perform set_config('app.ctx', ctx_adm, true); perform identity_claim(ctx_adm); end if;
     perform approve_stock_inward(inward, adm, true); res := res || 'admin approved inward; ';
     select count(*) into n from audit_logs; res := res || 'admin audit_logs>0=' || (n > 0) || '; ';

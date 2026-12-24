@@ -1,6 +1,7 @@
 """Routes management (migration 0021): admin creates/edits routes, stops, vehicle and salesman assignment; other roles see only what they should."""
 import uuid
 
+import pytest
 from tests.conftest import osql
 from tests.test_admin_features import H
 
@@ -45,6 +46,7 @@ def test_stops_keep_their_order_and_reuse_customer_addresses(client, world):
     assert client.put(f"{API}/routes/{rid}/stops", headers=adm, json={"stops": [{"name": "x", "customerId": str(uuid.uuid4())}]}).status_code == 400
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_salesman_assignment_uses_the_dated_assignment_history(client, world):
     adm = H(client, world, "admin")
     a = client.post(f"{API}/routes", headers=adm, json={"name": "Route A1", "code": "A1"}).json()["id"]
@@ -64,6 +66,7 @@ def test_salesman_assignment_uses_the_dated_assignment_history(client, world):
     assert client.put(f"{API}/routes/{a}/salesman", headers=adm, json={"salesmanId": str(world.office)}).status_code == 400
 
 
+@pytest.mark.usefixtures("route_limits")
 def test_role_visibility_and_permissions(client, world):
     adm, off, sm, cu = (H(client, world, w) for w in ("admin", "office", "salesman", "cust_user1"))
     rid = client.post(f"{API}/routes", headers=adm, json={"name": "Perm route", "code": "PRM"}).json()["id"]

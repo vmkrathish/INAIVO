@@ -49,6 +49,8 @@ describe("administrator dashboard", () => {
     expect(await screen.findByRole("link", { name: /Create Bill/ })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Create user/ })).toBeTruthy();
     const hero = screen.getByTestId("dash-hero");
+    expect(within(hero).getAllByRole("link").map(a => [a.textContent?.trim(), a.getAttribute("href")])).toEqual([["Create Bill", "/create-bill"], ["Create user", "/users/new"]]);
+    expect(screen.queryByRole("link", { name: /View orders/ })).toBeNull();
     expect(within(hero).queryByText(/Add product/)).toBeNull();     // "Add product" is no longer the headline action
     for (const g of ["Products and inventory", "Customers and team", "Waiting for a decision"]) expect(screen.getByRole("region", { name: g })).toBeTruthy();
     expect(await screen.findByText("Outstanding balances")).toBeTruthy();
@@ -87,7 +89,7 @@ describe("office and salesman dashboards keep their boundaries", () => {
   it("office: task-oriented, no administrator data, no admin endpoints", async () => {
     as("OFFICE_STAFF", OFFICE); mount(dash());
     expect((await screen.findAllByText("Customer requests")).length).toBeGreaterThan(0); expect(screen.queryByText("Bill requests to review")).toBeNull();
-    expect(screen.getByRole("link", { name: /Create Bill/ })).toBeTruthy();
+    expect(within(screen.getByTestId("dash-hero")).getAllByRole("link").map(a => [a.textContent?.trim(), a.getAttribute("href")])).toEqual([["Record stock inward", "/inventory/inwards"], ["Create Bill", "/create-bill"]]);
     for (const t of ["Pending approvals", "Recent activity", "Create user", "Sales and collections", "Top products"]) expect(screen.queryByText(t)).toBeNull();
     expect(calls.some(u => u.endsWith("/dashboard") || u.includes("audit"))).toBe(false);
   });

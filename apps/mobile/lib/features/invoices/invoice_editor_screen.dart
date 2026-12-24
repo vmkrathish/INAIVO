@@ -6,17 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
-import '../../design/brand.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
-import '../payments/payment_screens.dart' show validUpiRef;
 import 'invoice_screens.dart';
-
-/// Distinct from the green "Add": the complementary (free) action.
-const Color _compColor = Color(0xFF0E7490);
+import '../orders/order_prep.dart' show orderFlowProvider;
+import 'product_carousel.dart';
 
 class _Line {
   final String productId, name, code, key; final String? brand, imageFileId, pieceMrp; final int perCase; final bool complementary; final String? orderItemId, defaultRate;
@@ -24,6 +21,8 @@ class _Line {
   final TextEditingController qty, rate, cases, loose;
   /// Shown under the boxes when the quantity was cut back to what the godown can still sell.
   String? note;
+  /// Ordering units (a new order only).
+  String? caseUnitId, pieceUnitId;
   _Line({required this.productId, required this.name, required this.code, required this.perCase, required this.complementary, this.brand, this.imageFileId, this.orderItemId, this.defaultRate, this.pieceMrp, String q = '1', String r = ''})
       : key = '$productId-${complementary ? 'F' : 'O'}', qty = TextEditingController(text: q), rate = TextEditingController(text: r),
         cases = TextEditingController(text: q.contains('.') ? q.substring(0, q.indexOf('.')) : q), loose = TextEditingController(text: q.contains('.') ? '${int.tryParse(q.substring(q.indexOf('.') + 1)) ?? ''}' : '');
@@ -68,19 +67,20 @@ String? discountProblem(String type, String raw, int billPaise) {
 }
 int? _paise(String v) { final m = RegExp(r'^(\d+)(?:\.(\d{1,2}))?$').firstMatch(v.trim()); return m == null ? null : int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '').padRight(2, '0')); }
 
-/// New manual invoice (customer + products) or edit of an existing draft. The server computes every amount and refuses a stale save.
+/// A new ORDER for a shop (POST /orders: no invoice and no payment here), or the edit of an existing draft invoice. The server computes every amount.
 class InvoiceEditorScreen extends ConsumerStatefulWidget {
   final String? id;
   const InvoiceEditorScreen({super.key, this.id});
   @override ConsumerState<InvoiceEditorScreen> createState() => _EditorState();
 }
 class _EditorState extends ConsumerState<InvoiceEditorScreen> {
-  final _key = newKey();   // one idempotency key per screen: a retry can never create a second bill
+  String _key = newKey(), _sent = '';   // the same order sent twice keeps its key (no second order); a changed order gets a new one
   final List<_Line> _lines = []; Json? _customer, _loaded; Object? _error; bool _loading = false, _saving = false, _touched = false, _notDraft = false;
-  final _vehicle = TextEditingController(), _notes = TextEditingController(), _payAmount = TextEditingController(), _payRef = TextEditingController(); String _payMethod = 'CASH'; bool _issueNow = true;
+  final _vehicle = TextEditingController(), _notes = TextEditingController();
+  bool get _isOrder => widget.id == null;
   /// Pieces the godown can still sell per product (a bill made from an order draws on stock the order already reserved, so only manual bills are limited).
   final Map<String, int> _stock = {}; Timer? _stockTimer;
-  bool get _checkStock => widget.id == null || _loaded?['sourceType'] == 'MANUAL';
+  bool get _checkStock => _isOrder || _loaded?['sourceType'] == 'MANUAL';
   // Discount: offered only while converting an order into an invoice, never on Create Bill. Sent only when changed, so a save can never apply it twice.
   String _discType = 'NONE'; final _discValue = TextEditingController(), _discReason = TextEditingController(); bool _discDirty = false;
   bool get _discountAllowed => widget.id != null && _loaded?['sourceType'] == 'ORDER';
@@ -92,8 +92,8 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
     final v = _paise(_discValue.text.trim()) ?? 0;
     return _discType == 'PERCENT' ? (_estSubtotalPaise * v + 5000) ~/ 10000 : v;
   }
-  @override void initState() { super.initState(); if (widget.id != null) _load(); _stockTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshStock()); }
-  @override void dispose() { _stockTimer?.cancel(); for (final l in _lines) { l.dispose(); } _discValue.dispose(); _discReason.dispose(); _vehicle.dispose(); _notes.dispose(); _payAmount.dispose(); _payRef.dispose(); super.dispose(); }
+  @override void initState() { super.initState(); if (widget.id != null) _load(); _stockTimer = Timer.periodic(const Duration(seconds: 30), (_) { ref.invalidate(_isOrder ? orderCatalogueProvider : invoiceCatalogueProvider); if (!_isOrder) _refreshStock(); }); }
+  @override void dispose() { _stockTimer?.cancel(); for (final l in _lines) { l.dispose(); } _discValue.dispose(); _discReason.dispose(); _vehicle.dispose(); _notes.dispose(); super.dispose(); }
 
   Future<void> _refreshStock() async {
     if (!_checkStock || _lines.isEmpty) return;
@@ -116,6 +116,33 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
   /// Brings lines already on the bill within the stock figures that have just arrived (idempotent: a fitted line is left alone).
   void _refit() {
     for (final l in _lines) { final p = l.parsed, cap = _avail(l); if (p.ok && cap != null && p.total > cap) l.normalize(cap: cap); }
+  }
+
+  bool _isSelected(String productId) => _lines.any((l) => l.productId == productId);
+  /// "Select" on a product card: a new line of one case (or what is left of it). Returns why it could not be added.
+  String? _select(Json h) {
+    final id = '${h['productId']}', name = s(h['name']), per = n(h['piecesPerCase']) < 1 ? 1 : n(h['piecesPerCase']);
+    final sellable = h['sellablePieces'] == null ? null : n(h['sellablePieces']);
+    if (sellable != null) _stock[id] = sellable;
+    final av = _checkStock ? sellable : null;
+    if (av != null && av <= 0) return '$name: nothing is available in the godown.';
+    for (final have in _lines) {
+      if (have.productId != id || have.complementary) continue;
+      final q = have.parsed;
+      final onBill = q.ok ? q.total : 0;   // a tick is one WHOLE case: a part case is typed as loose pieces, never added by the box
+      // With nothing on the bill yet and under a case left, the tick still adds what exists (there is no line to type it on); it never tops a line up with a part case.
+      if (av != null && av - onBill < have.perCase) return av <= onBill ? '$name: all the available stock is already on the bill.' : '$name: only ${av - onBill} more pieces available, less than a case. Enter loose pieces to add them.';
+      setState(() { _touched = true; have.cases.text = '${(int.tryParse(have.cases.text) ?? 0) + 1}'; have.normalize(cap: av); });
+      return null;
+    }
+    setState(() {
+      _touched = true;
+      final line = _Line(productId: id, name: name, code: s(h['productCode'], ''), brand: h['brand'] as String?, imageFileId: h['imageFileId'] as String?, perCase: per, complementary: false, defaultRate: h['ratePerCase'] as String?, pieceMrp: h['pieceMrp'] as String?)
+        ..caseUnitId = h['caseUnitId'] as String? ..pieceUnitId = h['pieceUnitId'] as String?;
+      _lines.add(line);
+      line.normalize(cap: av);
+    });
+    return null;
   }
 
   Future<void> _load() async {
@@ -145,60 +172,50 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
       if (!q.ok) out.add('${l.name}: ${q.message}.');
       else { final av = _avail(l); if (av != null && q.total > av) out.add('${l.name}: only ${describeQty(av, l.perCase)} available in the godown.'); }
       final r = l.rate.text.trim(); if (!l.complementary && r.isNotEmpty && !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(r)) out.add('${l.name}: rate with at most 2 decimals.');
-      if (!l.complementary && r.isEmpty && l.defaultRate == null && widget.id == null) out.add('${l.name} has no approved price, so enter a rate.');   // same rule as the web editor: a new bill needs a price for every ordered line
+      if (_isOrder && q.ok && q.loose > 0 && l.pieceUnitId == null) out.add('${l.name}: loose pieces cannot be ordered for this product.');
     }
     if (_discountAllowed && _discDirty) { final e = _discountError; if (e != null) out.add(e); }
-    final pay = _payAmount.text.trim();
-    if (widget.id == null && pay.isNotEmpty && (_paise(pay) == null || _paise(pay) == 0)) out.add('Enter the payment received as a number with at most 2 decimals.');
-    if (widget.id == null && pay.isNotEmpty && _payMethod == 'UPI' && !validUpiRef(_payRef.text)) out.add('A UPI payment needs its transaction reference: 6-40 letters, digits or . _ @ / -');   // the server rejects a UPI payment without one (payment_reference_ok)
-    if (widget.id == null && pay.isNotEmpty && !_issueNow) out.add('A payment can only be recorded on an issued invoice. Choose “Issue invoice now”.');
     return out;
   }
 
-  /// Payment typed in the form, as whole paise: only counted on a new bill and only when it is a valid amount (the same rule the problems list uses).
-  int get _receivedPaise { if (widget.id != null) return 0; return _paise(_payAmount.text.trim()) ?? 0; }
-
-  /// Bill summary: the on-screen estimate (the server calculates the real invoice). Gross, discount (only when one applies), payable, received and balance due.
+  /// The on-screen estimate (the server prices the order, and later the invoice).
   Widget _summaryCard() {
-    final gross = _estSubtotalPaise, disc = _estDiscountPaise, payable = gross - disc, recv = _receivedPaise, balance = payable > recv ? payable - recv : 0;
+    final gross = _estSubtotalPaise, disc = _estDiscountPaise;
     Widget row(String k, String v, {Key? key, bool strong = false, Color? color}) => Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [
       Expanded(child: Text(k, style: TextStyle(color: InaivoColors.inkMuted, fontSize: strong ? 14 : 13.5, fontWeight: strong ? FontWeight.w600 : FontWeight.w400))),
       Text(v, key: key, style: TextStyle(fontSize: strong ? 20 : 14, fontWeight: strong ? FontWeight.w700 : FontWeight.w600, color: color ?? InaivoColors.ink))]));
-    return SectionCard(key: const Key('bill-summary'), title: 'Bill summary', subtitle: '${_lines.length} product ${_lines.length == 1 ? 'line' : 'lines'}', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      row('Gross amount', rs(paiseText(gross)), key: const Key('sum-gross')),
+    return SectionCard(key: const Key('bill-summary'), title: _isOrder ? 'Order summary' : 'Bill summary', subtitle: '${_lines.length} product ${_lines.length == 1 ? 'line' : 'lines'}', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (disc > 0) row('Gross amount', rs(paiseText(gross)), key: const Key('sum-gross')),
       if (disc > 0) row('Discount applied', '− ${rs(paiseText(disc))}', key: const Key('sum-discount')),
-      row('Payable (estimate)', rs(paiseText(payable)), key: const Key('sum-payable'), strong: true, color: InaivoColors.forest),
-      if (widget.id == null) row('Amount received', rs(paiseText(recv)), key: const Key('sum-received')),
-      if (widget.id == null) Container(margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), decoration: BoxDecoration(color: InaivoColors.amberTint, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFECD9A8))),
-        child: Row(children: [const Expanded(child: Text('Balance due (estimate)', style: TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w700, fontSize: 13.5))), Text(rs(paiseText(balance)), key: const Key('sum-balance'), style: const TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w800, fontSize: 18))])),
-      const Padding(padding: EdgeInsets.only(top: 10), child: Text('Prices are GST-inclusive. These figures add up the lines on screen; the server calculates the final invoice (tax split, round-off, credit) when you save.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5, height: 1.35))),
+      row(_isOrder ? 'Order total (estimate)' : 'Payable (estimate)', rs(paiseText(gross - disc)), key: const Key('sum-payable'), strong: true, color: InaivoColors.forest),
+      const Padding(padding: EdgeInsets.only(top: 8), child: Text('Prices are GST-inclusive. The server calculates the final figures.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12))),
     ]));
   }
 
   Future<void> _save() async {
     if (_saving) return;   // never submit twice
     setState(() { _saving = true; _touched = true; });
-    final lines = [for (final l in _lines) {'productId': l.productId, 'cases': l.parsed.cases, 'pieces': l.parsed.loose, 'lineType': l.complementary ? 'COMPLEMENTARY' : 'ORDERED', if (!l.complementary && l.rate.text.trim().isNotEmpty) 'ratePerCase': l.rate.text.trim(), if (l.orderItemId != null) 'orderItemId': l.orderItemId}];
+    final notes = _notes.text.trim();
     try {
       final api = ref.read(apiProvider);
-      Json d; var step = 'saved'; String? failure;
-      if (widget.id != null) {
-        d = await api.put('/invoices/${widget.id}', {'lines': lines, 'vehicleNumber': _vehicle.text.trim().isEmpty ? null : _vehicle.text.trim(), 'notes': _notes.text.trim().isEmpty ? null : _notes.text.trim(), 'expectedUpdatedAt': _loaded?['updatedAt'],
-          if (_discountAllowed && _discDirty) 'discount': {'type': _discType, if (_discType != 'NONE') 'value': _discValue.text.trim(), if (_discType != 'NONE' && _discReason.text.trim().isNotEmpty) 'reason': _discReason.text.trim()}}) as Json;
+      final items = [for (final l in _lines) ...[
+        if (l.parsed.cases > 0) {'productId': l.productId, 'packagingOptionId': l.caseUnitId, 'quantity': l.parsed.cases},
+        if (l.parsed.loose > 0) {'productId': l.productId, 'packagingOptionId': l.pieceUnitId, 'quantity': l.parsed.loose},
+      ]];
+      if (_isOrder) {
+        final body = {'customerId': _customer!['id'], if (notes.isNotEmpty) 'notes': notes, 'items': items};
+        final signature = '$body';
+        if (_sent.isNotEmpty && _sent != signature) _key = newKey();
+        _sent = signature;
+        final o = await api.postWith('/orders', body, headers: {'Idempotency-Key': _key}) as Json;
+        ref.invalidate(orderCatalogueProvider);
+        if (mounted) { notify(context, 'Order ${s(o['orderNumber'], '')} placed'); context.go('/orders/${o['id']}'); }
       } else {
-        d = await api.postWith('/invoices', {'customerId': _customer!['id'], 'lines': lines, if (_vehicle.text.trim().isNotEmpty) 'vehicleNumber': _vehicle.text.trim(), if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim()}, headers: {'Idempotency-Key': _key}) as Json;
-        if (_issueNow) {
-          try { d = await api.post('/invoices/${d['id']}/issue', {}) as Json; step = 'issued'; } catch (e) { step = 'issue-failed'; failure = failureText(e); }
-          if (step == 'issued' && _payAmount.text.trim().isNotEmpty) {
-            try { d = await api.post('/invoices/${d['id']}/payments', {'amount': _payAmount.text.trim(), 'method': _payMethod, if (_payRef.text.trim().isNotEmpty) 'reference': _payRef.text.trim()}) as Json; step = 'paid'; } catch (e) { step = 'pay-failed'; failure = failureText(e); }
-          }
-        }
-      }
-      ref.invalidate(invoiceProvider('${d['id']}'));
-      if (mounted) {
-        final msg = switch (step) { 'issue-failed' => 'The draft was saved but could not be issued: $failure', 'pay-failed' => 'Invoice ${d['invoiceNumber']} was issued, but the payment was not recorded: $failure', 'paid' => 'Invoice ${d['invoiceNumber']} issued and payment recorded.', 'issued' => 'Invoice ${d['invoiceNumber']} issued.', _ => 'Draft saved.' };
-        notify(context, msg, error: step.endsWith('failed'));
-        context.go('/invoices/${d['id']}');
+        final lines = [for (final l in _lines) {'productId': l.productId, 'cases': l.parsed.cases, 'pieces': l.parsed.loose, 'lineType': l.complementary ? 'COMPLEMENTARY' : 'ORDERED', if (!l.complementary && l.rate.text.trim().isNotEmpty) 'ratePerCase': l.rate.text.trim(), if (l.orderItemId != null) 'orderItemId': l.orderItemId}];
+        final d = await api.put('/invoices/${widget.id}', {'lines': lines, 'vehicleNumber': _vehicle.text.trim().isEmpty ? null : _vehicle.text.trim(), 'notes': notes.isEmpty ? null : notes, 'expectedUpdatedAt': _loaded?['updatedAt'],
+          if (_discountAllowed && _discDirty) 'discount': {'type': _discType, if (_discType != 'NONE') 'value': _discValue.text.trim(), if (_discType != 'NONE' && _discReason.text.trim().isNotEmpty) 'reason': _discReason.text.trim()}}) as Json;
+        ref.invalidate(invoiceProvider('${d['id']}'));
+        if (mounted) { notify(context, 'Draft saved'); context.go('/invoices/${d['id']}'); }
       }
     } catch (e) {
       if (mounted) notify(context, failureText(e), error: true);
@@ -228,85 +245,71 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.id == null ? 'New manual invoice' : 'Edit draft';
+    final title = _isOrder ? 'New order' : 'Edit draft';
+    final flow = _isOrder ? ref.watch(orderFlowProvider) : null;
+    final flowOff = flow != null && !flow.isLoading && flow.valueOrNull != true;
     if (_loading) return PageScaffold(refreshable: false, title: title, child: const LoadingPanel());
     if (_error != null) return PageScaffold(refreshable: false, title: title, child: ErrorPanel(_error!, onRetry: _load));
     if (_notDraft) return PageScaffold(refreshable: false, title: title, child: Column(children: [const EmptyState(icon: Icons.description_outlined, title: 'This invoice is no longer a draft', body: 'An issued invoice is never edited. Cancel it and re-issue it as a new draft if something is wrong.'), FilledButton(onPressed: () => context.go('/invoices/${widget.id}'), child: const Text('View invoice'))]));
-    if (!canDo(ref, 'invoice:manage')) return PageScaffold(refreshable: false, title: title, child: const EmptyState(title: 'Not allowed', body: 'Your role cannot create or edit invoices.', icon: Icons.lock_outline));
+    if (_isOrder ? !canDo(ref, 'order:create') : !canDo(ref, 'invoice:manage')) {
+      return PageScaffold(refreshable: false, title: title, child: EmptyState(icon: Icons.lock_outline, title: _isOrder ? 'Ordering is not available for this account' : 'Not allowed',
+          body: _isOrder ? 'The server has not given this account permission to create orders. Sign out and in again; if it stays, the server needs to be updated.' : 'Your role cannot edit invoices.'));
+    }
+    if (_isOrder) {
+      ref.listen(orderCatalogueProvider, (_, next) {
+        final hits = next.valueOrNull;
+        if (hits == null || !mounted) return;
+        setState(() { for (final h in hits) { if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']); } _refit(); });
+      });
+    }
     final problems = _problems;
-    return PageScaffold(refreshable: false, title: title, subtitle: widget.id == null ? 'A manual invoice written by the office, separate from Create Bill (which submits an order): pick the shop, add the products, note any payment received. The server calculates every amount.' : 'Amounts are calculated by the server when you save.', actions: [TextButton.icon(onPressed: () => context.go(widget.id == null ? '/invoices' : '/invoices/${widget.id}'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
+    return PageScaffold(refreshable: false, title: title, subtitle: _isOrder ? 'Choose the shop and the products, then proceed: the order goes to Orders. No invoice or payment is made here.' : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SectionCard(title: 'Shop', child: widget.id != null ? Text('${s(_loaded?['shopName'])} · ${s(_loaded?['customerCode'], '')}', style: const TextStyle(fontWeight: FontWeight.w600))
           : _CustomerPicker(value: _customer, onChanged: (c) => setState(() { _customer = c; _touched = true; }))),
         const SizedBox(height: 16),
         SectionCard(title: 'Products', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _ProductPicker(onPick: (h, free) => setState(() {
-            final key = '${h['productId']}-${free ? 'F' : 'O'}';
-            if (_lines.any((l) => l.key == key)) { notify(context, 'That product is already on the invoice as ${free ? 'complementary' : 'ordered'}.', error: true); return; }
-            _touched = true;
-            if (h['sellablePieces'] != null) _stock['${h['productId']}'] = n(h['sellablePieces']);
-            _lines.add(_Line(productId: '${h['productId']}', name: s(h['name']), code: s(h['productCode'], ''), brand: h['brand'] as String?, imageFileId: h['imageFileId'] as String?, perCase: n(h['piecesPerCase']) < 1 ? 1 : n(h['piecesPerCase']), complementary: free, defaultRate: h['ratePerCase'] as String?, pieceMrp: h['pieceMrp'] as String?));
-            _refit();   // a new line never starts above what the godown can sell (one case, when less than a case is left)
-          })),
+          ProductCarousel(source: _isOrder ? orderCatalogueProvider : invoiceCatalogueProvider, onSelect: _select, isSelected: _isSelected),
           const SizedBox(height: 12),
-          if (_lines.isEmpty) const EmptyState(title: 'No products yet', body: 'Search above to add the first product.', icon: Icons.inventory_2_outlined)
-          else for (var i = 0; i < _lines.length; i++) _LineEditor(key: ObjectKey(_lines[i]), line: _lines[i], available: _avail(_lines[i]), onChanged: () => setState(() => _touched = true), onRemove: () => setState(() { _touched = true; _lines.removeAt(i).dispose(); })),
+          if (_lines.isEmpty) const EmptyState(title: 'No products selected yet', body: 'Press Select on a product above.', icon: Icons.inventory_2_outlined)
+          else for (var i = 0; i < _lines.length; i++) _LineEditor(key: ObjectKey(_lines[i]), line: _lines[i], available: _avail(_lines[i]), editRate: !_isOrder, onChanged: () => setState(() => _touched = true), onRemove: () => setState(() { _touched = true; _lines.removeAt(i).dispose(); })),
         ])),
         const SizedBox(height: 16),
         if (_discountAllowed) ...[_discountCard(), const SizedBox(height: 16)],
-        if (widget.id == null) ...[
-          SectionCard(title: 'Payment received (optional)', subtitle: 'Leave the amount empty if nothing was paid yet. It is recorded against the invoice number once issued.', child: Column(children: [
-            DropdownButtonFormField<String>(initialValue: _payMethod, decoration: deco('Payment method'), items: const [DropdownMenuItem(value: 'CASH', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI')), DropdownMenuItem(value: 'BANK_TRANSFER', child: Text('Bank transfer')), DropdownMenuItem(value: 'OTHER', child: Text('Other'))], onChanged: (v) => setState(() => _payMethod = v ?? 'CASH')),
-            const SizedBox(height: 8), TextField(controller: _payAmount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(() => _touched = true), decoration: deco('Amount received', prefix: '₹ ')),
-            const SizedBox(height: 8), TextField(controller: _payRef, maxLength: 150, onChanged: (_) => setState(() {}), decoration: deco('Payment reference', help: _payMethod == 'UPI' ? 'Required for UPI when an amount is entered.' : 'Optional: cheque number, bank reference…')),
-            const SizedBox(height: 12),
-            _ModeChoice(issueNow: _issueNow, onChanged: (v) => setState(() => _issueNow = v)),
-          ])),
-          const SizedBox(height: 12),
-          const InfoBanner(text: 'A bill recorded here creates an invoice and its payment. It does not change godown or vehicle stock; stock moves only through loading, sales and approved stock operations.'),
-          const SizedBox(height: 16),
-        ],
         if (_lines.isNotEmpty) ...[_summaryCard(), const SizedBox(height: 16)],
         SectionCard(title: 'Details', child: Column(children: [
-          _VehiclePicker(controller: _vehicle, onChanged: () => setState(() => _touched = true)), const SizedBox(height: 12),
-          TextField(controller: _notes, maxLength: 500, maxLines: 3, decoration: deco('Note or reference', help: 'Optional. Only staff see this; it is not printed.')),
+          if (!_isOrder) ...[_VehiclePicker(controller: _vehicle, onChanged: () => setState(() => _touched = true)), const SizedBox(height: 12)],
+          TextField(controller: _notes, maxLength: 500, maxLines: 3, decoration: deco('Note or reference', help: _isOrder ? 'Optional. Saved on the order.' : 'Optional. Only staff see this; it is not printed.')),
         ])),
         if (_touched && problems.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: InfoBanner(tone: Tone.wait, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final p in problems) Text('• $p')]))),
         const SizedBox(height: 16),
-        Align(alignment: Alignment.centerLeft, child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(200, 48)), onPressed: problems.isEmpty && !_saving && (widget.id != null || _customer != null) ? _save : null, icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'Saving…' : (widget.id == null && _issueNow ? (_payAmount.text.trim().isNotEmpty ? 'Save, issue and record payment' : 'Save and issue invoice') : 'Save draft and preview')))),
+        if (flowOff) const Padding(padding: EdgeInsets.only(bottom: 12), child: InfoBanner(tone: Tone.wait, text: 'Orders for a shop are not switched on yet for this agency, so this order cannot be placed.')),
+        Align(alignment: Alignment.centerLeft, child: FilledButton.icon(key: const Key('proceed-order'), style: FilledButton.styleFrom(minimumSize: const Size(200, 48)), onPressed: problems.isEmpty && !_saving && !flowOff && (flow == null || !flow.isLoading) && (widget.id != null || _customer != null) ? _save : null,
+          icon: Icon(_isOrder ? Icons.arrow_forward : Icons.save_outlined), label: Text(_saving ? (_isOrder ? 'Placing…' : 'Saving…') : (_isOrder ? 'Proceed Order' : 'Save draft and preview')))),
       ]));
   }
 }
 
 class _LineEditor extends StatefulWidget {
-  final _Line line; final int? available; final VoidCallback onChanged, onRemove;
-  const _LineEditor({super.key, required this.line, required this.available, required this.onChanged, required this.onRemove});
+  final _Line line; final int? available; final bool editRate; final VoidCallback onChanged, onRemove;
+  const _LineEditor({super.key, required this.line, required this.available, required this.editRate, required this.onChanged, required this.onRemove});
   @override State<_LineEditor> createState() => _LineEditorState();
 }
 class _LineEditorState extends State<_LineEditor> {
-  Widget _stat(String label, String value, {Key? key, bool bold = false}) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-    Text(label, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5)), const SizedBox(height: 2), Text(value, key: key, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w500, fontSize: 14))]));
-  /// Cases and loose pieces are two separate, differently coloured boxes with their own labels and placeholders; the pack size is spelled out under them.
+  /// Cases on the left, loose pieces on the right; one short line under them.
   Widget _qtyBoxes(_Line line, bool bad, String hint) {
-    Widget box(Key k, TextEditingController c, String label, String placeholder, Color accent, void Function() onEdit) => Container(
-      decoration: BoxDecoration(color: accent.withValues(alpha: .06), borderRadius: BorderRadius.circular(8), border: Border.all(color: InaivoColors.line)),
-      clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(width: 4, color: accent),
-        Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 4), child: TextField(key: k, controller: c, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
-          onChanged: (_) { line.normalize(cap: widget.available); setState(() {}); widget.onChanged(); }, decoration: deco(label, hint: placeholder)))),
-      ])));
-    final cases = box(const Key('cases-field'), line.cases, 'Cases', 'Enter number of cases', InaivoColors.forest, () {});
-    final loose = box(const Key('loose-field'), line.loose, 'Loose Pieces', 'Enter number of pieces', const Color(0xFFC9871C), () {});
+    Widget box(Key k, TextEditingController c, String label, Color accent, {bool enabled = true}) => Expanded(child: TextField(key: k, controller: c, enabled: enabled, keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)], style: const TextStyle(fontWeight: FontWeight.w700),
+      onChanged: (_) { line.normalize(cap: widget.available); setState(() {}); widget.onChanged(); },
+      decoration: deco(label).copyWith(isDense: true, floatingLabelBehavior: FloatingLabelBehavior.always, fillColor: accent.withValues(alpha: .07), filled: true)));
+    final noPieces = line.caseUnitId != null && line.pieceUnitId == null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      LayoutBuilder(builder: (context, c) => c.maxWidth >= 520
-        ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cases), const SizedBox(width: 10), Expanded(child: loose)])
-        : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [cases, const SizedBox(height: 8), loose])),
+      Row(children: [box(const Key('cases-field'), line.cases, 'Cases', InaivoColors.forest), const SizedBox(width: 10),
+        box(const Key('loose-field'), line.loose, 'Loose pieces', const Color(0xFFC9871C), enabled: !noPieces)]),
       const SizedBox(height: 6),
-      Text(line.perCase > 1 ? '1 case = ${line.perCase} pieces. Extra loose pieces turn into cases automatically.' : '1 case = 1 piece. Loose pieces become cases automatically.', key: const Key('pack-size'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
-      const SizedBox(height: 4),
-      if (line.note != null && !bad) ...[Text(line.note!, key: const Key('qty-note'), style: const TextStyle(color: Color(0xFF8A5300), fontSize: 12.5)), const SizedBox(height: 2)],
-      Text(hint, key: const Key('qty-hint'), style: TextStyle(color: bad ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 13, fontWeight: bad ? FontWeight.w600 : FontWeight.w400)),
+      Text('1 case = ${line.perCase} ${line.perCase == 1 ? 'piece' : 'pieces'}${line.defaultRate == null ? '' : ' · ${rs(line.defaultRate)} / case'}', key: const Key('pack-size'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
+      if (line.note != null && !bad) Text(line.note!, key: const Key('qty-note'), style: const TextStyle(color: Color(0xFF8A5300), fontSize: 12.5)),
+      Text(hint, key: const Key('qty-hint'), style: TextStyle(color: bad ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5, fontWeight: bad ? FontWeight.w600 : FontWeight.w400)),
     ]);
   }
   @override
@@ -316,25 +319,23 @@ class _LineEditorState extends State<_LineEditor> {
     return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: bad ? InaivoColors.brickTint : null, border: Border.all(color: bad ? InaivoColors.brick : InaivoColors.line), borderRadius: BorderRadius.circular(10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          StoredImage(fileId: line.imageFileId, name: line.name, size: 44, viewable: false), const SizedBox(width: 10),
+          StoredImage(fileId: line.imageFileId, name: line.name, size: 36, viewable: false), const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(describeProduct(line.name, line.perCase, complementary: line.complementary), key: const Key('line-description'), softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700)),
             Text('${line.code}${line.brand != null ? ' · ${line.brand}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
           ])),
           IconButton(tooltip: 'Remove ${line.name}', onPressed: widget.onRemove, icon: const Icon(Icons.delete_outline, color: InaivoColors.brick)),
         ]),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         _qtyBoxes(line, bad, hint),
-        const SizedBox(height: 10),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: line.complementary ? const Padding(padding: EdgeInsets.only(top: 16), child: Text('Case rate: Free', textAlign: TextAlign.end, style: TextStyle(color: InaivoColors.inkMuted)))
-            : TextField(key: const Key('case-rate-field'), controller: line.rate, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.end, inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) { setState(() {}); widget.onChanged(); },
-                decoration: deco('Case rate', hint: line.defaultRate == null ? 'Approved price' : 'Approved ${rs(line.defaultRate)}', prefix: '₹ '))),
+        if (widget.editRate && !line.complementary) ...[const SizedBox(height: 8),
+          TextField(key: const Key('case-rate-field'), controller: line.rate, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.end, inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) { setState(() {}); widget.onChanged(); },
+            decoration: deco('Case rate', hint: line.defaultRate == null ? 'Approved price' : 'Approved ${rs(line.defaultRate)}', prefix: '₹ ').copyWith(isDense: true))],
+        const SizedBox(height: 6),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(line.complementary ? 'Free' : 'Amount', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+          Text(est == null ? '—' : rs(est), key: const Key('line-total'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          _stat('Piece MRP', line.pieceMrp == null ? '—' : rs(line.pieceMrp)), _stat('Piece Rate', line.pieceRate == null ? '—' : rs(line.pieceRate), key: const Key('piece-rate')),
-          _stat('Amount', est == null ? '—' : rs(est), key: const Key('line-total'), bold: true)]),
       ]));
   }
 }
@@ -440,73 +441,5 @@ class _VehicleSheetState extends State<_VehicleSheet> {
         if (widget.failed) const Padding(padding: EdgeInsets.all(12), child: Text('Vehicles could not be loaded.', style: TextStyle(color: InaivoColors.brick))),
       ])),
     ])));
-  }
-}
-
-class _ProductPicker extends ConsumerStatefulWidget {
-  final void Function(Json hit, bool complementary) onPick;
-  const _ProductPicker({required this.onPick});
-  @override ConsumerState<_ProductPicker> createState() => _ProductPickerState();
-}
-class _ProductPickerState extends ConsumerState<_ProductPicker> {
-  String _q = ''; Future<List<Json>>? _f;
-  @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    SearchField(hint: 'Add a product: search by name, code or brand', onChanged: (t) => setState(() { _q = t; _f = t.isEmpty ? null : ref.read(apiProvider).list('/invoices/lookup/products', query: {'search': t}); })),
-    if (_q.isNotEmpty) FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
-      if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = ref.read(apiProvider).list('/invoices/lookup/products', query: {'search': _q})));
-      if (!snap.hasData) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()));
-      if (snap.data!.isEmpty) return const Padding(padding: EdgeInsets.all(8), child: Text('No product matches.', style: TextStyle(color: InaivoColors.inkMuted)));
-      return Column(children: [for (final h in snap.data!) _ProductCard(key: ValueKey('hit-${h['productId']}'), hit: h, onPick: widget.onPick)]);
-    }),
-  ]);
-}
-
-class _ProductCard extends StatelessWidget {
-  final Json hit; final void Function(Json hit, bool complementary) onPick;
-  const _ProductCard({super.key, required this.hit, required this.onPick});
-  @override
-  Widget build(BuildContext context) {
-    final per = n(hit['piecesPerCase']), sellable = hit['sellablePieces'] == null ? null : n(hit['sellablePieces']), none = sellable == 0;
-    final add = FilledButton.icon(key: const Key('add-product'), style: FilledButton.styleFrom(backgroundColor: InaivoColors.forest, minimumSize: const Size(0, 46)), onPressed: none ? null : () => onPick(hit, false), icon: const Icon(Icons.add, size: 18), label: const Text('Add'));
-    final comp = FilledButton.icon(key: const Key('add-complementary'), style: FilledButton.styleFrom(backgroundColor: _compColor, minimumSize: const Size(0, 46)), onPressed: none ? null : () => onPick(hit, true), icon: const Icon(Icons.card_giftcard, size: 18), label: const Text('Add as complementary'));
-    return Padding(padding: const EdgeInsets.only(top: 10), child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          StoredImage(fileId: hit['imageFileId'] as String?, name: s(hit['name']), size: 56, viewable: false), const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(s(hit['name']), softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700)),
-            Text('${s(hit['productCode'])}${hit['brand'] != null ? ' · ${hit['brand']}' : ''} · $per ${per == 1 ? 'piece' : 'pieces'} per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
-            Text('${hit['ratePerCase'] != null ? 'Approved ${rs(hit['ratePerCase'])} per case' : 'No approved price'}${sellable != null ? ' · ${none ? 'Nothing available in the godown' : 'Available: ${describeQty(sellable, per)}'}' : ''}', key: const Key('hit-price'), style: TextStyle(color: none ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5)),
-          ])),
-        ]),
-        const SizedBox(height: 10),
-        LayoutBuilder(builder: (c, box) => box.maxWidth >= 360 ? Row(children: [Expanded(child: add), const SizedBox(width: 10), Expanded(flex: 2, child: comp)])
-          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [add, const SizedBox(height: 10), comp])),
-      ])));
-  }
-}
-
-/// "Issue invoice now" / "Save as draft": two explicit choices with what each one does, in place of a bare switch (web: the Issue / Draft radio pair).
-class _ModeChoice extends StatelessWidget {
-  final bool issueNow; final ValueChanged<bool> onChanged;
-  const _ModeChoice({required this.issueNow, required this.onChanged});
-  @override
-  Widget build(BuildContext context) {
-    Widget opt(Key k, bool value, String title, String body) {
-      final on = issueNow == value;
-      return Semantics(inMutuallyExclusiveGroup: true, selected: on, button: true, label: '$title. $body', excludeSemantics: true, child: InkWell(key: k, borderRadius: BorderRadius.circular(12), onTap: () => onChanged(value), child: AnimatedContainer(
-        duration: Motion.reduced(context) ? Duration.zero : Motion.fast, constraints: const BoxConstraints(minHeight: 56), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(color: on ? InaivoColors.forestTint : Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: on ? InaivoColors.forest : InaivoColors.line, width: 1.5)),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(padding: const EdgeInsets.only(top: 2), child: Icon(on ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 20, color: on ? InaivoColors.forest : InaivoColors.inkMuted)), const SizedBox(width: 10),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)), const SizedBox(height: 2), Text(body, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5, height: 1.3))])),
-        ]))));
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('What happens when you save?', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
-      opt(const Key('mode-issue'), true, 'Issue invoice now', 'Creates the numbered invoice and records any payment.'), const SizedBox(height: 8),
-      opt(const Key('mode-draft'), false, 'Save as draft', 'Keeps an unnumbered draft to check and issue later. No payment can be recorded yet.'),
-    ]);
   }
 }

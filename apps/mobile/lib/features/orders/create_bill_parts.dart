@@ -67,7 +67,7 @@ class OrderSubmittedCard extends StatelessWidget {
       Text(s(order['orderNumber']), key: const Key('order-number'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)), chip(order['status'] as String?),
       Text('Status: ${s(order['status'])}', key: const Key('order-status'), style: const TextStyle(color: InaivoColors.inkMuted)),
       if (order['shopName'] != null) Text(s(order['shopName']), style: const TextStyle(color: InaivoColors.inkMuted)),
-      if (order['grandTotal'] != null) Text('Total ${money(order['grandTotal'])}', style: const TextStyle(fontWeight: FontWeight.w600))]),
+      if (order['grandTotal'] != null) Text('Total ${money(order['payableAmount'] ?? order['grandTotal'])}', style: const TextStyle(fontWeight: FontWeight.w600))]),
     const SizedBox(height: 6),
     Text('${plural(n(order['lineCount']), 'item')} · ${whole(order['pieces'])} pieces. No invoice has been made and no stock has been moved. The agency reviews the order first.', style: const TextStyle(color: InaivoColors.inkMuted)),
     const SizedBox(height: 12),

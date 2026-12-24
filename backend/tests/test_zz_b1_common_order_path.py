@@ -94,16 +94,15 @@ def test_duplicate_submissions_create_one_order_and_a_changed_body_is_a_conflict
         assert osql("select count(*) from orders where created_by = (select created_by from orders where id = :o) and client_key = :k", o=first.json()["id"], k=key)[0][0] == 1
 
 
-def test_a_salesman_sees_only_the_orders_he_submitted(client, world, flow_on):
+def test_a_salesman_sees_every_order_of_the_shops_on_his_route(client, world, flow_on):
     world.stock(world.product, 500)
     mine = create(client, world, "salesman", world.cust1).json()["id"]
     theirs = create(client, world, "office", world.cust1).json()["id"]
     customers = submitted_order(client, world)
     got = {i["id"] for i in get(client, world, "salesman", "/orders").json()["items"]}
-    assert mine in got and theirs not in got and customers not in got
-    assert get(client, world, "salesman", f"/orders/{mine}").status_code == 200
-    for hidden in (theirs, customers):
-        assert get(client, world, "salesman", f"/orders/{hidden}").status_code == 404
+    assert {mine, customers, theirs} <= got
+    for shown in (mine, customers, theirs):
+        assert get(client, world, "salesman", f"/orders/{shown}").status_code == 200
     # his orders show no internal billing or discount-handling information
     detail = get(client, world, "salesman", f"/orders/{mine}").json()
     assert "internalRejectionNote" not in detail and detail.get("discountReason") is None
@@ -129,8 +128,9 @@ def test_direct_sales_are_off_by_default_for_everyone_including_the_salesman(cli
     sale = {"customerId": str(world.cust1), "items": [line(world.product, "CASE", 1)]}
     for who in ("salesman", "admin", "office", "cust_user1"):
         assert post(client, world, who, "/sales", sale, key=uuid.uuid4().hex).status_code == 403, who
-        assert get(client, world, who, "/sales/dashboard").status_code == 403, who
-        assert get(client, world, who, "/sales/customers").status_code == 403, who
+        # viewing is not selling: the salesman keeps the two reads his dashboard and location request use; nobody else gets them
+        assert get(client, world, who, "/sales/dashboard").status_code == (200 if who == "salesman" else 403), who
+        assert get(client, world, who, "/sales/customers").status_code == (200 if who == "salesman" else 403), who
     assert "sale:direct" not in get(client, world, "salesman", "/auth/me").json().get("permissions", [])
     assert osql("select count(*) from orders where order_type = 'FIELD_SALE'")[0][0] == field_sales_before          # nothing was posted
 

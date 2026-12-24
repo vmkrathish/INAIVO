@@ -28,9 +28,8 @@ export function OfficeDashboard() {
   const todo = c?.customerRequestsPending ?? 0;
   const waitCust = c?.customerRequestsPending ?? 0, waitInw = inwards.data?.total ?? 0;
   const actions: DashAction[] = [
-    ...(can("order:create") ? [{ to: "/create-bill", icon: "plus", label: "Create Bill", primary: true }] : []),
-    ...(can("invoice:manage") ? [{ to: "/invoices/new", icon: "file", label: "New manual invoice" }] : []),
     { to: "/inventory/inwards", icon: "inbox", label: "Record stock inward", primary: !can("invoice:manage") },
+    ...(can("order:create") ? [{ to: "/create-bill", icon: "plus", label: "Create Bill", primary: true }] : []),
   ];
   return (
     <>

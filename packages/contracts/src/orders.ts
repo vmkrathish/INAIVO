@@ -22,12 +22,15 @@ export const OrderDeliveryProgress = z.object({ status: z.string(), deliveryId: 
 export type OrderDeliveryProgress = z.infer<typeof OrderDeliveryProgress>;
 
 export const OrderRow = z.object({
-  id: Id, orderNumber: z.string(), orderType: OrderType, status: OrderStatus, orderDate: z.string(), grandTotal: Money.optional(), customerId: Id, shopName: z.string().nullable(),
+  id: Id, orderNumber: z.string(), orderType: OrderType, status: OrderStatus, orderDate: z.string(), grandTotal: Money.optional(), customerId: Id, shopName: z.string().nullable(), customerCode: z.string().nullable().optional(),
   salesmanId: Id.nullable(), salesmanName: z.string().nullable(), lineCount: Int, pieces: Int, fulfilledPieces: Int, invoiceNumber: z.string().nullable(), unpricedLines: Int.optional(),
   origin: OrderOrigin.nullable().optional(), preparationStatus: PreparationStatus.nullable().optional(),
   deliveryProgress: OrderDeliveryProgress.nullable().optional(),
   /** Read-only, derived by the server from the live invoice and the ledger's CONFIRMED allocations. Separate from the order, invoice and delivery states. */
   paymentStatus: PaymentStatus.optional(),
+  // Order Schedule: route and discount figures, plus (staff only) contact, products and approver
+  routeName: z.string().nullable().optional(), discountAmount: Money.nullable().optional(), finalAmount: Money.nullable().optional(), grossAmount: Money.nullable().optional(), payableAmount: Money.nullable().optional(), customerPhone: z.string().nullable().optional(),
+  itemSummary: z.array(z.string()).optional(), createdByName: z.string().nullable().optional(), confirmedAt: z.string().nullable().optional(), confirmedByName: z.string().nullable().optional(),
 });
 export type OrderRow = z.infer<typeof OrderRow>;
 export const OrderList = z.object({ items: z.array(OrderRow), total: Int });
@@ -38,7 +41,7 @@ export type SaleRow = z.infer<typeof SaleRow>;
 export const SaleList = z.object({ items: z.array(SaleRow), total: Int });
 
 export const OrderItem = z.object({
-  id: Id, productId: Id, productCode: z.string(), productName: z.string(), unitName: z.string(), unitPieces: Int.optional(), orderedQuantity: Int, quantityPieces: Int, fulfilledPieces: Int, unitPrice: Money.nullable().optional(), lineTotal: Money.nullable().optional(),
+  id: Id, productId: Id, packagingOptionId: Id.optional(), productCode: z.string(), productName: z.string(), unitName: z.string(), unitPieces: Int.optional(), orderedQuantity: Int, quantityPieces: Int, fulfilledPieces: Int, unitPrice: Money.nullable().optional(), lineTotal: Money.nullable().optional(),
   reservedPieces: Int.nullable().optional(), consumedPieces: Int.nullable().optional(), releasedPieces: Int.nullable().optional(), reservationStatus: z.string().nullable().optional(),
   preparedPieces: Int.nullable().optional(),
 });
@@ -79,10 +82,22 @@ export const OrderDetail = OrderRow.extend({
   // Phase D (staff only)
   confirmedByName: z.string().nullable().optional(), rejectedByName: z.string().nullable().optional(),
   pendingDiscountRequest: DiscountRequestInfo.nullable().optional(), lastDiscountDecision: DiscountRequestInfo.nullable().optional(),
+  // E1: edit before approval, lock after it, cancel-and-replace
+  editHistory: z.array(z.object({ at: z.string(), by: z.string().nullable(), totalBefore: z.union([z.number(), z.string()]).nullable(), totalAfter: z.union([z.number(), z.string()]).nullable(), entries: z.array(z.string()) })).optional(),
+  replacedDiscount: z.object({ type: z.enum(["PERCENT", "FIXED"]).nullable(), value: Money.nullable(), amount: Money.nullable() }).nullable().optional(),
+  lockedAt: z.string().nullable().optional(), editable: z.boolean().optional(), staffNote: z.string().nullable().optional(), replacesOrderNumber: z.string().nullable().optional(), replacedByOrderNumber: z.string().nullable().optional(),
   // W1: the customer's default discount this order was created with (a snapshot)
   defaultDiscountType: z.enum(["PERCENT", "FIXED"]).nullable().optional(), defaultDiscountValue: Money.nullable().optional(),
 });
 export type OrderDetail = z.infer<typeof OrderDetail>;
+
+/** What an edit would change, worked out by the server before anything is saved. */
+export const OrderEditPreview = z.object({
+  changes: z.array(z.object({ kind: z.enum(["QUANTITY", "ADDED", "REMOVED"]), productName: z.string(), unitName: z.string(), quantityBefore: Int.nullable(), quantityAfter: Int.nullable(),
+    unitPrice: Money.nullable(), lineTotalBefore: Money.nullable(), lineTotalAfter: Money.nullable() })),
+  subtotalBefore: Money.nullable(), subtotalAfter: Money, notesChanged: z.boolean(),
+});
+export type OrderEditPreview = z.infer<typeof OrderEditPreview>;
 
 export const CatalogueUnit = z.object({ id: Id, unitCode: z.string(), displayName: z.string(), pieceQuantity: Int, unitPrice: Money.nullable() });
 export const CatalogueItem = z.object({
@@ -182,3 +197,11 @@ export const OrderDraft = z.object({
 export type OrderDraft = z.infer<typeof OrderDraft>;
 export const OrderDraftSummary = OrderDraft.omit({ lines: true }).extend({ pieces: Int });
 export type OrderDraftSummary = z.infer<typeof OrderDraftSummary>;
+
+/** What approving a submitted order would produce (staff only; every figure is the server's). */
+export const ApprovalPreview = z.object({
+  subtotal: Money, discountType: z.enum(["PERCENT", "FIXED"]).nullable(), discountValue: Money.nullable(), discountAmount: Money, finalAmount: Money,
+  defaultDiscountType: z.enum(["PERCENT", "FIXED"]).nullable(), defaultDiscountValue: Money.nullable(),
+  stock: z.array(z.object({ productName: z.string(), orderedPieces: Int, availablePieces: Int, enough: z.boolean(), unpriced: z.boolean() })),
+});
+export type ApprovalPreview = z.infer<typeof ApprovalPreview>;
