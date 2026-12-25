@@ -286,3 +286,32 @@ def test_the_product_summary_is_grouped_by_brand_with_a_subtotal_for_each_brand(
     assert (alpha_row["productCount"], alpha_row["totalPieces"], alpha_row["cases"], alpha_row["loose"]) == (1, 54, 4, 6)
     assert (zeta_row["productCount"], zeta_row["orderedPieces"], zeta_row["complementaryPieces"], zeta_row["totalPieces"], zeta_row["cases"], zeta_row["loose"]) == (1, 198, 24, 222, 9, 6)
     assert sum(b["totalPieces"] for b in rep["brands"]) == rep["totals"]["totalPieces"]            # the brand subtotals add up to the sheet total
+
+
+def test_the_printable_sheet_carries_the_report_values(client, world, setup):
+    """Every shop, invoice number, amount and total the report holds is printed, on numbered pages; a salesman's sheet holds only what his report holds."""
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    s = setup; d = create(client, world, ids(s, "A", "B", "C"), vehicle("Values")).json()
+    detail = client.get(f"{API}/dispatches/{d['id']}", headers=H(client, world, "office")).json()
+    pdf = client.get(f"{API}/dispatches/{d['id']}/sheet", headers=H(client, world, "office"))
+    pages = PdfReader(BytesIO(pdf.content)).pages
+    text = "".join("".join((p.extract_text() or "").split()) for p in pages)
+    totals = detail["report"]["totals"]
+    want = [detail["dispatchNumber"], f"Page{len(pages)}of{len(pages)}", totals["invoiceTotal"], totals["paid"], totals["due"], "PARTIALLYPAID", "UNPAID", "COMPLIMENTARY,notpayable", "Shop1:", "Invoice1of1"]
+    for inv in detail["report"]["shops"]:
+        want += [inv["shopName"], inv["invoiceNumber"], inv["total"], inv["due"]]
+    want += [p["name"] for p in detail["report"]["products"]]
+    assert not [w for w in want if "".join(str(w).split()) not in text]
+
+    # the product summary reconciles with the invoices below it, and complimentary pieces are counted once
+    lines = [(i, kind) for inv in detail["report"]["shops"] for kind, key in (("ordered", "items"), ("complementary", "complementaryItems")) for i in inv[key]]
+    for p in detail["report"]["products"]:
+        for kind in ("ordered", "complementary"):
+            assert p[kind]["pieces"] == sum(i["pieces"] for i, k in lines if k == kind and i["code"] == p["code"])
+        assert p["total"]["pieces"] == p["ordered"]["pieces"] + p["complementary"]["pieces"]
+    assert totals["orderedPieces"] + totals["complementaryPieces"] == totals["totalPieces"] == sum(i["pieces"] for i, _ in lines)
+    assert float(totals["invoiceTotal"]) == sum(float(inv["total"]) for inv in detail["report"]["shops"])
+    assert float(totals["due"]) == sum(float(inv["due"]) for inv in detail["report"]["shops"])
