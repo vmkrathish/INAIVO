@@ -35,6 +35,7 @@ void main() {
   testWidgets('salesman list: own collections, no staff tabs, balance note', (t) async {
     size(t, 420, 3000);
     await t.pumpWidget(host(const PaymentsScreen(), salesman, srv(pay())));await t.pumpAndSettle();
+    await t.tap(find.text('All')); await t.pumpAndSettle(); // the full history; the screen opens on today
     expect(find.text('My collections'), findsWidgets); expect(find.textContaining('does not reduce'), findsOneWidget);
     expect(find.text('Pending'), findsOneWidget); expect(find.text('Rejected'), findsOneWidget); expect(find.textContaining('Reversals ('), findsNothing); expect(find.textContaining('Collected by'), findsNothing);
   });

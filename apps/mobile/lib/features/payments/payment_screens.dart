@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'payment_rules.dart';
+import 'collector_day.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -44,6 +45,7 @@ class PaymentsScreen extends ConsumerStatefulWidget {
 }
 class _PaymentsState extends ConsumerState<PaymentsScreen> {
   String? _tab; String _search = ''; int _rev = 0; Json _counts = const {};
+  String _when = 'today'; DateTime? _picked; // a salesman sees one day at a time; 'all' is the full history
   bool get _staff => canDo(ref, 'payment:verify');
   bool get _collector => canDo(ref, 'payment:collect');
   @override
@@ -52,9 +54,18 @@ class _PaymentsState extends ConsumerState<PaymentsScreen> {
     if (!_staff) return;
     try { final c = await ref.read(apiProvider).map('/payments/counts'); if (mounted) setState(() => _counts = c); } catch (_) {}
   }
+  Future<void> _choose(String v) async {
+    if (v != 'pick') { setState(() => _when = v); return; }
+    final now = DateTime.now();
+    final d = await showDatePicker(context: context, initialDate: _picked ?? now, firstDate: DateTime(2026), lastDate: now);
+    if (d != null && mounted) setState(() { _picked = d; _when = 'pick'; });
+  }
   @override
   Widget build(BuildContext context) {
     final staff = _staff, tab = _tab ?? (staff ? 'awaiting' : null);
+    final mineByDay = _collector && !staff;
+    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final day = switch (_when) { 'yesterday' => DateTime(now.year, now.month, now.day - 1), 'pick' => _picked!, _ => DateTime(now.year, now.month, now.day) };
     final title = staff ? 'Payments' : _collector ? 'My collections' : 'My payments';
     final query = <String, dynamic>{
       if (tab == 'awaiting') 'stage': 'awaiting',
@@ -64,6 +75,16 @@ class _PaymentsState extends ConsumerState<PaymentsScreen> {
     final reversals = staff && tab == 'reversals';
     return PageScaffold(title: title, subtitle: staff ? 'Verify salesman collections and review reversals' : _collector ? 'Cash and UPI you collected, and where each stands' : 'Payments received on your invoices',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (mineByDay) ...[
+          Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(key: const ValueKey('collector-day'), options: [
+            const ('today', 'Today'), const ('yesterday', 'Yesterday'), ('pick', _when == 'pick' ? dateText(_picked!.toIso8601String().substring(0, 10)) : 'Pick date'), const ('all', 'All'),
+          ], value: _when, onChanged: _choose)),
+          const SizedBox(height: 12),
+        ],
+        if (mineByDay && _when != 'all') ...[
+          const _Note(Tone.info, 'A collection does not reduce the customer’s balance until the office verifies it.'),
+          CollectorDay(key: ValueKey('day-${day.toIso8601String()}'), day: day, isToday: _when == 'today'),
+        ] else ...[
         if (staff) ChoiceRow(options: [
           ('awaiting', 'Awaiting verification (${n(_counts['awaitingVerification'])})'), (null, 'All payments'), ('reversals', 'Reversals (${n(_counts['openReversalRequests'])})'),
         ], value: tab, onChanged: (v) => setState(() => _tab = v ?? 'all'))
@@ -95,6 +116,7 @@ class _PaymentsState extends ConsumerState<PaymentsScreen> {
                 if (p['status'] == 'REJECTED' && p['reviewNote'] != null) 'Rejected: ${p['reviewNote']}',
               ],
               onTap: () async { await context.push('/payments/${p['id']}'); if (mounted) { setState(() => _rev++); _loadCounts(); } })),
+        ],
       ]));
   }
 }

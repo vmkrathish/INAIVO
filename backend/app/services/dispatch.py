@@ -380,6 +380,11 @@ def _transition(db: Session, principal: Principal, dispatch_id: UUID, *, to: str
         d = db.execute(text("select id, status from route_dispatches where id = :i for update"), {"i": dispatch_id}).mappings().first()
         if not d:
             raise not_found("Dispatch")
+        if to == "COMPLETED" and d["status"] == "COMPLETED" and [r[0] for r in db.execute(text("select note from route_dispatch_events where dispatch_id = :i and event = 'COMPLETED'"), {"i": dispatch_id})] == ["all bills delivered"]:
+            db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:i, 'COMPLETED', 'confirmed by the office', :u)"), {"i": dispatch_id, "u": principal.user_id})
+            audit(db, actor_id=principal.user_id, action="dispatch.completed", entity_type="route_dispatch", entity_id=dispatch_id, detail={"finished_by": "last delivery"})
+            db.commit()          # its last delivery already finished it: the office's first press is recorded and succeeds
+            return get_dispatch(db, principal, dispatch_id)
         if d["status"] != "OUT_FOR_DELIVERY":
             raise conflict("DISPATCH_NOT_ACTIVE", f"This dispatch is already {d['status'].lower().replace('_', ' ')}")
         if to == "COMPLETED":

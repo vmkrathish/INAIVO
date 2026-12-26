@@ -22,13 +22,13 @@ void main() {
     });
     await t.pumpWidget(host(const MyStockScreen(), _salesman, server));
     await t.pumpAndSettle();
-    expect(find.text('Stock on vehicle'), findsOneWidget);
+    expect(find.text('Extra stock loaded for direct sales'), findsOneWidget);
     expect(server.calls.where((c) => c.path.contains('my-stock/movements')), isEmpty, reason: 'history is fetched only when its tab is opened');
     await t.tap(find.text('Movement history'));
     await t.pumpAndSettle();
     expect(find.text('+40'), findsOneWidget);
     expect(find.text('-6'), findsOneWidget);
-    expect(find.text('Stock on vehicle'), findsNothing);
+    expect(find.text('Extra stock loaded for direct sales'), findsNothing);
     expect(server.calls.where((c) => c.path == '/inventory/my-stock/movements').single.queryParameters['offset'], 0);
   });
 
@@ -48,7 +48,7 @@ void main() {
 
   testWidgets('a movement history that fails to load shows an error with Try again, not an empty list', (t) async {
     size(t, 768, 2400);
-    await t.pumpWidget(host(const MyStockScreen(), _salesman, Server({'/inventory/my-stock': _stock})));   // movements route: 404
+    await t.pumpWidget(host(const MyStockScreen(), _salesman, Server({'/inventory/my-stock': _stock, '/deliveries': {'total': 0, 'items': <dynamic>[]}})));   // movements route: 404
     await t.pumpAndSettle();
     await t.tap(find.text('Movement history'));
     await t.pumpAndSettle();

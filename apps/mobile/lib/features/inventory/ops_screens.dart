@@ -8,6 +8,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/hover.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import 'vehicle_load.dart';
 import '../common/qty_fields.dart';
 import 'qty_lines.dart';
 import 'stock_screens.dart';
@@ -347,21 +348,25 @@ class _MyStockScreenState extends ConsumerState<MyStockScreen> {
         if (rows(d['vehicles']).length > 1) Padding(padding: const EdgeInsets.only(bottom: 12), child: ChoiceRow(options: [for (final x in rows(d['vehicles'])) ('${x['id']}', '${s(x['vehicleName'])} · ${s(x['registrationNumber'])}')],
           value: '${v['id']}', onChanged: (id) => ref.read(_myVehicleProvider.notifier).state = id)),
         if (d['vehicles'] != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Align(alignment: Alignment.centerLeft, child: actionButton('Vehicle history', () => context.push('/vehicles/${v['id']}/history'), icon: Icons.history))),
-        SectionCard(child: FactList([('Vehicle', txt('${s(v['vehicleName'])} · ${s(v['registrationNumber'])}')), ('Products', txt(n(sum['products']))), ('Pieces on board', txt(whole(sum['totalPieces']))), ('Low / out', txt('${n(sum['low'])} low · ${n(sum['outOfStock'])} out of stock'))])),
+        SectionCard(child: FactList([('Vehicle', txt('${s(v['vehicleName'])} · ${s(v['registrationNumber'])}')), if (items.isNotEmpty) ('Extra loaded stock', txt('${whole(sum['totalPieces'])} pieces'))])),
         const SizedBox(height: 14),
         Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(key: const ValueKey('my-stock-tabs'), options: const [('stock', 'Stock'), ('moves', 'Movement history'), ('bills', 'My sales')], value: _tab, onChanged: (t) => setState(() => _tab = t))),
         const SizedBox(height: 14),
         if (_tab == 'stock') ...[
-          SectionCard(title: 'Stock on vehicle', child: items.isEmpty ? const Text('Nothing on the vehicle yet. Stock appears here once the office loads it onto you.') : SimpleTable(headers: const ['Product', 'Quantity', 'Reserved', 'Available'], numeric: const {1, 2, 3},
-            data: [for (final r in items) [s(r['productName']), casesText(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), whole(r['reservedPieces']), whole(r['availablePieces'])]])),
-          const SizedBox(height: 16),
-          SectionCard(title: 'Flow', child: flow.isEmpty ? const Text('No movement yet.') : SimpleTable(headers: const ['Product', 'Loaded', 'Unloaded', 'Sold', 'Returned', 'Damaged', 'Now'], numeric: const {1, 2, 3, 4, 5, 6},
-            data: [for (final r in flow) [s(r['productName']), whole(r['loaded']), whole(r['unloaded']), whole(r['sold']), whole(r['returned']), whole(r['damaged']), whole(r['currentPieces'])]])),
+          VehicleLoadView(vehicleId: '${v['id']}'),
+          if (items.isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Extra stock loaded for direct sales', child: SimpleTable(headers: const ['Product', 'Quantity', 'Reserved', 'Available'], numeric: const {1, 2, 3},
+            data: [for (final r in items) [s(r['productName']), casesText(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), whole(r['reservedPieces']), whole(r['availablePieces'])]]))],
+          if (flow.isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Flow', child: SimpleTable(headers: const ['Product', 'Loaded', 'Unloaded', 'Sold', 'Returned', 'Damaged', 'Now'], numeric: const {1, 2, 3, 4, 5, 6},
+            data: [for (final r in flow) [s(r['productName']), whole(r['loaded']), whole(r['unloaded']), whole(r['sold']), whole(r['returned']), whole(r['damaged']), whole(r['currentPieces'])]]))],
         ],
+        if (_tab == 'moves') const DeliveredList(movements: true),
+        if (_tab == 'moves') const SizedBox(height: 14),
         if (_tab == 'moves') SectionCard(title: 'Movement history', subtitle: 'Every change to the stock on your vehicle, newest first', child: PagedList(
           key: const ValueKey('my-moves'), path: '/inventory/my-stock/movements', emptyTitle: 'No movements yet',
           itemBuilder: (c, r) => RecordCard(title: movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?), subtitle: s(r['productName']),
             trailing: Text('${n(r['quantityDeltaPieces']) > 0 ? '+' : ''}${n(r['quantityDeltaPieces'])}', style: const TextStyle(fontWeight: FontWeight.w700)), lines: [dateText(r['createdAt'], time: true)]))),
+        if (_tab == 'bills') const DeliveredList(movements: false),
+        if (_tab == 'bills') const SizedBox(height: 14),
         if (_tab == 'bills') SectionCard(title: 'My sales', subtitle: 'Direct route sales you recorded, newest first', child: PagedList(
           key: const ValueKey('my-bills'), path: '/sales', emptyTitle: 'No sales yet', emptyBody: 'Sales you record from your vehicle appear here.',
           itemBuilder: (c, r) => RecordCard(title: s(r['invoiceNumber'] ?? r['orderNumber']), subtitle: s(r['shopName']),
