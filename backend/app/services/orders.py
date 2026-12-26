@@ -136,7 +136,7 @@ def _attach_delivery(db: Session, rows: list[dict]) -> list[dict]:
 _DELIVERY_SQL = {   # the delivery state of an ORDER, derived from its status; dispatch-level states (out for delivery, failed) join in with the route-dispatch phase
     "NOT_DISPATCHED": "o.status in ('SUBMITTED', 'CONFIRMED', 'INVOICED')",
     "PARTIALLY_DELIVERED": "o.status = 'PARTIALLY_DELIVERED'",
-    "DELIVERED": "o.status = 'DELIVERED'",
+    "DELIVERED": "o.status = 'DELIVERED' and not exists (select 1 from deliveries dl where dl.order_id = o.id and dl.status not in ('DELIVERED', 'CANCELLED'))",   # a dispatch releases the stock; delivered means it reached the shop
     "CANCELLED": "o.status in ('CANCELLED', 'REJECTED')",
 }
 _INVOICE_SQL = {   # exists / does not exist, by the state of the (single) live invoice linked to the order

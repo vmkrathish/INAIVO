@@ -11,13 +11,16 @@ from tests.test_invoices import agency  # noqa: F401
 from tests.test_phase2 import API, H, confirm, fulfil, order, stock_godown
 
 
-def order_delivery(client, world, cases=2):
+def order_delivery(client, world, cases=2, legacy=False):
     """A confirmed customer order, its issued invoice and a delivery on a live dispatch. Returns (order, invoice, delivery id, order item id)."""
     stock_godown(client, world, 90)
     o = order(client, world, cases=cases).json()
     assert confirm(client, world, o["id"]).status_code == 200
     inv = client.post(f"{API}/orders/{o['id']}/invoice", headers=H(client, world, "office")).json()["invoice"]
-    d = create(client, world, [inv["id"]], world.vehicle, key=key())
+    with pytest.MonkeyPatch.context() as mp:
+        if legacy:     # a dispatch made before V2 (dispatch took no stock): the delivery gate must still protect those
+            mp.setattr("app.services.dispatch._take_order_stock", lambda *a: None)
+        d = create(client, world, [inv["id"]], world.vehicle, key=key())
     assert d.status_code == 201, d.text
     did = str(osql("select id from deliveries where invoice_id = :i", i=inv["id"])[0][0])
     item = str(osql("select id from order_items where order_id = :o", o=o["id"])[0][0])
@@ -31,7 +34,7 @@ def out_rows(order_id):
 # ---- 2. the order-fulfilment gate ---------------------------------------------------------------------------------------------------------------------
 
 def test_an_unfulfilled_order_cannot_be_delivered_but_a_failed_attempt_can_be_recorded(client, world, agency):
-    o, inv, did, item = order_delivery(client, world)
+    o, inv, did, item = order_delivery(client, world, legacy=True)
     r = record(client, world, "salesman", did, "DELIVERED")
     assert r.status_code == 409 and "fulfilled only 0" in r.json()["message"]
     assert record(client, world, "salesman", did, "PARTIAL", "short", [{"itemId": get(client, world, "office", did).json()["items"][0]["id"], "delivered": 3}]).status_code == 409
@@ -43,7 +46,7 @@ def test_an_unfulfilled_order_cannot_be_delivered_but_a_failed_attempt_can_be_re
 
 
 def test_once_the_order_is_fulfilled_delivery_succeeds_and_stock_is_deducted_exactly_once(client, world, agency):
-    o, inv, did, item = order_delivery(client, world)
+    o, inv, did, item = order_delivery(client, world, legacy=True)
     assert fulfil(client, world, o["id"]).status_code == 200
     assert out_rows(o["id"]) == 1
     total = stock_total()
@@ -55,7 +58,7 @@ def test_once_the_order_is_fulfilled_delivery_succeeds_and_stock_is_deducted_exa
 
 
 def test_a_partly_fulfilled_order_limits_what_can_be_handed_over(client, world, agency):
-    o, inv, did, item = order_delivery(client, world)                                # 2 cases = 18 pieces
+    o, inv, did, item = order_delivery(client, world, legacy=True)                                # 2 cases = 18 pieces
     assert fulfil(client, world, o["id"], body={"source": "GODOWN", "lines": [{"orderItemId": item, "pieces": 9}]}).status_code == 200
     line = get(client, world, "office", did).json()["items"][0]
     assert line["deliverablePieces"] == 9
@@ -72,7 +75,7 @@ def test_a_partly_fulfilled_order_limits_what_can_be_handed_over(client, world, 
 
 
 def test_the_gate_holds_at_the_database_even_if_the_api_is_bypassed(client, world, agency):
-    o, inv, did, item = order_delivery(client, world)
+    o, inv, did, item = order_delivery(client, world, legacy=True)
     from tests.conftest import app_conn, run
     with pytest.raises(Exception, match="fulfilled only"):
         with app_conn(user_id=world.salesman, role="SALESMAN", commit=True) as c:

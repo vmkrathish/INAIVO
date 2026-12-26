@@ -23,8 +23,9 @@ def order_detail(client, world, oid, who="office"):
 
 
 def test_a_fulfilled_order_whose_delivery_is_still_out_reads_released_but_not_delivered(client, world, agency):
-    o, inv, did, item = order_delivery(client, world)                                   # 2 cases = 18 pieces, dispatched, nothing delivered yet
-    assert fulfil(client, world, o["id"]).status_code == 200                            # the office releases the stock: the legacy order model calls this DELIVERED
+    o, inv, did, item = order_delivery(client, world)                                   # 2 cases = 18 pieces, dispatched (which releases the stock), nothing delivered yet
+    listed = client.get(f"{API}/orders", headers=H(client, world, "office"), params={"limit": 100, "deliveryStatus": "DELIVERED"}).json()["items"]
+    assert o["id"] not in [x["id"] for x in listed]                                       # still out for delivery: not under the Delivered filter
     row, detail, dlv = order_row(client, world, o["id"]), order_detail(client, world, o["id"]), get(client, world, "office", did).json()
     assert row["status"] == "DELIVERED" and row["fulfilledPieces"] == row["pieces"] == 18          # released: unchanged, still what stock accounting needs
     assert dlv["status"] == "OUT_FOR_DELIVERY" and dlv["deliveredPieces"] == 0 and dlv["totalPieces"] == 18
@@ -35,7 +36,6 @@ def test_a_fulfilled_order_whose_delivery_is_still_out_reads_released_but_not_de
 
 def test_the_order_follows_the_door_once_the_salesman_records_the_delivery(client, world, agency):
     o, inv, did, item = order_delivery(client, world)
-    assert fulfil(client, world, o["id"]).status_code == 200
     assert record(client, world, "salesman", did, "DELIVERED").status_code == 201
     row = order_row(client, world, o["id"])
     assert row["deliveryProgress"]["status"] == "DELIVERED" and row["deliveryProgress"]["deliveredPieces"] == 18 == get(client, world, "office", did).json()["deliveredPieces"]
@@ -43,7 +43,6 @@ def test_the_order_follows_the_door_once_the_salesman_records_the_delivery(clien
 
 def test_a_partial_delivery_shows_only_what_was_handed_over(client, world, agency):
     o, inv, did, item = order_delivery(client, world)
-    assert fulfil(client, world, o["id"]).status_code == 200
     line = get(client, world, "office", did).json()["items"][0]
     assert record(client, world, "salesman", did, "PARTIAL", "rest later", [{"itemId": line["id"], "delivered": 10}]).status_code == 201
     p = order_detail(client, world, o["id"])["deliveryProgress"]
@@ -52,7 +51,6 @@ def test_a_partial_delivery_shows_only_what_was_handed_over(client, world, agenc
 
 def test_payment_status_is_independent_of_delivery_status(client, world, agency):
     o, inv, did, item = order_delivery(client, world)
-    assert fulfil(client, world, o["id"]).status_code == 200
     before = order_row(client, world, o["id"])["paymentStatus"]
     assert record(client, world, "salesman", did, "DELIVERED").status_code == 201
     assert order_row(client, world, o["id"])["paymentStatus"] == before == "UNPAID"       # delivering does not pay, and an unpaid order is still delivered
@@ -70,6 +68,5 @@ def test_an_order_with_no_delivery_has_no_delivery_progress_and_keeps_the_releas
 
 def test_the_customer_sees_the_same_delivery_progress_for_their_own_order(client, world, agency):
     o, inv, did, item = order_delivery(client, world)
-    assert fulfil(client, world, o["id"]).status_code == 200
     p = order_detail(client, world, o["id"], who="cust_user1")["deliveryProgress"]
     assert p["status"] == "OUT_FOR_DELIVERY" and p["deliveredPieces"] == 0

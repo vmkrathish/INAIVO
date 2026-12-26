@@ -1,3 +1,4 @@
+import json
 """Consolidated route dispatch (migration 0022): pick issued invoices by route and date, merge them into one product summary + per-shop breakdown, then
 confirm a dispatch that puts those invoices out for delivery on a vehicle.
 
@@ -204,6 +205,18 @@ def _message(shop: str, agency: str, total: str, paid: str, due: str, when: str,
     return m + (" Please keep the balance amount ready. Thank you." if Decimal(due) > 0 else " No balance is due. Thank you.")
 
 
+def _take_order_stock(db: Session, dispatch_id: UUID, invoice_ids: list) -> None:
+    """Goods leaving on a dispatch leave the godown: whatever each order still holds reserved is released through order_fulfil, the single deduction."""
+    rows = db.execute(text("""select oi.order_id, oi.id, coalesce(oi.prepared_pieces, oi.quantity_pieces) - oi.fulfilled_pieces as pieces from order_items oi
+                               where oi.order_id in (select order_id from invoices where id = any(:ids) and order_id is not null)
+                                 and coalesce(oi.prepared_pieces, oi.quantity_pieces) > oi.fulfilled_pieces order by oi.order_id, oi.id"""), {"ids": invoice_ids}).all()
+    orders: dict = {}
+    for order_id, item_id, pieces in rows:
+        orders.setdefault(order_id, []).append({"orderItemId": str(item_id), "pieces": int(pieces)})
+    for order_id, lines in orders.items():
+        db.execute(text("select order_fulfil(:o, :k, 'GODOWN', null, cast(:l as jsonb))"), {"o": order_id, "k": f"dispatch:{dispatch_id}:{order_id}", "l": json.dumps(lines)})
+
+
 def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> tuple[dict, bool]:
     if key:
         old = db.execute(text("select id from route_dispatches where created_by = :u and idempotency_key = :k"), {"u": principal.user_id, "k": key}).scalar()
@@ -266,6 +279,7 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
                                values (:d, :di, :c, :ch, :ph, :m, :st) on conflict (dispatch_invoice_id, kind) do nothing"""),
                        {"d": did, "di": di, "c": s["customer_id"], "ch": "SMS" if provider else "NONE", "ph": phone or None, "st": status,
                         "m": _message(s["shop_name"], agency, s["total"], s["paid"], s["due"], when, comp_by.get(s["invoice_id"], []))})
+        _take_order_stock(db, did, ids)
         db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:d, 'PREPARED', :n, :u)"), {"d": did, "n": f"{len(ids)} invoices", "u": principal.user_id})
         audit(db, actor_id=principal.user_id, action="dispatch.create", entity_type="route_dispatch", entity_id=did, detail={"number": number, "invoices": len(ids), "vehicle": str(req.vehicle_id)})
         db.commit()
@@ -355,6 +369,7 @@ def _transition(db: Session, principal: Principal, dispatch_id: UUID, *, to: str
         else:
             db.execute(text("update route_dispatches set status = 'CANCELLED', cancelled_at = now(), cancelled_by = :u, cancel_reason = :r where id = :i"), {"u": principal.user_id, "r": reason, "i": dispatch_id})
             db.execute(text("select delivery_dispatch_close(:i, 'CANCEL')"), {"i": dispatch_id})      # untouched deliveries are cancelled, unfinished ones wait for the next dispatch; the invoices become selectable again
+            db.execute(text("select dispatch_stock_return(:i)"), {"i": dispatch_id})             # order goods taken by this dispatch go back to the godown, reserved again
         db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:i, :e, :n, :u)"), {"i": dispatch_id, "e": to, "n": reason, "u": principal.user_id})
         audit(db, actor_id=principal.user_id, action=f"dispatch.{to.lower()}", entity_type="route_dispatch", entity_id=dispatch_id, detail={"reason": reason} if reason else {})
         db.commit()

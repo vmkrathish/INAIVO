@@ -324,7 +324,7 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
     if (mounted) setState(() => _busy = null);
   }
   Future<void> _cancel() async {
-    final reason = await reasonDialog(context, title: 'Cancel dispatch', label: 'Reason', min: 3, confirm: 'Cancel dispatch', danger: true, body: 'The invoices are released and can be dispatched again. Nothing else changes.');
+    final reason = await reasonDialog(context, title: 'Cancel dispatch', label: 'Reason', min: 3, confirm: 'Cancel dispatch', danger: true, body: 'The invoices are released and can be dispatched again. Order goods taken out by this dispatch go back to godown stock, unless a shop has already received goods from that order.');
     if (reason == null || !mounted) return;
     setState(() => _busy = 'cancel');
     await runAction(context, () => ref.read(apiProvider).post('/dispatches/${widget.id}/cancel', {'reason': reason}), success: 'Dispatch cancelled.', done: _refresh);
