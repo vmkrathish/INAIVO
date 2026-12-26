@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../payments/payment_rules.dart';
+import '../payments/payment_screens.dart' show validUpiRef;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -298,7 +300,9 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
     final older = paise('${pos['olderDue']}') ?? 0, waiting = paise('${pos['awaitingOffice']}') ?? 0, credit = paise('${pos['credit']}') ?? 0;
     return [if (older > 0) 'Old bills pending ${_rs(older)}', if (waiting > 0) '${_rs(waiting)} already waiting for the office', if (credit > 0) 'Shop has ${_rs(credit)} credit'].join(' · ');
   }
-  bool get _collectOk => !_collects || _amountError == null;
+  PaymentRules get _rules => ref.watch(paymentRulesProvider).value ?? defaultPaymentRules;
+  bool get _upiMissing => _rules.upiReference && _method == 'UPI' && _paid > 0 && !validUpiRef(_ref.text);
+  bool get _collectOk => !_collects || (_amountError == null && !_upiMissing);
   bool get _reasonOk => _outcome == 'DELIVERED' || _reason.text.trim().length >= 3;
   bool get _ready => !_busy && _reasonOk && !_over && !(_outcome == 'DELIVERED' && _lines.any((i) => _cap(i) < n(i['outstandingPieces']))) && (_outcome != 'PARTIAL' || _any) && _collectOk;
   @override
@@ -336,7 +340,9 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
           selected: {_method}, onSelectionChanged: (v) => setState(() => _method = v.first)),
         if (_method == 'BANK_TRANSFER') ...[const SizedBox(height: 10), TextField(key: const Key('payref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),
           decoration: deco('Bank reference (optional)'))],
-        const Text('This is recorded for the office to verify. The customer\'s balance changes once the office verifies it.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+        if (_method == 'UPI' && _rules.upiReference) ...[const SizedBox(height: 10), TextField(key: const Key('upiref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),
+          decoration: deco('UPI transaction ID', help: '6 to 40 letters or digits'))],
+        Text(_rules.officeVerifies ? 'This is recorded for the office to verify. The customer\'s balance changes once the office verifies it.' : 'This reduces the customer\'s balance at once.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
       ],
     ],
     if (_outcome != 'DELIVERED') ...[const SizedBox(height: 12), TextField(key: const Key('reason'), controller: _reason, maxLength: 500, onChanged: (_) => setState(() {}),
@@ -350,11 +356,11 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
         'lines': _outcome == 'PARTIAL' ? [for (final i in _lines) if (_num(_delivered['${i['id']}']) + _num(_returned['${i['id']}']) > 0) {'itemId': i['id'], 'delivered': _num(_delivered['${i['id']}']), 'returned': _num(_returned['${i['id']}'])}] : [],
       };
       final amt = _collects ? _paid : 0;
-      final complete = {'amount': '${amt ~/ 100}.${(amt % 100).toString().padLeft(2, '0')}', if (amt > 0) 'method': _method, if (amt > 0 && _method == 'BANK_TRANSFER' && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()};
+      final complete = {'amount': '${amt ~/ 100}.${(amt % 100).toString().padLeft(2, '0')}', if (amt > 0) 'method': _method, if (amt > 0 && (_method == 'BANK_TRANSFER' || (_method == 'UPI' && _rules.upiReference)) && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()};
       final ok = await runAction(context, () => _collects
           ? ref.read(apiProvider).postWith('/deliveries/${widget.delivery['id']}/complete', complete, headers: {'Idempotency-Key': _key})     // one action: the delivery and the money, or neither
           : ref.read(apiProvider).postWith('/deliveries/${widget.delivery['id']}/attempts', body, headers: {'Idempotency-Key': _key}),
-        success: _collects ? (amt > 0 ? 'Delivery recorded. ${money(complete['amount'])} sent to the office to verify.' : 'Delivery recorded.') : 'Outcome recorded.');
+        success: _collects ? (amt > 0 ? (_rules.officeVerifies ? 'Delivery recorded. ${money(complete['amount'])} sent to the office to verify.' : 'Delivery recorded. ${money(complete['amount'])} received.') : 'Delivery recorded.') : 'Outcome recorded.');
       if (!context.mounted) return;
       if (ok) { Navigator.pop(context, true); } else { setState(() => _busy = false); }
     } : null, child: Text(_busy ? 'Saving…' : (_collects ? 'Delivered Successfully' : 'Record outcome'))),

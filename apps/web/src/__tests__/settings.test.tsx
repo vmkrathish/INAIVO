@@ -37,10 +37,10 @@ describe("Settings", () => {
     expect((screen.getByLabelText("Post stock for manual invoices on delivery") as HTMLInputElement).checked).toBe(false);
   });
 
-  it("flags the payment settings as not applied while Payments is paused", async () => {
+  it("marks only a setting that nothing uses yet as not applied", async () => {
     as("ADMIN"); serve(true); mount();
     expect(await screen.findByText("Not applied yet")).toBeTruthy();
-    expect(screen.getByText(/Payments is paused/)).toBeTruthy();
+    expect(screen.queryByText(/Payments is paused/)).toBeNull();
   });
 
   it("lets the admin change only what they touched and sends just those values with a reason", async () => {

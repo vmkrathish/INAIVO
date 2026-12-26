@@ -37,7 +37,7 @@ void main() {
   });
   testWidgets('Record payment: a UPI payment needs a trimmed 6-40 character reference; cash keeps it optional', (t) async {
     size(t, 1280, 1400);
-    await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': live()}))); await t.pumpAndSettle();
+    await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': live(), '/payments/rules': {'upiReferenceRequired': true, 'officeVerificationRequired': true}}))); await t.pumpAndSettle();
     await t.tap(find.text('Record payment').first); await t.pumpAndSettle();
     FilledButton go() => t.widget<FilledButton>(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Record payment')));
     expect(go().onPressed, isNotNull);                                         // cash: no reference needed

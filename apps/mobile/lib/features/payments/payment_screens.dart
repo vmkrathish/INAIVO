@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'payment_rules.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -219,27 +220,31 @@ class CollectionDialog extends ConsumerStatefulWidget {
 }
 class _CollectionDialogState extends ConsumerState<CollectionDialog> {
   late final _amount = TextEditingController(text: widget.outstanding ?? '');
+  final _ref = TextEditingController();
+  PaymentRules get _rules => ref.watch(paymentRulesProvider).value ?? defaultPaymentRules;
+  bool get _upiOk => !(_rules.upiReference && _method == 'UPI') || validUpiRef(_ref.text);
   final _key = newKey(); String _method = 'CASH'; bool _busy = false;   // one key per dialog: a retry never records a second collection
-  @override void dispose() { _amount.dispose(); super.dispose(); }
+  @override void dispose() { _amount.dispose(); _ref.dispose(); super.dispose(); }
   bool get _amountOk => RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(_amount.text.trim()) && (double.tryParse(_amount.text.trim()) ?? 0) > 0;
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Record collection'), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-    const Text('This stays pending and does not change the balance until the office verifies it.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
+    Text(_rules.officeVerifies ? 'This stays pending and does not change the balance until the office verifies it.' : 'This reduces the balance at once.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
     const SizedBox(height: 12),
     TextField(key: const Key('collect-amount'), controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(() {}),
       decoration: deco('Amount collected', prefix: '₹ ').copyWith(errorText: _amount.text.isNotEmpty && !_amountOk ? 'Enter an amount with at most 2 decimals' : null)),
     const SizedBox(height: 12),
     DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: const [DropdownMenuItem(value: 'CASH', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI'))], onChanged: (v) => setState(() => _method = v ?? 'CASH')),
+    if (_method == 'UPI' && _rules.upiReference) ...[const SizedBox(height: 12), TextField(key: const Key('upiref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}), decoration: deco('UPI transaction ID', help: '6 to 40 letters or digits'))],
   ]), actions: [
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
-    FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _amountOk && !_busy ? () async {
+    FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _amountOk && _upiOk && !_busy ? () async {
       setState(() => _busy = true);
       final api = ref.read(apiProvider);
       final ok = await runAction(context, () async {
         final made = await api.postWith('/invoices/${widget.invoiceId}/collections',
-          {'amount': _amount.text.trim(), 'method': _method}, headers: {'Idempotency-Key': _key});
+          {'amount': _amount.text.trim(), 'method': _method, if (_method == 'UPI' && _rules.upiReference) 'reference': _ref.text.trim()}, headers: {'Idempotency-Key': _key});
         if (made is Map && made['id'] != null) await api.post('/payments/${made['id']}/submit', null);
-      }, success: 'Money recorded and sent to the office to verify.');
+      }, success: _rules.officeVerifies ? 'Money recorded and sent to the office to verify.' : 'Money recorded.');
       if (!context.mounted) return;
       if (ok) { Navigator.pop(context, true); } else { setState(() => _busy = false); }
     } : null, child: Text(_busy ? 'Saving…' : 'Record collection')),

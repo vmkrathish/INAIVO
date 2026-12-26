@@ -56,6 +56,11 @@ def daily(day: date | None = Query(default=None, alias="date"), principal: Princ
     return out(svc.daily_report(db, principal, day))
 
 
+@router.get("/payments/rules")
+def rules(principal: Principal = Depends(require_any("payment:read", "payment:verify", "payment:collect")), db: Session = Depends(get_db)):
+    return out(svc.rules(db))
+
+
 @router.get("/payments/reversals")
 def reversals(status: str | None = Query(default=None, pattern="^(REQUESTED|EXECUTED|DECLINED)$"), limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
               principal: Principal = Depends(require("payment:verify")), db: Session = Depends(get_db)):

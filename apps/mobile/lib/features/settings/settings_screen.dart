@@ -67,7 +67,6 @@ class _SettingsState extends ConsumerState<SettingsScreen> {
           child: const Text('You can see the settings but only the administrator can change them.', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600))),
         for (final g in groups) Card(margin: const EdgeInsets.only(bottom: 12), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(g, style: Theme.of(context).textTheme.titleMedium),
-          if (g.startsWith('Payments')) const Padding(padding: EdgeInsets.only(top: 4), child: Text('Payments is paused. These are saved and validated now but nothing enforces them until Payments resumes.', style: TextStyle(color: InaivoColors.inkMuted))),
           for (final it in items.where((i) => i['group'] == g)) _row(it, edit),
         ]))),
         if (edit && _draft.isNotEmpty) Card(child: Padding(padding: const EdgeInsets.all(14), child: TextField(key: const Key('reason'), controller: _reason, maxLength: 300,
@@ -87,8 +86,23 @@ class _SettingsState extends ConsumerState<SettingsScreen> {
         control = Wrap(spacing: 6, children: [for (var i = 0; i < 7; i++) FilterChip(key: Key('$key-${_days[i]}'), label: Text(_days[i]), selected: cur.contains(i + 1),
           onSelected: edit ? (on) => _set(it, (on ? [...cur, i + 1] : cur.where((x) => x != i + 1).toList())..sort()) : null)]);
       case 'time':
-        control = ConstrainedBox(constraints: const BoxConstraints(maxWidth: 160), child: TextField(key: Key('set-$key'), controller: _ctl(it), enabled: edit, keyboardType: TextInputType.datetime, decoration: const InputDecoration(hintText: 'HH:MM'),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9:]')), LengthLimitingTextInputFormatter(5)], onChanged: (x) => _set(it, x)));
+        void step(int by) {
+          final m = RegExp(r'^([01]?\d|2[0-3]):([0-5]\d)$').firstMatch(_ctl(it).text) ?? RegExp(r'^(\d\d):(\d\d)$').firstMatch('${it['default'] ?? '00:00'}');
+          final at = m == null ? 0 : int.parse(m[1]!) * 60 + int.parse(m[2]!);
+          final t = (at + by) % 1440;   // round the clock: 23:30 up is 00:00
+          final next = '${(t ~/ 60).toString().padLeft(2, '0')}:${(t % 60).toString().padLeft(2, '0')}';
+          _ctl(it).text = next; _set(it, next);
+        }
+        control = Row(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(width: 140, child: TextField(key: Key('set-$key'), controller: _ctl(it), enabled: edit, keyboardType: TextInputType.datetime, decoration: const InputDecoration(hintText: 'HH:MM'),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9:]')), LengthLimitingTextInputFormatter(5)], onChanged: (x) => _set(it, x))),
+          if (edit) ...[
+            const SizedBox(width: 8),
+            IconButton.outlined(key: Key('down-$key'), tooltip: '30 minutes earlier', onPressed: () => step(-30), icon: const Icon(Icons.keyboard_arrow_down)),
+            const SizedBox(width: 4),
+            IconButton.outlined(key: Key('up-$key'), tooltip: '30 minutes later', onPressed: () => step(30), icon: const Icon(Icons.keyboard_arrow_up)),
+          ],
+        ]);
       case 'readonly':
         control = Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('$v', key: Key('set-$key'), style: const TextStyle(fontWeight: FontWeight.w600)));
       case 'tz':

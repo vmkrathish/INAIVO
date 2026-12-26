@@ -120,11 +120,14 @@ def test_a_pending_collection_is_not_in_the_dashboard_total_or_dispatch_paid(cli
 
 def test_upi_needs_a_valid_reference_before_it_can_be_confirmed(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=1)])
+    # the office needs an ID only while the administrator's switch asks for it (V6)
+    osql("insert into app_settings (setting_key, setting_value, updated_by) values ('payments.upi_reference_required', 'true', :u) on conflict (setting_key) do update set setting_value = 'true'", u=world.admin)
     assert pay(client, world, i, "100", method="UPI").status_code == 400
     assert pay(client, world, i, "100", method="UPI", reference="abc").status_code == 400
     assert pay(client, world, i, "100", method="UPI", reference="bad ref!!").status_code == 400
     assert pay(client, world, i, "100", method="UPI", reference=UPI).status_code == 201
     assert pay(client, world, i, "100", method="BANK_TRANSFER").status_code == 201             # only UPI makes the reference mandatory
+    osql("delete from app_settings where setting_key = 'payments.upi_reference_required'")
     # a salesman needs no transaction ID to record or submit a UPI collection; one that is typed must still be valid
     c = collect(client, world, i, "50", method="UPI")
     assert c.status_code == 201

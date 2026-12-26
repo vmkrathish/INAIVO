@@ -175,6 +175,12 @@ def decline_reversal(db: Session, principal: Principal, request_id: UUID, note: 
     return get_payment(db, principal, pid)
 
 
+def rules(db: Session) -> dict:
+    """The two Settings switches the payment screens need (salesmen cannot read Settings itself)."""
+    r = db.execute(text("select payment_rule('payments.upi_reference_required', false), payment_rule('payments.office_verification_required', true)")).one()
+    return {"upi_reference_required": r[0], "office_verification_required": r[1]}
+
+
 def daily_report(db: Session, principal: Principal, day) -> dict:
     """One day's money (India date it was received), per collector and method. A salesman sees only his own. Waiting = not yet checked by the office."""
     mine = principal.role == "SALESMAN"

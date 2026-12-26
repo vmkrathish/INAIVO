@@ -40,11 +40,11 @@ void main() {
     expect(find.byType(TextField).evaluate().where((e) => (e.widget as TextField).controller?.text == 'Asia/Kolkata'), isEmpty);
   });
 
-  testWidgets('payment settings are marked not applied while Payments is paused', (t) async {
+  testWidgets('only a setting that nothing uses yet is marked not applied', (t) async {
     size(t, 420, 3000);
     await t.pumpWidget(host(const SettingsScreen(), admin, Server({'GET /settings': data()}))); await t.pumpAndSettle();
     expect(find.text('Not applied yet'), findsOneWidget);
-    expect(find.textContaining('Payments is paused'), findsOneWidget);
+    expect(find.textContaining('Payments is paused'), findsNothing);
   });
 
   testWidgets('the admin saves only the values they changed, with a reason', (t) async {

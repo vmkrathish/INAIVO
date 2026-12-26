@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../payments/payment_rules.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -301,7 +302,8 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
   late final _amount = TextEditingController(text: widget.outstanding ?? ''), _ref = TextEditingController(); String _method = 'CASH'; bool _busy = false;
   @override void dispose() { _amount.dispose(); _ref.dispose(); super.dispose(); }
   bool get _amountOk => RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(_amount.text.trim()) && (double.tryParse(_amount.text.trim()) ?? 0) > 0;
-  bool get _valid => _amountOk && (_method != 'UPI' || validUpiRef(_ref.text));
+  bool get _needsRef => _method == 'UPI' && (ref.watch(paymentRulesProvider).value ?? defaultPaymentRules).upiReference;
+  bool get _valid => _amountOk && (_method != 'UPI' || (_ref.text.trim().isEmpty ? !_needsRef : validUpiRef(_ref.text)));
   final _key = newKey();   // one key per dialog: a retry never records the payment twice
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Record payment'), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -310,7 +312,7 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
     const SizedBox(height: 12),
     DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: [for (final e in _methodLabel.entries) DropdownMenuItem(value: e.key, child: Text(e.value))], onChanged: (v) => setState(() => _method = v ?? 'CASH')),
     const SizedBox(height: 12),
-    TextField(controller: _ref, maxLength: 150, onChanged: (_) => setState(() {}), decoration: deco(_method == 'UPI' ? 'UPI transaction reference' : 'Reference', help: _method == 'UPI' ? 'Required: 6-40 letters or digits.' : 'Optional: cheque number, and so on.').copyWith(errorText: _method == 'UPI' && _ref.text.isNotEmpty && !validUpiRef(_ref.text) ? '6-40 letters or digits (. _ @ / - allowed)' : null)),
+    TextField(controller: _ref, maxLength: 150, onChanged: (_) => setState(() {}), decoration: deco(_method == 'UPI' ? 'UPI transaction reference' : 'Reference', help: _method == 'UPI' ? (_needsRef ? 'Required: 6-40 letters or digits.' : 'Optional: 6-40 letters or digits.') : 'Optional: cheque number, and so on.').copyWith(errorText: _method == 'UPI' && _ref.text.isNotEmpty && !validUpiRef(_ref.text) ? '6-40 letters or digits (. _ @ / - allowed)' : null)),
   ]), actions: [
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
     FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _valid && !_busy ? () async {

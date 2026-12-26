@@ -13,7 +13,7 @@ def _payment_calls():
     """EVERY route of the payments router, with plausible bodies: the refusal must come before any validation or lookup."""
     reason = {"reason": "not allowed for salesman"}
     return [
-        ("get", "/payments", None), ("get", "/payments/counts", None), ("get", "/payments/daily", None), ("get", "/payments/reversals", None), ("get", f"/payments/{RID}", None),
+        ("get", "/payments", None), ("get", "/payments/counts", None), ("get", "/payments/daily", None), ("get", "/payments/reversals", None), ("get", f"/payments/{RID}", None), ("get", "/payments/rules", None),
         ("post", f"/invoices/{RID}/collections", {"amount": 1, "method": "CASH"}),
         ("post", f"/payments/{RID}/submit", None), ("post", f"/payments/{RID}/cancel", {}), ("patch", f"/payments/{RID}/reference", {"reference": "x"}),
         ("post", f"/payments/{RID}/verify", None), ("post", f"/payments/{RID}/reject", reason), ("post", f"/payments/{RID}/flag", reason),

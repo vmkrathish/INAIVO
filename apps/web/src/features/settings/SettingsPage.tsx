@@ -49,7 +49,6 @@ export function SettingsPage() {
             <Card key={g}>
               <div className="x-card-pad">
                 <h2 style={{ margin: "0 0 4px" }}>{g}</h2>
-                {g.startsWith("Payments") && <p className="muted small" style={{ margin: "0 0 8px" }}>Payments is paused. These are saved and validated now but nothing enforces them until Payments resumes.</p>}
                 <div style={{ display: "grid", gap: 16 }}>
                   {rows.map(s => <SettingRow key={s.key} s={s} v={val(s)} editable={editable} dirty={s.key in draft} onChange={v => set(s, v)} />)}
                 </div>

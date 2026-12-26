@@ -42,9 +42,9 @@ _reg("notifications.delivery_review", "Notifications", "Notify the office when a
 _reg("notifications.delivery_reminder", "Notifications", "Send delivery reminders", "Turn off to stop the in-app reminder notifications (the reminder check still records its state).", "bool", True)
 _reg("orders.preparation_flow", "Orders", "Order preparation and overall bill discount", "Off by default. When on: staff and salesmen can place an order for a customer, the office prepares an accepted order (quantities, then ONE overall bill discount) and generates the invoice from it, and a submitted order can be rejected with a reason. Existing orders and invoices are never rewritten; manual invoices and direct route sales are not affected.", "bool", False)
 _reg(LOW_STOCK_KEY, "Inventory", "Low-stock warning threshold (cases)", "The DEFAULT warning level for every product: a product is flagged as low when its godown stock is at or below this many cases (from 5 to 20). A product can have its own level in Godown Stock, which overrides this default for that product only.", "int", LOW_STOCK_DEFAULT, LOW_STOCK_MIN, LOW_STOCK_MAX)
-_reg("payments.upi_reference_required", "Payments (paused)", "UPI collections need a reference", "Saved now; applied when Payments resumes. Today a valid reference is always required.", "bool", True, applied=False)
-_reg("payments.office_verification_required", "Payments (paused)", "Office verifies every collection", "Saved now; applied when Payments resumes. Today every collection is verified by the office.", "bool", True, applied=False)
-_reg("payments.settlement_shortage_threshold", "Payments (paused)", "Settlement shortage allowed (₹)", "Saved now; applied when Payments resumes. Default 0: any shortage is flagged.", "num", 0, 0, 100000, applied=False)
+_reg("payments.upi_reference_required", "Payments", "UPI payments need a transaction ID", "On: a UPI payment cannot be saved without its transaction ID. Off: the ID is optional.", "bool", False)
+_reg("payments.office_verification_required", "Payments", "Office verifies every collection", "On: money a salesman collects counts after the office checks it. Off: it counts at once. Collections already waiting still need checking.", "bool", True)
+_reg("payments.settlement_shortage_threshold", "Payments", "Settlement shortage allowed (₹)", "Not used yet: there is no cash hand-over screen. Saved for when it is added.", "num", 0, 0, 100000, applied=False)
 
 
 def _clean(key: str, v):
