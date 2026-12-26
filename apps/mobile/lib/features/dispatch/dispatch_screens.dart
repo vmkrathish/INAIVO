@@ -35,6 +35,12 @@ class DispatchReportView extends StatelessWidget {
         _kv('Paid / part / unpaid', '${n(t['paidCount'])} / ${n(t['partiallyPaidCount'])} / ${n(t['unpaidCount'])}'),
         _kv('Pieces', '${whole(t['orderedPieces'])} + ${whole(t['complementaryPieces'])} complimentary = ${whole(t['totalPieces'])}'),
       ])),
+      if (t['toCollect'] != null) ...[
+        const SizedBox(height: 12),
+        SectionCard(title: 'Amount to collect', child: Wrap(spacing: 24, runSpacing: 8, key: const Key('report-collection'), children: [
+          _kv('This dispatch bills (unpaid)', _rs(t['due'])), _kv('Previous outstanding', _rs(t['previousDue'])), _kv('Total to collect', _rs(t['toCollect'])),
+        ])),
+      ],
       const SizedBox(height: 12),
       SectionCard(title: 'A. Consolidated product summary', subtitle: 'Merged by product, using each product’s own pieces per case', child: Column(children: [
         ..._grouped(),
@@ -97,6 +103,11 @@ class DispatchReportView extends StatelessWidget {
         for (final i in rows(sh['complementaryItems'])) Text('Complimentary: ${s(i['name'])} – ${_qty(i['cases'], i['loose'])} (not payable)', style: const TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
         Text('Invoice ${_rs(sh['total'])} · Paid ${_rs(sh['paid'])} · Balance due ${_rs(sh['due'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (sh['previousDue'] != null) ...[
+          const SizedBox(height: 4),
+          Text('Previous outstanding ${_rs(sh['previousDue'])} · To collect from shop ${_rs(sh['shopToCollect'])}', key: ValueKey('collect-${sh['invoiceId']}'), style: const TextStyle(fontWeight: FontWeight.w700, color: InaivoColors.forest)),
+          for (final o in rows(sh['previousBills'])) Text('Older bill ${s(o['invoiceNumber'])} – ${_rs(o['due'])}', style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+        ],
       ]));
   }
 }
@@ -291,7 +302,7 @@ class DispatchDetailScreen extends ConsumerStatefulWidget {
 class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
   late Future<Json> _f = _fetch(); String? _busy;
   Future<Json> _fetch() => ref.read(apiProvider).map('/dispatches/${widget.id}');
-  void _refresh() => setState(() => _f = _fetch());
+  void _refresh() => setState(() { _f = _fetch(); });
 
   Future<void> _sheet(Json d, String mode) async {
     setState(() => _busy = mode);

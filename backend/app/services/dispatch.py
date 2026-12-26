@@ -124,6 +124,29 @@ def build_report(db: Session, invoice_ids: list[UUID]) -> dict:
                        "complementary_value": "0.00"}}   # complimentary quantities carry no price and are never payable
 
 
+def _add_collection(db: Session, report: dict, invoice_ids: list, as_of) -> None:
+    """What to collect: each shop's unpaid older bills (issued before this dispatch, not on it) plus what is unpaid on the bills being carried. Payments as recorded now."""
+    rows = db.execute(text(f"""select i.customer_id, i.invoice_number, greatest(v.grand_total - {_PAID}, 0) as due
+              from invoices i join invoice_versions v on v.id = i.current_version_id
+             where i.customer_id = any(:cust) and not (i.id = any(:ids)) and i.status in ('ISSUED', 'REVISION_PENDING', 'ACKNOWLEDGED') and i.issued_at <= :as_of
+               and v.grand_total - {_PAID} > 0 order by i.issued_at, i.invoice_number"""),
+                      {"cust": list({s["customer_id"] for s in report["shops"]}), "ids": invoice_ids, "as_of": as_of}).all()
+    older: dict = {}
+    for customer_id, number, due in rows:
+        older.setdefault(customer_id, []).append({"invoice_number": number, "due": _money(due)})
+    total = _Z
+    for customer_id in {s["customer_id"] for s in report["shops"]}:
+        bills = older.get(customer_id, [])
+        previous = sum((Decimal(b["due"]) for b in bills), _Z)
+        mine = [s for s in report["shops"] if s["customer_id"] == customer_id]
+        now = sum((Decimal(s["due"]) for s in mine), _Z)
+        total += previous
+        for s in mine:
+            s["previous_due"] = _money(previous); s["previous_bills"] = bills; s["shop_to_collect"] = _money(previous + now)
+    report["totals"]["previous_due"] = _money(total)
+    report["totals"]["to_collect"] = _money(total + Decimal(report["totals"]["due"]))
+
+
 # ---- picking invoices ----------------------------------------------------------------------------------------------------------------------------------
 
 def eligible_invoices(db: Session, principal: Principal, *, route_ids: list[UUID], all_routes: bool, date_from: date | None, date_to: date | None, search: str | None, limit: int) -> dict:
@@ -303,6 +326,8 @@ def get_dispatch(db: Session, principal: Principal, dispatch_id: UUID) -> dict:
     ids = [r[0] for r in db.execute(text("select invoice_id from route_dispatch_invoices where dispatch_id = :d order by sequence"), {"d": dispatch_id}).all()]
     out = _head(head)
     out["report"] = build_report(db, ids)
+    if principal.is_staff:          # balances are for the admin and the office only: a salesman's account cannot read every payment, so his figure would be wrong
+        _add_collection(db, out["report"], ids, head["created_at"])
     states = {r[0]: (r[1], r[2], r[3]) for r in db.execute(text("select invoice_id, state, paid_at_dispatch, balance_at_dispatch from route_dispatch_invoices where dispatch_id = :d"), {"d": dispatch_id}).all()}
     deliveries = {r["invoice_id"]: dict(r) for r in db.execute(text("""select d.invoice_id, d.id, d.delivery_number, d.status, d.attempts_used, d.attempt_limit, d.review_required from deliveries d
             join route_dispatch_invoices di on di.invoice_id = d.invoice_id and di.dispatch_id = :d where d.dispatch_id = :d or d.id in (select id from deliveries where invoice_id = di.invoice_id and closed_at is null)"""), {"d": dispatch_id}).mappings()}

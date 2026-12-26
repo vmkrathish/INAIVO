@@ -157,4 +157,17 @@ void main() {
     expect(find.textContaining('Acme subtotal · 2 products'), findsOneWidget); expect(find.textContaining('No brand subtotal · 1 product ·'), findsOneWidget);
     expect(keyed('product-row-'), findsNWidgets(3));
   });
+
+  testWidgets('previous outstanding and the amount to collect are shown per shop and in total; hidden when the server sends none', (t) async {
+    size(t, 420, 6000);
+    final shop = {'invoiceId': 'i1', 'sequence': 1, 'shopName': 'Beta Stores', 'invoiceNumber': 'INV-2', 'invoiceDate': '2026-12-26', 'total': '100.00', 'paid': '0.00', 'due': '100.00', 'paymentStatus': 'UNPAID',
+      'items': [], 'complementaryItems': [], 'previousDue': '240.00', 'shopToCollect': '340.00', 'previousBills': [{'invoiceNumber': 'INV-1', 'due': '240.00'}]};
+    final data = <String, dynamic>{'products': [], 'brands': [], 'shops': [shop], 'totals': {'due': '100.00', 'previousDue': '240.00', 'toCollect': '340.00'}};
+    await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: DispatchReportView(report: data))), admin, server())); await t.pumpAndSettle();
+    expect(find.byKey(const Key('report-collection')), findsOneWidget);
+    expect(find.textContaining('To collect from shop'), findsOneWidget); expect(find.textContaining('Older bill INV-1'), findsOneWidget);
+    final none = <String, dynamic>{'products': [], 'brands': [], 'shops': [], 'totals': {'due': '100.00'}};
+    await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: DispatchReportView(report: none))), admin, server())); await t.pumpAndSettle();
+    expect(find.byKey(const Key('report-collection')), findsNothing);
+  });
 }

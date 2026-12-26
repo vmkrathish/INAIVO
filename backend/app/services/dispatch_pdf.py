@@ -4,6 +4,7 @@ Presentation only: every quantity and amount printed comes from the dispatch rep
 "cases" and "loose pieces" column totals, from the values printed above them. This is not a tax invoice: each original invoice stays a separate document."""
 import logging
 from datetime import datetime
+from decimal import Decimal
 from io import BytesIO
 from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
@@ -206,11 +207,24 @@ def render_dispatch_sheet(d: dict, agency: str, logo: bytes | None = None) -> by
             block = _table(rows, widths, style, repeatRows=3)
             height = block.wrap(CONTENT_W, frame_h)[1]
             first = n == 1 and k == 1
+            if k == len(invoices) and "previous_due" in inv:
+                now = sum((Decimal(i["due"]) for i in invoices), Decimal("0.00"))
+                bills = inv["previous_bills"]
+                named = ", ".join(f"{x['invoice_number']} {money(x['due'])}" for x in bills[:4]) + (f" and {len(bills) - 4} more" if len(bills) > 4 else "")
+                cols = (("Previous Outstanding", inv["previous_due"]), ("This Dispatch", f"{now:.2f}"), ("To Collect From Shop", inv["shop_to_collect"]))
+                line = [[_p(a, s["labelr"]) for a, _ in cols], [_p(money(v), s["money"]) for _, v in cols]]
+                if named:
+                    line.append([_p(f"Older unpaid bills: {named}", s["small"]), "", ""])
+                collect = _table(line, [CONTENT_W / 3] * 3, [("SPAN", (0, 2), (-1, 2))] * bool(named) + [("BOX", (0, 0), (-1, -1), 0.8, GREEN), ("BACKGROUND", (0, 0), (-1, -1), GREEN_BG)])
+                tail = [collect]
+                height += collect.wrap(CONTENT_W, frame_h)[1]
+            else:
+                tail = []
             # a block that fits on a page is never split; only a longer one splits, between product rows, repeating its shop, invoice and column headings
             if height + (heading_h if first else 0) <= frame_h:
-                story.append(KeepTogether([heading, block] if first else [block]))
+                story.append(KeepTogether([heading, block, *tail] if first else [block, *tail]))
             else:
-                story += ([CondPageBreak(60 * mm), heading] if first else [CondPageBreak(60 * mm)]) + [block]
+                story += ([CondPageBreak(60 * mm), heading] if first else [CondPageBreak(60 * mm)]) + [block, *tail]
             story.append(Spacer(1, 6))
 
     # ---- totals and notes ----
@@ -224,10 +238,15 @@ def render_dispatch_sheet(d: dict, agency: str, logo: bytes | None = None) -> by
                      [CONTENT_W / 5] * 5,
                      [("BOX", (0, 0), (-1, -1), 0.8, GREEN), ("LINEBELOW", (0, 1), (-1, 1), 0.5, RULE), ("BACKGROUND", (0, 0), (-1, -1), ZEBRA),
                       ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5), ("TOPPADDING", (0, 0), (-1, 0), 2), ("BOTTOMPADDING", (0, 3), (-1, 3), 2)])
+    extra = []
+    if "to_collect" in totals:
+        cols = (("This dispatch bills (unpaid)", totals["due"]), ("Previous outstanding", totals["previous_due"]), ("TOTAL AMOUNT TO COLLECT", totals["to_collect"]))
+        extra = [Spacer(1, 4), _table([[_p(a, s["label"]) for a, _ in cols], [_p(money(b), s["agency"]) for _, b in cols]], [CONTENT_W / 3] * 3,
+                                      [("BOX", (0, 0), (-1, -1), 1.4, GREEN), ("BACKGROUND", (0, 0), (-1, -1), GREEN_BG)])]
     notes = [_p("Complimentary items are not payable. This sheet is for dispatch only; each original invoice remains a separate document.", s["note"])]
     if d.get("notes"):
         notes.append(_p(f"Dispatch notes: {d['notes']}", s["note"]))
-    story.append(KeepTogether([_p("TOTALS", ParagraphStyle("totals", parent=s["section"], spaceAfter=2)), summary, Spacer(1, 3), *notes]))
+    story.append(KeepTogether([_p("TOTALS", ParagraphStyle("totals", parent=s["section"], spaceAfter=2)), summary, *extra, Spacer(1, 3), *notes]))
 
     doc.build(story, canvasmaker=lambda *a, **k: _Numbered(*a, label=_t(f"{number}  |  {day}"), font=reg, **k))
     return buf.getvalue()
