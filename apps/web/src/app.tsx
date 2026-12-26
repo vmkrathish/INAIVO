@@ -29,6 +29,7 @@ import { AgencyPage } from "./features/agency/AgencyPage.tsx";
 import { GodownStockPage } from "./features/inventory/GodownStockPage.tsx";
 import { StockInwardPage } from "./features/inventory/StockInwardPage.tsx";
 import { VehiclesPage } from "./features/inventory/VehiclesPage.tsx";
+import { VehicleHistoryPage } from "./features/inventory/VehicleHistoryPage.tsx";
 import { PaymentsPage } from "./features/payments/PaymentsPage.tsx";
 import { PaymentDetailPage } from "./features/payments/PaymentDetailPage.tsx";
 import { PAYMENTS_PAUSED } from "./lib/features.ts";
@@ -221,6 +222,7 @@ export function App() {
         <Route path="invoices/:id/edit" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
         <Route path="returns" element={<Guard anyOf={["return:read"]}><ReturnsPage /></Guard>} />
         <Route path="closing" element={<Guard anyOf={["closing:read"]}><ClosingPage /></Guard>} />
+        <Route path="vehicles/:id/history" element={<Guard anyOf={["inventory:read", "stock:mine"]}><VehicleHistoryPage /></Guard>} />
         <Route path="my-stock" element={<Guard anyOf={["stock:mine"]}><MyStockPage /></Guard>} />
         <Route path="approvals" element={<Guard anyOf={["product:write"]}><ApprovalsPage /></Guard>} />
         <Route path="password-reset-requests" element={<Guard anyOf={["user:reset-password"]}><PasswordResetRequestsPage /></Guard>} />

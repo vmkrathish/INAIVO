@@ -1,6 +1,6 @@
 """E1: every role creates orders; a submitted order can be edited by staff; an approved one cannot be changed by anyone. Test database only."""
 import uuid
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pytest
@@ -125,3 +125,64 @@ def test_orders_approved_before_the_migration_are_locked_and_still_invoiced_at_t
     assert post(client, world, "office", f"/orders/{o['id']}/issue-invoice", {"expectedRev": 0}).status_code == 200
     rows = osql("select v.grand_total from invoices i join invoice_versions v on v.id = i.current_version_id where i.order_id = :o", o=o["id"])
     assert len(rows) == 1 and Decimal(rows[0][0]) == Decimal(str(o["grandTotal"]))
+
+
+def _double_todays_price(product):
+    osql("""do $$ declare r product_prices%rowtype; begin select * into r from product_prices where product_id = '""" + str(product) + """' and effective_to is null limit 1;
+             update product_prices set effective_to = now() - interval '1 second' where id = r.id;
+             r.id := gen_random_uuid(); r.full_case_price := r.full_case_price * 2; r.piece_price := r.piece_price * 2; r.piece_mrp := null;
+             r.effective_from := now() - interval '1 second'; r.effective_to := null; insert into product_prices values (r.*); end $$""")
+
+
+def _edit_body(o, *items):
+    return {"items": list(items), "expectedRev": o["billingRev"]}
+
+
+def test_units_added_to_a_product_on_the_order_use_its_agreed_price_and_a_new_product_uses_todays(client, world, flow_on):
+    o = submitted(client, world, cases=2)
+    case = o["items"][0]
+    agreed_total, pieces = Decimal(str(case["lineTotal"])), int(case["quantityPieces"])
+    per = pieces // 2
+    _double_todays_price(world.product)
+    loose = line(world.product, "PIECE", 3)
+    body = _edit_body(o, {"itemId": case["id"], "quantity": 2}, loose)
+    preview = post(client, world, "office", f"/orders/{o['id']}/edit-preview", body).json()
+    added = [c for c in preview["changes"] if c["kind"] == "ADDED"][0]
+    expected = (agreed_total * 3 / pieces).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    assert added["priceBasis"] == "AGREED" and Decimal(str(added["lineTotalAfter"])) == expected
+    saved = put(client, world, "office", f"/orders/{o['id']}", body)
+    assert saved.status_code == 200, saved.text
+    d = saved.json()
+    assert Decimal(str(d["grandTotal"])) == Decimal(str(preview["subtotalAfter"])) == agreed_total + expected
+
+    # the case line removed and the same number of pieces entered as loose pieces: still the agreed price
+    only = put(client, world, "office", f"/orders/{o['id']}", _edit_body(d, line(world.product, "PIECE", per)))
+    assert only.status_code == 200, only.text
+    assert Decimal(str(only.json()["grandTotal"])) == agreed_total / 2
+
+    other = world.new_product()
+    world.stock(other, 500)
+    body = _edit_body(only.json(), {"itemId": only.json()["items"][0]["id"], "quantity": per}, line(other, "CASE", 1))
+    preview = post(client, world, "office", f"/orders/{o['id']}/edit-preview", body).json()
+    assert [c["priceBasis"] for c in preview["changes"] if c["kind"] == "ADDED"] == ["CURRENT"]
+
+
+def test_an_edit_cannot_ask_for_more_than_the_stock_and_cannot_repeat_a_line(client, world, flow_on):
+    product = world.new_product()
+    world.stock(product, 60)
+    r = post(client, world, "office", "/orders", {"customerId": str(world.cust1), "items": [line(product, qty=2)]}, key=uuid.uuid4().hex)
+    assert r.status_code == 201, r.text
+    o = r.json()
+    item = o["items"][0]
+    before = rows_of(o["id"])
+    for body in (_edit_body(o, {"itemId": item["id"], "quantity": 10}), _edit_body(o, {"itemId": item["id"], "quantity": 2}, line(product, "PIECE", 61))):
+        for res in (post(client, world, "office", f"/orders/{o['id']}/edit-preview", body), put(client, world, "office", f"/orders/{o['id']}", body)):
+            assert res.status_code == 409 and res.json()["code"] == "INSUFFICIENT_STOCK", res.text
+    assert rows_of(o["id"]) == before
+    twice = _edit_body(o, {"itemId": item["id"], "quantity": 1}, line(product, "PIECE", 1), line(product, "PIECE", 2))
+    assert put(client, world, "office", f"/orders/{o['id']}", twice).status_code == 400
+    again = post(client, world, "office", "/orders", {"customerId": str(world.cust1), "items": [line(product, qty=1), line(product, qty=1)]}, key=uuid.uuid4().hex)
+    assert again.status_code == 422, again.text
+    # stock that moved after the order was placed never blocks a reduction
+    osql("update stock_balances set quantity_pieces = 0 where product_id = :p returning product_id", p=product)
+    assert put(client, world, "office", f"/orders/{o['id']}", _edit_body(o, {"itemId": item["id"], "quantity": 1})).status_code == 200

@@ -51,6 +51,14 @@ export function describe(total: number, perCase: number | null | undefined): str
 export type Check = { ok: true; total: number } | { ok: false; message: string };
 
 /** Validates a requested quantity against what is available. Messages state both numbers in pieces. */
+/** Why an order quantity cannot be accepted for stock, or null. The quantity is never cut back: the person changes it. Mirrors stockError in qty.dart. */
+export function stockError(cases: string | number, loose: string | number, perCase: number | null | undefined, available: number | null | undefined): string | null {
+  const t = totalFor(cases, loose, perCase);
+  if (available == null || t === null || t <= Math.max(0, available)) return null;
+  const per = perCase && perCase >= 1 ? perCase : null;
+  return `Not enough stock. Requested ${per ? `${whole(cases)} cases + ${whole(loose)} loose = ` : ""}${piecesText(t)}; available ${describe(Math.max(0, available), per)}.`;
+}
+
 export function check(cases: string | number, loose: string | number, perCase: number | null | undefined, available: number | null | undefined, requireQty = true): Check {
   const c = whole(cases), l = whole(loose);
   if (Number.isNaN(c) || Number.isNaN(l)) return { ok: false, message: "Enter whole numbers only (no negatives or decimals)." };

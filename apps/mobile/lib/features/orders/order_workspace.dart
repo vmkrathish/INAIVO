@@ -1,9 +1,8 @@
-import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/physics.dart' show Simulation;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../invoices/product_carousel.dart' show PickBox, wholeOrderCatalogue;
+import '../invoices/product_carousel.dart' show wholeOrderCatalogue;
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../design/tokens.g.dart';
@@ -15,6 +14,7 @@ import '../common/qty_fields.dart';
 import '../../data/auth_repository.dart';
 import 'cart_store.dart';
 import 'create_bill_parts.dart';
+import 'quantity_card.dart';
 import 'order_prep.dart';
 import 'orders_screens.dart' show fullProductName;
 
@@ -31,14 +31,13 @@ class ShopScreen extends ConsumerStatefulWidget {
   @override ConsumerState<ShopScreen> createState() => _ShopState();
 }
 
-class _Sel { final Json product; final TextEditingController cases = TextEditingController(), loose = TextEditingController(); _Sel(this.product); void dispose() { cases.dispose(); loose.dispose(); } }
+class _Sel { Json product; final TextEditingController cases = TextEditingController(), loose = TextEditingController(); _Sel(this.product); void dispose() { cases.dispose(); loose.dispose(); } }
 
 class _ShopState extends ConsumerState<ShopScreen> {
   String? _customer; Json? _picked, _done;
   String _q = ''; final _notes = TextEditingController(); String? _error; bool _busy = false; String _key = newKey();
   final _sel = <String, _Sel>{};   // insertion order = the order the person selected them
   String? _notice; String _quoteSig = ''; Json? _quote; final _reviewKey = GlobalKey();
-  String? _refused;
   Json? _draft; String _dkey = newKey(); List<Json> _drafts = const []; bool _draftBusy = false;   // the ORDER draft being edited (id, rev) and the creator's saved drafts
   @override
   void initState() {
@@ -72,12 +71,13 @@ class _ShopState extends ConsumerState<ShopScreen> {
   }
   /// null when the quantity can be ordered, otherwise the reason (shown under the product).
   String? _problem(_Sel x) {
-    final u = _units(x.product), p = checkQty(x.cases.text, x.loose.text, u.per, u.limit);
+    final u = _units(x.product), p = stockError(x.cases.text, x.loose.text, u.per, u.limit) ?? checkQty(x.cases.text, x.loose.text, u.per, u.limit);
     if (p != null) return p;
     final n = normalizeQty(x.cases.text, x.loose.text, u.per);
     if (n != null && n.loose > 0 && u.pieceU == null) return 'Loose pieces cannot be ordered for this product';
     return null;
   }
+  int _stockRead = 0;
   List<Json> _items() {
     final out = <Json>[];
     for (final x in _sel.values) {
@@ -92,33 +92,6 @@ class _ShopState extends ConsumerState<ShopScreen> {
     final id = '${p['productId']}';
     setState(() { _error = null; _key = newKey(); if (_sel.containsKey(id)) { _sel.remove(id)!.dispose(); } else { _sel[id] = _Sel(p); } });
     _persist();
-  }
-  /// Create Bill's checkbox: one more case (one piece for a product sold loose only), never past what is available to order. The product keeps a single line.
-  String? _addOne(Json p) {
-    final id = '${p['productId']}', name = s(p['name']), u = _units(p), x = _sel[id];
-    final have = x == null ? 0 : (int.tryParse(x.cases.text) ?? 0) * (u.per ?? 0) + (int.tryParse(x.loose.text) ?? 0), avail = u.limit, step = u.per ?? 1;
-    String? why;
-    var cases = 0, loose = 0;
-    if (p['priced'] == false) {
-      why = '$name has no approved price yet.';
-    } else if (avail != null && have >= avail) {
-      why = avail <= 0 ? '$name: nothing is available to order.' : '$name: all the available stock is already on the bill.';
-    } else if (avail != null && have > 0 && avail - have < step) {   // a line is never topped up with a part case
-      why = '$name: only ${avail - have} more pieces available, less than a case. Enter loose pieces to add them.';
-    } else {   // under a case left: the first tick takes what exists (there is no line to type it on)
-      final total = have + (avail == null ? step : math.min<int>(step, avail - have));
-      cases = u.per == null ? 0 : total ~/ u.per!;
-      loose = u.per == null ? total : total % u.per!;
-      if (loose > 0 && u.pieceU == null) why = '$name: less than a full case is available.';
-    }
-    if (why != null) { setState(() => _refused = why); return why; }
-    setState(() {
-      _error = null; _refused = null; _key = newKey();
-      final line = _sel.putIfAbsent(id, () => _Sel(p));
-      line.cases.text = cases > 0 ? '$cases' : ''; line.loose.text = loose > 0 ? '$loose' : '';
-    });
-    _persist();
-    return null;
   }
   void _changed() { setState(() { _error = null; _key = newKey(); }); _persist(); }
   void _onQuote(String sig, Json q) { if (mounted) setState(() { _quoteSig = sig; _quote = q; }); }
@@ -138,7 +111,10 @@ class _ShopState extends ConsumerState<ShopScreen> {
   Map<String, dynamic> _draftBody() => {if (widget.forCustomer && _customer != null) 'customerId': _customer, if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(), 'items': _items()};
   /// Saves the cart as a draft (creates it, or updates the open one by its revision). Returns false when nothing was saved.
   Future<bool> _saveDraft() async {
+    // Never save a cart with a product silently left out: a typed quantity that cannot be accepted stops the save and says why.
+    for (final x in _sel.values) { final p = _problem(x); if (p != null && (x.cases.text.isNotEmpty || x.loose.text.isNotEmpty)) { setState(() => _error = '${s(x.product['name'])}: $p'); return false; } }
     if (_items().isEmpty) { setState(() => _error = 'Enter a quantity for at least one product before saving a draft.'); return false; }
+    for (final x in _sel.values) { final p = _problem(x); if (p != null) { setState(() => _error = '${s(x.product['name'])}: $p'); return false; } }
     if (_draftBusy) return false;
     setState(() { _draftBusy = true; _error = null; });
     try {
@@ -204,9 +180,19 @@ class _ShopState extends ConsumerState<ShopScreen> {
       _sel.clear(); _key = newKey(); _notes.clear(); _quote = null; _persist(); _loadDrafts();
       if (mounted) { notify(context, 'Order ${o['orderNumber']} submitted'); setState(() => _done = o); }
     } catch (e) {   // any other failure keeps the same key, so a retry can never create a second order; only a key the server saw with DIFFERENT items is replaced
-      if (mounted) setState(() { if (ApiFailure.from(e).code == 'IDEMPOTENCY_KEY_REUSED') { _key = newKey(); _error = 'This order was already sent with different items. Check the cart and submit it again as a new order.'; } else { _error = failureText(e); } });
+      final code = ApiFailure.from(e).code;
+      if (code == 'INSUFFICIENT_STOCK' || code == 'OUT_OF_STOCK') { await _reloadStock(); }
+      if (mounted) setState(() { if (code == 'IDEMPOTENCY_KEY_REUSED') { _key = newKey(); _error = 'This order was already sent with different items. Check the cart and submit it again as a new order.'; } else { _error = failureText(e); } });
     }
     finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  /// Stock moved after the cart was filled: read it again so each card shows what is available now. Typed quantities are never changed.
+  Future<void> _reloadStock() async {
+    try {
+      final byId = {for (final p in await wholeOrderCatalogue(ref.read(apiProvider))) '${p['productId']}': p};
+      if (mounted) setState(() { for (final e in _sel.entries) { e.value.product = byId[e.key] ?? e.value.product; } _stockRead++; });
+    } catch (_) {/* the server's message is still shown */}
   }
 
   Widget _steps(int at) {
@@ -226,7 +212,8 @@ class _ShopState extends ConsumerState<ShopScreen> {
         onAnother: () => setState(() { _done = null; _picked = null; _customer = null; _key = newKey(); })));
     }
     final items = _items(), allValid = _sel.isNotEmpty && _sel.values.every((x) => _problem(x) == null);
-    final sig = QuoteSummary.sigOf(fc ? _customer : null, fc && _customer == null, items), phone = Screen.isPhone(MediaQuery.sizeOf(context).width), current = _quote != null && _quoteSig == sig;
+    final typedInvalid = _sel.values.any((x) => (x.cases.text.isNotEmpty || x.loose.text.isNotEmpty) && _problem(x) != null);   // amounts are hidden rather than shown for part of the cart
+    final sig = QuoteSummary.sigOf(fc ? _customer : null, fc && _customer == null, items), phone = Screen.isPhone(MediaQuery.sizeOf(context).width), current = !typedInvalid && _quote != null && _quoteSig == sig;
     final at = fc ? (_customer == null ? 0 : _sel.isEmpty ? 1 : !allValid ? 2 : 3) : (_sel.isEmpty ? 0 : !allValid ? 1 : 2);
     final page = PageScaffold(title: title, subtitle: sub, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _steps(at), const SizedBox(height: 12),
@@ -246,9 +233,8 @@ class _ShopState extends ConsumerState<ShopScreen> {
         Text(_sel.isEmpty ? 'Choose as many products as you need, then enter quantities.' : '${_sel.length} selected. Choose more, or enter quantities below.', key: const Key('select-hint'), style: const TextStyle(color: InaivoColors.inkMuted)),
         const SizedBox(height: 8),
         SearchField(hint: 'Search by product name, code or brand', onChanged: (v) => setState(() => _q = v)), const SizedBox(height: 12),
-        if (fc && _refused != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Semantics(liveRegion: true, child: Text(_refused!, key: const Key('select-message'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: InaivoColors.brick)))),
         // Create Bill loads the whole catalogue once and filters it here; the customer's Shop searches on the server.
-        _Catalogue(key: ValueKey(fc ? 'all' : _q), search: fc ? '' : _q, filter: fc ? _q.trim().toLowerCase() : '', selected: _sel.keys.toSet(), onToggle: _toggle, onAdd: fc ? _addOne : null),
+        _Catalogue(key: ValueKey('${fc ? 'all' : _q}#$_stockRead'), search: fc ? '' : _q, filter: fc ? _q.trim().toLowerCase() : '', selected: _sel.keys.toSet(), onToggle: _toggle, selectOnce: fc),
       ])),
       const SizedBox(height: 16),
       SectionCard(title: 'Quantities', child: _sel.isEmpty
@@ -257,6 +243,7 @@ class _ShopState extends ConsumerState<ShopScreen> {
       const SizedBox(height: 16),
       KeyedSubtree(key: _reviewKey, child: SectionCard(title: fc ? 'Review order' : 'Review your cart', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (_sel.isEmpty) const Text('Select products to build the order.', style: TextStyle(color: InaivoColors.inkMuted))
+        else if (typedInvalid) const Text('Fix the quantities marked above to see the amounts.', key: Key('quote-blocked'), style: TextStyle(color: InaivoColors.brick))
         else if (items.isEmpty) Text('Enter a quantity for each selected product to see the amounts.', key: const Key('quote-wait'), style: TextStyle(color: InaivoColors.inkMuted))
         else QuoteSummary(items: items, customerId: fc ? _customer : null, needsCustomer: fc && _customer == null, onQuote: _onQuote),
         const SizedBox(height: 8), TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Note for the agency (optional)')),
@@ -293,33 +280,27 @@ class _CartRow extends StatelessWidget {
   const _CartRow({super.key, required this.sel, required this.units, required this.problem, this.lineTotal, required this.onChanged, required this.onRemove});
   @override
   Widget build(BuildContext context) {
-    final p = sel.product, id = '${p['productId']}', total = problem == null ? (normalizeQty(sel.cases.text, sel.loose.text, units.per)?.total ?? 0) : 0;
+    final p = sel.product, id = '${p['productId']}', total = totalFor(sel.cases.text, sel.loose.text, units.per) ?? 0;
     final untouched = sel.cases.text.isEmpty && sel.loose.text.isEmpty;
-    return Padding(padding: const EdgeInsets.only(bottom: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [StoredImage(fileId: p['imageFileId'] as String?, name: s(p['name']), size: 44, viewable: false), const SizedBox(width: 10),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(fullProductName(p), style: const TextStyle(fontWeight: FontWeight.w700)),
-          Text('${s(p['productCode'])} · ${units.per != null ? '${units.per} pieces / case' : 'pieces only'}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
-        if (lineTotal != null) Padding(padding: const EdgeInsets.only(right: 6), child: Text(lineTotal!, key: Key('row-total-$id'), style: const TextStyle(fontWeight: FontWeight.w700))),
-        IconButton(key: Key('remove-$id'), tooltip: 'Remove ${s(p['name'])}', icon: const Icon(Icons.delete_outline), onPressed: onRemove)]),
-      const SizedBox(height: 8),
-      QtyFields(cases: sel.cases, loose: sel.loose, perCase: units.per, available: units.limit, where: 'to order', casesDisabled: units.caseU == null, looseDisabled: units.pieceU == null, hideSummary: true, onChanged: onChanged,
-        casesLabel: 'Cases of ${s(p['name'])}', looseLabel: 'Loose pieces of ${s(p['name'])}'),
-      Padding(padding: const EdgeInsets.only(top: 4), child: Text(problem != null && !untouched ? problem! : total > 0 ? '${piecesText(total)} in total' : 'Enter cases or loose pieces', key: Key('row-note-$id'),
-        style: TextStyle(color: problem != null && !untouched ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 12.5))),
-    ]));
+    return QuantityCard(key: Key('cart-row-$id'), id: id, name: fullProductName(p), code: s(p['productCode']), imageFileId: p['imageFileId'] as String?, perCase: units.per, available: units.limit,
+      amount: lineTotal == null ? null : Text(lineTotal!, key: Key('row-total-$id'), style: const TextStyle(fontWeight: FontWeight.w700)),
+      removeKey: Key('remove-$id'), removeTip: 'Remove ${s(p['name'])}', onRemove: onRemove, total: total,
+      error: problem != null && !untouched ? problem : null,
+      child: QtyFields(cases: sel.cases, loose: sel.loose, perCase: units.per, casesDisabled: units.caseU == null, looseDisabled: units.pieceU == null, hideSummary: true, strict: true, onChanged: onChanged));
   }
 }
 
 class _Catalogue extends ConsumerStatefulWidget {
-  final String search, filter; final Set<String> selected; final void Function(Json product) onToggle; final String? Function(Json product)? onAdd;
-  const _Catalogue({super.key, required this.search, required this.filter, required this.selected, required this.onToggle, this.onAdd});
+  final String search, filter; final Set<String> selected; final void Function(Json product) onToggle; /// Create Bill: the whole catalogue, and a card that adds its product once (quantities are changed only in Quantities).
+  final bool selectOnce;
+  const _Catalogue({super.key, required this.search, required this.filter, required this.selected, required this.onToggle, this.selectOnce = false});
   @override ConsumerState<_Catalogue> createState() => _CatalogueState();
 }
 class _CatalogueState extends ConsumerState<_Catalogue> {
   final _scroll = ScrollController();
   @override void dispose() { _scroll.dispose(); super.dispose(); }
   late Future<List<Json>> _f = _go();
-  Future<List<Json>> _go() => widget.onAdd != null ? wholeOrderCatalogue(ref.read(apiProvider)) : ref.read(apiProvider).list('/orders/catalogue', query: {'search': widget.search, 'inStockOnly': 'false'});
+  Future<List<Json>> _go() => widget.selectOnce ? wholeOrderCatalogue(ref.read(apiProvider)) : ref.read(apiProvider).list('/orders/catalogue', query: {'search': widget.search, 'inStockOnly': 'false'});
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go()));
@@ -332,10 +313,10 @@ class _CatalogueState extends ConsumerState<_Catalogue> {
       final cardW = box.maxWidth < 600 ? (box.maxWidth * 0.72).clamp(200.0, 250.0) : 240.0, extent = cardW + 12;
       return ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus}),
-        child: SizedBox(height: widget.onAdd != null ? 440 : 419, child: Scrollbar(controller: _scroll, child: ListView.separated(
+        child: SizedBox(height: widget.selectOnce ? 440 : 419, child: Scrollbar(controller: _scroll, child: ListView.separated(
           key: const Key('product-scroller'), controller: _scroll, scrollDirection: Axis.horizontal, physics: _SnapPhysics(extent), padding: const EdgeInsets.only(bottom: 14),
           itemCount: items.length, separatorBuilder: (_, __) => const SizedBox(width: 12),
-          itemBuilder: (c, i) { final p = items[i]; return SizedBox(width: cardW, child: ProductPickCard(key: ValueKey('${p['productId']}'), p: p, selected: widget.selected.contains('${p['productId']}'), onToggle: () => widget.onToggle(p), onAdd: widget.onAdd == null ? null : () => widget.onAdd!(p))); }))));
+          itemBuilder: (c, i) { final p = items[i]; return SizedBox(width: cardW, child: ProductPickCard(key: ValueKey('${p['productId']}'), p: p, selected: widget.selected.contains('${p['productId']}'), onToggle: () => widget.onToggle(p), selectOnce: widget.selectOnce)); }))));
     });
   });
 }
@@ -364,8 +345,10 @@ String stockText(int pieces, int? per) {
 
 /// One product in the catalogue: picture, name, code, approved price per case, pieces per case, availability and a Select toggle. Selecting never asks for a quantity.
 class ProductPickCard extends StatelessWidget {
-  final Json p; final bool selected; final VoidCallback onToggle; final String? Function()? onAdd;
-  const ProductPickCard({super.key, required this.p, required this.selected, required this.onToggle, this.onAdd});
+  final Json p; final bool selected; final VoidCallback onToggle;
+  /// Create Bill: Select adds the product once, then the button reads Selected and is disabled (removing it in Quantities brings Select back).
+  final bool selectOnce;
+  const ProductPickCard({super.key, required this.p, required this.selected, required this.onToggle, this.selectOnce = false});
   @override
   Widget build(BuildContext context) {
     final id = '${p['productId']}', units = rows(p['units']), out = p['availability'] == 'OUT_OF_STOCK';
@@ -378,15 +361,15 @@ class ProductPickCard extends StatelessWidget {
         const SizedBox(height: 8),
         Text(s(p['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
         Text('Code: ${s(p['productCode'])}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
-        if (p['brand'] != null || onAdd != null) Text('Brand: ${s(p['brand'], 'No brand')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
+        if (p['brand'] != null || selectOnce) Text('Brand: ${s(p['brand'], 'No brand')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
         if (per != null) Text('$per pieces per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
         const SizedBox(height: 4),
-        Text(price != null ? '${onAdd != null ? 'Retail price per case' : 'Approved case price'}: ${money(price)}' : 'Price to be confirmed', maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Text(price != null ? '${selectOnce ? 'Retail price per case' : 'Approved case price'}: ${money(price)}' : 'Price to be confirmed', maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
         if (stock != null) Text('Available to order: $stock', key: Key('card-stock-$id'), maxLines: 2, style: const TextStyle(fontSize: 12)),
         if (p['godownPhysicalPieces'] != null) Text('In godown: ${stockText((p['godownPhysicalPieces'] as num).toInt(), per)} · Reserved: ${p['godownReservedPieces'] ?? 0} pieces', key: Key('card-godown-$id'), maxLines: 2, style: const TextStyle(fontSize: 11, color: InaivoColors.inkMuted)),
         if (p['availability'] != null) ...[const SizedBox(height: 4), Align(alignment: Alignment.centerLeft, child: out ? const StatusChip('Out of stock', tone: Tone.bad) : const StatusChip('Available', tone: Tone.good))],  // staff see the stock line only; the badge is the customer's availability
         const SizedBox(height: 8),
-        if (onAdd != null) PickBox(key: Key('select-$id'), name: s(p['name']), label: out ? 'Out of stock' : p['priced'] == false ? 'No price yet' : selected ? 'Add more' : 'Add to bill', onPick: out || p['priced'] == false ? null : onAdd)
+        if (selectOnce) SelectButton(key: Key('select-$id'), selected: selected, onSelect: onToggle, unavailable: out ? 'Out of stock' : p['priced'] == false ? 'No price yet' : null)
         else selected
           ? FilledButton.icon(key: Key('select-$id'), onPressed: onToggle, icon: const Icon(Icons.check, size: 18), label: const Text('Selected'))
           : OutlinedButton(key: Key('select-$id'), onPressed: out ? null : onToggle, child: const Text('Select')),

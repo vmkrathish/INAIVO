@@ -195,13 +195,15 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
         busy = db.execute(text("select dispatch_number from route_dispatches where vehicle_id = :v and dispatch_date = :d and status = 'OUT_FOR_DELIVERY'"), {"v": req.vehicle_id, "d": day}).scalar()
         if busy:
             raise conflict("DISPATCH_CONFLICT", f"{veh['registration_number']} already has dispatch {busy} out for delivery on {day:%d-%m-%Y}. Complete or cancel it first.")
-        assigned = db.execute(text("select salesman_id from vehicle_assignments where vehicle_id = :v and assigned_from <= now() and (assigned_to is null or assigned_to > now()) limit 1"), {"v": req.vehicle_id}).scalar()
-        salesman = req.salesman_id or assigned
+        assigned = [r[0] for r in db.execute(text("select salesman_id from vehicle_assignments where vehicle_id = :v and assigned_from <= now() and (assigned_to is null or assigned_to > now())"), {"v": req.vehicle_id})]
+        if not req.salesman_id and len(assigned) > 1:
+            raise bad_request("SALESMAN_REQUIRED", "This vehicle has more than one salesman. Choose who takes this dispatch.")
+        salesman = req.salesman_id or (assigned[0] if assigned else None)
         if req.salesman_id:
             ok = db.execute(text("select 1 from users u where u.id = :s and u.role = 'SALESMAN' and u.status = 'ACTIVE'"), {"s": req.salesman_id}).first()
             if not ok:
                 raise bad_request("SALESMAN_INVALID", "Choose an active salesman")
-            if assigned and assigned != req.salesman_id:
+            if assigned and req.salesman_id not in assigned:
                 raise bad_request("SALESMAN_VEHICLE_MISMATCH", "That vehicle is assigned to a different salesman")
         # lock the invoices in a stable order, then re-check eligibility on the locked rows
         db.execute(text("select id from invoices where id = any(:ids) order by id for update"), {"ids": ids})
@@ -352,6 +354,8 @@ def cancel_dispatch(db: Session, principal: Principal, dispatch_id: UUID, reason
 
 def vehicle_options(db: Session) -> list[dict]:
     """Active vehicles with the salesman currently assigned (the dispatch screens use this for the vehicle dropdown)."""
-    return [dict(r) for r in db.execute(text("""select v.id, v.registration_number, v.vehicle_name, u.id as salesman_id, u.full_name as salesman_name
+    return [dict(r) for r in db.execute(text("""select v.id, v.registration_number, v.vehicle_name,
+                   case when count(u.id) = 1 then (array_agg(u.id))[1] end as salesman_id, string_agg(u.full_name, ', ' order by a.assigned_from, u.full_name) as salesman_name,
+                   coalesce(json_agg(json_build_object('id', u.id, 'name', u.full_name) order by a.assigned_from, u.full_name) filter (where u.id is not null), '[]'::json) as salesmen
             from vehicles v left join vehicle_assignments a on a.vehicle_id = v.id and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now())
-            left join users u on u.id = a.salesman_id where v.active order by v.registration_number"""), {}).mappings()]
+            left join users u on u.id = a.salesman_id where v.active group by v.id order by v.registration_number"""), {}).mappings()]

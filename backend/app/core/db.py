@@ -1,5 +1,6 @@
 """Database access. Every transaction starts by setting transaction-local settings that PostgreSQL row-level security
 policies read (app.user_id, app.role, ...). They come from the verified server-side identity, never from client input."""
+import logging
 import os
 import time
 from collections.abc import Iterator
@@ -39,6 +40,7 @@ def engine():
             # prepare_threshold=None: safe behind Supabase's transaction-mode pooler (no server-side prepared statements)
             connect_args={"connect_timeout": s.db_connect_timeout, "prepare_threshold": None},
         )
+        event.listen(_engine, "do_connect", _timed_connect)
         event.listen(_engine, "checkin", lambda dbapi, rec: rec.info.__setitem__("last_used", time.monotonic()))
         event.listen(_engine, "checkout", _ping_when_idle)
     return _engine
@@ -47,17 +49,26 @@ def engine():
 IDLE_PING_SECONDS = 20
 
 
+def _timed_connect(dialect, record, cargs, cparams):  # noqa: ANN001
+    """Opens the connection as usual and logs how long it took (a duration only: never the address or credentials)."""
+    started = time.perf_counter()
+    connection = dialect.connect(*cargs, **cparams)
+    logging.getLogger("inaivo.db").info("db connect", extra={"fields": {"connect_ms": round((time.perf_counter() - started) * 1000, 1)}})
+    return connection
+
+
 def _ping_when_idle(dbapi_connection, record, proxy) -> None:  # noqa: ANN001
     """A pooled connection used a moment ago is trusted; one that sat idle is checked first, so a connection the pooler closed never fails a request."""
     if time.monotonic() - record.info.get("last_used", 0) < IDLE_PING_SECONDS:
         return
     try:
+        dbapi_connection.autocommit = True   # the check is then ONE round trip; inside a transaction it is three (BEGIN, select, ROLLBACK)
         cur = dbapi_connection.cursor()
         cur.execute("select 1")
         cur.close()
-        dbapi_connection.rollback()
+        dbapi_connection.autocommit = False
     except Exception as e:  # noqa: BLE001
-        raise exc.DisconnectionError() from e
+        raise exc.DisconnectionError() from e   # the connection is thrown away, so its autocommit setting goes with it
 
 
 def session_factory() -> sessionmaker[Session]:

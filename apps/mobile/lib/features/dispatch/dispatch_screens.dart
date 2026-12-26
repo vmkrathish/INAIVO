@@ -162,10 +162,18 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
   Future<void> _confirm() async {
     final v = _vehicle!, t = (_report!['totals'] as Json?) ?? {};
     final routes = _routeIdsForRequest();
+    var manId = v['salesmanId'], manName = v['salesmanName'];
+    final men = rows(v['salesmen']);
+    if (men.length > 1) {   // several salesmen share this vehicle: one of them takes this dispatch
+      final man = await showDialog<Json>(context: context, builder: (c) => SimpleDialog(title: const Text('Who takes this dispatch?'), children: [
+        for (final m in men) SimpleDialogOption(onPressed: () => Navigator.pop(c, m), child: Text(s(m['name'])))]));
+      if (man == null || !mounted) return;
+      manId = man['id']; manName = man['name'];
+    }
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(title: const Text('Confirm & Prepare Dispatch'), scrollable: true, content: Column(key: const Key('confirm-summary'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('${plural(n(t['invoiceCount']), 'invoice')} · ${plural(n(t['shopCount']), 'shop')}'),
       Text('Routes: ${routes.isEmpty ? (_all ? 'All routes' : 'Taken from the invoices') : _routes.where((r) => routes.contains('${r['id']}')).map((r) => s(r['name'])).join(', ')}'),
-      Text('Vehicle: ${s(v['registrationNumber'])} · ${s(v['vehicleName'])}'), Text('Salesman: ${s(v['salesmanName'], 'Not assigned')}'),
+      Text('Vehicle: ${s(v['registrationNumber'])} · ${s(v['vehicleName'])}'), Text('Salesman: ${s(manName, 'Not assigned')}'),
       const SizedBox(height: 8), const Text('Products', style: TextStyle(fontWeight: FontWeight.w700)),
       for (final p in rows(_report!['products'])) Text('${s(p['name'])} ${_qty((p['total'] as Json)['cases'], (p['total'] as Json)['loose'])}'),
       const SizedBox(height: 8), const Text('The original invoices are not changed and no stock moves. Each shop gets only its own message when a messaging provider is configured.', style: TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
@@ -173,7 +181,7 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
     if (ok != true || !mounted) return;
     setState(() => _submitting = true);
     try {
-      final d = await ref.read(apiProvider).postWith('/dispatches', {'invoiceIds': _picked.toList(), 'vehicleId': v['id'], if (v['salesmanId'] != null) 'salesmanId': v['salesmanId'],
+      final d = await ref.read(apiProvider).postWith('/dispatches', {'invoiceIds': _picked.toList(), 'vehicleId': v['id'], if (manId != null) 'salesmanId': manId,
         if (routes.isNotEmpty) 'routeIds': routes, 'dispatchDate': _iso(DateTime.now()), if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim()}, headers: {'Idempotency-Key': _key}) as Json;
       if (mounted) { notify(context, 'Dispatch ${s(d['dispatchNumber'])} prepared'); context.go('/dispatches/${d['id']}'); }
     } catch (e) { if (mounted) notify(context, failureText(e), error: true); }

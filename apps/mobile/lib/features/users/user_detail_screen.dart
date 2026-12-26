@@ -21,6 +21,18 @@ import 'users_screen.dart' show usersProvider;
 
 final userDetailProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/users/$id'));
 
+/// The shop's customer ID (CUS-…). The user record does not carry it, so it is looked up among shops of that name and confirmed by its sign-in account.
+final customerCodeProvider = FutureProvider.autoDispose.family<String?, ({String userId, String shop})>((ref, k) async {
+  final api = ref.watch(apiProvider);
+  final page = await api.map('/customers', query: {'search': k.shop, 'limit': '50'});
+  for (final hit in (page['items'] as List? ?? const []).cast<Map>()) {
+    if (hit['shopName'] != k.shop) continue;
+    final c = await api.map('/customers/${hit['id']}');
+    if (c['userId'] == k.userId) return c['customerCode'] as String?;
+  }
+  return null;
+});
+
 /// A readable temporary password with no look-alike characters (same alphabet as the web app).
 String generatePassword() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -87,6 +99,8 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
         final canEdit = me.can('user:update') || (role == 'CUSTOMER' && me.can('user:update:customer'));
         final shop = u['shopName'] as String?, c = (u['customer'] as Map?)?.cast<String, dynamic>(), s = (u['salesman'] as Map?)?.cast<String, dynamic>();
         final title = shop ?? u['fullName'] as String;
+        final shopName = c?['shopName'] as String?;
+        final code = role == 'CUSTOMER' && shopName != null ? ref.watch(customerCodeProvider((userId: u['id'] as String, shop: shopName))) : null;
         final actions = <Widget>[
           if (canEdit) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/${u['id']}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
           if (me.can('user:reset-password') && !self) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _reset(u['fullName'] as String), icon: const Icon(Icons.key_outlined), label: const Text('Reset password')),
@@ -96,7 +110,10 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
             : FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _setStatus('ACTIVE'), child: const Text('Activate')),
         ];
         final account = InfoGroup(tone: DashTone.blue, icon: Icons.person_outline, title: 'Account information', rows: [
-          ('User ID', Text('${u['id']}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5))), ('Full name', txt(u['fullName'])), ('Phone (sign-in)', PhoneValue(u['phone'] as String?)), ('Email', txt(u['email'], empty: 'Not provided')),
+          role == 'CUSTOMER'
+              ? ('Customer ID', Text(code?.isLoading == true ? 'Loading…' : code?.valueOrNull ?? 'Not available', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)))
+              : ('User ID', Text('${u['id']}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5))),
+          ('Full name', txt(u['fullName'])), ('Phone (sign-in)', PhoneValue(u['phone'] as String?)), ('Email', txt(u['email'], empty: 'Not provided')),
           ('Role', Align(alignment: Alignment.centerLeft, child: RoleBadge(role: role, label: roleLabel(role)))), ('Created', txt(dateText(u['createdAt']))),
           ('Last sign-in', txt(u['lastLoginAt'] == null ? 'Never' : dateText(u['lastLoginAt'], time: true))),
           ('Password', u['mustChangePassword'] == true ? const Align(alignment: Alignment.centerLeft, child: StatusChip('Temporary: must be changed at next sign-in', tone: Tone.wait)) : txt(u['passwordChangedAt'] != null ? 'Changed ${dateText(u['passwordChangedAt'])}' : 'Set')),

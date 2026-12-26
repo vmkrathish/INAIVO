@@ -59,25 +59,26 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('ticking adds a case and the box clears; ticking again raises the same line; the selection survives a changed search', (t) async {
+  testWidgets('Select adds a product once and reads Selected; only removing it brings Select back; search keeps the selection', (t) async {
     await open(t, adminWithCreate, server: FilteringServer());
-    await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
-    expect(find.byKey(const Key('remove-p1')), findsOneWidget);                       // one cart line
-    String cases() => t.widget<TextField>(find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Cases of Bisleri 1L')).controller!.text;
-    bool ticked() => t.widget<Checkbox>(find.descendant(of: find.byKey(const Key('select-p1')), matching: find.byType(Checkbox))).value!;
-    expect(cases(), '1'); expect(ticked(), isTrue);
-    await t.tap(find.byKey(const Key('select-p1')), warnIfMissed: false); await t.pump();   // still showing "Added": a second tap adds nothing
-    expect(cases(), '1');
-    await t.pump(const Duration(seconds: 1)); expect(ticked(), isFalse);                  // the box clears itself
-    await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
-    expect(cases(), '2'); expect(find.byKey(const Key('remove-p1')), findsOneWidget);      // the same line, not a second one
-    await t.pump(const Duration(seconds: 1));
-    await t.enterText(find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Search by product')), 'mango'); await t.pumpAndSettle(const Duration(seconds: 1));
-    expect(find.byKey(const Key('select-p1')), findsNothing);                         // filtered out of the row ...
-    expect(find.byKey(const Key('remove-p1')), findsOneWidget);                       // ... but still in the cart
+    final card = find.byKey(const Key('select-p1'));
+    bool enabled() => t.widget<ButtonStyleButton>(find.descendant(of: card, matching: find.bySubtype<ButtonStyleButton>())).enabled;
+    String cases() => t.widget<TextField>(find.descendant(of: find.byKey(const Key('cart-row-p1')), matching: find.byKey(const Key('qty-cases')))).controller!.text;
+    await t.tap(card); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cart-row-p1')), findsOneWidget); expect(cases(), '');
+    expect(find.descendant(of: card, matching: find.text('Selected')), findsOneWidget); expect(enabled(), isFalse);
+    await t.tap(card, warnIfMissed: false); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cart-row-p1')), findsOneWidget); expect(cases(), '');   // a second tap neither removes, duplicates nor increments
+    final search = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Search by product'));
+    await t.enterText(search, 'mango'); await t.pumpAndSettle(const Duration(seconds: 1));
+    expect(card, findsNothing); expect(find.byKey(const Key('cart-row-p1')), findsOneWidget);
     await t.tap(find.byKey(const Key('select-p2'))); await t.pumpAndSettle();
-    expect(find.byKey(const Key('remove-p1')), findsOneWidget); expect(find.byKey(const Key('remove-p2')), findsOneWidget);
     expect(find.text('2 selected. Choose more, or enter quantities below.'), findsOneWidget);
+    await t.enterText(search, ''); await t.pumpAndSettle(const Duration(seconds: 1));
+    expect(enabled(), isFalse);                                                          // still Selected after the search
+    await t.ensureVisible(find.byKey(const Key('remove-p1'))); await t.tap(find.byKey(const Key('remove-p1'))); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cart-row-p1')), findsNothing); expect(find.byKey(const Key('cart-row-p2')), findsOneWidget);
+    expect(enabled(), isTrue); expect(find.descendant(of: card, matching: find.text('Select')), findsOneWidget);
   });
 }
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
+import '../../data/startup_timing.dart';
 import '../../data/auth_repository.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
@@ -28,6 +29,7 @@ class _CustomerDashboardState extends ConsumerState<CustomerDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider)!, first = user.fullName.split(' ').first, q = ref.watch(customerDashboardProvider(_period));
+    if (q.hasValue) startupMark('T8 dashboard figures loaded');
     return PageScaffold(title: '${_greeting()}, $first', subtitle: 'Your orders, invoices and what you owe SRS Agency.',
       actions: [FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44), backgroundColor: CustomerTheme.accent), onPressed: () => context.go('/shop'), icon: const Icon(Icons.shopping_cart_outlined), label: const Text('Order now'))],
       child: AsyncView<Json>(value: q, onRetry: () => ref.invalidate(customerDashboardProvider(_period)), builder: (d) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

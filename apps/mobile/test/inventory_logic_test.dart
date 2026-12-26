@@ -132,16 +132,17 @@ void main() {
       return find.descendant(of: find.byKey(const Key('cart-table')), matching: find.byType(TextField));
     }
     for (final (per, orderable) in [(1, 7), (12, 30), (24, 50), (40, 86)]) {
-      testWidgets('pack of $per: 2 cases + 5 loose is converted and checked against $orderable orderable pieces', (t) async {
+      testWidgets('pack of $per: 2 cases + 5 loose is converted, never cut back, and refused above $orderable orderable pieces', (t) async {
         final boxes = await shop(t, per, orderable);
         await t.enterText(boxes.first, '2');
         await t.enterText(boxes.last, '5');
         await t.pumpAndSettle();
-        final total = 2 * per + 5, over = total > orderable, used = over ? orderable : total;
+        final total = 2 * per + 5, over = total > orderable;
         int box(int i) => int.tryParse(t.widget<TextField>(boxes.at(i)).controller!.text) ?? 0;
-        expect((box(0), box(1)), (used ~/ per, used % per));
-        expect(find.byKey(const Key('qty-warning')), over ? findsOneWidget : findsNothing);
-        expect(find.textContaining('${used == 1 ? '1 piece' : '$used pieces'} in total'), findsOneWidget);
+        expect((box(0), box(1)), (total ~/ per, total % per));
+        expect(find.textContaining('Not enough stock.'), over ? findsOneWidget : findsNothing);
+        expect(find.byKey(const Key('quote-blocked')), over ? findsOneWidget : findsNothing);
+        expect(find.text('Total quantity: ${total == 1 ? '1 piece' : '$total pieces'}'), findsOneWidget);
       });
     }
     testWidgets('excess loose pieces become whole cases (1 case + 456 pieces at 24 per case = 20 cases = 480 pieces)', (t) async {
@@ -150,7 +151,7 @@ void main() {
       await t.enterText(boxes.last, '456');
       await t.pumpAndSettle();
       expect((int.tryParse(t.widget<TextField>(boxes.first).controller!.text), int.tryParse(t.widget<TextField>(boxes.last).controller!.text) ?? 0), (20, 0));
-      expect(find.textContaining('480 pieces in total'), findsOneWidget);
+      expect(find.text('Total quantity: 480 pieces'), findsOneWidget);
     });
   });
 

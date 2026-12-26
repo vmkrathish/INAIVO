@@ -3,13 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
+import '../../data/startup_timing.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../shell/notifications.dart';
+import '../shell/app_shell.dart' show requestCountsProvider;
 import 'dash_kit.dart';
 import 'dashboard_screen.dart' show godownHint;
 
-final _countsProvider = FutureProvider.autoDispose<Json>((ref) => ref.watch(apiProvider).map('/requests/counts'));
 final _stockSummaryProvider = FutureProvider.autoDispose<Json>((ref) => ref.watch(apiProvider).map('/inventory/stock', query: {'limit': 1}));
 final _pendingInwardsProvider = FutureProvider.autoDispose<Json>((ref) => ref.watch(apiProvider).map('/inventory/inwards', query: {'status': 'PENDING', 'limit': 1}));
 final _salesProvider = FutureProvider.autoDispose<Json>((ref) => ref.watch(apiProvider).map('/sales', query: {'limit': 5}));
@@ -30,7 +31,8 @@ class OfficeDashboard extends ConsumerWidget {
   const OfficeDashboard({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(authUserProvider)!, counts = ref.watch(_countsProvider), c = counts.valueOrNull ?? const <String, dynamic>{}, stock = ref.watch(_stockSummaryProvider).valueOrNull, inwards = ref.watch(_pendingInwardsProvider).valueOrNull;
+    final user = ref.watch(authUserProvider)!, counts = ref.watch(requestCountsProvider), c = counts.valueOrNull ?? const <String, dynamic>{}, stock = ref.watch(_stockSummaryProvider).valueOrNull, inwards = ref.watch(_pendingInwardsProvider).valueOrNull;
+    if (counts.hasValue && stock != null) startupMark('T8 dashboard figures loaded');
     final owed = user.can('user:read:customer') ? (ref.watch(_owedProvider).valueOrNull?['summary'] as Map?)?.cast<String, dynamic>() : null;
     final sum = (stock?['summary'] as Map?)?.cast<String, dynamic>(), todo = n(c['customerRequestsPending']);
     String v(Object? x) => x == null ? '–' : '$x';
@@ -45,7 +47,7 @@ class OfficeDashboard extends ConsumerWidget {
         ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const NotificationsCard(),   // the web office dashboard shows the person's notifications first
-      if (counts.hasError) ErrorPanel(counts.error!, onRetry: () => ref.invalidate(_countsProvider)),
+      if (counts.hasError) ErrorPanel(counts.error!, onRetry: () => ref.invalidate(requestCountsProvider)),
       _groups(context, [
         MetricGroup(title: 'Waiting for the office', icon: Icons.schedule, tone: DashTone.amber, wideColumns: 2,
           footer: counts.hasValue && waitCust + waitInw > 0 ? SplitBar(label: 'Waiting work by kind', parts: [('Customer requests', waitCust.toDouble(), DashTone.purple), ('Stock inwards', waitInw.toDouble(), DashTone.teal)]) : null,
@@ -83,7 +85,8 @@ class SalesmanDashboard extends ConsumerWidget {
   const SalesmanDashboard({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(authUserProvider)!, stock = ref.watch(_myStockProvider), counts = ref.watch(_countsProvider).valueOrNull ?? const <String, dynamic>{}, day = ref.watch(_dayProvider).valueOrNull;
+    final user = ref.watch(authUserProvider)!, stock = ref.watch(_myStockProvider), counts = ref.watch(requestCountsProvider).valueOrNull ?? const <String, dynamic>{}, day = ref.watch(_dayProvider).valueOrNull;
+    if (stock.hasValue && day != null) startupMark('T8 dashboard figures loaded');
     final d = stock.valueOrNull, flow = rows(d?['flow']), vehicle = (d?['vehicle'] as Map?)?.cast<String, dynamic>();
     final free = flow.fold<int>(0, (t, f) => t + n(f['availablePieces'])), sold = flow.fold<int>(0, (t, f) => t + n(f['sold']));
     final today = (day?['today'] as Map?)?.cast<String, dynamic>(), pendingLoads = n(day?['pendingLoads']);

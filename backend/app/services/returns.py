@@ -117,9 +117,11 @@ def resolve_return(db: Session, principal: Principal, return_id: UUID, req) -> d
 
 # ---- daily vehicle closing ------------------------------------------------------------------------------------------------------------------------------------
 
-def closing_preview(db: Session, principal: Principal) -> dict:
+def closing_preview(db: Session, principal: Principal, vehicle_id: UUID | None = None) -> dict:
     """What to count. Expected quantities are deliberately NOT shown before the count is submitted."""
-    loc = _vehicle_location(db)
+    loc = _vehicle_location(db, vehicle_id)
+    if loc is None and vehicle_id is not None:
+        raise forbidden("That vehicle is not assigned to you")
     if loc is None:
         return {"vehicle": None, "products": [], "today": None}
     v = db.execute(text("select ve.id, ve.vehicle_name, ve.registration_number from vehicles ve join stock_locations sl on sl.vehicle_id = ve.id where sl.id = :l"), {"l": loc}).mappings().first()
@@ -134,7 +136,9 @@ def closing_preview(db: Session, principal: Principal) -> dict:
 
 
 def submit_closing(db: Session, principal: Principal, req) -> dict:
-    loc = _vehicle_location(db)
+    loc = _vehicle_location(db, req.vehicle_id)
+    if loc is None and req.vehicle_id and _vehicle_location(db):
+        raise forbidden("That vehicle is not assigned to you")
     if loc is None:
         raise conflict("NO_VEHICLE", "You have no active vehicle assigned")
     vid = db.execute(text("select vehicle_id from stock_locations where id = :l"), {"l": loc}).scalar_one()

@@ -22,7 +22,7 @@ export const Eligible = z.object({
     products: z.array(z.object({ name: z.string(), complementary: z.boolean(), cases: z.number().int(), loose: z.number().int(), pieces: z.number().int() })) })),
   total: z.number().int(), filterRequired: z.boolean(),
 });
-export const VehicleOption = z.object({ id: Id, registrationNumber: z.string(), vehicleName: z.string(), salesmanId: Id.nullish(), salesmanName: z.string().nullish() });
+export const VehicleOption = z.object({ id: Id, registrationNumber: z.string(), vehicleName: z.string(), salesmanId: Id.nullish(), salesmanName: z.string().nullish(), salesmen: z.array(z.object({ id: Id, name: z.string() })).optional() });
 export const DispatchRow = z.object({ id: Id, dispatchNumber: z.string(), dispatchDate: z.string(), status: z.enum(["OUT_FOR_DELIVERY", "COMPLETED", "CANCELLED"]), registrationNumber: z.string(), vehicleName: z.string(), salesmanName: z.string().nullish(),
   invoiceCount: z.number().int(), invoiceTotal: z.string(), routeNames: z.string() });
 export const DispatchList = z.object({ items: z.array(DispatchRow), total: z.number().int() });

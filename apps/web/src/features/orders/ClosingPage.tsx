@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -67,7 +68,9 @@ function ClosingDialog({ id, onClose }: { id: string; onClose: () => void }) {
 
 function CountDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast(), refresh = useOrdersRefresh();
-  const pv = useQuery({ queryKey: [ORD, "closing-preview"], queryFn: () => api("/closings/preview", {}, ClosingPreview) });
+  const [vehicleId, setVehicleId] = useState("");
+  const pv = useQuery({ queryKey: [ORD, "closing-preview", vehicleId], queryFn: () => api(`/closings/preview${vehicleId ? `?vehicleId=${vehicleId}` : ""}`, {}, ClosingPreview) });
+  const mine = useQuery({ queryKey: [ORD, "my-vehicles"], queryFn: () => api("/inventory/my-vehicles", {}, z.array(z.object({ id: z.string(), vehicleName: z.string() }))), retry: false });
   const [qty, setQty] = useState<Record<string, string>>({}), [notes, setNotes] = useState(""), [err, setErr] = useState("");
   const save = useMutation({
     mutationFn: (lines: { productId: string; actualPieces: number }[]) => api("/closings", { method: "POST", body: JSON.stringify({ vehicleId: pv.data?.vehicle?.id, notes: notes.trim() || undefined, lines }) }, ClosingDetail),
@@ -85,6 +88,7 @@ function CountDialog({ onClose }: { onClose: () => void }) {
         <Banner tone="info">Today's closing ({pv.data.today.closingNumber}) is already {pv.data.today.status.toLowerCase()}.</Banner>
       ) : (
         <div style={{ display: "grid", gap: 12 }}>
+          {(mine.data?.length ?? 0) > 1 && <Segmented value={pv.data?.vehicle?.id ?? ""} onChange={id => { setVehicleId(id); setQty({}); setErr(""); }} options={mine.data!.map(v => ({ value: v.id, label: v.vehicleName }))} />}
           <Banner tone="info">Count the pieces physically on {pv.data.vehicle.vehicleName}. The office compares your count with the books.</Banner>
           {products.map(p => <Field key={p.productId} label={`${p.productName} (pieces)`} inputMode="numeric" value={qty[p.productId] ?? ""} onChange={e => setQty(s => ({ ...s, [p.productId]: e.target.value.replace(/\D/g, "").slice(0, 7) }))} />)}
           <TextareaField label="Note (optional)" value={notes} maxLength={500} onChange={e => setNotes(e.target.value)} />

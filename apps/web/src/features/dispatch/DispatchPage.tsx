@@ -77,9 +77,13 @@ export function DispatchPage() {
 
   const merge = useMutation({ mutationFn: () => api("/dispatches/preview", { method: "POST", body: JSON.stringify({ invoiceIds: picked }) }, Report), onSuccess: setReport, onError: e => toast.error(errorText(e)) });
   const vehicle = (vehicles.data ?? []).find(v => v.id === vehicleId);
+  const [manPick, setManPick] = useState("");
+  const men = vehicle?.salesmen ?? [], several = men.length > 1;
+  const man = several ? men.find(m => m.id === manPick) : undefined;
+  const salesmanId = several ? man?.id : vehicle?.salesmanId ?? undefined, salesmanName = several ? man?.name : vehicle?.salesmanName;
   const routeNames = useMemo(() => Array.from(new Set((report?.shops ?? []).map(s => s.routeName).filter(Boolean))).join(", ") || "No route recorded", [report]);
   const confirm = useMutation({
-    mutationFn: () => api("/dispatches", { method: "POST", headers: { "Idempotency-Key": key.current }, body: JSON.stringify({ invoiceIds: picked, vehicleId, salesmanId: vehicle?.salesmanId ?? undefined, routeIds: applied && !applied.allRoutes ? applied.routeIds : [], dispatchDate: date || undefined, notes: notes.trim() || undefined }) }, Dispatch),
+    mutationFn: () => api("/dispatches", { method: "POST", headers: { "Idempotency-Key": key.current }, body: JSON.stringify({ invoiceIds: picked, vehicleId, salesmanId, routeIds: applied && !applied.allRoutes ? applied.routeIds : [], dispatchDate: date || undefined, notes: notes.trim() || undefined }) }, Dispatch),
     onSuccess: d => { toast.success(`Dispatch ${d.dispatchNumber} prepared`); nav(`/dispatches/${d.id}`); }, onError: e => { setConfirming(false); toast.error(errorText(e)); },
   });
 
@@ -134,12 +138,12 @@ export function DispatchPage() {
             {!manage ? <div className="x-card-pad"><Banner tone="info">Your role can review the merged report but cannot prepare a dispatch.</Banner></div> : (
               <div className="x-card-pad" style={{ display: "grid", gap: 12 }}>
                 <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-                  <SelectField label="Vehicle" value={vehicleId} onChange={e => setVehicleId(e.target.value)} placeholder="Choose a vehicle" options={(vehicles.data ?? []).map(v => ({ value: v.id, label: `${v.registrationNumber} – ${v.vehicleName}` }))} />
-                  <div className="x-field"><label>Responsible salesman</label><div className="x-input" style={{ display: "flex", alignItems: "center" }} data-testid="salesman">{vehicle ? (vehicle.salesmanName ?? "No salesman assigned to this vehicle") : "Choose a vehicle first"}</div></div>
+                  <SelectField label="Vehicle" value={vehicleId} onChange={e => { setVehicleId(e.target.value); setManPick(""); }} placeholder="Choose a vehicle" options={(vehicles.data ?? []).map(v => ({ value: v.id, label: `${v.registrationNumber} – ${v.vehicleName}` }))} />
+                  {several ? <SelectField label="Responsible salesman" value={manPick} onChange={e => setManPick(e.target.value)} placeholder="Choose who takes it" options={men.map(m => ({ value: m.id, label: m.name }))} /> : <div className="x-field"><label>Responsible salesman</label><div className="x-input" style={{ display: "flex", alignItems: "center" }} data-testid="salesman">{vehicle ? (vehicle.salesmanName ?? "No salesman assigned to this vehicle") : "Choose a vehicle first"}</div></div>}
                   <Field label="Dispatch date" type="date" value={date} onChange={e => setDate(e.target.value)} help="Leave empty for today" />
                 </div>
                 <TextareaField label="Note (optional)" value={notes} maxLength={500} onChange={e => setNotes(e.target.value)} />
-                <div><Button disabled={!vehicleId || confirm.isPending} onClick={() => setConfirming(true)}>Confirm &amp; Prepare Dispatch</Button></div>
+                <div><Button disabled={!vehicleId || (several && !man) || confirm.isPending} onClick={() => setConfirming(true)}>Confirm &amp; Prepare Dispatch</Button></div>
               </div>)}
           </Card>
         </>
@@ -149,7 +153,7 @@ export function DispatchPage() {
           <div data-testid="confirm-summary" style={{ display: "grid", gap: 6 }}>
             <div><b>{report.totals.invoiceCount}</b> invoices · <b>{report.totals.shopCount}</b> shops</div>
             <div>Routes: {routeNames}</div>
-            <div>Vehicle: {vehicle ? `${vehicle.registrationNumber} – ${vehicle.vehicleName}` : "—"} · Salesman: {vehicle?.salesmanName ?? "none assigned"}</div>
+            <div>Vehicle: {vehicle ? `${vehicle.registrationNumber} – ${vehicle.vehicleName}` : "—"} · Salesman: {salesmanName ?? "none assigned"}</div>
             <div>Products: {report.products.map(p => `${p.name} ${qtyLabel(p.total.cases, p.total.loose)}`).join("; ")}</div>
             <div>Invoiced {rs(report.totals.invoiceTotal)} · Balance due {rs(report.totals.due)}</div>
             <div className="muted small">Each shop is sent only its own order details. No stock moves and the original invoices stay unchanged.</div>

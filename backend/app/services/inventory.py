@@ -308,13 +308,17 @@ def decide_inward(db: Session, principal: Principal, inward_id: UUID, approve: b
 
 _VEHICLE_SQL = """
 select v.id, v.registration_number, v.vehicle_name, v.active, l.id as location_id,
-       a.salesman_id, u.full_name as salesman_name,
+       s.salesman_id, s.salesman_name, coalesce(s.salesmen, '[]'::json) as salesmen,
        coalesce((select sum(b.quantity_pieces) from stock_balances b where b.stock_location_id = l.id), 0) as total_pieces,
        coalesce((select count(*) from stock_balances b where b.stock_location_id = l.id and b.quantity_pieces > 0), 0) as product_count
 from vehicles v left join stock_locations l on l.vehicle_id = v.id
-left join vehicle_assignments a on a.vehicle_id = v.id and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now())
-left join users u on u.id = a.salesman_id
+left join lateral (
+  select (array_agg(a.salesman_id order by a.assigned_from, u.full_name))[1] as salesman_id, string_agg(u.full_name, ', ' order by a.assigned_from, u.full_name) as salesman_name,
+         json_agg(json_build_object('id', u.id, 'name', u.full_name) order by a.assigned_from, u.full_name) as salesmen
+  from vehicle_assignments a join users u on u.id = a.salesman_id
+  where a.vehicle_id = v.id and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now())) s on true
 """
+_ASSIGNED_TO_ME = """ exists (select 1 from vehicle_assignments m where m.vehicle_id = v.id and m.salesman_id = :s and m.assigned_from <= now() and (m.assigned_to is null or m.assigned_to > now()))"""
 
 
 def list_vehicles(db: Session) -> list[dict]:
@@ -356,23 +360,26 @@ def update_vehicle(db: Session, principal: Principal, vehicle_id: UUID, req) -> 
     return get_vehicle(db, vehicle_id)
 
 
-def assign_vehicle(db: Session, principal: Principal, vehicle_id: UUID, salesman_id: UUID) -> dict:
+def set_salesmen(db: Session, principal: Principal, vehicle_id: UUID, salesman_ids: list[UUID]) -> dict:
+    """Make the current salesmen of a vehicle exactly `salesman_ids`. Only the differences are written: people who stay keep their assignment period."""
     v = get_vehicle(db, vehicle_id)
-    if not v["active"]:
+    db.execute(text("select 1 from vehicles where id = :v for update"), {"v": vehicle_id})   # two admins editing the same vehicle take turns
+    wanted = set(salesman_ids)
+    current = {r[0] for r in db.execute(text("select salesman_id from vehicle_assignments where vehicle_id = :v and assigned_from <= now() and (assigned_to is null or assigned_to > now())"), {"v": vehicle_id})}
+    add, drop = wanted - current, current - wanted
+    if add and not v["active"]:
         raise bad_request("VEHICLE_INACTIVE", "This vehicle is not active")
-    u = db.execute(text("select role::text, status::text from users where id = :i"), {"i": salesman_id}).first()
-    if u is None or u[0] != "SALESMAN" or u[1] != "ACTIVE":
-        raise bad_request("NOT_A_SALESMAN", "Choose an active salesman")
-    other = db.execute(text("select 1 from vehicle_assignments where salesman_id = :s and vehicle_id <> :v and assigned_from <= now() and (assigned_to is null or assigned_to > now())"),
-                       {"s": salesman_id, "v": vehicle_id}).first()
-    if other:
-        raise conflict("SALESMAN_HAS_VEHICLE", "That salesman is already assigned to another vehicle")
-    if v["salesman_id"] == salesman_id:
-        return v
+    for sid in add:
+        u = db.execute(text("select role::text, status::text from users where id = :i"), {"i": sid}).first()
+        if u is None or u[0] != "SALESMAN" or u[1] != "ACTIVE":
+            raise bad_request("NOT_A_SALESMAN", "Choose an active salesman")
     try:
-        db.execute(text("update vehicle_assignments set assigned_to = now() where vehicle_id = :v and assigned_to is null"), {"v": vehicle_id})
-        db.execute(text("insert into vehicle_assignments (vehicle_id, salesman_id, assigned_from) values (:v, :s, now())"), {"v": vehicle_id, "s": salesman_id})
-        audit(db, actor_id=principal.user_id, action="inventory.vehicle_assigned", entity_type="vehicle", entity_id=vehicle_id, detail={"salesman_id": str(salesman_id)})
+        for sid in drop:
+            _end_assignment(db, vehicle_id, sid)
+            audit(db, actor_id=principal.user_id, action="inventory.vehicle_unassigned", entity_type="vehicle", entity_id=vehicle_id, detail={"salesman_id": str(sid)})
+        for sid in add:
+            db.execute(text("insert into vehicle_assignments (vehicle_id, salesman_id, assigned_from) values (:v, :s, now())"), {"v": vehicle_id, "s": sid})
+            audit(db, actor_id=principal.user_id, action="inventory.vehicle_assigned", entity_type="vehicle", entity_id=vehicle_id, detail={"salesman_id": str(sid)})
         db.commit()
     except IntegrityError as e:
         db.rollback()
@@ -380,12 +387,38 @@ def assign_vehicle(db: Session, principal: Principal, vehicle_id: UUID, salesman
     return get_vehicle(db, vehicle_id)
 
 
+def _end_assignment(db: Session, vehicle_id: UUID, salesman_id: UUID) -> None:
+    db.execute(text("update vehicle_assignments set assigned_to = now() where vehicle_id = :v and salesman_id = :s and assigned_to is null"), {"v": vehicle_id, "s": salesman_id})
+
+
+def assign_vehicle(db: Session, principal: Principal, vehicle_id: UUID, salesman_id: UUID) -> dict:
+    """Older apps' "change salesman": this one person replaces whoever is assigned."""
+    return set_salesmen(db, principal, vehicle_id, [salesman_id])
+
+
 def unassign_vehicle(db: Session, principal: Principal, vehicle_id: UUID) -> dict:
-    get_vehicle(db, vehicle_id)
-    db.execute(text("update vehicle_assignments set assigned_to = now() where vehicle_id = :v and assigned_to is null"), {"v": vehicle_id})
-    audit(db, actor_id=principal.user_id, action="inventory.vehicle_unassigned", entity_type="vehicle", entity_id=vehicle_id)
-    db.commit()
-    return get_vehicle(db, vehicle_id)
+    return set_salesmen(db, principal, vehicle_id, [])
+
+
+def remove_salesman(db: Session, principal: Principal, vehicle_id: UUID, salesman_id: UUID) -> dict:
+    v = get_vehicle(db, vehicle_id)
+    return set_salesmen(db, principal, vehicle_id, [UUID(str(x["id"])) for x in v["salesmen"] if str(x["id"]) != str(salesman_id)])
+
+
+def my_vehicles(db: Session, principal: Principal) -> list[dict]:
+    sql = _VEHICLE_SQL + " where v.active and" + _ASSIGNED_TO_ME + " order by v.vehicle_name, v.registration_number"
+    return [{k: r[k] for k in ("id", "vehicle_name", "registration_number", "location_id")} | {"total_pieces": int(r["total_pieces"])}
+            for r in db.execute(text(sql), {"s": principal.user_id}).mappings()]
+
+
+def vehicle_history(db: Session, vehicle_id: UUID, date_from: date | None, date_to: date | None) -> dict:
+    tz = db.execute(text("select coalesce((select timezone from agency_profile limit 1), 'Asia/Kolkata')")).scalar()
+    end = date_to or db.execute(text("select (now() at time zone :tz)::date"), {"tz": tz}).scalar()
+    try:
+        return db.execute(text("select vehicle_history(:v, :f, :t)"), {"v": vehicle_id, "f": date_from or end - timedelta(days=30), "t": end}).scalar_one()
+    except DBAPIError as e:
+        db.rollback()
+        raise translate(e) from e
 
 
 def vehicle_stock(db: Session, vehicle_id: UUID, **kw) -> dict:
@@ -606,7 +639,7 @@ def report_products(db: Session, date_from: date | None, date_to: date | None) -
 
 def report_salesmen(db: Session, date_from: date | None, date_to: date | None) -> list[dict]:
     return [dict(r) | {k: int(r[k]) for k in ("held_pieces", "loaded_pieces", "unloaded_pieces", "sold_pieces", "returned_pieces", "damaged_pieces")} for r in db.execute(text("""
-        select ve.id as vehicle_id, ve.vehicle_name, ve.registration_number, a.salesman_id, u.full_name as salesman_name, l.id as location_id,
+        select ve.id as vehicle_id, ve.vehicle_name, ve.registration_number, a.salesman_id, a.salesman_name, l.id as location_id,
                coalesce((select sum(b.quantity_pieces) from stock_balances b where b.stock_location_id = l.id), 0) as held_pieces,
                coalesce((select sum(m.quantity_delta_pieces) from stock_movements m where m.stock_location_id = l.id and m.movement_type = 'VEHICLE_LOAD_IN' and m.created_at >= :df and m.created_at < :dt), 0) as loaded_pieces,
                coalesce((select -sum(m.quantity_delta_pieces) from stock_movements m where m.stock_location_id = l.id and m.movement_type = 'VEHICLE_UNLOAD_OUT' and m.created_at >= :df and m.created_at < :dt), 0) as unloaded_pieces,
@@ -614,20 +647,25 @@ def report_salesmen(db: Session, date_from: date | None, date_to: date | None) -
                coalesce((select sum(m.quantity_delta_pieces) from stock_movements m where m.stock_location_id = l.id and m.movement_type like 'RETURN%' and m.created_at >= :df and m.created_at < :dt), 0) as returned_pieces,
                coalesce((select -sum(m.quantity_delta_pieces) from stock_movements m where m.stock_location_id = l.id and m.movement_type = 'DAMAGE_WRITE_OFF' and m.created_at >= :df and m.created_at < :dt), 0) as damaged_pieces
         from vehicles ve join stock_locations l on l.vehicle_id = ve.id
-        left join vehicle_assignments a on a.vehicle_id = ve.id and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now())
-        left join users u on u.id = a.salesman_id order by u.full_name nulls last, ve.vehicle_name"""), _range(date_from, date_to)).mappings()]
+        left join lateral (select (array_agg(va.salesman_id order by va.assigned_from, u.full_name))[1] as salesman_id, string_agg(u.full_name, ', ' order by va.assigned_from, u.full_name) as salesman_name
+                             from vehicle_assignments va join users u on u.id = va.salesman_id
+                            where va.vehicle_id = ve.id and va.assigned_from <= now() and (va.assigned_to is null or va.assigned_to > now())) a on true
+        order by a.salesman_name nulls last, ve.vehicle_name"""), _range(date_from, date_to)).mappings()]
 
 
 # ---- salesman: My Stock ----------------------------------------------------------------------------------------------------------------------------------
 
-def my_stock(db: Session, principal: Principal, *, search: str | None, status: str | None) -> dict:
-    v = db.execute(text(_VEHICLE_SQL + " where a.salesman_id = :s order by v.vehicle_name limit 1"), {"s": principal.user_id}).mappings().first()
+def my_stock(db: Session, principal: Principal, *, search: str | None, status: str | None, vehicle_id: UUID | None = None) -> dict:
+    mine = my_vehicles(db, principal)
+    v = next((x for x in mine if vehicle_id is None or x["id"] == vehicle_id), None)
+    if vehicle_id is not None and v is None:
+        raise forbidden("That vehicle is not assigned to you")
     if v is None:
-        return {"vehicle": None, "items": [], "summary": {"products": 0, "out_of_stock": 0, "low": 0, "total_pieces": 0}, "recent": []}
+        return {"vehicles": [], "vehicle": None, "items": [], "summary": {"products": 0, "out_of_stock": 0, "low": 0, "total_pieces": 0}, "recent": []}
     stock = stock_rows(db, location_type="VEHICLE", location_id=v["location_id"], held_only=True, search=search, status=status, limit=500)
     recent = [dict(r) for r in db.execute(text("""select m.created_at, m.movement_type, m.quantity_delta_pieces, p.name as product_name from stock_movements m join products p on p.id = m.product_id
                                                   where m.stock_location_id = :l order by m.created_at desc, m.id desc limit 30"""), {"l": v["location_id"]}).mappings()]
-    return {"vehicle": {"id": v["id"], "vehicle_name": v["vehicle_name"], "registration_number": v["registration_number"], "location_id": v["location_id"]},
+    return {"vehicles": mine, "vehicle": {"id": v["id"], "vehicle_name": v["vehicle_name"], "registration_number": v["registration_number"], "location_id": v["location_id"]},
             "items": stock["items"], "summary": stock["summary"], "recent": recent, "flow": vehicle_flow(db, v["location_id"], principal.user_id)}
 
 

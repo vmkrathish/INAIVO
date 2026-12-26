@@ -326,8 +326,8 @@ def resolve_return(return_id: UUID, body: ReturnResolve, principal: Principal = 
 
 # ---- daily vehicle closing ------------------------------------------------------------------------------------------------------------------------------------
 @router.get("/closings/preview")
-def closing_preview(principal: Principal = Depends(require("closing:submit")), db: Session = Depends(get_db)):
-    return out(rsvc.closing_preview(db, principal))
+def closing_preview(vehicle_id: UUID | None = Query(default=None, alias="vehicleId"), principal: Principal = Depends(require("closing:submit")), db: Session = Depends(get_db)):
+    return out(rsvc.closing_preview(db, principal, vehicle_id))
 
 
 @router.get("/closings")

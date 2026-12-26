@@ -7,6 +7,7 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import 'discount_input.dart';
 
 /// True only while the agency has switched order preparation on (a server setting). Every new control below is hidden otherwise; the server enforces it again.
 final orderFlowProvider = FutureProvider.autoDispose<bool>((ref) async {
@@ -84,7 +85,7 @@ Future<void> approveOrder(BuildContext context, WidgetRef ref, Json o, VoidCallb
     if (ok == true) done();
     return;
   }
-  final note = await reasonDialog(context, title: 'Approve this order?', label: 'Note (staff only, optional)', optional: true, confirm: 'Approve order',
+  final note = await reasonDialog(context, title: 'Approve this order?', label: 'Note', optional: true, markOptional: false, confirm: 'Approve order',
       body: '${o['orderNumber']}: stock is kept for the ordered quantities and the order moves to Confirmed. Who approved it, and when, is recorded.');
   if (note == null || !context.mounted) return;
   await runAction(context, () => ref.read(apiProvider).post('/orders/${o['id']}/confirm', {if (note.trim().isNotEmpty) 'note': note.trim()}), success: 'Order approved. Stock is now kept for it.', done: done);
@@ -106,14 +107,25 @@ class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
   late String _mode = _asked0 != null ? '${_asked0['discountType']}' : _was?['type'] != null ? '${_was?['type']}' : widget.order['defaultDiscountType'] != null && !(_was != null && canDo(ref, 'discount:approve')) ? 'DEFAULT' : 'NONE';
   late final _value = TextEditingController(text: _asked0 != null ? '${_asked0['discountValue']}' : _was?['type'] != null ? '${_was?['value']}' : ''), _reason = TextEditingController(text: '${_asked0?['reason'] ?? ''}');
   final _note = TextEditingController();
-  Json? _preview;
+  Json? _preview, _base; // _base: the order itself (gross bill and stock), whatever is typed in the discount field
   String? _error, _previewError;
   bool _busy = false;
   int _asked = 0;
   Timer? _wait;
   bool get _typed => _mode == 'PERCENT' || _mode == 'FIXED';
-  bool get _ready => !_typed || (double.tryParse(_value.text.trim()) ?? 0) > 0;
-  @override void initState() { super.initState(); _load(); }
+  double? get _gross => double.tryParse('${_base?['subtotal']}');
+  String? get _invalid => _typed ? discountError(_mode, _value.text, gross: _gross, money: (v) => money(v.toStringAsFixed(2))) : null;
+  bool get _ready => _invalid == null;
+  @override void initState() { super.initState(); _loadBase(); _load(); }
+
+  Future<void> _loadBase() async {
+    try {
+      final b = await ref.read(apiProvider).get('/orders/${widget.order['id']}/approval-preview', query: {'type': 'NONE'}) as Json;
+      if (mounted) setState(() => _base = b);
+    } catch (e) {
+      if (mounted) setState(() => _previewError = failureText(e));
+    }
+  }
   @override void dispose() { _wait?.cancel(); _value.dispose(); _reason.dispose(); _note.dispose(); super.dispose(); }
 
   Future<void> _load() async {
@@ -140,11 +152,15 @@ class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
   @override
   Widget build(BuildContext context) {
     final o = widget.order, admin = canDo(ref, 'discount:approve'), hasDefault = o['defaultDiscountType'] != null, p = _preview;
-    final stock = rows(p?['stock']), short = stock.any((x) => x['enough'] != true), request = _typed && !admin;
+    final stock = rows(_base?['stock']), short = stock.any((x) => x['enough'] != true), request = _typed && !admin;
     const bad = TextStyle(color: InaivoColors.brick);
-    Widget line(String a, String b, {bool bold = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: Text(a)), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, fontSize: bold ? 16 : null))]));
-    return AlertDialog(title: const Text('Approve this order?'), scrollable: true, content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Widget line(String a, String b, {bool bold = false, Color? color}) => Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: Text(a, style: TextStyle(fontWeight: bold ? FontWeight.w700 : null))),
+          const SizedBox(width: 8), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w700, fontSize: bold ? 16 : null, color: color))]));
+    // the payable amount is rounded to a whole rupee by the server; the difference is shown so the lines add up
+    final roundOff = p == null ? 0 : ((double.parse('${p['finalAmount']}') - (double.parse('${p['subtotal']}') - double.parse('${p['discountAmount']}'))) * 100).round() / 100;
+    final percent = p?['discountType'] == 'PERCENT' ? ' (${double.tryParse('${p!['discountValue']}')?.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%)' : '';
+    return AlertDialog(title: const Text('Approve this order?'), scrollable: true, insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24), content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('${o['orderNumber']}: stock is kept for the ordered quantities and the order moves to Confirmed. Who approved it, and when, is recorded.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 10),
       for (final x in stock) Text('${s(x['productName'])}: ${whole(x['orderedPieces'])} pieces ordered, ${whole(x['availablePieces'])} available${x['enough'] == true ? '' : ' · not enough'}', style: x['enough'] == true ? null : bad),
@@ -153,21 +169,24 @@ class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
       if (_was != null && _asked0 == null) Text('The replaced order ${s(o['replacesOrderNumber'], '')} had ${_was['type'] == null ? 'no discount' : _was['type'] == 'PERCENT' ? 'a ${_was['value']}% discount' : 'a discount of ${money(_was['value'])}'}.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 6),
       ChoiceRow(options: [if (!hasDefault || admin) ('NONE', 'No discount'), if (hasDefault) ('DEFAULT', 'Customer default'), ('PERCENT', 'Percent (%)'), ('FIXED', 'Fixed amount (₹)')], value: _mode,
-          onChanged: (v) { setState(() { _mode = v ?? _mode; _error = null; _preview = null; }); _load(); }),
-      if (_typed) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(key: const Key('approve-discount-value'), controller: _value, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))], decoration: deco(_mode == 'PERCENT' ? 'Discount percent' : 'Discount amount (₹)'),
-          onChanged: (_) { setState(() => _preview = null); _wait?.cancel(); _wait = Timer(const Duration(milliseconds: 350), _load); })),
-      if (_typed) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _reason, maxLength: 300, decoration: deco('Reason (internal, staff only)'))),
+          onChanged: (v) { if (v == null || v == _mode) return; setState(() { _mode = v; _value.clear(); _error = null; _preview = null; _previewError = null; }); _load(); }),
+      if (_typed) Padding(padding: const EdgeInsets.only(top: 12), child: DiscountInput(kind: _mode, controller: _value, gross: _gross, error: _invalid,
+          onTyped: (_) { setState(() { _preview = null; _error = null; }); _wait?.cancel(); _wait = Timer(const Duration(milliseconds: 350), _load); },
+          onPicked: (v) { _wait?.cancel(); setState(() { _value.text = v; _preview = null; _error = null; }); _load(); })),
+      if (_typed) Padding(padding: const EdgeInsets.only(top: 12), child: TextField(key: const Key('approve-reason'), controller: _reason, maxLength: 300, decoration: deco('Reason').copyWith(helperText: 'Never shown to customers or salesmen'))),
       if (request) const Text("This discount needs the administrator's approval. The invoice can be issued after the administrator decides.", style: TextStyle(color: InaivoColors.inkMuted)),
       if (_previewError != null) Text(_previewError!, style: bad),
-      if (p != null) Padding(key: const Key('approval-amounts'), padding: const EdgeInsets.only(top: 10), child: Column(children: [
-        line('Subtotal', money(p['subtotal'])),
-        if (p['discountType'] != null) line('Discount', '− ${money(p['discountAmount'])}'),
-        line(request ? 'Payable if approved' : 'Payable', money(p['finalAmount']), bold: true),
+      const SizedBox(height: 10),
+      TextField(key: const Key('approve-note'), controller: _note, maxLength: 300, decoration: deco('Note').copyWith(helperText: 'Staff only')),
+      if (_base != null) Container(key: const Key('approval-amounts'), margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(border: Border.all(color: Colors.black12), borderRadius: BorderRadius.circular(10)), child: Column(children: [
+        line('Gross bill amount', money(_base!['subtotal'])),
+        line('Discount$percent', p == null ? '—' : '− ${money(p['discountAmount'])}', color: InaivoColors.forest),
+        if (roundOff != 0) line('Round off', '${roundOff > 0 ? '+' : '−'} ${money(roundOff.abs().toStringAsFixed(2))}'),
+        const Divider(height: 10),
+        line(request ? 'Final payable if approved' : 'Final payable amount', p == null ? '—' : money(p['finalAmount']), bold: true),
       ])),
       if (short) const Text('There is not enough stock. Reject the order, or add stock first.', style: bad),
-      const SizedBox(height: 10),
-      TextField(key: const Key('approve-note'), controller: _note, maxLength: 300, decoration: deco('Note (staff only, optional)')),
       if (_error != null) Text(_error!, style: bad),
     ])), actions: [
       TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Not yet')),

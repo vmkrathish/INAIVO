@@ -104,28 +104,30 @@ describe("Create Bill: select several products first, then quantities", () => {
     await select("Club Soda"); await select("Mango Juice"); await pickShop();
     await qty("Club Soda", "2", "3"); await qty("Mango Juice", "1");
     const rows = screen.getAllByTestId("cart-row");
-    expect(within(rows[0]!).getByText(/12 pieces \/ case/)).toBeTruthy();
+    expect(within(rows[0]!).getByText(/1 case = 12 pieces/)).toBeTruthy();
     expect(within(rows[0]!).getByTestId("row-pieces").textContent).toMatch(/27/);
     await waitFor(() => expect(within(rows[0]!).getByTestId("line-total").textContent).toMatch(/270\.00/));       // 2 x 120 + 3 x 10, both from the server's lines
     expect(within(rows[1]!).getByTestId("row-pieces").textContent).toMatch(/24/);
     fireEvent.click(screen.getByRole("button", { name: "Remove Mango Juice" }));
     expect(screen.getAllByTestId("cart-row")).toHaveLength(1);
-    await waitFor(() => expect((screen.getByRole("checkbox", { name: "Add Mango Juice" }) as HTMLInputElement).checked).toBe(false), { timeout: 2000 });                 // and it is selectable again
+    expect((screen.getByRole("button", { name: "Select Mango Juice" }) as HTMLButtonElement).disabled).toBe(false);                 // and it is selectable again
   });
 
-  it("Create Bill: the box clears after adding, a second tick raises the same line, and the search filters without asking the server again", async () => {
+  it("Create Bill: Select adds a product once and reads Selected; the card never increments; search and removal behave", async () => {
     login("OFFICE_STAFF", STAFF); stub(); open("/create-bill");
     await select("Club Soda");
-    const box = () => screen.getByRole("checkbox", { name: "Add Club Soda" }) as HTMLInputElement;
-    expect(box().checked).toBe(true); expect(box().disabled).toBe(true);
-    await waitFor(() => expect(box().checked).toBe(false), { timeout: 2000 });
-    fireEvent.click(box());
+    const picked = () => screen.getByRole("button", { name: "Club Soda selected" }) as HTMLButtonElement;
+    expect(picked().disabled).toBe(true); expect(picked().textContent).toBe("Selected ✓");
+    fireEvent.click(picked());
     expect(screen.getAllByTestId("cart-row")).toHaveLength(1);
-    expect((screen.getByLabelText("Cases of Club Soda") as HTMLInputElement).value).toBe("2");
+    expect((screen.getByLabelText("Cases of Club Soda") as HTMLInputElement).value).toBe("");
     fireEvent.change(screen.getByPlaceholderText(/Search by product name/), { target: { value: "zzz" } });
     expect(screen.queryAllByTestId("product-card")).toHaveLength(0);
     fireEvent.change(screen.getByPlaceholderText(/Search by product name/), { target: { value: "" } });
-    expect(screen.getAllByTestId("product-card").length).toBeGreaterThan(1);
+    expect(picked().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Club Soda" }));
+    expect(screen.queryByTestId("cart-row")).toBeNull();
+    expect((screen.getByRole("button", { name: "Select Club Soda" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("a search that hides a selected product does not drop it from the cart", async () => {
@@ -322,9 +324,8 @@ describe("Create Bill: price eligibility and a catalogue larger than one page", 
   for (const [role, perms] of [["ADMIN", STAFF], ["OFFICE_STAFF", STAFF]] as const) {
     it(`${role}: a product without an approved price is shown but cannot be ticked`, async () => {
       login(role, perms); stub(); open("/create-bill");
-      const box = await screen.findByLabelText("Add Raw Water") as HTMLInputElement;
-      expect(box.disabled).toBe(true);
-      expect(within(box.closest("label")!).getByText("No price yet")).toBeTruthy();
+      const button = await screen.findByRole("button", { name: "Raw Water: No price yet" }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true); expect(button.textContent).toBe("No price yet");
     });
   }
 
@@ -341,23 +342,14 @@ describe("Create Bill: price eligibility and a catalogue larger than one page", 
     expect(submits).toBe(0);
   });
 
-  it("a tick adds whole cases only: a line is never topped up with a part case", async () => {
+  it("a quantity above the orderable stock is kept as typed, explained and refused", async () => {
     CATALOGUE.push(mk(60, "Tail Stock", 12, "240.00", { orderablePieces: 30 }) as never);
     try {
       login("ADMIN", STAFF); stub(); open("/create-bill");
-      const box = () => screen.getByLabelText("Add Tail Stock") as HTMLInputElement;
-      await screen.findByLabelText("Add Tail Stock");
-      for (const n of ["1", "2"]) {
-        fireEvent.click(box());
-        await waitFor(() => expect((screen.getByLabelText("Cases of Tail Stock") as HTMLInputElement).value).toBe(n));
-        await waitFor(() => expect(box().checked).toBe(false), { timeout: 3000 });
-      }
-      fireEvent.click(box());
-      await waitFor(() => expect(screen.getByTestId("select-message").textContent).toContain("only 6 more pieces available, less than a case"));
-      expect(box().checked).toBe(false);
-      expect((screen.getByLabelText("Cases of Tail Stock") as HTMLInputElement).value).toBe("2");
-      expect((screen.getByLabelText("Loose pieces of Tail Stock") as HTMLInputElement).value).toBe("");
-      expect(screen.getAllByTestId("cart-row")).toHaveLength(1);
+      await select("Tail Stock"); await qty("Tail Stock", "3");
+      expect((screen.getByLabelText("Cases of Tail Stock") as HTMLInputElement).value).toBe("3");
+      expect(screen.getByText("Not enough stock. Requested 3 cases + 0 loose = 36 pieces; available 2 cases + 6 pieces (30 pieces).")).toBeTruthy();
+      expect(screen.getByText("Fix the quantities marked above to see the amounts.")).toBeTruthy();
     } finally { CATALOGUE.pop(); }
   });
 
@@ -374,4 +366,23 @@ describe("Create Bill: price eligibility and a catalogue larger than one page", 
     expect((await wholeCatalogue(z.array(CatalogueItem))).length).toBe(500);
     expect(asked.length).toBe(2);
   });
+});
+
+describe("Create Bill: more than the stock", () => {
+  for (const [role, perms] of [["ADMIN", STAFF], ["OFFICE_STAFF", STAFF], ["SALESMAN", SALES]] as const) {
+    it(`${role}: the typed quantity is kept, explained, and neither a draft nor an order is sent`, async () => {
+      CATALOGUE.push(mk(60, "Tail Stock", 12, "240.00", { orderablePieces: 30 }) as never);
+      try {
+        login(role, [...perms]); stub(); open("/create-bill");
+        await select("Club Soda"); await qty("Club Soda", "1"); await select("Tail Stock"); await qty("Tail Stock", "2", "7");
+        await pickShop();
+        const wanted = "Not enough stock. Requested 2 cases + 7 loose = 31 pieces; available 2 cases + 6 pieces (30 pieces).";
+        fireEvent.click(screen.getByRole("button", { name: "Save as draft" }));
+        fireEvent.click(screen.getByRole("button", { name: "Submit Order" }));
+        expect(screen.getAllByText(new RegExp(wanted.replace(/[+().]/g, "\\$&"))).length).toBeGreaterThan(0);
+        expect((screen.getByLabelText("Loose pieces of Tail Stock") as HTMLInputElement).value).toBe("7");
+        expect(calls.filter(c => c.method !== "GET" && (c.url === "/orders" || c.url.startsWith("/order-drafts")))).toEqual([]);
+      } finally { CATALOGUE.pop(); }
+    });
+  }
 });

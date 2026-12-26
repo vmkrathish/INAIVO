@@ -1278,3 +1278,26 @@ a.d-kpi:hover { box-shadow: 0 2px 10px rgba(15,61,31,.12); border-color: var(--c
 .x-pick input { width: 20px; height: 20px; accent-color: #1b6b32; margin: 0; }
 .x-pick.added { background: #e8f4ea; border-color: #2f8f4e; color: #1b6b32; }
 .x-pick.off { opacity: .55; cursor: default; }
+
+/* Create Bill and Edit order: one card per selected product. */
+.x-qcard-list { display: grid; gap: 12px; padding: 0 16px 16px; grid-template-columns: minmax(0, 1fr); }
+.x-qcard { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.x-qcard-head { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.x-qcard-head > .info { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.x-qcard .x-qty-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.x-qcard .x-qty-grid input { width: 100%; min-height: 44px; }
+.x-qcard-total { padding: 8px 10px; border-radius: 8px; background: var(--forest-50); color: var(--forest-900); }
+.x-select { width: 100%; min-height: 44px; justify-content: center; }
+.x-select.is-selected:disabled { opacity: 1; background: var(--forest-50); border-color: var(--forest); color: var(--forest); }
+
+/* Approval discount: quick-pick buttons, the unit after the field, the calculation summary */
+.x-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.x-presets button { min-height: 40px; min-width: 60px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); color: var(--ink); font-weight: 600; font-size: 13.5px; cursor: pointer; }
+.x-presets button[aria-pressed=true] { background: var(--forest); border-color: var(--forest); color: #fff; }
+.x-input-group.x-input-group--after .x-input { border-radius: 9px 0 0 9px; min-width: 0; }
+.x-input-group.x-input-group--after .affix { border-radius: 0 9px 9px 0; border-left: 0; }
+.x-bill-sum { width: 100%; border-collapse: collapse; border: 1px solid var(--line); background: var(--surface-2); }
+.x-bill-sum th, .x-bill-sum td { padding: 8px 12px; text-align: left; font-weight: 500; }
+.x-bill-sum td { text-align: right; font-weight: 700; white-space: nowrap; }
+.x-bill-sum tr.off td { color: var(--forest); }
+.x-bill-sum tr.total th, .x-bill-sum tr.total td { border-top: 1px solid var(--line-2); font-size: 16px; font-weight: 700; }

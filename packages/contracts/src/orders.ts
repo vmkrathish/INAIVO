@@ -94,7 +94,8 @@ export type OrderDetail = z.infer<typeof OrderDetail>;
 /** What an edit would change, worked out by the server before anything is saved. */
 export const OrderEditPreview = z.object({
   changes: z.array(z.object({ kind: z.enum(["QUANTITY", "ADDED", "REMOVED"]), productName: z.string(), unitName: z.string(), quantityBefore: Int.nullable(), quantityAfter: Int.nullable(),
-    unitPrice: Money.nullable(), lineTotalBefore: Money.nullable(), lineTotalAfter: Money.nullable() })),
+    unitPrice: Money.nullable(), lineTotalBefore: Money.nullable(), lineTotalAfter: Money.nullable(),
+    priceBasis: z.enum(["AGREED", "CURRENT"]).optional() })),   // ADDED lines only
   subtotalBefore: Money.nullable(), subtotalAfter: Money, notesChanged: z.boolean(),
 });
 export type OrderEditPreview = z.infer<typeof OrderEditPreview>;

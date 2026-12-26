@@ -10,6 +10,7 @@ import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
+import '../orders/quantity_card.dart' show SelectButton;
 import 'invoice_screens.dart' show rs;
 
 /// Every billable product (GET /invoices/lookup/products?all=true): loaded when the screen opens, searched on the device.
@@ -84,7 +85,9 @@ class ProductCarousel extends ConsumerStatefulWidget {
   final AutoDisposeFutureProvider<List<Json>> source;
   final SelectProduct onSelect;
   final bool Function(String productId) isSelected;
-  const ProductCarousel({super.key, required this.source, required this.onSelect, required this.isSelected});
+  /// Edit order: Select adds once and the card reads Selected (no repeat adding). The invoice editor keeps its tick-to-add box.
+  final bool selectOnce;
+  const ProductCarousel({super.key, required this.source, required this.onSelect, required this.isSelected, this.selectOnce = false});
   @override ConsumerState<ProductCarousel> createState() => _ProductCarouselState();
 }
 
@@ -162,7 +165,8 @@ class _ProductCarouselState extends ConsumerState<ProductCarousel> {
         fact('Available', available, color: none ? InaivoColors.brick : null, lines: 2),
         fact('Retail price', h['ratePerCase'] != null ? '${rs(h['ratePerCase'])} / case' : 'Not set', size: 16, color: InaivoColors.forest),
         const SizedBox(height: 10),
-        PickBox(key: ValueKey('select-$id'), name: s(h['name']), label: none ? 'Out of stock' : unpriced ? 'No price yet' : picked ? 'Add more' : 'Add', onPick: none || unpriced ? null : () => _pick(h)),
+        if (widget.selectOnce) SelectButton(key: ValueKey('select-$id'), selected: picked, onSelect: () => _pick(h), unavailable: none ? 'Out of stock' : unpriced ? 'No price yet' : null)
+        else PickBox(key: ValueKey('select-$id'), name: s(h['name']), label: none ? 'Out of stock' : unpriced ? 'No price yet' : picked ? 'Add more' : 'Add', onPick: none || unpriced ? null : () => _pick(h)),
       ]));
   }
 }

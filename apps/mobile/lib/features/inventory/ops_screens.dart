@@ -11,6 +11,7 @@ import '../common/common.dart';
 import '../common/qty_fields.dart';
 import 'qty_lines.dart';
 import 'stock_screens.dart';
+import 'vehicle_history.dart';
 
 // ---------------------------------------------------------------- Vehicles & loading
 class VehiclesScreen extends ConsumerStatefulWidget {
@@ -72,6 +73,14 @@ class _VehicleListState extends ConsumerState<_VehicleList> with PullRefresh {
   Future<void> _manage(Json v) async {
     final men = await ref.read(apiProvider).map('/users', query: {'role': 'SALESMAN', 'status': 'ACTIVE', 'limit': 100}).catchError((_) => <String, dynamic>{'items': <dynamic>[]});
     if (!mounted) return;
+    if (v['salesmen'] != null) {   // a server with several salesmen per vehicle
+      final current = {for (final x in salesmenOf(v)) '${x['id']}'};
+      final chosen = await pickSalesmen(context, vehicleName: s(v['vehicleName']), salesmen: rows(men['items']), current: current);
+      if (chosen == null || !mounted || (chosen.length == current.length && chosen.containsAll(current))) return;
+      await runAction(context, () => ref.read(apiProvider).put('/inventory/vehicles/${v['id']}/salesmen', {'salesmanIds': chosen.toList()}),
+        success: 'Assignment saved.', done: () { setState(() => _f = ref.read(apiProvider).list('/inventory/vehicles')); widget.onChanged(); });
+      return;
+    }
     final pick = await showModalBottomSheet<String>(context: context, showDragHandle: true, builder: (c) => SafeArea(child: ListView(shrinkWrap: true, children: [
       ListTile(title: Text('Assign salesman to ${s(v['vehicleName'])}', style: const TextStyle(fontWeight: FontWeight.w700))),
       for (final u in rows(men['items'])) ListTile(leading: const Icon(Icons.person_outline), title: Text(s(u['fullName'])), onTap: () => Navigator.pop(c, '${u['id']}')),
@@ -300,7 +309,11 @@ class _ReportTableState extends ConsumerState<_ReportTable> with PullRefresh {
 }
 
 final _reconciliationProvider = FutureProvider.autoDispose<Json>((ref) => ref.watch(apiProvider).map('/inventory/reconciliation'));
-final _myStockProvider = FutureProvider.autoDispose<Json>((ref) => ref.watch(apiProvider).map('/inventory/my-stock'));
+final _myVehicleProvider = StateProvider.autoDispose<String?>((ref) => null);
+final _myStockProvider = FutureProvider.autoDispose<Json>((ref) {
+  final id = ref.watch(_myVehicleProvider);
+  return ref.watch(apiProvider).map('/inventory/my-stock', query: id == null ? null : {'vehicleId': id});
+});
 
 class _Integrity extends ConsumerWidget {
   const _Integrity();
@@ -331,6 +344,9 @@ class _MyStockScreenState extends ConsumerState<MyStockScreen> {
       final v = (d['vehicle'] as Map?)?.cast<String, dynamic>(), sum = (d['summary'] as Map?)?.cast<String, dynamic>() ?? {}, items = rows(d['items']), flow = rows(d['flow']);
       if (v == null) return const EmptyState(title: 'No vehicle assigned', body: 'Ask the office to assign a vehicle to you. Your stock will appear here once stock is loaded onto it.', icon: Icons.local_shipping_outlined);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (rows(d['vehicles']).length > 1) Padding(padding: const EdgeInsets.only(bottom: 12), child: ChoiceRow(options: [for (final x in rows(d['vehicles'])) ('${x['id']}', '${s(x['vehicleName'])} · ${s(x['registrationNumber'])}')],
+          value: '${v['id']}', onChanged: (id) => ref.read(_myVehicleProvider.notifier).state = id)),
+        if (d['vehicles'] != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Align(alignment: Alignment.centerLeft, child: actionButton('Vehicle history', () => context.push('/vehicles/${v['id']}/history'), icon: Icons.history))),
         SectionCard(child: FactList([('Vehicle', txt('${s(v['vehicleName'])} · ${s(v['registrationNumber'])}')), ('Products', txt(n(sum['products']))), ('Pieces on board', txt(whole(sum['totalPieces']))), ('Low / out', txt('${n(sum['low'])} low · ${n(sum['outOfStock'])} out of stock'))])),
         const SizedBox(height: 14),
         Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(key: const ValueKey('my-stock-tabs'), options: const [('stock', 'Stock'), ('moves', 'Movement history'), ('bills', 'My sales')], value: _tab, onChanged: (t) => setState(() => _tab = t))),
@@ -378,15 +394,18 @@ class _VehicleCard extends StatelessWidget {
         ]),
         const SizedBox(height: 10),
         Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          if (man != null) Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.person_outline, size: 16, color: InaivoColors.inkMuted), const SizedBox(width: 4), Flexible(child: Text(man, style: const TextStyle(fontWeight: FontWeight.w600)))])
+          if (salesmenOf(v).isNotEmpty) for (final x in salesmenOf(v)) Chip(key: ValueKey('man-${v['id']}-${x['id']}'), visualDensity: VisualDensity.compact, avatar: const Icon(Icons.person_outline, size: 16), label: Text(s(x['name'])))
+          else if (man != null) Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.person_outline, size: 16, color: InaivoColors.inkMuted), const SizedBox(width: 4), Flexible(child: Text(man, style: const TextStyle(fontWeight: FontWeight.w600)))])
           else const StatusChip('Not assigned', tone: Tone.wait),
           Text('${n(v['productCount'])} ${n(v['productCount']) == 1 ? 'product' : 'products'} · ${whole(v['totalPieces'])} pieces on board', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
         ]),
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: onStock, child: const Text('Stock'))),
-          if (manage) ...[const SizedBox(width: 8), Expanded(flex: 2, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: onAssign, icon: const Icon(Icons.person_outline, size: 18), label: Text(v['salesmanId'] != null ? 'Change salesman' : 'Assign salesman')))],
+          if (manage) ...[const SizedBox(width: 8), Expanded(flex: 2, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: onAssign, icon: const Icon(Icons.person_outline, size: 18), label: Text(v['salesmen'] != null ? 'Assign salesmen' : v['salesmanId'] != null ? 'Change salesman' : 'Assign salesman')))],
         ]),
+        if (v['salesmen'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+          onPressed: () => context.push('/vehicles/${v['id']}/history'), icon: const Icon(Icons.history, size: 18), label: const Text('History'))),
       ]),
     ));
   }

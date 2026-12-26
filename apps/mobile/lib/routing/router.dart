@@ -23,6 +23,7 @@ import '../features/catalogue/products_screen.dart';
 import '../features/catalogue/product_master_screen.dart';
 import '../features/common/common.dart';
 import '../features/dashboard/dashboard_screen.dart';
+import '../features/inventory/vehicle_history.dart';
 import '../features/inventory/ops_screens.dart';
 import '../features/inventory/stock_screens.dart';
 import '../features/orders/edit_order_screen.dart';
@@ -145,6 +146,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/inventory/movements', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: MovementsScreen()))),
           GoRoute(path: '/inventory/adjustments', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: AdjustmentsScreen()))),
           GoRoute(path: '/inventory/reports', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: ReportsScreen()))),
+          GoRoute(path: '/vehicles/:id/history', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read', 'stock:mine'], child: VehicleHistoryScreen(key: ValueKey('history-${s.pathParameters['id']}'), id: s.pathParameters['id']!)))),
           GoRoute(path: '/my-stock', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['stock:mine'], child: MyStockScreen()))),
           // Business operations
           GoRoute(path: '/create-bill', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:place', 'order:create'], child: CreateBillScreen(customerId: s.uri.queryParameters['customer'], customerQuery: s.uri.queryParameters['q'])))),

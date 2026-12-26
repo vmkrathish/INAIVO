@@ -143,13 +143,13 @@ class RecordCard extends StatelessWidget {
 }
 
 /// Asks for a short reason (>= [min] characters) and returns it, or null when cancelled.
-Future<String?> reasonDialog(BuildContext context, {required String title, String label = 'Reason', int min = 3, String confirm = 'Confirm', bool danger = false, String? body, bool optional = false}) =>
-  showDialog<String>(context: context, builder: (ctx) => _ReasonDialog(title: title, label: label, min: min, confirm: confirm, danger: danger, body: body, optional: optional));
+Future<String?> reasonDialog(BuildContext context, {required String title, String label = 'Reason', int min = 3, String confirm = 'Confirm', bool danger = false, String? body, bool optional = false, bool markOptional = true}) =>
+  showDialog<String>(context: context, builder: (ctx) => _ReasonDialog(title: title, label: label, min: min, confirm: confirm, danger: danger, body: body, optional: optional, markOptional: markOptional));
 
 /// Owns its text controller, so it is disposed only when the dialog has finished closing (never while it is still animating away).
 class _ReasonDialog extends StatefulWidget {
-  final String title, label, confirm; final int min; final bool danger, optional; final String? body;
-  const _ReasonDialog({required this.title, required this.label, required this.min, required this.confirm, required this.danger, required this.optional, this.body});
+  final String title, label, confirm; final int min; final bool danger, optional, markOptional; final String? body;
+  const _ReasonDialog({required this.title, required this.label, required this.min, required this.confirm, required this.danger, required this.optional, required this.markOptional, this.body});
   @override State<_ReasonDialog> createState() => _ReasonDialogState();
 }
 class _ReasonDialogState extends State<_ReasonDialog> {
@@ -160,7 +160,7 @@ class _ReasonDialogState extends State<_ReasonDialog> {
     final w = widget, v = _c.text.trim(), ok = w.optional ? true : v.length >= w.min;
     return AlertDialog(title: Text(w.title), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (w.body != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(w.body!)),
-      TextField(controller: _c, autofocus: true, maxLines: 3, maxLength: 500, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: w.optional ? '${w.label} (optional)' : w.label, helperText: w.optional ? null : 'At least ${w.min} characters')),
+      TextField(controller: _c, autofocus: true, maxLines: 3, maxLength: 500, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: w.optional && w.markOptional ? '${w.label} (optional)' : w.label, helperText: w.optional ? null : 'At least ${w.min} characters')),
     ]), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(100, 44), backgroundColor: w.danger ? InaivoColors.brick : InaivoColors.forest), onPressed: ok ? () => Navigator.pop(context, v) : null, child: Text(w.confirm))]);
   }

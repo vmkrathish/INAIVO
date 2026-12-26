@@ -29,7 +29,7 @@ beforeEach(() => { vi.setConfig({ testTimeout: 20_000 }); order = base(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); useAuth.getState().clear(); });
 
 describe("order review by role", () => {
-  it("staff see Approve and Reject on a submitted order; approving asks for an optional note and posts to confirm", async () => {
+  it("staff see Approve and Reject on a submitted order; approving takes a note and posts to confirm", async () => {
     login("OFFICE_STAFF", STAFF); stub(); page();
     expect(await screen.findByText("ORD-2612-00050")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reject order" })).toBeTruthy();
@@ -89,9 +89,9 @@ describe("approval with a discount", () => {
     login("OFFICE_STAFF", STAFF); stub(); page();
     fireEvent.click(await screen.findByRole("button", { name: "Approve order" }));
     fireEvent.click(screen.getByRole("button", { name: "Percent (%)" }));
-    fireEvent.change(screen.getByLabelText("Discount percent"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText(/^Discount percentage/), { target: { value: "5" } });
     expect(screen.getByText(/needs the administrator's approval/)).toBeTruthy();
-    expect((await screen.findByTestId("approval-amounts")).textContent).toContain("Payable if approved");
+    expect((await screen.findByTestId("approval-amounts")).textContent).toContain("Final payable if approved");
     await waitFor(() => expect((screen.getAllByRole("button", { name: "Approve order" }).pop() as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getAllByRole("button", { name: "Approve order" }).pop()!);
     await waitFor(() => expect(calls.some(c => c.method === "POST")).toBe(true));

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { Load, LoadList, ProductStock, StockList, UserPage, Vehicle } from "@inaivo/contracts";
 import { z } from "zod";
@@ -33,21 +34,22 @@ export function VehiclesPage() {
               {vq.data!.map(v => (
                 <tr key={v.id}>
                   <td className="lead"><div className="x-veh"><span className="x-veh-ic" aria-hidden="true"><Icon name="truck" /></span><span className="name">{v.vehicleName}</span></div></td><td data-label="Registration"><span className="x-plate">{v.registrationNumber}</span></td>
-                  <td data-label="Salesman">{v.salesmanName ? <span className="x-person"><Icon name="user" />{v.salesmanName}</span> : <Badge tone="warn">Not assigned</Badge>}</td>
+                  <td data-label="Salesman">{v.salesmen?.length ? <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>{v.salesmen.map(s => <span key={s.id} className="x-person"><Icon name="user" />{s.name}</span>)}</span> : v.salesmanName ? <span className="x-person"><Icon name="user" />{v.salesmanName}</span> : <Badge tone="warn">Not assigned</Badge>}</td>
                   <td className="num" data-label="Products">{v.productCount}</td><td className="num strong" data-label="Pieces on board">{v.totalPieces.toLocaleString("en-IN")}</td>
                   <td data-label="Status">{v.active ? <Badge tone="success">Active</Badge> : <Badge>Inactive</Badge>}</td>
                   <td className="num"><span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                     <Button sm variant="secondary" onClick={() => setStock(v)}>Stock</Button>
+                    {v.salesmen && <Link className="x-btn secondary sm" to={`/vehicles/${v.id}/history`}>History</Link>}
                     {write && v.active && v.salesmanId && <Button sm variant="secondary" onClick={() => setLoading({ v, direction: "LOAD" })}>Load</Button>}
                     {write && v.active && v.salesmanId && v.totalPieces > 0 && <Button sm variant="secondary" onClick={() => setLoading({ v, direction: "UNLOAD" })}>Unload</Button>}
-                    {manage && <Button sm variant="secondary" icon="user" onClick={() => setAssign(v)}>{v.salesmanId ? "Change salesman" : "Assign salesman"}</Button>}
+                    {manage && <Button sm variant="secondary" icon="user" onClick={() => setAssign(v)}>{v.salesmen ? "Assign salesmen" : v.salesmanId ? "Change salesman" : "Assign salesman"}</Button>}
                   </span></td>
                 </tr>))}
             </tbody></table></div>)}
         </Card>
       ) : <LoadsTab />}
       {adding && <AddVehicle onClose={() => setAdding(false)} />}
-      {assign && <AssignSalesman vehicle={assign} onClose={() => setAssign(null)} />}
+      {assign && (assign.salesmen ? <AssignSalesmen vehicle={assign} onClose={() => setAssign(null)} /> : <AssignSalesman vehicle={assign} onClose={() => setAssign(null)} />)}
       {stock && <VehicleStock vehicle={stock} onClose={() => setStock(null)} />}
       {loading && <NewLoad vehicle={loading.v} direction={loading.direction} onClose={() => setLoading(null)} />}
     </>
@@ -66,6 +68,30 @@ function AddVehicle({ onClose }: { onClose: () => void }) {
       <div style={{ display: "grid", gap: 12 }}>
         <Field label="Vehicle name" required value={name} maxLength={80} onChange={e => setName(e.target.value)} placeholder="For example, Tempo 1" />
         <Field label="Registration number" required value={reg} maxLength={30} onChange={e => setReg(e.target.value)} placeholder="TN 30 AB 1234" />
+        {err && <small className="x-err" role="alert">{err}</small>}
+      </div>
+    </Modal>
+  );
+}
+
+function AssignSalesmen({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => void }) {
+  const toast = useToast(), refresh = useInventoryRefresh(), [err, setErr] = useState("");
+  const before = (vehicle.salesmen ?? []).map(s => s.id), [picked, setPicked] = useState<string[]>(before);
+  const men = useQuery({ queryKey: [INV, "salesmen"], queryFn: () => api("/users?role=SALESMAN&status=ACTIVE&limit=200", {}, UserPage), staleTime: 30_000 });
+  const save = useMutation({
+    mutationFn: () => api(`/inventory/vehicles/${vehicle.id}/salesmen`, { method: "PUT", body: JSON.stringify({ salesmanIds: picked }) }, Vehicle),
+    onSuccess: () => { refresh(); toast.success("Assignment saved"); onClose(); }, onError: e => setErr(errorText(e)),
+  });
+  const same = picked.length === before.length && before.every(id => picked.includes(id));
+  return (
+    <Modal title={`Salesmen for ${vehicle.vehicleName}`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={same} onClick={() => { setErr(""); save.mutate(); }}>Save assignment</Button></>}>
+      <div style={{ display: "grid", gap: 10 }}>
+        <p className="muted small">{picked.length} selected. A salesman can work on more than one vehicle.</p>
+        {men.isLoading ? <SkeletonRows /> : (men.data?.items ?? []).map(u => (
+          <label key={u.id} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input type="checkbox" checked={picked.includes(u.id)} onChange={e => setPicked(p => e.target.checked ? [...p, u.id] : p.filter(x => x !== u.id))} />{u.fullName} · {u.phone}
+          </label>))}
+        {men.isError && <small className="x-err">The salesmen list could not be loaded.</small>}
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>
     </Modal>

@@ -21,6 +21,23 @@ Future<void> pick(WidgetTester t, String id) async { await t.tap(find.byKey(Key(
 
 void main() {
   for (final user in [adminWithCreate, officeWithCreate, salesWithCreate]) {
+    testWidgets('${user.role}: more than the stock is kept as typed, explained, and neither a draft nor an order is sent', (t) async {
+      t.view.physicalSize = const Size(1440, 3200); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+      final s = twoProducts()..routes['/orders/catalogue'] = [{...product(), 'orderablePieces': 1}, mango()];
+      await open(t, user, server: s); await chooseCustomer(t, 'hill', 'Hill Shop');
+      await pick(t, '${product()['productId']}');
+      await t.enterText(cartBoxes().last, '2'); await t.pumpAndSettle();
+      expect(find.textContaining('Not enough stock.'), findsOneWidget);
+      expect(find.byKey(const Key('quote-blocked')), findsOneWidget);
+      await t.ensureVisible(find.byKey(const Key('save-draft'))); await t.tap(find.byKey(const Key('save-draft'))); await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Submit Order')); await t.tap(find.text('Submit Order')); await t.pumpAndSettle();
+      expect(find.byKey(const Key('order-error')), findsOneWidget);
+      expect(s.calls.where((c) => c.method != 'GET' && (c.path == '/orders' || c.path.startsWith('/order-drafts'))), isEmpty);
+      expect(t.widget<TextField>(cartBoxes().last).controller!.text, '2');
+    });
+  }
+
+  for (final user in [adminWithCreate, officeWithCreate, salesWithCreate]) {
     testWidgets('${user.role}: two products are selected before any quantity is typed, then both go in ONE order as SUBMITTED', (t) async {
       final s = await open(t, user, server: twoProducts());
       await pick(t, 'p1'); await pick(t, 'p2');                                       // no quantity entered yet
@@ -48,8 +65,8 @@ void main() {
     expect(find.byKey(const Key('remove-p2')), findsNothing);
     expect(find.byKey(const Key('select-p2')), findsOneWidget);
     await chooseCustomer(t, 'hill', 'Hill Shop');
-    final box = find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Cases of Bisleri 1L');
-    await t.ensureVisible(box); await t.enterText(box, ''); await t.pumpAndSettle();       // the tick added one case: clear it
+    final box = find.descendant(of: find.byKey(const Key('cart-row-p1')), matching: find.byKey(const Key('qty-cases')));
+    await t.ensureVisible(box); expect(t.widget<TextField>(box).controller!.text, ''); // a selected product starts empty
     await t.ensureVisible(find.text('Submit Order')); await t.tap(find.text('Submit Order')); await t.pumpAndSettle();
     expect(find.textContaining('Bisleri 1L'), findsWidgets);
     expect(find.byKey(const Key('order-error')), findsOneWidget);

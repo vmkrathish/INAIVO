@@ -1,3 +1,5 @@
+import logging
+import time
 import json
 import re
 import uuid
@@ -47,13 +49,21 @@ def _issue(db: Session, user: Users, family_id: uuid.UUID, device_info: dict | N
     return {"access_token": create_access_token(user.id, family_id), "refresh_token": plain, "user": user_payload(user), "_row": row}
 
 
+def _timed_verify(hashed: str, password: str) -> bool:
+    """The normal password check, with its duration logged (milliseconds only: no account, password or hash)."""
+    started = time.perf_counter()
+    ok = verify_password(hashed, password)
+    logging.getLogger("inaivo.auth").info("password check", extra={"fields": {"verify_ms": round((time.perf_counter() - started) * 1000, 1)}})
+    return ok
+
+
 def login(db: Session, identifier: str, password: str, device_label: str | None) -> dict:
     s = get_settings()
     set_context(db, auth=True)
     kind, value = normalise_identifier(identifier)
     user = db.scalar(select(Users).where(Users.email == value if kind == "email" else Users.phone == value))
     if user is None:
-        verify_password(DUMMY_HASH, password)  # same work whether or not the account exists
+        _timed_verify(DUMMY_HASH, password)  # same work whether or not the account exists
         audit(db, actor_id=None, action="auth.login_failed", entity_type="user", detail={"reason": "unknown_user"})
         db.commit()
         raise unauthorized(BAD_LOGIN)
@@ -62,7 +72,7 @@ def login(db: Session, identifier: str, password: str, device_label: str | None)
         audit(db, actor_id=user.id, action="auth.login_blocked", entity_type="user", entity_id=user.id)
         db.commit()
         raise AppError(429, "ACCOUNT_LOCKED", "Too many failed attempts. Try again later.")
-    if user.status.value != "ACTIVE" or not verify_password(user.password_hash, password):
+    if user.status.value != "ACTIVE" or not _timed_verify(user.password_hash, password):
         user.failed_login_count += 1
         if user.failed_login_count >= s.login_max_failures:
             user.failed_login_count, user.locked_until = 0, now + timedelta(minutes=s.login_lock_minutes)

@@ -39,8 +39,10 @@ export const Inward = z.object({
 });
 export type Inward = z.infer<typeof Inward>;
 
+export const VehicleSalesman = z.object({ id: Id, name: z.string() });
 export const Vehicle = z.object({
   id: Id, registrationNumber: z.string(), vehicleName: z.string(), active: z.boolean(), locationId: Id.nullable(), salesmanId: Id.nullable(), salesmanName: z.string().nullable(),
+  salesmen: z.array(VehicleSalesman).optional(),   // absent from a server that allows one salesman per vehicle
   totalPieces: Int, productCount: Int,
 });
 export type Vehicle = z.infer<typeof Vehicle>;
@@ -85,6 +87,7 @@ export const SalesmanReportRow = z.object({
 });
 
 export const MyStock = z.object({
+  vehicles: z.array(z.object({ id: Id, vehicleName: z.string(), registrationNumber: z.string() })).optional(),
   vehicle: z.object({ id: Id, vehicleName: z.string(), registrationNumber: z.string(), locationId: Id }).nullable(),
   items: z.array(StockRow), summary: StockSummary,
   recent: z.array(z.object({ createdAt: z.string(), movementType: z.string(), quantityDeltaPieces: Int, productName: z.string() })),
@@ -92,6 +95,21 @@ export const MyStock = z.object({
     damaged: Int, adjusted: Int, currentPieces: Int, availablePieces: Int })),
 });
 export type MyStock = z.infer<typeof MyStock>;
+
+const HistoryLine = z.object({ name: z.string(), pieces: Int, perCase: Int.nullish(), complimentary: z.boolean().optional() });
+const Pieces = Int.nullable();   // null = not available, which is not the same as zero
+export const VehicleHistory = z.object({
+  vehicle: z.object({ id: Id, vehicleName: z.string(), registrationNumber: z.string() }),
+  salesmen: z.array(VehicleSalesman),
+  days: z.array(z.object({
+    date: z.string(),
+    summary: z.object({ openingPieces: Pieces, loadedPieces: Pieces, unloadedPieces: Pieces, soldPieces: Pieces, closingPieces: Pieces, dispatchBilledPieces: Pieces, complimentaryPieces: Pieces }),
+    loads: z.array(z.object({ id: Id, number: z.string().nullable(), direction: z.string(), status: z.string(), at: z.string(), createdBy: z.string().nullable(), approvedBy: z.string().nullable(), items: z.array(HistoryLine) })),
+    bills: z.array(z.object({ invoiceId: Id, invoiceNumber: z.string().nullable(), orderId: Id.nullable(), orderNumber: z.string().nullable(), shop: z.string(), dispatchId: Id, dispatchNumber: z.string(), status: z.string(), salesman: z.string().nullable(), items: z.array(HistoryLine) })),
+    orders: z.array(z.object({ orderId: Id, orderNumber: z.string(), shop: z.string(), status: z.string(), at: z.string(), salesman: z.string().nullable(), invoices: z.array(z.object({ invoiceId: Id, invoiceNumber: z.string() })), items: z.array(HistoryLine) })),
+  })),
+});
+export type VehicleHistory = z.infer<typeof VehicleHistory>;
 
 export const Availability = z.object({ productId: Id, status: z.enum(["AVAILABLE", "OUT_OF_STOCK"]) });
 

@@ -86,6 +86,14 @@ class Reconciled {
 }
 
 /// "Only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock." [where] completes "available ...".
+/// Why an order quantity cannot be accepted for stock, or null. The quantity is never cut back: the person changes it.
+String? stockError(String? cases, String? loose, int? perCase, int? available) {
+  final t = totalFor(cases, loose, perCase);
+  if (available == null || t == null || t <= (available < 0 ? 0 : available)) return null;
+  final av = available < 0 ? 0 : available, per = (perCase != null && perCase >= 1) ? perCase : null;
+  return 'Not enough stock. Requested ${per == null ? '' : '${wholeOf(cases)} cases + ${wholeOf(loose)} loose = '}${piecesText(t)}; available ${describeQty(av, per)}.';
+}
+
 String limitMessage(int available, int? perCase, [String where = 'in the godown']) {
   final av = available < 0 ? 0 : available;
   if (av == 0) return 'Nothing is available $where. Requested quantity exceeds available stock.';

@@ -72,7 +72,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('approval-amounts')), findsOneWidget);
-      expect(find.text('Payable if approved'), findsOneWidget);
+      expect(find.text('Final payable if approved'), findsOneWidget);
       expect(find.textContaining("needs the administrator's approval"), findsOneWidget);
       await t.tap(find.widgetWithText(FilledButton, 'Approve order').last);
       await t.pumpAndSettle();

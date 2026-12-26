@@ -13,9 +13,21 @@ import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, errorText, ErrorS
 
 const ShopLocationMap = lazy(() => import("../../components/map/ShopLocationMap.tsx"));
 
+/** The shop's customer ID (CUS-…). The user record does not carry it, so it is looked up among shops of that name and confirmed by its sign-in account. */
+async function customerCodeOf(userId: string, shopName: string): Promise<string | null> {
+  const { items } = await api(`/customers?${new URLSearchParams({ search: shopName, limit: "50" })}`, {}, z.object({ items: z.array(z.object({ id: z.string(), shopName: z.string() })) }));
+  for (const hit of items.filter(h => h.shopName === shopName)) {
+    const c = await api(`/customers/${hit.id}`, {}, z.object({ userId: z.string(), customerCode: z.string() }));
+    if (c.userId === userId) return c.customerCode;
+  }
+  return null;
+}
+
 export function UserDetailPage() {
   const { id } = useParams(), me = useAuth(s => s.user)!, can = useCan(), qc = useQueryClient(), toast = useToast();
   const q = useQuery({ queryKey: ["user", id], queryFn: () => api(`/users/${id}`, {}, UserDetail), retry: false });
+  const shopName = q.data?.role === "CUSTOMER" ? q.data.customer?.shopName : undefined;
+  const code = useQuery({ queryKey: ["user", id, "customer-code", shopName], queryFn: () => customerCodeOf(id!, shopName!), enabled: !!shopName, retry: false });
   const [modal, setModal] = useState<null | "deactivate" | "reset">(null), [pw, setPw] = useState(""), [shown, setShown] = useState<string | null>(null);
   const done = () => { qc.invalidateQueries({ queryKey: ["user", id] }); qc.invalidateQueries({ queryKey: ["users"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); setModal(null); };
   const status = useMutation({ mutationFn: (s: string) => api(`/users/${id}`, { method: "PATCH", body: JSON.stringify({ status: s }) }, UserDetail), onSuccess: (_d, s) => { done(); toast.success(s === "ACTIVE" ? "Account activated." : "Account deactivated and signed out everywhere."); }, onError: e => { setModal(null); toast.error(errorText(e)); } });
@@ -44,7 +56,7 @@ export function UserDetailPage() {
       {u.status !== "ACTIVE" && <div className="p-warnstrip" role="status" data-testid="inactive-banner">This account is {u.status.toLowerCase()}. The person cannot sign in.</div>}
       <div className="p-info">
         <InfoGroup tone="blue" icon="user" title="Account information" testId="account-info" rows={[
-          ["User ID", <code className="small">{u.id}</code>], ["Full name", u.fullName], ["Phone (sign-in)", <PhoneValue phone={u.phone} />], ["Email", u.email ?? <span className="muted">Not provided</span>],
+          u.role === "CUSTOMER" ? ["Customer ID", code.isLoading ? <span className="muted">Loading…</span> : code.data ? <code className="small">{code.data}</code> : <span className="muted">Not available</span>] : ["User ID", <code className="small">{u.id}</code>], ["Full name", u.fullName], ["Phone (sign-in)", <PhoneValue phone={u.phone} />], ["Email", u.email ?? <span className="muted">Not provided</span>],
           ["Role", ROLE_LABEL[u.role]], ["Created", formatDate(u.createdAt)], ["Last sign-in", u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Never"],
           ["Password", u.mustChangePassword ? <Badge tone="warn">Temporary: must be changed at next sign-in</Badge> : u.passwordChangedAt ? `Changed ${formatDate(u.passwordChangedAt)}` : "Set"],
         ]} />

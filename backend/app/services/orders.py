@@ -298,9 +298,11 @@ def list_reservations(db: Session, *, status: str | None, product_id: UUID | Non
 
 # ---- catalogue for ordering and selling ---------------------------------------------------------------------------------------------------------------------
 
-def _vehicle_location(db: Session) -> UUID | None:
+def _vehicle_location(db: Session, vehicle_id: UUID | None = None) -> UUID | None:
+    """The stock place of the salesman's vehicle: the one he chose (None when it is not his), else the first of his vehicles."""
     return db.execute(text("""select sl.id from stock_locations sl join vehicles v on v.id = sl.vehicle_id where sl.location_type = 'VEHICLE' and sl.active and v.active
-                              and app_salesman_has_location(sl.id) limit 1""")).scalar()
+                              and app_salesman_has_location(sl.id) and (cast(:v as uuid) is null or v.id = cast(:v as uuid))
+                              order by v.vehicle_name, v.registration_number limit 1"""), {"v": vehicle_id}).scalar()
 
 
 def order_catalogue(db: Session, principal: Principal, *, search: str | None, in_stock_only: bool, limit: int, offset: int = 0) -> list[dict]:

@@ -1,6 +1,6 @@
 """Approve with the discount in one step (order schedule). Test database only; the flag is switched on by `flow_on`."""
 import uuid
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from tests.conftest import osql
 from tests.test_zz_p1_order_preparation_api import get, line, post
@@ -109,3 +109,37 @@ def test_without_a_discount_the_payable_amount_is_the_gross_and_a_salesman_list_
         assert Decimal(str(seen["payableAmount"])) == Decimal(str(seen["grossAmount"])) == Decimal(str(o["grandTotal"]))
     for x in get(client, world, "salesman", "/orders", limit=100).json()["items"]:
         assert not ({"grossAmount", "payableAmount", "finalAmount", "discountAmount", "grandTotal"} & set(x))
+
+
+def test_a_chosen_discount_of_zero_negative_or_over_the_limit_is_refused_and_client_totals_are_ignored(client, world, flow_on):
+    o = submitted(client, world)
+    gross, before = Decimal(str(o["grandTotal"])), status_of(o["id"])
+    bad = (("PERCENT", 0), ("PERCENT", -5), ("PERCENT", "100.01"), ("PERCENT", "5.555"), ("PERCENT", "abc"), ("PERCENT", "NaN"), ("FIXED", 0), ("FIXED", -1), ("FIXED", str(gross + Decimal("0.01"))))
+    for who in ("admin", "office"):
+        for mode, value in bad:
+            assert approve(client, world, who, o["id"], mode, value).status_code >= 400, (who, mode, value)
+            assert get(client, world, who, f"/orders/{o['id']}/approval-preview", type=mode, value=value).status_code >= 400, (who, mode, value)
+        r = post(client, world, who, f"/orders/{o['id']}/confirm", {"discount": {"mode": "PERCENT"}})      # a type with no value
+        assert r.status_code >= 400, r.text
+    assert status_of(o["id"]) == before and before[0] == "SUBMITTED"
+    assert osql("select count(*) from order_discount_requests where order_id = :o", o=o["id"])[0][0] == 0
+    r = post(client, world, "admin", f"/orders/{o['id']}/confirm", {"discount": {"mode": "PERCENT", "value": 10, "amount": 0, "finalAmount": 1}, "finalAmount": 1})
+    if r.status_code == 200:     # extra totals are not an input: the server's own figures are stored
+        assert Decimal(str(r.json()["discountAmount"])) == gross / 10 and Decimal(str(r.json()["finalAmount"])) == gross - gross / 10
+    else:
+        assert status_of(o["id"]) == before
+
+
+def test_every_preset_the_whole_bill_and_a_custom_value_are_recorded_once(client, world, flow_on):
+    for mode, value in (("PERCENT", 5), ("PERCENT", 15), ("PERCENT", 20), ("PERCENT", 25), ("PERCENT", "7.25"), ("PERCENT", 100), ("FIXED", 100), ("FIXED", "12.50"), ("FIXED", None)):
+        o = submitted(client, world)
+        gross = Decimal(str(o["grandTotal"]))
+        value = str(gross) if value is None else value                     # a fixed discount equal to the bill
+        off = (gross * Decimal(str(value)) / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if mode == "PERCENT" else Decimal(str(value))
+        d = approve(client, world, "admin", o["id"], mode, value)
+        assert d.status_code == 200, (mode, value, d.text)
+        d = d.json()
+        assert Decimal(str(d["discountAmount"])) == off and Decimal(str(d["finalAmount"])) == (gross - off).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        assert Decimal(str(d["grandTotal"])) == gross and d["confirmedByName"] and d["confirmedAt"]
+        assert approve(client, world, "admin", o["id"], mode, value).status_code == 409      # approving again never discounts twice
+        assert Decimal(str(get(client, world, "admin", f"/orders/{o['id']}").json()["discountAmount"])) == off

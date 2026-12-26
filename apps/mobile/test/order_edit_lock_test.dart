@@ -44,7 +44,7 @@ void main() {
     await t.pumpWidget(host(const EditOrderScreen(id: 'o1'), officeUser, s)); await t.pumpAndSettle();
     expect(find.textContaining('Box of 24 pieces'), findsOneWidget);
     expect(find.textContaining('a piece (agreed)'), findsOneWidget);
-    await t.enterText(find.byKey(const Key('qty-i1')), '3'); await t.pump();
+    await t.enterText(find.byKey(const Key('qty-cases')), '3'); await t.pump();
     await t.tap(find.byKey(const Key('review-changes'))); await t.pumpAndSettle();
     expect(find.textContaining('quantity 2 → 3'), findsOneWidget);
     expect(find.text('Confirm and save'), findsOneWidget);
@@ -60,7 +60,7 @@ void main() {
       '/orders/o2': _order({'id': 'o2', 'status': 'CONFIRMED', 'editable': false, 'lockedAt': '2026-12-12T06:00:00Z', 'preparationStatus': 'PREPARED', 'discountConfirmed': true,
         'editHistory': [{'at': '2026-12-12T05:30:00Z', 'by': 'Office Person With A Long Name', 'entries': ['Removed A rather long product name that has to wrap on a phone: 3 unit(s), 3 pieces, ₹20.00 a piece']}]})});
     await t.pumpWidget(host(const EditOrderScreen(id: 'o1'), officeUser, s)); await t.pumpAndSettle();
-    expect(find.byKey(const Key('qty-i1')), findsOneWidget);
+    expect(find.byKey(const Key('qty-cases')), findsOneWidget); expect(find.byKey(const Key('qty-loose')), findsOneWidget);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox()); await t.pumpAndSettle();
     await t.pumpWidget(host(const OrderDetailScreen(id: 'o2'), officeUser, s)); await t.pumpAndSettle();

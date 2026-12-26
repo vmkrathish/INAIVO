@@ -32,11 +32,11 @@ describe("edit a submitted order", () => {
     stub();
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={[`/orders/${U(50)}/edit`]}>
       <Routes><Route path="/orders/:id/edit" element={<EditOrderPage />} /><Route path="/orders/:id" element={<div>saved</div>} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
-    const qty = await screen.findByLabelText("Quantity of Cola in Box");
+    const qty = await screen.findByLabelText("Cases of Cola");
     expect((qty as HTMLInputElement).value).toBe("2");
-    expect(screen.getByText(/Box of 24 pieces · .*10\.00 a piece \(agreed\)/)).toBeTruthy();
+    expect(screen.getByText(/Box of 24 pieces: .*10\.00 a piece \(agreed\)/)).toBeTruthy();
     fireEvent.change(qty, { target: { value: "3" } });
-    fireEvent.click(screen.getByRole("button", { name: "Remove Soda Piece" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Soda" }));
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     const summary = await screen.findByTestId("change-summary");
     expect(summary.textContent).toContain("quantity 2 → 3");

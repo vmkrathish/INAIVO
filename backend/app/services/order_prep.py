@@ -333,10 +333,17 @@ def sync_invoice(db: Session, principal: Principal, order_id: UUID, expected_rev
 
 # ---- approval in one step: review, stock, discount, approve -------------------------------------------------------------------------------------------------------
 
+def _check_chosen_discount(mode: str, value) -> None:
+    """A chosen percentage or amount must be more than zero: the database would otherwise read zero as "no discount". The upper limits (100 percent, the bill amount) are enforced by bill_discount_amount."""
+    if mode in ("PERCENT", "FIXED") and not (value is not None and value > 0):
+        raise bad_request("INVALID_DISCOUNT", "Enter a discount greater than zero, or choose no discount")
+
+
 def approval_preview(db: Session, order_id: UUID, mode: str, value) -> dict:
     """What approving would produce. Nothing is stored or reserved. Every money figure is the database's; a discount the database would refuse is refused here the same way."""
     from decimal import ROUND_HALF_UP, Decimal
     require_flow(db)
+    _check_chosen_discount(mode, value)
     cols = "default_discount_type, default_discount_value" if w1_installed(db) else "null as default_discount_type, null as default_discount_value"
     o = db.execute(text(f"select status, subtotal, {cols} from orders where id = :o"), {"o": order_id}).mappings().first()
     if o is None:
@@ -366,8 +373,28 @@ def lock_applies(db: Session, order_id: UUID) -> bool:
     return installed(db) and flow_on(db) and e1_installed(db) and db.execute(text("select order_type from orders where id = :o"), {"o": order_id}).scalar() == "CUSTOMER_ORDER"
 
 
+def _check_edit_stock(db: Session, old, lines: list[dict]) -> None:
+    """Refuses an edit that asks for MORE of a product than can be sold. A quantity that stays or goes down is never refused (approval checks the whole order against stock again,
+    under row locks). Nothing is reserved or deducted here."""
+    before: dict[str, int] = {}
+    for was in old:
+        before[str(was.product_id)] = before.get(str(was.product_id), 0) + int(was.quantity_pieces)
+    after: dict[str, int] = {}
+    names: dict[str, str] = {}
+    for line in lines:
+        after[line["productId"]] = after.get(line["productId"], 0) + int(line["pieces"])
+        names[line["productId"]] = line["name"]
+    up = [pid for pid, n in after.items() if n > before.get(pid, 0)]
+    have = inv.sellable_pieces(db, [UUID(pid) for pid in up])
+    for pid in up:
+        free = max(0, have.get(UUID(pid), 0))
+        if after[pid] > free:
+            raise conflict("INSUFFICIENT_STOCK", f"Only {free} pieces of {names[pid]} are available; you asked for {after[pid]}")
+
+
 def _plan_edit(db: Session, order_id: UUID, req) -> tuple[list[dict], dict]:
-    """The lines after the edit and what changes, without writing anything. A line that stays keeps its own unit, pack size and agreed price; only a new line is priced today."""
+    """The lines after the edit and what changes, without writing anything. A line that stays keeps its own unit, pack size and agreed price. A new unit (cases or loose pieces) of a
+    product already on the order takes that product's agreed price; only a product that was not on the order is priced today. Stock is checked for any product whose quantity goes up."""
     from app.services import orders as osvc
     require_flow(db)
     if not e1_installed(db):
@@ -380,7 +407,7 @@ def _plan_edit(db: Session, order_id: UUID, req) -> tuple[list[dict], dict]:
     if head.billing_rev != req.expected_rev:
         raise conflict("STALE_REVISION", "This order was changed by someone else. Reload it and try again.")
     old = {r.id: r for r in db.execute(text("""select i.id, i.product_id, i.packaging_option_id, i.ordered_quantity, i.quantity_pieces, i.unit_price, i.line_total, i.product_name_snapshot as name,
-                                             po.display_name as unit_name, po.piece_quantity, po.active from order_items i join product_packaging_options po on po.id = i.packaging_option_id
+                                             po.display_name as unit_name, po.unit_code, po.piece_quantity, po.active from order_items i join product_packaging_options po on po.id = i.packaging_option_id
                                              where i.order_id = :o order by i.id"""), {"o": order_id}).all()}
     kept = [i.item_id for i in req.items if i.item_id is not None]
     if len(set(kept)) != len(kept) or any(k not in old for k in kept):
@@ -401,21 +428,35 @@ def _plan_edit(db: Session, order_id: UUID, req) -> tuple[list[dict], dict]:
             continue
         was = old[i.item_id]
         per = was.quantity_pieces // was.ordered_quantity
-        line = {"itemId": str(was.id), "quantity": i.quantity, "pieces": per * i.quantity, "lineTotal": None if was.line_total is None else str(was.line_total)}
+        line = {"itemId": str(was.id), "productId": str(was.product_id), "name": was.name, "quantity": i.quantity, "pieces": per * i.quantity, "lineTotal": None if was.line_total is None else str(was.line_total)}
         if i.quantity != was.ordered_quantity:
             if per != was.piece_quantity or not was.active:
                 raise conflict("PACK_SIZE_CHANGED", f"The {was.unit_name} of {was.name} has changed since this order was placed. Keep the quantity, or remove the line and add it again at today's price.")
             if was.line_total is not None:
-                line["lineTotal"] = str((was.line_total * i.quantity / was.ordered_quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                amount = was.unit_price * line["pieces"] if was.unit_code == "PIECE" else was.line_total * i.quantity / was.ordered_quantity   # loose pieces: the agreed piece price, not a rounded line total multiplied up
+                line["lineTotal"] = str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
             change("QUANTITY", was.name, was.unit_name, was.ordered_quantity, i.quantity, was.unit_price, was.line_total, None if line["lineTotal"] is None else Decimal(line["lineTotal"]))
         lines.append(line)
     for was in old.values():
         if was.id not in kept:
             change("REMOVED", was.name, was.unit_name, was.ordered_quantity, None, was.unit_price, was.line_total, None)
-    for line in (osvc._price_lines(db, new, customer=False) if new else []):
+    agreed: dict[str, list] = {}   # every priced line the order had for a product, removed ones included: that is the price agreed with the shop
+    for was in old.values():
+        if was.unit_price is not None and was.line_total is not None:
+            agreed.setdefault(str(was.product_id), []).append(was)
+    for i in new:
+        basis = agreed.get(str(i.product_id))
+        line = osvc._price_lines(db, [i], customer=False, allow_unpriced=bool(basis))[0]
+        if basis:
+            case = next((w for w in basis if w.unit_code == "CASE"), None)
+            sib = case or max(basis, key=lambda w: w.quantity_pieces)
+            amount = sib.line_total * line["pieces"] / sib.quantity_pieces if case else sib.unit_price * line["pieces"]   # a case line divides exactly; otherwise the stored piece price
+            line["unitPrice"], line["lineTotal"] = str(sib.unit_price), str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
         unit = db.execute(text("select display_name from product_packaging_options where id = :i"), {"i": line["packagingOptionId"]}).scalar()
         change("ADDED", line["name"], unit, None, line["quantity"], None if line["unitPrice"] is None else Decimal(line["unitPrice"]), None, Decimal(line["lineTotal"]))
+        changes[-1]["priceBasis"] = "AGREED" if basis else "CURRENT"
         lines.append(line)
+    _check_edit_stock(db, old.values(), lines)
     after = sum((Decimal(line["lineTotal"]) for line in lines if line["lineTotal"] is not None), Decimal("0"))
     return lines, {"changes": changes, "subtotalBefore": head.subtotal, "subtotalAfter": after, "notesChanged": (req.notes or "").strip() != (head.notes or "")}
 
@@ -457,6 +498,8 @@ def approve(db: Session, principal: Principal, order_id: UUID, godown_id: UUID |
         raise not_found("Order")
     if head.order_type != "CUSTOMER_ORDER" or head.status != "SUBMITTED":
         raise conflict("NOT_AWAITING_APPROVAL", "Only a submitted order can be approved")
+    if discount is not None:
+        _check_chosen_discount(discount.mode, discount.value)
     locking = e1_installed(db)
     pending = db.execute(text("select discount_type, discount_value from order_discount_requests where order_id = :o and status = 'PENDING'"), {"o": order_id}).first() if locking else None
     unpriced = osvc._price_pending_lines(db, order_id)

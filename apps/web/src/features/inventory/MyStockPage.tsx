@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { MyMovementList, MyStock, SaleList } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { formatDateTime } from "../../lib/format.ts";
-import { Card, CardHead, EmptyState, ErrorState, PageHeader, Pager, SearchBox, SkeletonRows, StatCard, Tabs } from "../../components/ui.tsx";
+import { Card, CardHead, EmptyState, ErrorState, PageHeader, Pager, SearchBox, Segmented, SkeletonRows, StatCard, Tabs } from "../../components/ui.tsx";
 import { INV, live, movementLabel, Qty, useDebounced } from "./shared.tsx";
 
 const LIMIT = 25;
@@ -14,7 +14,8 @@ type Tab = "stock" | "moves" | "bills";
 export function MyStockPage() {
   const [tab, setTab] = useState<Tab>("stock"), [search, setSearch] = useState(""), q = useDebounced(search), [offset, setOffset] = useState(0);
   useEffect(() => setOffset(0), [tab, q]);
-  const data = useQuery({ queryKey: [INV, "my-stock", "", "ALL"], queryFn: () => api("/inventory/my-stock", {}, MyStock), ...live });
+  const [vehicleId, setVehicleId] = useState("");
+  const data = useQuery({ queryKey: [INV, "my-stock", "", "ALL", vehicleId], queryFn: () => api(`/inventory/my-stock${vehicleId ? `?vehicleId=${vehicleId}` : ""}`, {}, MyStock), ...live });
   const moves = useQuery({ queryKey: [INV, "my-stock", "moves", offset], enabled: tab === "moves", queryFn: () => api(`/inventory/my-stock/movements?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset) })}`, {}, MyMovementList), ...live });
   const bills = useQuery({ queryKey: ["orders", "sales", "my-sales", offset], enabled: tab === "bills", queryFn: () => api(`/sales?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset) })}`, {}, SaleList), ...live });
   const d = data.data, flow = (d?.flow ?? []).filter(f => !q || `${f.productName} ${f.productCode}`.toLowerCase().includes(q.toLowerCase()));
@@ -26,6 +27,10 @@ export function MyStockPage() {
         <Card><EmptyState icon="truck" title="No vehicle assigned">Ask the office to assign a vehicle to you. Your stock will appear here once stock is loaded onto it.</EmptyState></Card>
       ) : (
         <div className="x-stack">
+          {d.vehicles && <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+            {d.vehicles.length > 1 && <Segmented value={d.vehicle.id} onChange={setVehicleId} options={d.vehicles.map(v => ({ value: v.id, label: `${v.vehicleName} · ${v.registrationNumber}` }))} />}
+            <Link className="x-btn secondary" to={`/vehicles/${d.vehicle.id}/history`}>Vehicle history</Link>
+          </div>}
           <div className="x-grid stats">
             <StatCard label="Loaded" value={sum("loaded").toLocaleString("en-IN")} hint="pieces, all time" icon="inbox" tone="teal" />
             <StatCard label="Sold" value={sum("sold").toLocaleString("en-IN")} hint="pieces billed" icon="cart" tone="violet" />

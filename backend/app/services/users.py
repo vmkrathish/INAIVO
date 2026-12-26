@@ -92,11 +92,8 @@ def _set_vehicle(db: Session, salesman: UUID, vehicle_id: UUID | None) -> None:
     current = db.execute(text("select id, vehicle_id from vehicle_assignments where salesman_id = :s and assigned_from <= now() and (assigned_to is null or assigned_to > now())"), {"s": salesman}).all()
     if vehicle_id is not None and any(r.vehicle_id == vehicle_id for r in current):
         return
-    if vehicle_id is not None:
-        holder = db.execute(text("select u.full_name from vehicle_assignments a join users u on u.id = a.salesman_id where a.vehicle_id = :v and a.salesman_id <> :s "
-                                 "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now())"), {"v": vehicle_id, "s": salesman}).first()
-        if holder:
-            raise conflict("VEHICLE_IN_USE", f"That vehicle is currently assigned to {holder[0]}")
+    if len(current) > 1:   # several vehicles are managed on the Vehicles page: a single-vehicle form only adds, it never drops the others
+        current = []
     for r in current:
         db.execute(text("update vehicle_assignments set assigned_to = now() where id = :i and assigned_from < now()"), {"i": r.id})
         db.execute(text("delete from vehicle_assignments where id = :i and assigned_from >= now()"), {"i": r.id})
@@ -173,7 +170,7 @@ def get_user_detail(db: Session, user_id: UUID) -> dict:
                                "latitude": float(c["latitude"]) if c["latitude"] is not None else None, "longitude": float(c["longitude"]) if c["longitude"] is not None else None}
     elif out["role"] == "SALESMAN":
         v = db.execute(text("select a.vehicle_id, v.registration_number, v.vehicle_name from vehicle_assignments a join vehicles v on v.id = a.vehicle_id where a.salesman_id = :i "
-                            "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now()) limit 1"), {"i": user_id}).first()
+                            "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now()) order by v.vehicle_name, v.registration_number limit 1"), {"i": user_id}).first()
         # every salesman works every active route (E3): there is no per-salesman assignment to show
         out["salesman"] = {"route_mode": "ALL", "active_route_count": db.execute(text("select count(*) from routes where active")).scalar_one(),
                            "route_id": None, "route_name": None, "vehicle_id": v[0] if v else None,

@@ -9,7 +9,9 @@ import 'dash_kit.dart';
 import 'role_dashboards.dart';
 import 'customer_dashboard.dart';
 import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
+import '../../data/startup_timing.dart';
 import '../shell/notifications.dart';
+import '../shell/app_shell.dart' show requestCountsProvider;
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
 /// The route the administrator narrowed the dashboard to (null = all routes). Only customers and sales follow it; stock and approvals stay company-wide.
@@ -20,7 +22,6 @@ final dashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref)
   return ref.watch(apiProvider).map('/dashboard', query: {if (route != null) 'routeId': route});
 });
 /// Waiting-for-the-office counts (GET /requests/counts) and the customer-list summary (GET /customers): the only sources for the "waiting" and "outstanding" figures.
-final _adminCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/requests/counts'));
 final _adminOwedProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/customers', query: {'limit': 1}));
 
 Map<String, dynamic> _m(Object? o) => (o as Map).cast<String, dynamic>();
@@ -34,6 +35,7 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider);
     if (user == null) return const SizedBox.shrink();   // the session just ended: the router is already sending the person to sign-in
+    WidgetsBinding.instance.addPostFrameCallback((_) => startupMark('T7 dashboard first frame'));
     final first = user.fullName.split(' ').first;
     if (user.role == 'CUSTOMER') return const CustomerDashboardScreen();
     if (user.role == 'OFFICE_STAFF') return const OfficeDashboard();      // each role lands on its own dashboard, as on the web
@@ -45,9 +47,10 @@ class DashboardScreen extends ConsumerWidget {
       ])));
     }
     final q = ref.watch(dashboardProvider);
-    final counts = user.can('request:review') ? ref.watch(_adminCountsProvider).valueOrNull : null;
+    final counts = user.can('request:review') ? ref.watch(requestCountsProvider).valueOrNull : null;
     final route = ref.watch(dashRouteProvider);
     final owed = user.can('user:read:customer') && route == null ? ref.watch(_adminOwedProvider).valueOrNull : null;   // outstanding is company-wide: not shown against one route
+    if (q.hasValue) startupMark('T8 dashboard figures loaded');
     final routes = (ref.watch(_dashRoutesProvider).valueOrNull ?? const <Map<String, dynamic>>[]).where((r) => r['active'] != false).toList();
     return PageScaffold(
       title: '${greeting()}, $first', refreshable: true,

@@ -188,7 +188,7 @@ class _CountDialog extends ConsumerStatefulWidget {
   @override ConsumerState<_CountDialog> createState() => _CountDialogState();
 }
 class _CountDialogState extends ConsumerState<_CountDialog> {
-  late final Future<Json> _f = ref.read(apiProvider).map('/closings/preview'); final Map<String, TextEditingController> _qty = {}; final _notes = TextEditingController(); String? _error; bool _busy = false;
+  late Future<Json> _f = ref.read(apiProvider).map('/closings/preview'); late final Future<List<Json>> _mine = ref.read(apiProvider).list('/inventory/my-vehicles').catchError((_) => <Json>[]); final Map<String, TextEditingController> _qty = {}; final _notes = TextEditingController(); String? _error; bool _busy = false;
   @override void dispose() { _notes.dispose(); for (final c in _qty.values) { c.dispose(); } super.dispose(); }
   Future<void> _submit(Json pv, List<Json> products) async {
     if (products.any((p) => (_qty['${p['productId']}']?.text.trim() ?? '').isEmpty)) { setState(() => _error = 'Enter a count for every product. Enter 0 if none are left.'); return; }
@@ -210,7 +210,13 @@ class _CountDialogState extends ConsumerState<_CountDialog> {
       for (final p in products) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _qty.putIfAbsent('${p['productId']}', TextEditingController.new), keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)], decoration: deco('${s(p['productName'])} (pieces)'))),
       const SizedBox(height: 10), TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Note (optional)')),
       if (_error != null) Text(_error!, style: const TextStyle(color: InaivoColors.brick))]); }
-    return AlertDialog(title: const Text('Count your vehicle'), scrollable: true, content: SizedBox(width: 440, child: body), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+    final picker = FutureBuilder<List<Json>>(future: _mine, builder: (c, m) {
+      final mine = m.data ?? const <Json>[];
+      if (mine.length < 2 || pv['vehicle'] == null) return const SizedBox.shrink();
+      return Padding(padding: const EdgeInsets.only(bottom: 10), child: ChoiceRow(options: [for (final x in mine) ('${x['id']}', s(x['vehicleName']))], value: '${(pv['vehicle'] as Map)['id']}',
+        onChanged: (id) => setState(() { _qty.clear(); _error = null; _f = ref.read(apiProvider).map('/closings/preview', query: {'vehicleId': id}); })));
+    });
+    return AlertDialog(title: const Text('Count your vehicle'), scrollable: true, content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [picker, body])), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
       if (pv['vehicle'] != null && today == null) FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(130, 44)), onPressed: _busy ? null : () => _submit(pv, products), child: Text(_busy ? 'Submitting…' : 'Submit count'))]);
   });
 }

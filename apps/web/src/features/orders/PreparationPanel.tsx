@@ -1,6 +1,9 @@
+import { createPortal } from "react-dom";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { discountError } from "../../lib/discount";
+import { DiscountInput } from "./DiscountInput";
 import { ApprovalPreview, DiscountDecisionResult, OrderDetail, OrderFlow } from "@inaivo/contracts";
 import { useCan } from "../../lib/permissions.ts";
 import { api } from "../../lib/api.ts";
@@ -59,42 +62,48 @@ export function ApproveDialog({ order, onClose }: { order: OrderDetail; onClose:
   const asked = order.pendingDiscountRequest ?? null;   // office staff's proposal: the administrator starts from it
   const was = order.replacedDiscount ?? null;           // a replacement starts from the discount the replaced order had (none stays none)
   const [note, setNote] = useState(""), [err, setErr] = useState(""), [mode, setMode] = useState<Mode>(asked ? asked.discountType : was?.type ? was.type : def && !(was && isAdmin) ? "DEFAULT" : "NONE"), [value, setValue] = useState(asked ? String(asked.discountValue) : was?.type ? String(was.value) : ""), [reason, setReason] = useState(asked?.reason ?? "");
-  const typed = mode === "PERCENT" || mode === "FIXED", ready = !typed || Number(value) > 0;
-  const preview = useQuery({ queryKey: [ORD, "approval-preview", order.id, mode, typed ? value : ""], enabled: flow && ready, retry: false,
-    queryFn: () => api(`/orders/${order.id}/approval-preview?${new URLSearchParams({ type: mode, ...(typed ? { value } : {}) })}`, {}, ApprovalPreview) });
-  const p = preview.data, short = p?.stock.filter(s => !s.enough) ?? [];
+  const typed = mode === "PERCENT" || mode === "FIXED";
+  const fetchPreview = (m: Mode, v: string) => api(`/orders/${order.id}/approval-preview?${new URLSearchParams({ type: m, ...(v ? { value: v } : {}) })}`, {}, ApprovalPreview);
+  // the order itself (gross bill and stock), whatever is typed in the discount field
+  const base = useQuery({ queryKey: [ORD, "approval-preview", order.id, "NONE", ""], enabled: flow, retry: false, queryFn: () => fetchPreview("NONE", "") });
+  const gross = base.data ? Number(base.data.subtotal) : undefined;
+  const invalid = typed ? discountError(mode as "PERCENT" | "FIXED", value, gross, rupees) : null, ready = !invalid;
+  const preview = useQuery({ queryKey: [ORD, "approval-preview", order.id, mode, typed ? value.trim() : ""], enabled: flow && ready, retry: false, queryFn: () => fetchPreview(mode, typed ? value.trim() : "") });
+  const p = ready ? preview.data : undefined, short = base.data?.stock.filter(s => !s.enough) ?? [];
+  // the payable amount is rounded to a whole rupee by the server; the difference is shown so the lines add up
+  const roundOff = p ? Math.round((Number(p.finalAmount) - (Number(p.subtotal) - Number(p.discountAmount))) * 100) / 100 : 0;
   const request = typed && !isAdmin;
   const save = useMutation({
-    mutationFn: () => send(order.id, "POST", "confirm", { ...(note.trim() ? { note: note.trim() } : {}), ...(flow ? { discount: { mode, ...(typed ? { value, ...(reason.trim() ? { reason: reason.trim() } : {}) } : {}) } } : {}) }),
+    mutationFn: () => send(order.id, "POST", "confirm", { ...(note.trim() ? { note: note.trim() } : {}), ...(flow ? { discount: { mode, ...(typed ? { value: value.trim(), ...(reason.trim() ? { reason: reason.trim() } : {}) } : {}) } } : {}) }),
     onSuccess: () => { refresh(); toast.success(!request ? "Order approved. Stock is now kept for it." : "Discount sent to the administrator. The order stays waiting for approval."); onClose(); }, onError: e => { refresh(); setErr(errorText(e)); },
   });
   const options = [...(!def || isAdmin ? [{ value: "NONE" as Mode, label: "No discount" }] : []), ...(def ? [{ value: "DEFAULT" as Mode, label: "Customer default" }] : []), { value: "PERCENT" as Mode, label: "Percent (%)" }, { value: "FIXED" as Mode, label: "Fixed amount (₹)" }];
-  const row = (label: string, v: string, big = false) => <div style={{ display: "flex", justifyContent: "space-between", fontSize: big ? "1.1em" : undefined }}><span>{label}</span><b>{v}</b></div>;
-  return (
+  // attached to the page body: inside the animated route a "fixed" dialog is positioned against the page, which hid its title and its buttons
+  return createPortal(
     <Modal title="Approve this order" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Not yet</Button><Button icon="check" loading={save.isPending} disabled={flow && (!ready || !p || short.length > 0)} onClick={() => save.mutate()}>Approve order</Button></>}>
       <div style={{ display: "grid", gap: 12 }}>
         <Banner tone="info">{order.orderNumber}: approving keeps stock for the ordered quantities and moves the order to Confirmed. It records who approved it and when.</Banner>
         {flow && (<>
-          {p && <ul className="x-list" aria-label="Stock check">{p.stock.map(s => <li key={s.productName}><span>{s.productName}: {s.orderedPieces} pieces ordered, {s.availablePieces} available</span>{!s.enough && <b className="x-err"> · not enough</b>}</li>)}</ul>}
+          {base.data && <ul className="x-list" aria-label="Stock check">{base.data.stock.map(s => <li key={s.productName}><span>{s.productName}: {s.orderedPieces} pieces ordered, {s.availablePieces} available</span>{!s.enough && <b className="x-err"> · not enough</b>}</li>)}</ul>}
           <b>Overall bill discount</b>
           {was && !asked && <small className="muted">The replaced order {order.replacesOrderNumber} had {was.type ? (was.type === "PERCENT" ? `a ${Number(was.value)}% discount` : `a discount of ${rupees(was.value ?? "0")}`) : "no discount"}.</small>}
-          <Segmented value={mode} onChange={v => { setMode(v); setErr(""); }} options={options} />
-          {typed && <Field label={mode === "PERCENT" ? "Discount percent" : "Discount amount (₹)"} inputMode="decimal" value={value} onChange={e => setValue(e.target.value.replace(/[^\d.]/g, ""))} />}
-          {typed && <TextareaField label="Reason (internal: never shown to customers or salesmen)" value={reason} maxLength={300} onChange={e => setReason(e.target.value)} />}
+          <Segmented className="x-seg--solid" value={mode} onChange={v => { if (v !== mode) { setMode(v); setValue(""); setErr(""); } }} options={options} />
+          {typed && <DiscountInput kind={mode as "PERCENT" | "FIXED"} value={value} gross={gross} error={invalid} onChange={v => { setValue(v); setErr(""); }} />}
+          {typed && <TextareaField label="Reason" help="Never shown to customers or salesmen" value={reason} maxLength={300} onChange={e => setReason(e.target.value)} />}
           {request && <Banner tone="warn">This discount needs the administrator's approval. The invoice can be issued after the administrator decides.</Banner>}
-          {preview.isError && <small className="x-err" role="alert">{errorText(preview.error)}</small>}
-          {p && ready && <div style={{ display: "grid", gap: 4 }} data-testid="approval-amounts">
-            {row("Subtotal", rupees(p.subtotal))}
-            {p.discountType && row(`Discount · ${p.discountType === "PERCENT" ? `${Number(p.discountValue)}%` : "fixed amount"}`, `− ${rupees(p.discountAmount)}`)}
-            {row(request ? "Payable if approved" : "Payable", rupees(p.finalAmount), true)}
-          </div>}
-          {short.length > 0 && <small className="x-err" role="alert">There is not enough stock. Reject the order, or add stock first.</small>}
+          {(preview.isError || base.isError) && <small className="x-err" role="alert">{errorText(preview.error ?? base.error)}</small>}
         </>)}
-        <TextareaField label="Note (staff only, optional)" value={note} maxLength={300} onChange={e => setNote(e.target.value)} />
+        <TextareaField label="Note" help="Staff only" value={note} maxLength={300} onChange={e => setNote(e.target.value)} />
+        {flow && base.data && <table className="x-bill-sum" data-testid="approval-amounts" aria-label="Bill summary"><tbody>
+          <tr><th scope="row">Gross bill amount</th><td>{rupees(base.data.subtotal)}</td></tr>
+          <tr className="off"><th scope="row">Discount{p?.discountType === "PERCENT" ? ` (${Number(p.discountValue)}%)` : ""}</th><td>{p ? `− ${rupees(p.discountAmount)}` : "—"}</td></tr>
+          {roundOff !== 0 && <tr><th scope="row">Round off</th><td>{roundOff > 0 ? "+" : "−"} {rupees(Math.abs(roundOff))}</td></tr>}
+          <tr className="total"><th scope="row">{request ? "Final payable if approved" : "Final payable amount"}</th><td>{p ? rupees(p.finalAmount) : "—"}</td></tr>
+        </tbody></table>}
+        {flow && short.length > 0 && <small className="x-err" role="alert">There is not enough stock. Reject the order, or add stock first.</small>}
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>
-    </Modal>
-  );
+    </Modal>, document.body);
 }
 
 export function RejectDialog({ order, onClose }: { order: OrderDetail; onClose: () => void }) {
