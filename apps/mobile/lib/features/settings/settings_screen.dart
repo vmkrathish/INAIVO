@@ -5,6 +5,8 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../../data/auth_repository.dart';
+import 'data_reset_card.dart';
 
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -70,6 +72,7 @@ class _SettingsState extends ConsumerState<SettingsScreen> {
         ]))),
         if (edit && _draft.isNotEmpty) Card(child: Padding(padding: const EdgeInsets.all(14), child: TextField(key: const Key('reason'), controller: _reason, maxLength: 300,
           decoration: const InputDecoration(labelText: 'Reason for the change (optional, kept in the audit record)')))),
+        if (ref.watch(authUserProvider)?.role == 'ADMIN') const DataResetCard(),
       ])));
   }
 
