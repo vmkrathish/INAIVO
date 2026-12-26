@@ -127,6 +127,7 @@ export function OrderDetailPage() {
   const o = q.data, open = ["CONFIRMED", "INVOICED", "PARTIALLY_DELIVERED"].includes(o.status), mine = !manage, rep = mine && can("order:create");
   const canCancel = can("order:cancel") && (manage ? ["SUBMITTED", "CONFIRMED"].includes(o.status) : o.status === "SUBMITTED" && o.orderType === "CUSTOMER_ORDER");   // a salesman never cancels (the server refuses it too)
   const delivered = o.fulfilledPieces > 0;
+  const invoiced = !!o.invoice && ["DRAFT", "CANCELLED"].every(s => s !== o.invoice?.status);   // goods are handed over only against an issued invoice
   const prep = !o.lockedAt && flow && manage && o.orderType === "CUSTOMER_ORDER" && ["CONFIRMED", "INVOICED"].includes(o.status) && o.fulfilledPieces === 0;
   const orderLinked = !!o.preparationStatus;   // an order in the preparation flow bills through its preparation, not through the generic invoice button
   return (
@@ -135,7 +136,7 @@ export function OrderDetailPage() {
         actions={<span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
           {manage && o.editable && <LinkButton variant="secondary" to={`/orders/${o.id}/edit`} icon="file">Edit order</LinkButton>}
           {manage && o.status === "SUBMITTED" && <Button icon="check" onClick={() => setApproving(true)}>Approve order</Button>}
-          {manage && open && <Button icon="truck" onClick={() => setFulfilling(true)}>Record delivery</Button>}
+          {manage && open && <Button icon="truck" disabled={!invoiced} title={invoiced ? undefined : "Issue the invoice first"} onClick={() => setFulfilling(true)}>Record delivery</Button>}
           {manage && !orderLinked && !flow && ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(o.status) && !o.invoice && <LinkButton variant="secondary" to={`/invoices/new?orderId=${o.id}`} icon="file">Create invoice</LinkButton>}
           {mine && delivered && o.orderType === "CUSTOMER_ORDER" && can("return:request") && <Button variant="secondary" icon="undo" onClick={() => nav(`/returns?order=${o.id}`)}>Request return</Button>}
           {flow && manage && o.status === "SUBMITTED" && o.orderType === "CUSTOMER_ORDER" && <Button variant="danger-outline" onClick={() => setRejecting(true)}>Reject order</Button>}
@@ -148,6 +149,7 @@ export function OrderDetailPage() {
             {!rep && <div style={{ marginLeft: "auto", textAlign: "right" }} data-testid="order-total"><span className="muted small">{Number(o.discountAmount ?? 0) > 0 ? "Payable" : "Total"}</span><OrderAmount o={o} big /></div>}
           </div>
           <OrderProgress o={o} manage={manage} />
+          {manage && open && !invoiced && <div style={{ padding: "0 16px 16px" }} className="muted small">Issue the invoice first to record delivery.</div>}
           {manage && (o.origin || o.createdByName) && <div style={{ padding: "0 16px 16px" }} className="muted small" data-testid="order-source">{sourceText(o)}</div>}
           {o.replacesOrderNumber && <div style={{ padding: "0 16px 16px" }} className="muted small">Replaces {o.replacesOrderNumber}</div>}
           {o.replacedByOrderNumber && <div style={{ padding: "0 16px 16px" }} className="muted small">Replaced by {o.replacedByOrderNumber}</div>}
@@ -158,6 +160,7 @@ export function OrderDetailPage() {
           {manage && o.internal?.internalRejectionNote && <div style={{ padding: "0 16px 16px" }} className="muted small">Internal note: {o.internal.internalRejectionNote}</div>}
           {o.notes && <div style={{ padding: "0 16px 16px" }} className="muted">Note: {o.notes}</div>}
         </Card>
+        {manage && o.lockedAt && o.status !== "CANCELLED" && <ApprovedOrderCard o={o} />}
         <Card>
           <CardHead title="Items" />
           <div className="x-table-wrap"><table className="x-table cards" aria-label="Order items"><thead><tr><th>Product</th><th>Unit</th><th className="num">Pieces</th>{o.preparationStatus === "PREPARED" && <th className="num">Prepared</th>}<th className="num">{o.deliveryProgress ? "Released" : "Delivered"}</th>{manage && <th className="num">Kept</th>}<th className="num">Price</th><th className="num">Total</th></tr></thead><tbody>
@@ -168,7 +171,6 @@ export function OrderDetailPage() {
         {rep && <RepAmounts o={o} />}
         {prep && <PreparationCard key={`${o.id}:${o.billingRev ?? 0}:${o.preparationStatus ?? "none"}:${o.discountConfirmed ? 1 : 0}:${o.invoice?.id ?? ""}`} o={o} />}
         {!prep && <BillSummary o={o} />}
-        {manage && o.lockedAt && o.status !== "CANCELLED" && <ApprovedOrderCard o={o} />}
         {!!o.editHistory?.length && <Card><CardHead title="Edit history" sub="Changes made before approval. Removed lines are kept here." />
           <ul className="x-list" style={{ padding: 16 }}>{o.editHistory.map(h => <li key={h.at}><b>{new Date(h.at).toLocaleString("en-IN")}{h.by ? ` · ${h.by}` : ""}</b>
             {h.entries.map(e => <div key={e} className="small">{e}</div>)}{h.entries.length === 0 && <div className="small muted">Notes only.</div>}</li>)}</ul></Card>}

@@ -123,6 +123,7 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
   Widget build(BuildContext context) => AsyncView<Json>(value: ref.watch(orderProvider(widget.id)), onRetry: _refresh, builder: (o) {
     final flow = ref.watch(orderFlowProvider).valueOrNull ?? false, manage = canDo(ref, 'order:manage'), items = rows(o['items']), st = o['status'] as String, open = const ['CONFIRMED', 'INVOICED', 'PARTIALLY_DELIVERED'].contains(st);
     final canCancel = canDo(ref, 'order:cancel') && (manage ? const ['SUBMITTED', 'CONFIRMED'].contains(st) : st == 'SUBMITTED' && o['orderType'] == 'CUSTOMER_ORDER'), delivered = n(o['fulfilledPieces']) > 0, inv = (o['invoice'] as Map?)?.cast<String, dynamic>();
+    final invoiced = inv != null && !const ['DRAFT', 'CANCELLED'].contains(inv['status']); // goods are handed over only against an issued invoice
     final prep = o['lockedAt'] == null && flow && manage && o['orderType'] == 'CUSTOMER_ORDER' && const ['CONFIRMED', 'INVOICED'].contains(st) && n(o['fulfilledPieces']) == 0, prepared = o['preparationStatus'] == 'PREPARED';
     return PageScaffold(title: s(o['orderNumber']), subtitle: [s(o['shopName']), s(o['customerPhone'], ''), s(o['routeName'], ''), _typeLabel[o['orderType']], dateText(o['orderDate'], time: true)].whereType<String>().where((x) => x.isNotEmpty).join(' · '),
       actions: [TextButton.icon(onPressed: () => context.go('/orders'), icon: const Icon(Icons.arrow_back), label: const Text('Orders'))],
@@ -146,19 +147,20 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
           ActionRow([
             if (manage && o['editable'] == true) actionButton('Edit order', () => context.go('/orders/${o['id']}/edit'), icon: Icons.edit_outlined),
             if (manage && st == 'SUBMITTED') actionButton('Approve order', () => approveOrder(context, ref, o, _refresh), icon: Icons.check, primary: true),
-            if (manage && open) actionButton('Record delivery', () async { final ok = await showDialog<bool>(context: context, builder: (_) => _FulfilDialog(order: o)); if (ok == true) _refresh(); }, icon: Icons.local_shipping_outlined, primary: true),
+            if (manage && open) actionButton('Record delivery', !invoiced ? null : () async { final ok = await showDialog<bool>(context: context, builder: (_) => _FulfilDialog(order: o)); if (ok == true) _refresh(); }, icon: Icons.local_shipping_outlined, primary: true),
             if (flow && manage && st == 'SUBMITTED' && o['orderType'] == 'CUSTOMER_ORDER') actionButton('Reject order', () => rejectOrder(context, ref, o, _refresh), icon: Icons.block, danger: true),
             if (manage && !flow && const ['CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(st) && inv == null && canDo(ref, 'invoice:manage')) actionButton('Create invoice', _invoice, icon: Icons.description_outlined, busy: _busy == 'invoice'),
             if (!manage && delivered && o['orderType'] == 'CUSTOMER_ORDER' && canDo(ref, 'return:request')) actionButton('Request return', () => context.go('/returns?order=${o['id']}'), icon: Icons.undo),
             if (canCancel) actionButton('Cancel order', () => _cancel(o, manage), icon: Icons.block, danger: true),
           ]),
+          if (manage && open && !invoiced) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Issue the invoice first to record delivery.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
         ])),
+        if (manage && o['lockedAt'] != null && st != 'CANCELLED') ...[const SizedBox(height: 16), ApprovedOrderCard(key: ValueKey('approved-${o['id']}-${inv?['id']}'), order: o, onChanged: _refresh)],
         const SizedBox(height: 16),
         SectionCard(title: 'Items', child: SimpleTable(headers: ['Product', 'Unit', 'Pieces', if (prepared) 'Prepared', o['deliveryProgress'] is Map ? 'Released' : 'Delivered', 'Price', 'Total'], numeric: prepared ? const {2, 3, 4, 5, 6} : const {2, 3, 4, 5},
           data: [for (final i in items) [s(i['productName']), '${i['orderedQuantity']} × ${s(i['unitName'])}${n(i['unitPieces']) > 1 ? ' (${n(i['unitPieces'])} Qty / ${s(i['unitName'])})' : ''}', whole(i['quantityPieces']), if (prepared) whole(i['preparedPieces'] ?? i['quantityPieces']), whole(i['fulfilledPieces']), i['unitPrice'] == null ? 'To be confirmed' : money(i['unitPrice']), i['lineTotal'] == null ? '—' : money(i['lineTotal'])]])),
         if (!manage && canDo(ref, 'order:create')) RepAmounts(order: o),
         if (prep) PreparationCard(key: ValueKey('${o['id']}:${o['billingRev']}:${o['preparationStatus']}:${o['discountConfirmed']}:${inv?['id']}'), order: o, onChanged: _refresh) else BillSummary(order: o),
-        if (manage && o['lockedAt'] != null && st != 'CANCELLED') ...[const SizedBox(height: 16), ApprovedOrderCard(key: ValueKey('approved-${o['id']}-${inv?['id']}'), order: o, onChanged: _refresh)],
         if (manage && rows(o['editHistory']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Edit history', subtitle: 'Changes made before approval. Removed lines are kept here.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           for (final h in rows(o['editHistory'])) Padding(padding: const EdgeInsets.only(bottom: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${dateText(h['at'], time: true)}${h['by'] != null ? ' · ${h['by']}' : ''}', style: const TextStyle(fontWeight: FontWeight.w700)),

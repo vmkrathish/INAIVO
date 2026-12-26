@@ -32,6 +32,25 @@ void main() {
     expect(find.text('Change quantities'), findsNothing);
   });
 
+  testWidgets('delivery can be recorded only after the invoice is issued', (t) async {
+    size(t, 900, 2400);
+    bool enabled() => t.widget<ButtonStyleButton>(find.ancestor(of: find.text('Record delivery'), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)).first).onPressed != null;
+    Future<void> open(Map<String, dynamic>? invoice) async {
+      await t.pumpWidget(const SizedBox()); await t.pumpAndSettle();
+      final s = Server({'/orders/flow': {'enabled': true}, '/orders/o1': _order({'status': 'CONFIRMED', 'editable': false, 'lockedAt': '2026-12-12T06:00:00Z', 'invoice': invoice})});
+      await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, s)); await t.pumpAndSettle();
+    }
+    await open(null);
+    expect(enabled(), isFalse);
+    expect(find.text('Issue the invoice first to record delivery.'), findsOneWidget);
+    expect(t.getTopLeft(find.text('Approved order')).dy, lessThan(t.getTopLeft(find.text('Items')).dy));
+    await open({'id': 'i1', 'invoiceNumber': 'INV-1', 'status': 'DRAFT'});
+    expect(enabled(), isFalse);
+    await open({'id': 'i1', 'invoiceNumber': 'INV-1', 'status': 'ISSUED'});
+    expect(enabled(), isTrue);
+    expect(find.text('Issue the invoice first to record delivery.'), findsNothing);
+  });
+
   testWidgets('editing keeps the original unit and price and saves only after the changes are confirmed', (t) async {
     size(t, 900, 2800);
     Map<String, dynamic> item(String id, String name, String unit, int per, int qty, String total) => {'id': id, 'productId': 'p-$id', 'packagingOptionId': 'u-$id', 'productName': name, 'unitName': unit,

@@ -110,7 +110,7 @@ describe("Order detail", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (init?.method === "POST") { calls.push({ url, key: new Headers(init.headers).get("Idempotency-Key"), body: String(init.body) }); return json(orderDetail({ status: "DELIVERED", fulfilledPieces: 18 })); }
-      return json(orderDetail());
+      return json(orderDetail({ invoice: { id: id(40), invoiceNumber: "INV-1", status: "ISSUED", invoiceDate: "2026-11-15" } }));   // delivery needs an issued invoice
     });
     mount(<OrderDetailPage />, `/orders/${id(30)}`);
     fireEvent.click(await screen.findByRole("button", { name: /record delivery/i }));

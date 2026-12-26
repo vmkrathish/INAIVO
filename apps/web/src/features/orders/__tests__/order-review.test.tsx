@@ -133,6 +133,15 @@ describe("edit before approval, locked after it", () => {
     expect(screen.queryByRole("button", { name: /Change quantities|Start preparation|Confirm discount/ })).toBeNull();
   });
 
+  it("Record delivery stays disabled until the invoice is issued, with the approved box above the items", async () => {
+    order = base({ status: "CONFIRMED", editable: false, lockedAt: "2026-12-16T06:30:00Z", invoice: null });
+    login("ADMIN", [...STAFF, "invoice:manage"]); stub(); page();
+    const box = await screen.findByText("Approved order");
+    expect((screen.getByRole("button", { name: /Record delivery/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Issue the invoice first to record delivery.")).toBeTruthy();
+    expect(box.compareDocumentPosition(screen.getByText("Items")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("a customer never sees the edit or approved-order controls", async () => {
     order = base({ status: "CONFIRMED", lockedAt: "2026-12-16T06:30:00Z" });
     login("CUSTOMER", CUSTOMER); stub(); page();
