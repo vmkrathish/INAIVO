@@ -90,12 +90,12 @@ void main() {
     expect(find.ancestor(of: find.text('Deliveries'), matching: find.byType(InkWell)), findsWidgets);
   });
 
-  testWidgets('Payments stays in the menu, marked SOON (paused), even when the server grants payment:read', (t) async {
+  testWidgets('Payments is a real menu item when the server grants payment:read', (t) async {
     t.view.physicalSize = const Size(1280, 2600); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     await t.pumpWidget(app(() => const Text('page'), user: AuthUser(id: admin.id, fullName: admin.fullName, role: admin.role, phone: admin.phone, permissions: [...admin.permissions, 'payment:read'])));
     await t.pumpAndSettle();
     expect(find.text('Payments'), findsOneWidget); expect(find.text('PAUSED'), findsNothing);
-    expect(find.descendant(of: find.ancestor(of: find.text('Payments'), matching: find.byType(InkWell)).first, matching: find.text('SOON')), findsOneWidget);
+    expect(find.descendant(of: find.ancestor(of: find.text('Payments'), matching: find.byType(InkWell)).first, matching: find.text('SOON')), findsNothing);
   });
 
   testWidgets('products list shows case prices only, never a per-piece retailer price', (t) async {

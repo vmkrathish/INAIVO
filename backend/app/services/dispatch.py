@@ -25,6 +25,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
 from app.services.inventory import translate
+from app.services.notifications import notify
 
 IST = ZoneInfo("Asia/Kolkata")
 MAX_INVOICES = 200
@@ -217,6 +218,19 @@ def _take_order_stock(db: Session, dispatch_id: UUID, invoice_ids: list) -> None
         db.execute(text("select order_fulfil(:o, :k, 'GODOWN', null, cast(:l as jsonb))"), {"o": order_id, "k": f"dispatch:{dispatch_id}:{order_id}", "l": json.dumps(lines)})
 
 
+def _notify_salesmen(db: Session, dispatch_id: UUID, number: str, salesman, vehicle_id: UUID, report: dict, invoice_ids: list) -> None:
+    """In-app notice to the dispatch's salesman and everyone assigned to the vehicle today."""
+    people = {r[0] for r in db.execute(text("select salesman_id from vehicle_assignments where vehicle_id = :v and assigned_from <= now() and (assigned_to is null or assigned_to > now())"), {"v": vehicle_id})}
+    if salesman:
+        people.add(salesman)
+    if not people:
+        return
+    sheet = {"shops": [dict(s) for s in report["shops"]], "totals": dict(report["totals"])}
+    _add_collection(db, sheet, invoice_ids, datetime.now(IST))
+    notify(db, people, title=f"Dispatch {number}: {len(invoice_ids)} bill(s) to deliver", body=f"Amount to collect: Rs {sheet['totals']['to_collect']}",
+           kind="DISPATCH_ASSIGNED", ref_type="route_dispatch", ref_id=dispatch_id, dedupe=f"dispatch:{dispatch_id}")
+
+
 def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> tuple[dict, bool]:
     if key:
         old = db.execute(text("select id from route_dispatches where created_by = :u and idempotency_key = :k"), {"u": principal.user_id, "k": key}).scalar()
@@ -280,6 +294,7 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
                        {"d": did, "di": di, "c": s["customer_id"], "ch": "SMS" if provider else "NONE", "ph": phone or None, "st": status,
                         "m": _message(s["shop_name"], agency, s["total"], s["paid"], s["due"], when, comp_by.get(s["invoice_id"], []))})
         _take_order_stock(db, did, ids)
+        _notify_salesmen(db, did, number, salesman, req.vehicle_id, report, ids)
         db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:d, 'PREPARED', :n, :u)"), {"d": did, "n": f"{len(ids)} invoices", "u": principal.user_id})
         audit(db, actor_id=principal.user_id, action="dispatch.create", entity_type="route_dispatch", entity_id=did, detail={"number": number, "invoices": len(ids), "vehicle": str(req.vehicle_id)})
         db.commit()
@@ -340,6 +355,10 @@ def get_dispatch(db: Session, principal: Principal, dispatch_id: UUID) -> dict:
     ids = [r[0] for r in db.execute(text("select invoice_id from route_dispatch_invoices where dispatch_id = :d order by sequence"), {"d": dispatch_id}).all()]
     out = _head(head)
     out["report"] = build_report(db, ids)
+    out["deliveries"] = [dict(r) for r in db.execute(text("""select di.invoice_id, d.id as delivery_id, d.status, di.invoice_total,
+            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status in ('PENDING','CONFIRMED') and p.payment_method = 'CASH'), 0)::numeric(14,2) as cash,
+            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status in ('PENDING','CONFIRMED') and p.payment_method <> 'CASH'), 0)::numeric(14,2) as upi
+        from route_dispatch_invoices di left join deliveries d on d.dispatch_invoice_id = di.id where di.dispatch_id = :d order by di.sequence"""), {"d": dispatch_id}).mappings()]
     if principal.is_staff:          # balances are for the admin and the office only: a salesman's account cannot read every payment, so his figure would be wrong
         _add_collection(db, out["report"], ids, head["created_at"])
     states = {r[0]: (r[1], r[2], r[3]) for r in db.execute(text("select invoice_id, state, paid_at_dispatch, balance_at_dispatch from route_dispatch_invoices where dispatch_id = :d"), {"d": dispatch_id}).all()}

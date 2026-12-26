@@ -283,7 +283,22 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
   Map get _col => widget.delivery['collection'] as Map;
   int get _paid => paise(_amount.text.isEmpty ? '0' : _amount.text) ?? -1;
   int get _owed => paise('${_col['customerOutstanding']}') ?? 0;
-  String? get _amountError => !_collects ? null : _paid < 0 ? 'Enter the amount as rupees with at most 2 decimals, or 0' : _paid > _owed ? 'That is more than the ${money(_col['customerOutstanding'])} this customer owes' : null;
+  String? get _amountError => !_collects || _paid >= 0 ? null : 'Enter the amount as rupees with at most 2 decimals, or 0';
+  String _rs(int v) => money('${v ~/ 100}.${(v % 100).toString().padLeft(2, '0')}');
+  /// How the money will be used once the office confirms: this bill, then old bills, then credit for the next bill.
+  String get _split {
+    final pos = _col['position'] as Map?;
+    final billDue = paise('${pos?['thisBillDue'] ?? _col['invoiceRemaining'] ?? _col['invoiceTotal']}') ?? 0, thisDue = pos == null && _owed < billDue ? _owed : billDue;
+    final older = pos == null ? (_owed > thisDue ? _owed - thisDue : 0) : (paise('${pos['olderDue']}') ?? 0);
+    final a = _paid < thisDue ? _paid : thisDue, b = _paid - a < older ? _paid - a : older, extra = _paid - a - b;
+    return ['${_rs(a)} to this bill', if (b > 0) '${_rs(b)} to old bills', if (extra > 0) '${_rs(extra)} extra: kept as credit for the next bill'].join(' · ');
+  }
+  String get _position {
+    final pos = _col['position'] as Map?;
+    if (pos == null) return '';
+    final older = paise('${pos['olderDue']}') ?? 0, waiting = paise('${pos['awaitingOffice']}') ?? 0, credit = paise('${pos['credit']}') ?? 0;
+    return [if (older > 0) 'Old bills pending ${_rs(older)}', if (waiting > 0) '${_rs(waiting)} already waiting for the office', if (credit > 0) 'Shop has ${_rs(credit)} credit'].join(' · ');
+  }
   String? get _refError => !_collects || _paid <= 0 || _method != 'UPI' ? null : (_upiRef.hasMatch(_ref.text.trim()) ? null : 'Enter the UPI transaction ID (6-40 letters or digits)');
   bool get _collectOk => !_collects || (_amountError == null && _refError == null);
   bool get _reasonOk => _outcome == 'DELIVERED' || _reason.text.trim().length >= 3;
@@ -312,10 +327,12 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
     if (_collects) ...[
       const SizedBox(height: 16), const Text('Money collected', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 4), Text('Invoice ${money(_col['invoiceTotal'])} · this customer owes ${money(_col['customerOutstanding'])}. Enter 0 if nothing was paid.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
+      if (_position.isNotEmpty) Text(_position, key: const Key('position'), style: const TextStyle(color: InaivoColors.brick, fontSize: 13, fontWeight: FontWeight.w600)),
       const SizedBox(height: 8),
       TextField(key: const Key('amount'), controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), LengthLimitingTextInputFormatter(11)],
         onChanged: (_) => setState(() {}), decoration: deco('Amount Collected (₹)', hint: '0', prefix: '₹').copyWith(errorText: _amountError)),
       if (_paid > 0) ...[
+        const SizedBox(height: 6), Text(_split, key: const Key('split'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         const SizedBox(height: 10),
         SegmentedButton<String>(key: const Key('method'), showSelectedIcon: false, segments: const [ButtonSegment(value: 'CASH', label: Text('Cash')), ButtonSegment(value: 'UPI', label: Text('UPI')), ButtonSegment(value: 'BANK_TRANSFER', label: Text('Bank'))],
           selected: {_method}, onSelectionChanged: (v) => setState(() => _method = v.first)),

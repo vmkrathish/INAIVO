@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -18,7 +19,7 @@ from app.services import payments as svc
 # Admin and Office Staff keep GET access as a read-only audit view (customers keep reading their own payments). The guard sits on the whole router,
 # so a new endpoint is covered automatically and the refusal comes before any validation or lookup.
 # Flip PAYMENTS_PAUSED to False when the feature is released.
-PAYMENTS_PAUSED = True
+PAYMENTS_PAUSED = False
 _READ_ONLY_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
@@ -48,6 +49,11 @@ def list_payments(status: str | None = Query(default=None, pattern=STATUSES), st
 @router.get("/payments/counts")
 def counts(principal: Principal = Depends(require_any("payment:verify", "payment:collect")), db: Session = Depends(get_db)):
     return out(svc.counts(db, principal))
+
+
+@router.get("/payments/daily")
+def daily(day: date | None = Query(default=None, alias="date"), principal: Principal = Depends(require_any("payment:verify", "payment:collect")), db: Session = Depends(get_db)):
+    return out(svc.daily_report(db, principal, day))
 
 
 @router.get("/payments/reversals")

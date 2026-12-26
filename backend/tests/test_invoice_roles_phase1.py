@@ -65,7 +65,8 @@ def test_the_release_is_by_path_only_and_other_salesman_endpoints_stay_redacted(
         assert on(other) == {}, other
 
 
-def test_a_salesman_can_open_the_invoice_but_cannot_record_a_collection_while_payments_is_paused(client, world, agency, drinks):
+def test_a_salesman_can_open_the_invoice_but_cannot_record_a_collection_while_payments_is_paused(client, world, agency, drinks, monkeypatch):
+    monkeypatch.setattr("app.api.v1.payments.PAYMENTS_PAUSED", True)
     i = issued(client, world, [L(drinks["coca"], cases=1)])
     d = client.get(f"{API}/invoices/{i}", headers=H(client, world, "salesman")).json()
     assert d["outstanding"] is not None and d["displayStatus"] == "ISSUED"

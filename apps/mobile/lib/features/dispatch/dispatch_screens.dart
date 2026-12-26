@@ -8,6 +8,8 @@ import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../invoices/pdf_actions.dart';
+import '../deliveries/delivery_screens.dart';
+import '../payments/payment_screens.dart';
 
 String _rs(Object? v) => money(v);
 String _qty(Object? cases, Object? loose, [Object? pieces]) {
@@ -331,6 +333,36 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
     if (mounted) setState(() => _busy = null);
   }
 
+  Future<void> _deliver(String deliveryId) async {
+    try {
+      final delivery = await ref.read(apiProvider).map('/deliveries/$deliveryId');
+      if (!mounted) return;
+      final done = await showDialog<bool>(context: context, builder: (_) => RecordOutcomeDialog(delivery: delivery));
+      if (done == true && mounted) _refresh();
+    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+  }
+  Future<void> _money(String invoiceId) async {
+    final done = await showDialog<bool>(context: context, builder: (_) => CollectionDialog(invoiceId: invoiceId));
+    if (done == true && mounted) _refresh();
+  }
+  /// One row per bill: delivered or not, and how much was taken in cash and UPI.
+  Widget _billRow(Json sh, Json? x) {
+    final status = '${x?['status'] ?? ''}', delivered = status == 'DELIVERED';
+    final cash = double.tryParse('${x?['cash']}') ?? 0, upi = double.tryParse('${x?['upi']}') ?? 0, total = double.tryParse('${x?['invoiceTotal']}') ?? 0;
+    final paid = cash + upi <= 0 ? 'Unpaid' : cash + upi >= total ? 'Paid' : 'Part paid';
+    final state = delivered ? 'Delivered' : status == 'PARTIALLY_DELIVERED' ? 'Partly delivered' : status == 'FAILED' ? 'Not delivered' : 'Not delivered yet';
+    final money_ = [if (cash > 0) 'Cash ${money(x?['cash'])}', if (upi > 0) 'UPI ${money(x?['upi'])}'].join(' + ');
+    final canDeliver = x?['deliveryId'] != null && !delivered && status != 'CANCELLED' && canDo(ref, 'delivery:record');
+    final canTake = (delivered || status == 'PARTIALLY_DELIVERED') && canDo(ref, 'payment:collect');
+    return Column(key: ValueKey('bill-${sh['invoiceId']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ListTile(contentPadding: EdgeInsets.zero, leading: Icon(delivered ? Icons.check_box : Icons.check_box_outline_blank, color: delivered ? Colors.green : null),
+        title: Text('${s(sh['invoiceNumber'])} · ${s(sh['shopName'])}'), subtitle: x == null ? null : Text('$state · $paid${money_.isEmpty ? '' : ' · $money_'}'),
+        trailing: const Icon(Icons.chevron_right), onTap: () => context.go('/invoices/${sh['invoiceId']}')),
+      if (canDeliver) actionButton('Deliver', () => _deliver('${x!['deliveryId']}'), icon: Icons.local_shipping_outlined, primary: true),
+      if (canTake) actionButton('Add money', () => _money('${sh['invoiceId']}'), icon: Icons.payments_outlined),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'dispatch:manage'), cancel = canDo(ref, 'dispatch:cancel');
@@ -354,8 +386,8 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
           const SizedBox(height: 12),
           DispatchReportView(report: (d['report'] as Json?) ?? {}),
           const SizedBox(height: 12),
-          SectionCard(title: 'Original invoices', subtitle: 'Each legal invoice stays separate and unchanged', child: Column(children: [
-            for (final sh in rows((d['report'] as Json?)?['shops'])) ListTile(contentPadding: EdgeInsets.zero, title: Text('${s(sh['invoiceNumber'])} · ${s(sh['shopName'])}'), trailing: const Icon(Icons.chevron_right), onTap: () => context.go('/invoices/${sh['invoiceId']}'))])),
+          SectionCard(title: 'Bills in this dispatch', subtitle: 'Deliver each bill and enter the money received', child: Column(children: [
+            for (final sh in rows((d['report'] as Json?)?['shops'])) _billRow(sh, rows(d['deliveries']).where((x) => x['invoiceId'] == sh['invoiceId']).firstOrNull)])),
           if (manage) ...[const SizedBox(height: 12), SectionCard(title: 'Customer messages', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (notes.any((x) => x['status'] == 'NOT_CONFIGURED' || x['status'] == 'NO_PHONE'))
               const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('No SMS / WhatsApp provider is configured, so these messages have not been sent. Each is ready for its shop only.', style: TextStyle(color: InaivoColors.brick))),

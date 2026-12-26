@@ -110,7 +110,7 @@ def get_delivery(db: Session, principal: Principal, delivery_id: UUID) -> dict:
         for x in a["lines"]:
             x.pop("attempt_id", None)
     out["attempts"] = attempts
-    out["collection"] = _collection(db, out)
+    out["collection"] = _collection(db, out, principal)
     out["events"] = [dict(r) for r in db.execute(text("""select e.event, e.from_status, e.to_status, e.note, e.created_at, u.full_name as by_name from delivery_events e
             left join users u on u.id = e.actor_id where e.delivery_id = :i order by e.created_at, e.id"""), {"i": delivery_id}).mappings()]
     out["reminders"] = [dict(r) for r in db.execute(text("""select r.sequence, r.reminder_type, r.status, r.sent_at, r.acknowledged_at, u.full_name as acknowledged_by_name from delivery_reminders r
@@ -118,7 +118,7 @@ def get_delivery(db: Session, principal: Principal, delivery_id: UUID) -> dict:
     return out
 
 
-def _collection(db: Session, d: dict) -> dict | None:
+def _collection(db: Session, d: dict, principal: Principal) -> dict | None:
     """Money side of a delivery, read from the existing ledger views (nothing is stored on the delivery): the invoice's confirmed and pending money, each collection, and what the customer
     still owes. A pending collection is shown but never subtracted: only the office's verification reduces the balance."""
     if not d.get("invoice_id"):
@@ -133,7 +133,15 @@ def _collection(db: Session, d: dict) -> dict | None:
             join v_invoice_payment_summary s on s.invoice_id = i.id where i.customer_id = :c and i.status in ('ISSUED','REVISION_PENDING','ACKNOWLEDGED')"""), {"c": d["customer_id"]}).scalar()
     total, paid = inv["grand_total"], inv["paid_total"]
     return {"invoice_total": total, "paid_total": paid, "pending_total": inv["pending_on_invoice"], "invoice_remaining": max(total - paid, 0),
-            "payment_status": "PAID" if paid >= total else ("PARTIALLY_PAID" if paid > 0 else "UNPAID"), "customer_outstanding": owed, "payments": pays}
+            "payment_status": "PAID" if paid >= total else ("PARTIALLY_PAID" if paid > 0 else "UNPAID"), "customer_outstanding": owed, "payments": pays, **_position(db, d, principal)}
+
+
+def _position(db: Session, d: dict, principal: Principal) -> dict:
+    """This bill / older bills / money waiting for the office / credit. Staff and the shop's salesman only."""
+    if not (principal.is_staff or (principal.role == "SALESMAN" and db.execute(text("select app_salesman_has_customer(:c)"), {"c": d["customer_id"]}).scalar())):
+        return {}
+    pos = db.execute(text("select collection_position(:i)"), {"i": d["invoice_id"]}).scalar()
+    return {"position": {"this_bill_due": f"{pos['thisBillDue']:.2f}", "older_due": f"{pos['olderDue']:.2f}", "awaiting_office": f"{pos['awaitingOffice']:.2f}", "credit": f"{pos['credit']:.2f}"}} if pos else {}
 
 
 def _fail(db: Session, e: DBAPIError):

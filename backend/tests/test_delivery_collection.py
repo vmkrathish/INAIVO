@@ -123,13 +123,11 @@ def test_a_upi_collection_needs_a_valid_reference_and_the_delivery_is_not_record
     assert n_attempts(two["dA"]) == 0 and n_payments(two["A"]["id"]) == 0 and get(client, world, "salesman", two["dA"]).json()["status"] == "OUT_FOR_DELIVERY"
 
 
-def test_more_than_the_customer_owes_is_refused_and_the_whole_action_rolls_back(client, world, mine):
+def test_more_than_the_customer_owes_is_accepted_and_waits_for_the_office(client, world, mine):
     two = mine; total = total_of(two["A"]["id"])
     r = complete(client, world, "salesman", two["dA"], str(total + 1), "CASH")
-    assert r.status_code in (400, 409, 422) and "owes" in r.text
-    assert n_attempts(two["dA"]) == 0 and n_payments(two["A"]["id"]) == 0
-    assert get(client, world, "salesman", two["dA"]).json()["status"] == "OUT_FOR_DELIVERY"      # still deliverable once the amount is corrected
-    assert complete(client, world, "salesman", two["dA"], str(total), "CASH").status_code == 201
+    assert r.status_code == 201, r.text
+    assert Decimal(r.json()["collection"]["payments"][0]["amount"]) == total + 1 and r.json()["status"] == "DELIVERED"
 
 
 # ---- duplicates and retries -----------------------------------------------------------------------------------------------------------------------------------
@@ -300,7 +298,8 @@ def test_the_new_function_is_closed_to_everyone_but_the_runtime_role():
     assert osql("select has_function_privilege('public', 'delivery_complete_with_collection(uuid,text,numeric,text,text)', 'execute')")[0][0] is False
 
 
-def test_with_payments_still_paused_the_delivery_collection_works_but_office_verification_is_blocked(client, world, mine):
+def test_with_payments_still_paused_the_delivery_collection_works_but_office_verification_is_blocked(client, world, mine, monkeypatch):
+    monkeypatch.setattr("app.api.v1.payments.PAYMENTS_PAUSED", True)
     """The approved scope: only the collection inside the delivery is live. Verifying it (and everything else in the Payments module) stays paused until PAYMENTS_PAUSED is switched off."""
     two = mine; total = total_of(two["A"]["id"])
     d = complete(client, world, "salesman", two["dA"], str(total), "CASH").json()

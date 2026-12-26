@@ -67,6 +67,8 @@ class _PaymentsState extends ConsumerState<PaymentsScreen> {
           ('awaiting', 'Awaiting verification (${n(_counts['awaitingVerification'])})'), (null, 'All payments'), ('reversals', 'Reversals (${n(_counts['openReversalRequests'])})'),
         ], value: tab, onChanged: (v) => setState(() => _tab = v ?? 'all'))
         else if (_collector) ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('CONFIRMED', 'Confirmed'), ('REJECTED', 'Rejected'), ('CANCELLED', 'Cancelled')], value: tab, onChanged: (v) => setState(() => _tab = v)),
+        if (staff || _collector) Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(top: 8),
+          child: actionButton('Daily cash / UPI report', () => showDialog(context: context, builder: (_) => const Dialog.fullscreen(child: DailyMoneyReport())), icon: Icons.summarize_outlined))),
         const SizedBox(height: 10),
         if (!reversals) SearchField(hint: 'Search payment, shop or invoice', onChanged: (v) => setState(() => _search = v)),
         const SizedBox(height: 12),
@@ -235,10 +237,49 @@ class _CollectionDialogState extends ConsumerState<CollectionDialog> {
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
     FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _amountOk && _refOk && !_busy ? () async {
       setState(() => _busy = true);
-      final ok = await runAction(context, () => ref.read(apiProvider).postWith('/invoices/${widget.invoiceId}/collections',
-        {'amount': _amount.text.trim(), 'method': _method, if (_method == 'UPI' && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()}, headers: {'Idempotency-Key': _key}), success: 'Collection recorded. Submit it for verification from Payments.');
+      final api = ref.read(apiProvider);
+      final ready = _method == 'CASH' || _ref.text.trim().isNotEmpty;
+      final ok = await runAction(context, () async {
+        final made = await api.postWith('/invoices/${widget.invoiceId}/collections',
+          {'amount': _amount.text.trim(), 'method': _method, if (_method == 'UPI' && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()}, headers: {'Idempotency-Key': _key});
+        if (ready && made is Map && made['id'] != null) await api.post('/payments/${made['id']}/submit', null);
+      }, success: ready ? 'Money recorded and sent to the office to verify.' : 'Collection recorded. Submit it for verification from Payments.');
       if (!context.mounted) return;
       if (ok) { Navigator.pop(context, true); } else { setState(() => _busy = false); }
     } : null, child: Text(_busy ? 'Saving…' : 'Record collection')),
   ]);
+}
+
+// ---------------------------------------------------------------- daily closing: cash and UPI
+class DailyMoneyReport extends ConsumerStatefulWidget {
+  const DailyMoneyReport({super.key});
+  @override ConsumerState<DailyMoneyReport> createState() => _DailyMoneyState();
+}
+class _DailyMoneyState extends ConsumerState<DailyMoneyReport> {
+  DateTime _day = DateTime.now();
+  late Future<Json> _f = _fetch();
+  String get _iso => '${_day.year}-${_day.month.toString().padLeft(2, '0')}-${_day.day.toString().padLeft(2, '0')}';
+  Future<Json> _fetch() => ref.read(apiProvider).map('/payments/daily', query: {'date': _iso});
+  Future<void> _pick() async {
+    final picked = await showDatePicker(context: context, initialDate: _day, firstDate: DateTime(2026), lastDate: DateTime.now());
+    if (picked != null && mounted) setState(() { _day = picked; _f = _fetch(); });
+  }
+  String _sum(Map t) => 'Cash ${money(t['cash'])} · UPI ${money(t['upi'])}${(double.tryParse('${t['other']}') ?? 0) > 0 ? ' · Bank/other ${money(t['other'])}' : ''}';
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text('Money report · $_iso'), actions: [IconButton(tooltip: 'Choose date', onPressed: _pick, icon: const Icon(Icons.calendar_today_outlined))]),
+    body: FutureBuilder<Json>(future: _f, builder: (c, snap) {
+      if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _fetch(); }));
+      if (!snap.hasData) return const LoadingPanel();
+      final r = snap.data!, t = r['totals'] as Map;
+      return ListView(padding: const EdgeInsets.all(16), children: [
+        SectionCard(title: 'Total ${money(t['total'])}', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_sum(t), style: const TextStyle(fontWeight: FontWeight.w700)), Text('Waiting for office check: ${money(t['waiting'])}')])),
+        for (final person in rows(r['collectors'])) Padding(padding: const EdgeInsets.only(top: 12), child: SectionCard(title: '${s(person['name'])} · ${money((person['totals'] as Map)['total'])}', subtitle: _sum(person['totals'] as Map),
+          child: Column(children: [for (final x in rows(person['payments'])) ListTile(contentPadding: EdgeInsets.zero, dense: true,
+            title: Text('${s(x['shopName'])} · ${money(x['amount'])}'),
+            subtitle: Text('${methodLabel['${x['method']}'] ?? x['method']}${x['reference'] == null ? '' : ' · ID ${x['reference']}'} · ${s(x['invoiceNumber'], '')} · ${x['status'] == 'PENDING' ? 'Not checked yet' : 'Confirmed'}'))]))),
+        if (rows(r['collectors']).isEmpty) const Padding(padding: EdgeInsets.only(top: 24), child: Center(child: Text('No money recorded on this day.'))),
+      ]);
+    }));
 }

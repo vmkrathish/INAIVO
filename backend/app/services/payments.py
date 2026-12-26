@@ -173,3 +173,24 @@ def decline_reversal(db: Session, principal: Principal, request_id: UUID, note: 
         raise not_found("Reversal request")
     _call(db, principal, "select payment_reversal_decline(:r, :n)", {"r": request_id, "n": note}, action="payment.reversal_declined", detail={"note": note}, entity_id=pid)
     return get_payment(db, principal, pid)
+
+
+def daily_report(db: Session, principal: Principal, day) -> dict:
+    """One day's money (India date it was received), per collector and method. A salesman sees only his own. Waiting = not yet checked by the office."""
+    mine = principal.role == "SALESMAN"
+    rows = [dict(r) for r in db.execute(text(f"""select p.id, p.received_by, u.full_name as collected_by_name, c.shop_name, i.invoice_number, p.payment_method::text as method, p.amount,
+                   p.transaction_reference as reference, p.status, p.received_at
+              from payments p join users u on u.id = p.received_by join customers c on c.id = p.customer_id left join invoices i on i.id = p.context_invoice_id
+             where p.status in ('PENDING', 'CONFIRMED') and (p.received_at at time zone 'Asia/Kolkata')::date = coalesce(cast(:d as date), (now() at time zone 'Asia/Kolkata')::date)
+               {"and p.received_by = :me" if mine else ""} order by u.full_name, p.received_at, p.id"""), {"d": day, **({"me": principal.user_id} if mine else {})}).mappings()]
+    def sums(items):
+        t = {k: sum((r["amount"] for r in items if r["method"] == m), 0) for k, m in (("cash", "CASH"), ("upi", "UPI"))}
+        t["total"] = sum((r["amount"] for r in items), 0)
+        t["other"] = t["total"] - t["cash"] - t["upi"]
+        t["waiting"] = sum((r["amount"] for r in items if r["status"] == "PENDING"), 0)
+        return {k: f"{v:.2f}" for k, v in t.items()}
+    people: dict = {}
+    for r in rows:
+        people.setdefault(r.pop("received_by"), []).append(r)
+    return {"date": str(day or db.execute(text("select (now() at time zone 'Asia/Kolkata')::date")).scalar()), "totals": sums(rows),
+            "collectors": [{"name": items[0]["collected_by_name"], "totals": sums(items), "payments": items} for items in people.values()]}

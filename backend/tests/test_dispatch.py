@@ -55,7 +55,7 @@ def setup(client, world, agency):
     inv_b = bill(client, world, b, [L(p24, cases=3, pieces=4), L(p12, cases=2)])
     inv_b = bill(client, world, b, [L(p12, pieces=6)], pay=None) if False else inv_b
     inv_c = bill(client, world, c, [L(p12, pieces=30)])
-    client.post(f"{API}/invoices/{inv_b['id']}/payments", headers=H(client, world, "office"), json={"amount": inv_b["grandTotal"], "method": "UPI", "reference": "UPI4821907365"})
+    client.post(f"{API}/invoices/{inv_b['id']}/payments", headers=H(client, world, "office"), json={"amount": inv_b["grandTotal"], "method": "UPI", "reference": f"UPI{uuid.uuid4().hex[:12]}"})
     return dict(r1=r1, r2=r2, a=a, b=b, c=c, p24=p24, p12=p12, A=inv_a, B=inv_b, C=inv_c)
 
 

@@ -144,7 +144,7 @@ def test_g3_a_manual_invoice_has_no_order_moves_no_stock_and_can_be_dispatched(c
 def test_g3_a_direct_payment_on_a_manual_invoice_goes_through_the_invoices_router_today(client, world, agency):
     """RECORDED STATE: the Payments router is paused, but POST /invoices/{id}/payments (invoice:manage) still records a payment through payment_record. Pinned, not endorsed."""
     from app.api.v1 import payments as payments_api
-    assert payments_api.PAYMENTS_PAUSED is True
+    assert payments_api.PAYMENTS_PAUSED is False
     inv, _ = _manual_invoice(client, world, pay=100)
     paid = osql("select paid_total from v_invoice_payment_summary where invoice_id = :i", i=inv["id"])[0][0]
     assert float(paid) == 100.0

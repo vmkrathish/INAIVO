@@ -95,7 +95,7 @@ void main() {
     final s = srv(withCol(col(owed: '3000.00')));
     await openDialog(t, collector, s);
     await amount(t, '3000.01');
-    expect(find.textContaining('more than the ₹3,000.00 this customer owes'), findsOneWidget); expect(t.widget<FilledButton>(submit()).onPressed, isNull);
+    expect(find.textContaining('kept as credit for the next bill'), findsOneWidget); expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
     await amount(t, '1.234');
     expect(find.textContaining('at most 2 decimals'), findsOneWidget); expect(t.widget<FilledButton>(submit()).onPressed, isNull);
     await amount(t, '-5');                                                                    // the minus sign is not even typeable

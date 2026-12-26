@@ -138,7 +138,7 @@ def test_upi_needs_a_valid_reference_before_it_can_be_confirmed(client, world, a
 
 def test_office_flags_a_doubtful_reference_the_salesman_fixes_and_resubmits(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=1)])
-    pid = collect(client, world, i, "100", method="UPI", reference=UPI).json()["id"]
+    pid = collect(client, world, i, "100", method="UPI", reference=f"UPI{uuid.uuid4().hex[:12]}").json()["id"]
     assert act(client, world, pid, "submit", who="salesman").status_code == 200
     assert act(client, world, pid, "flag", reason="").status_code == 422
     f = act(client, world, pid, "flag", reason="Reference does not match the bank statement")
@@ -510,7 +510,7 @@ def test_only_the_original_collector_can_cancel_and_other_roles_cannot(client, w
 
 def test_a_collection_sent_back_by_the_office_can_be_cancelled_and_history_stays(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=1)])
-    pid = collect(client, world, i, "100", method="UPI", reference=UPI).json()["id"]
+    pid = collect(client, world, i, "100", method="UPI", reference=f"UPI{uuid.uuid4().hex[:12]}").json()["id"]
     assert act(client, world, pid, "submit", who="salesman").status_code == 200
     assert act(client, world, pid, "flag", reason="Reference looks wrong").status_code == 200
     assert act(client, world, pid, "cancel", who="salesman").status_code == 200

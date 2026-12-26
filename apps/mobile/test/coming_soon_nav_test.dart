@@ -65,13 +65,13 @@ void main() {
     }
   });
 
-  group('server that grants the modules: Deliveries and Settings are real, Payments stays paused', () {
+  group('server that grants the modules: Deliveries, Settings and Payments are real', () {
     for (final (role, d, s) in [('ADMIN', true, true), ('OFFICE_STAFF', true, true), ('SALESMAN', true, false), ('CUSTOMER', false, false)]) {
       testWidgets(role, (t) async {
         await open(t, who(role, current: true));
         if (d) { expect(find.text('Deliveries'), findsOneWidget); expect(soon('Deliveries'), isFalse); } else { expect(find.text('Deliveries'), findsNothing); }
         if (s) { expect(find.text('Settings'), findsOneWidget); expect(soon('Settings'), isFalse); } else { expect(find.text('Settings'), findsNothing); }
-        expect(find.text('Payments'), findsOneWidget); expect(soon('Payments'), isTrue);       // paused on purpose, whatever the server grants
+        expect(find.text('Payments'), findsOneWidget);
       });
     }
   });
@@ -94,10 +94,10 @@ void main() {
       await t.tap(find.text('Settings')); await t.pumpAndSettle();
       expect(find.text('REAL settings SCREEN'), findsOneWidget);
     });
-    testWidgets('Payments is paused even for an administrator who holds payment:read: Coming Soon, never the payments screen', (t) async {
+    testWidgets('Payments (granted): the real screen opens for an administrator', (t) async {
       await open(t, who('ADMIN', current: true), start: '/payments');
-      expect(find.byKey(const Key('coming-soon')), findsOneWidget);
-      expect(find.text('REAL payments SCREEN'), findsNothing);
+      expect(find.byKey(const Key('coming-soon')), findsNothing);
+      expect(find.text('REAL payments SCREEN'), findsOneWidget);
     });
     testWidgets('a role that never has the module is told it is not available (not Coming Soon)', (t) async {
       await open(t, who('CUSTOMER'), start: '/settings');
@@ -108,13 +108,13 @@ void main() {
     });
   });
 
-  test('the real router puts all three modules behind the same Coming Soon gate, and keeps Payments paused', () {
+  test('the real router puts all three modules behind the same Coming Soon gate, with Payments switched on', () {
     final r = File('lib/routing/router.dart').readAsStringSync();
     for (final m in ["module: 'Deliveries', perm: 'delivery:read', roles: deliveryRoles", "module: 'Settings', perm: 'settings:read', roles: settingsRoles",
         "module: 'Payments', perm: 'payment:read', roles: paymentRoles, paused: kPaymentsPaused"]) {
       expect(r, contains(m));
     }
     expect(r, contains("GoRoute(path: '/payments/:id', redirect: (_, __) => kPaymentsPaused ? '/' : null"));   // a payment record itself still cannot be opened while paused
-    expect(File('lib/features/payments/payments_pause.dart').readAsStringSync(), contains('const bool kPaymentsPaused = true;'));
+    expect(File('lib/features/payments/payments_pause.dart').readAsStringSync(), contains('const bool kPaymentsPaused = false;'));
   });
 }

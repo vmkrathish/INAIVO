@@ -13,7 +13,7 @@ def _payment_calls():
     """EVERY route of the payments router, with plausible bodies: the refusal must come before any validation or lookup."""
     reason = {"reason": "not allowed for salesman"}
     return [
-        ("get", "/payments", None), ("get", "/payments/counts", None), ("get", "/payments/reversals", None), ("get", f"/payments/{RID}", None),
+        ("get", "/payments", None), ("get", "/payments/counts", None), ("get", "/payments/daily", None), ("get", "/payments/reversals", None), ("get", f"/payments/{RID}", None),
         ("post", f"/invoices/{RID}/collections", {"amount": 1, "method": "CASH"}),
         ("post", f"/payments/{RID}/submit", None), ("post", f"/payments/{RID}/cancel", {}), ("patch", f"/payments/{RID}/reference", {"reference": "x"}),
         ("post", f"/payments/{RID}/verify", None), ("post", f"/payments/{RID}/reject", reason), ("post", f"/payments/{RID}/flag", reason),
@@ -30,15 +30,17 @@ def test_every_payment_route_is_covered_by_the_list():
     assert norm(declared) == norm(tested), (declared ^ tested)
 
 
-def test_a_salesman_cannot_use_any_payment_endpoint_while_payments_is_paused(client, world):
+def test_a_salesman_cannot_use_any_payment_endpoint_while_payments_is_paused(client, world, monkeypatch):
+    monkeypatch.setattr("app.api.v1.payments.PAYMENTS_PAUSED", True)
     for method, path, body in _payment_calls():
         r = getattr(client, method)(f"{API}{path}", headers=H(client, world, "salesman"), **({"json": body} if body is not None else {}))
         assert r.status_code == 403, (method, path, r.status_code)
         assert r.json().get("code") == "PAYMENTS_PAUSED", (method, path, r.text)
 
 
-def test_no_role_can_mutate_payments_while_payments_is_paused(client, world):
+def test_no_role_can_mutate_payments_while_payments_is_paused(client, world, monkeypatch):
     """Every mutation endpoint, every role: refused with PAYMENTS_PAUSED before any validation or lookup. Nothing is created or changed."""
+    monkeypatch.setattr("app.api.v1.payments.PAYMENTS_PAUSED", True)
     mutations = [c for c in _payment_calls() if c[0] != "get"]
     assert len(mutations) == 10, "a payment mutation endpoint was added or removed: extend _payment_calls"
     for who in ("admin", "office", "salesman", "cust_user1"):
@@ -51,7 +53,7 @@ def test_no_role_can_mutate_payments_while_payments_is_paused(client, world):
         assert r.status_code == 401, (method, path, r.status_code)
 
 
-def test_payment_reads_stay_open_to_admin_and_office_as_an_audit_view_and_closed_to_salesman(client, world):
+def test_payment_reads_stay_open_to_admin_and_office_as_an_audit_view_and_closed_to_salesman(client, world, monkeypatch):
     reads = [c for c in _payment_calls() if c[0] == "get"]
     for who in ("admin", "office"):
         for _, path, _b in reads:
@@ -60,6 +62,7 @@ def test_payment_reads_stay_open_to_admin_and_office_as_an_audit_view_and_closed
         assert client.get(f"{API}/payments", headers=H(client, world, who)).status_code == 200
         assert client.get(f"{API}/payments/counts", headers=H(client, world, who)).status_code == 200
         assert client.get(f"{API}/payments/reversals", headers=H(client, world, who)).status_code == 200
+    monkeypatch.setattr("app.api.v1.payments.PAYMENTS_PAUSED", True)
     for _, path, _b in reads:
         r = client.get(f"{API}{path}", headers=H(client, world, "salesman"))
         assert (r.status_code, r.json().get("code")) == (403, "PAYMENTS_PAUSED"), (path, r.text)

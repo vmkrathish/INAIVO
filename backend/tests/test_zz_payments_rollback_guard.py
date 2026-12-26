@@ -6,6 +6,8 @@ Every case that is ALLOWED to apply runs inside a transaction that is always rol
 import os
 import subprocess
 
+import uuid
+
 import pytest
 
 from tests.conftest import _owner, osql
@@ -82,10 +84,10 @@ def make_history(client, world, drinks):
     b = issued(client, world, [L(drinks["fanta"], cases=1)])
     assert pay(client, world, a, "300").status_code == 201
     assert pay(client, world, a, "100", method="UPI", reference="UPI4821907111").status_code == 201
-    p3 = collect(client, world, b, "150", method="UPI", reference=UPI, key="guard-key-3").json()["id"]
+    p3 = collect(client, world, b, "150", method="UPI", reference=f"UPI{uuid.uuid4().hex[:12]}", key="guard-key-3").json()["id"]
     assert act(client, world, p3, "submit", who="salesman").status_code == 200
     assert act(client, world, p3, "verify").status_code == 200
-    p4 = collect(client, world, b, "120", method="UPI", reference="UPI4821907399", key="guard-key-4").json()["id"]
+    p4 = collect(client, world, b, "120", method="UPI", reference=f"UPI{uuid.uuid4().hex[:12]}", key="guard-key-4").json()["id"]
     assert act(client, world, p4, "submit", who="salesman").status_code == 200
     assert act(client, world, p4, "flag", reason="Reference does not match the statement").status_code == 200
     collect(client, world, b, "80", key="guard-key-5")
