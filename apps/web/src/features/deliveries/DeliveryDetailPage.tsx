@@ -58,10 +58,13 @@ export function DeliveryDetailPage() {
         </dl></Card>
       </div>
       {d.collection && <Card><CardHead title="Money" sub="Payment is tracked separately from delivery" /><dl className="x-dl" aria-label="Money" style={{ margin: 0, padding: 16, display: "grid", gap: 8, gridTemplateColumns: "minmax(0, 1fr)" }}>
-        <Row k="Invoice total" v={money(d.collection.invoiceTotal)} /><Row k="Paid and verified" v={money(d.collection.paidTotal)} />
+        <Row k="Invoice amount (this bill)" v={money(d.collection.invoiceTotal)} /><Row k="Paid and verified" v={money(d.collection.paidTotal)} />
         {Number(d.collection.pendingTotal) > 0 && <Row k="Collected, awaiting verification" v={money(d.collection.pendingTotal)} />}
-        <Row k="Remaining on this invoice" v={money(d.collection.invoiceRemaining)} /><Row k="Payment status" v={PAY_STATUS_LABEL[d.collection.paymentStatus] ?? d.collection.paymentStatus} />
-        <Row k="This customer owes now" v={money(d.collection.customerOutstanding)} />
+        <Row k="Payment status" v={PAY_STATUS_LABEL[d.collection.paymentStatus] ?? d.collection.paymentStatus} />
+        <Row k="Pending on this bill" v={money(d.collection.invoiceRemaining)} />
+        <Row k="Previous outstanding" v={money(Math.max(Number(d.collection.customerOutstanding) - Number(d.collection.invoiceRemaining), 0).toFixed(2))} />
+        {Number(d.collection.position?.awaitingOffice ?? d.collection.pendingTotal) > 0 && <Row k="Collected, waiting for office" v={`- ${money(d.collection.position?.awaitingOffice ?? d.collection.pendingTotal)}`} />}
+        <Row k="Total to collect" v={<strong>{money(Math.max(Number(d.collection.customerOutstanding) - Number(d.collection.position?.awaitingOffice ?? d.collection.pendingTotal), 0).toFixed(2))}</strong>} />
       </dl>
       {d.collection.payments.length > 0 && <div style={{ padding: "0 16px 16px" }}><div className="muted small" style={{ marginBottom: 6 }}>Collections</div><ul style={{ margin: 0, paddingLeft: 18 }}>{d.collection.payments.map(p => <li key={p.id}>{money(p.amount)} · {PAY_METHOD_LABEL[p.method] ?? p.method} · {COLLECTION_STATUS_LABEL[p.status] ?? p.status}{p.reference ? ` · ref ${p.reference}` : ""}{p.collectedByName ? ` · ${p.collectedByName}` : ""}</li>)}</ul></div>}
       </Card>}

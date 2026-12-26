@@ -377,11 +377,26 @@ class _MoneyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pays = rows(c['payments']), pending = paise('${c['pendingTotal']}') ?? 0;
+    // Previous outstanding = what the shop owes on its other bills. Money already collected but not yet verified is not asked for again.
+    final owed = paise('${c['customerOutstanding']}') ?? 0, thisBill = paise('${c['invoiceRemaining']}') ?? 0;
+    final previous = owed > thisBill ? owed - thisBill : 0, waiting = paise('${(c['position'] as Map?)?['awaitingOffice'] ?? c['pendingTotal']}') ?? 0;
+    final toCollect = owed > waiting ? owed - waiting : 0;
+    String rs(int v) => money('${v ~/ 100}.${(v % 100).toString().padLeft(2, '0')}');
     return SectionCard(key: const Key('money'), title: 'Money', subtitle: 'Payment status is separate from delivery', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _kv('Invoice total', money(c['invoiceTotal'])), _kv('Paid and verified', money(c['paidTotal'])),
+      _kv('Invoice amount (this bill)', money(c['invoiceTotal'])), _kv('Paid and verified', money(c['paidTotal'])),
       if (pending > 0) _kv('Collected, awaiting verification', money(c['pendingTotal'])),
-      _kv('Remaining on this invoice', money(c['invoiceRemaining']), strong: true), _kv('Payment status', paymentStatusLabel['${c['paymentStatus']}'] ?? '${c['paymentStatus']}'),
-      _kv('This customer owes now', money(c['customerOutstanding']), strong: true),
+      _kv('Payment status', paymentStatusLabel['${c['paymentStatus']}'] ?? '${c['paymentStatus']}'),
+      const Divider(height: 20),
+      _kv('Pending on this bill', rs(thisBill)), _kv('Previous outstanding', rs(previous)),
+      if (waiting > 0) _kv('Collected, waiting for office', '- ${rs(waiting)}'),
+      Container(
+        key: const Key('total-to-collect'), margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: toCollect > 0 ? InaivoColors.brick.withValues(alpha: 0.08) : InaivoColors.inkMuted.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
+        child: Row(children: [
+          const Expanded(child: Text('Total to collect', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+          Text(rs(toCollect), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22, color: toCollect > 0 ? InaivoColors.brick : null)),
+        ]),
+      ),
       if (pays.isNotEmpty) ...[const Divider(height: 20), const Text('Collections', style: TextStyle(fontWeight: FontWeight.w700)),
         for (final p in pays) Padding(padding: const EdgeInsets.only(top: 8), child: Column(key: Key('collection-${p['id']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${money(p['amount'])} · ${payMethodLabel['${p['method']}'] ?? p['method']} · ${collectionStatusLabel['${p['status']}'] ?? p['status']}', style: const TextStyle(fontWeight: FontWeight.w700)),

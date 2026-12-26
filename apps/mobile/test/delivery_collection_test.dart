@@ -143,7 +143,7 @@ void main() {
     expect(find.byKey(const Key('money')), findsOneWidget);
     expect(find.text('Collected, awaiting verification'), findsOneWidget);
     expect(find.text('Unpaid'), findsOneWidget);                                             // nothing is verified yet, so the invoice is still unpaid
-    expect(find.text('This customer owes now'), findsOneWidget); expect(find.text('₹12,000.00'), findsOneWidget);
+    expect(find.text('Total to collect'), findsOneWidget); expect(find.text('Previous outstanding'), findsOneWidget); expect(find.text('₹2,000.00'), findsOneWidget); expect(find.text('₹5,000.00'), findsOneWidget);   // 12,000 owed, 7,000 already collected
     expect(find.text('₹7,000.00 · UPI · Awaiting verification'), findsOneWidget);
     expect(find.textContaining('ref UTR778899'), findsOneWidget);
     expect(find.text('Record outcome'), findsNothing);                                       // a delivered invoice cannot be completed again
@@ -154,7 +154,7 @@ void main() {
     final s = srv(withCol(col(paid: '10000.00', owed: '2000.00', payments: [pay]), status: 'DELIVERED', closedAt: '2026-12-09T05:00:00Z'));
     size(t, 420, 3400);
     await t.pumpWidget(host(const DeliveryDetailScreen(id: 'd1'), collector, s)); await t.pumpAndSettle();
-    expect(find.text('Paid'), findsOneWidget); expect(find.text('₹2,000.00'), findsOneWidget); expect(find.text('Collected, awaiting verification'), findsNothing);
+    expect(find.text('Paid'), findsOneWidget); expect(find.text('₹2,000.00'), findsNWidgets(2));   // previous outstanding and total to collect expect(find.text('Collected, awaiting verification'), findsNothing);
     expect(jsonEncode(s.calls.map((c) => c.path).toList()).contains('payments'), isFalse);   // Flutter reads the delivery only; no direct payment or database access
   });
 }

@@ -694,9 +694,11 @@ def vehicle_flow(db: Session, location_id: UUID, salesman_id: UUID) -> list[dict
     return out
 
 
-def my_movements(db: Session, principal: Principal, *, product_id: UUID | None, limit: int, offset: int) -> dict:
+def my_movements(db: Session, principal: Principal, *, product_id: UUID | None, limit: int, offset: int, vehicle_id: UUID | None = None) -> dict:
     """Movement history of the salesman's OWN vehicle only (never another vehicle, never the godown)."""
-    v = db.execute(text(_VEHICLE_SQL + " where a.salesman_id = :s order by v.vehicle_name limit 1"), {"s": principal.user_id}).mappings().first()
+    v = next((x for x in my_vehicles(db, principal) if vehicle_id is None or x["id"] == vehicle_id), None)
+    if vehicle_id is not None and v is None:
+        raise forbidden("That vehicle is not assigned to you")
     if v is None:
         return {"items": [], "total": 0}
     p = {"l": v["location_id"], "pr": product_id, "lim": limit, "off": offset}

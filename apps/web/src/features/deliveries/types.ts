@@ -23,7 +23,7 @@ export const Attempt = z.object({ id: Id, attemptNo: z.number().int(), outcome: 
   recordedByName: z.string().nullish(), lines: z.array(z.object({ itemId: Id, deliveredPieces: z.number().int(), returnedPieces: z.number().int(), stockPosted: z.boolean() })) });
 export const DEvent = z.object({ event: z.string(), fromStatus: z.string().nullish(), toStatus: z.string().nullish(), note: z.string().nullish(), createdAt: z.string(), byName: z.string().nullish() });
 export const Reminder = z.object({ sequence: z.number().int(), reminderType: z.string(), status: z.string(), sentAt: z.string().nullish(), acknowledgedAt: z.string().nullish(), acknowledgedByName: z.string().nullish() });
-export const Collection = z.object({ invoiceTotal: z.string(), paidTotal: z.string(), pendingTotal: z.string(), invoiceRemaining: z.string(), paymentStatus: z.string(), customerOutstanding: z.string(),
+export const Collection = z.object({ invoiceTotal: z.string(), paidTotal: z.string(), pendingTotal: z.string(), invoiceRemaining: z.string(), paymentStatus: z.string(), customerOutstanding: z.string(), position: z.object({ awaitingOffice: z.string() }).passthrough().optional(),
   payments: z.array(z.object({ id: Id, amount: z.string(), method: z.string(), status: z.string(), reference: z.string().nullish(), collectedByName: z.string().nullish(), recordedAt: z.string().nullish() })) });
 export type Collection = z.infer<typeof Collection>;
 export const PAY_STATUS_LABEL: Record<string, string> = { PAID: "Paid", PARTIALLY_PAID: "Partly paid", UNPAID: "Unpaid" };

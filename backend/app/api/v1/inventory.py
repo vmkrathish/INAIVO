@@ -217,9 +217,9 @@ def my_stock(vehicle_id: UUID | None = Query(default=None, alias="vehicleId"), s
 
 
 @router.get("/my-stock/movements")
-def my_movements(product_id: UUID | None = Query(default=None, alias="productId"), limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
+def my_movements(product_id: UUID | None = Query(default=None, alias="productId"), vehicle_id: UUID | None = Query(default=None, alias="vehicleId"), limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
                  principal: Principal = Depends(require("stock:mine")), db: Session = Depends(get_db)):
-    return out(svc.my_movements(db, principal, product_id=product_id, limit=limit, offset=offset))
+    return out(svc.my_movements(db, principal, product_id=product_id, limit=limit, offset=offset, vehicle_id=vehicle_id))
 
 
 @router.get("/availability")

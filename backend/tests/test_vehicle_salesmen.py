@@ -118,3 +118,19 @@ def test_two_shops_bills_on_one_dispatch_appear_once_each_under_that_vehicle(cli
     assert old[0]["bills"] == []
     other = history(client, world, new_vehicle(client, world), "office")
     assert other.status_code == 200 and other.json()["days"] == []
+
+
+def test_my_movement_history_opens_and_follows_the_chosen_vehicle(client, world):
+    second = new_vehicle(client, world)
+    assert put(client, world, second, [world.salesman]).status_code == 200
+    stocked(client, world, 100)
+    assert load_vehicle(client, world, "admin", pieces_cases=2, loose=1).status_code == 201
+    def moves(who="salesman", **params):
+        return client.get(f"{API}/my-stock/movements", headers=H(client, world, who), params=params)
+    first = moves(vehicleId=str(world.vehicle))
+    assert first.status_code == 200 and first.json()["total"] == 1, first.text
+    assert moves(vehicleId=second).json()["total"] == 0
+    assert moves().status_code == 200
+    stranger, _ = salesman(client, world)
+    assert moves(stranger).json() == {"items": [], "total": 0}
+    assert moves(stranger, vehicleId=str(world.vehicle)).status_code == 403

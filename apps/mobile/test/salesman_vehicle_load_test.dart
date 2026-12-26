@@ -53,4 +53,16 @@ void main() {
     expect(server.calls.where((c) => c.path == '/payments'), isEmpty);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets('my sales shows bill, collected and pending apart on a narrow phone', (t) async {
+    size(t, 360, 2000);
+    await t.pumpWidget(host(const MyStockScreen(), _sam, Server({
+      '/inventory/my-stock': _myStock, '/dispatches': {'items': <dynamic>[]}, '/sales': {'items': <dynamic>[], 'total': 0},
+      '/deliveries': {'items': [{'id': 'x1', 'shopName': 'A rather long shop name that has to wrap on a phone', 'invoiceNumber': 'SRS-26-12-2026-004', 'invoiceTotal': '123560.00', 'paidTotal': '500.00', 'collectedPending': '0.00', 'deliveredAt': '2026-12-26T17:57:00Z'}], 'total': 1},
+    })));
+    await t.pumpAndSettle();
+    await t.tap(find.text('My sales').first); await t.pumpAndSettle();
+    for (final word in ['Bill', 'Collected', 'Pending', 'Part paid', '₹1,23,560.00', '₹500.00', '₹1,23,060.00']) { expect(find.text(word), findsOneWidget, reason: word); }
+    expect(t.takeException(), isNull);
+  });
 }

@@ -241,16 +241,60 @@ class DeliveredList extends ConsumerWidget {
           num amt(Object? v) => num.tryParse('${v ?? ''}') ?? 0; // amounts arrive as text with paise
           final paid = amt(d['paidTotal']), waiting = amt(d['collectedPending']), total = amt(d['invoiceTotal']);
           final pending = total - paid - waiting;
+          if (!movements) return _SoldBill(d, total: total, collected: paid + waiting, pending: pending > 0 ? pending : 0);
           return RecordCard(
             title: s(d['shopName']),
             subtitle: '${s(d['invoiceNumber'], '')} · ${dateText(d['deliveredAt'] ?? d['closedAt'], time: true)}',
-            trailing: Text(movements ? '-${n(d['deliveredPieces'])} pcs' : money(d['invoiceTotal']), style: const TextStyle(fontWeight: FontWeight.w700)),
-            lines: [
-              if (!movements) 'Collected ${money((paid + waiting).toStringAsFixed(2))} · Pending ${money(pending > 0 ? pending.toStringAsFixed(2) : '0.00')}',
-            ],
+            trailing: Text('-${n(d['deliveredPieces'])} pcs', style: const TextStyle(fontWeight: FontWeight.w700)),
             onTap: () => context.push('/deliveries/${d['id']}'),
           );
         },
+      ),
+    );
+  }
+}
+
+/// A delivered bill in My sales: shop on top, then Bill, Collected and Pending side by side, each in its own colour.
+class _SoldBill extends StatelessWidget {
+  final Map<String, dynamic> d;
+  final num total, collected, pending;
+  const _SoldBill(this.d, {required this.total, required this.collected, required this.pending});
+
+  Widget _amount(String label, num value, Color color) => Expanded(child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.09), borderRadius: BorderRadius.circular(10)),
+        child: Column(children: [
+          Text(label, style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted)),
+          FittedBox(fit: BoxFit.scaleDown, child: Text(money(value.toStringAsFixed(2)), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: color))),
+        ]),
+      ));
+
+  @override
+  Widget build(BuildContext context) {
+    final extra = collected - total;
+    return Card(
+      key: ValueKey('sold-${d['id']}'),
+      margin: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => context.push('/deliveries/${d['id']}'),
+        child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text(s(d['shopName']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
+            const SizedBox(width: 8),
+            StatusChip(pending > 0 ? (collected > 0 ? 'Part paid' : 'Not paid') : 'Paid', tone: pending > 0 ? Tone.bad : Tone.good),
+          ]),
+          Text('${s(d['invoiceNumber'], '')} · ${dateText(d['deliveredAt'] ?? d['closedAt'], time: true)}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+          const SizedBox(height: 10),
+          Row(children: [
+            _amount('Bill', total, Theme.of(context).colorScheme.onSurface),
+            const SizedBox(width: 8),
+            _amount('Collected', collected, Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 8),
+            _amount('Pending', pending, pending > 0 ? InaivoColors.brick : InaivoColors.inkMuted),
+          ]),
+          if (extra > 0) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${money(extra.toStringAsFixed(2))} extra: for old bills or credit', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
+        ])),
       ),
     );
   }

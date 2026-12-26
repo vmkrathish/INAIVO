@@ -362,7 +362,7 @@ class _MyStockScreenState extends ConsumerState<MyStockScreen> {
         if (_tab == 'moves') const DeliveredList(movements: true),
         if (_tab == 'moves') const SizedBox(height: 14),
         if (_tab == 'moves') SectionCard(title: 'Movement history', subtitle: 'Every change to the stock on your vehicle, newest first', child: PagedList(
-          key: const ValueKey('my-moves'), path: '/inventory/my-stock/movements', emptyTitle: 'No movements yet',
+          key: ValueKey('my-moves-${v['id']}'), path: '/inventory/my-stock/movements', query: {'vehicleId': '${v['id']}'}, emptyTitle: 'No movements yet',
           itemBuilder: (c, r) => RecordCard(title: movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?), subtitle: s(r['productName']),
             trailing: Text('${n(r['quantityDeltaPieces']) > 0 ? '+' : ''}${n(r['quantityDeltaPieces'])}', style: const TextStyle(fontWeight: FontWeight.w700)), lines: [dateText(r['createdAt'], time: true)]))),
         if (_tab == 'bills') const DeliveredList(movements: false),
