@@ -116,11 +116,14 @@ def test_invalid_amounts_and_methods_are_refused_and_nothing_is_recorded(client,
     assert n_attempts(two["dA"]) == 0 and n_payments(two["A"]["id"]) == 0
 
 
-def test_a_upi_collection_needs_a_valid_reference_and_the_delivery_is_not_recorded_without_it(client, world, mine):
+def test_a_upi_collection_needs_no_transaction_id_but_a_typed_one_must_be_valid(client, world, mine):
     two = mine
-    r = complete(client, world, "salesman", two["dA"], "500.00", "UPI")
-    assert r.status_code in (400, 422) and "UPI" in r.text
+    bad = complete(client, world, "salesman", two["dA"], "500.00", "UPI", "ab")
+    assert bad.status_code in (400, 422)
     assert n_attempts(two["dA"]) == 0 and n_payments(two["A"]["id"]) == 0 and get(client, world, "salesman", two["dA"]).json()["status"] == "OUT_FOR_DELIVERY"
+    r = complete(client, world, "salesman", two["dA"], "500.00", "UPI")
+    assert r.status_code == 201, r.text
+    assert n_payments(two["A"]["id"]) == 1
 
 
 def test_more_than_the_customer_owes_is_accepted_and_waits_for_the_office(client, world, mine):

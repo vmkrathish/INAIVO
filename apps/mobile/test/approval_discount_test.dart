@@ -51,13 +51,15 @@ void main() {
     await t.enterText(field, '7.5');
     await settle(t);
     expect(percentPresets.where((n) => chip(t, n).selected), isEmpty);
-    for (final bad in ['101', '0', '-5', 'abc']) {
-      await t.enterText(field, bad);
+    for (final blocked in ['101', '15000', '-5', 'abc']) {   // never accepted into the field
+      await t.enterText(field, blocked);
       await settle(t);
-      expect(typedText(t), bad);
-      expect(t.widget<TextField>(field).decoration!.errorText, isNotNull, reason: bad);
-      expect(enabled(t), isFalse, reason: bad);
+      expect(typedText(t), '7.5', reason: blocked);
     }
+    await t.enterText(field, '0');
+    await settle(t);
+    expect(t.widget<TextField>(field).decoration!.errorText, isNotNull);
+    expect(enabled(t), isFalse);
     await t.enterText(field, '100');
     await settle(t);
     await t.tap(approveButton);
@@ -84,7 +86,8 @@ void main() {
     expect(enabled(t), isTrue);
     await t.enterText(field, '240.01');
     await settle(t);
-    expect(enabled(t), isFalse);
+    expect(typedText(t), '240', reason: 'above the gross bill is not accepted');
+    expect(enabled(t), isTrue);
     await t.tap(find.text('Percent (%)'));
     await settle(t);
     expect(typedText(t), '');

@@ -125,11 +125,10 @@ def test_upi_needs_a_valid_reference_before_it_can_be_confirmed(client, world, a
     assert pay(client, world, i, "100", method="UPI", reference="bad ref!!").status_code == 400
     assert pay(client, world, i, "100", method="UPI", reference=UPI).status_code == 201
     assert pay(client, world, i, "100", method="BANK_TRANSFER").status_code == 201             # only UPI makes the reference mandatory
-    # a salesman may record a UPI collection without a reference, but cannot submit it, and an invalid one is refused at entry
+    # a salesman needs no transaction ID to record or submit a UPI collection; one that is typed must still be valid
     c = collect(client, world, i, "50", method="UPI")
     assert c.status_code == 201
     pid = c.json()["id"]
-    assert act(client, world, pid, "submit", who="salesman").status_code == 400
     assert collect(client, world, i, "50", method="UPI", reference="x").status_code == 400
     r = client.patch(f"{API}/payments/{pid}/reference", headers=H(client, world, "salesman"), json={"reference": UPI})
     assert r.status_code == 200 and r.json()["reference"] == UPI

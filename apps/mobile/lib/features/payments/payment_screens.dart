@@ -218,11 +218,10 @@ class CollectionDialog extends ConsumerStatefulWidget {
   @override ConsumerState<CollectionDialog> createState() => _CollectionDialogState();
 }
 class _CollectionDialogState extends ConsumerState<CollectionDialog> {
-  late final _amount = TextEditingController(text: widget.outstanding ?? ''), _ref = TextEditingController();
+  late final _amount = TextEditingController(text: widget.outstanding ?? '');
   final _key = newKey(); String _method = 'CASH'; bool _busy = false;   // one key per dialog: a retry never records a second collection
-  @override void dispose() { _amount.dispose(); _ref.dispose(); super.dispose(); }
+  @override void dispose() { _amount.dispose(); super.dispose(); }
   bool get _amountOk => RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(_amount.text.trim()) && (double.tryParse(_amount.text.trim()) ?? 0) > 0;
-  bool get _refOk => _ref.text.trim().isEmpty || validUpiRef(_ref.text);
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Record collection'), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
     const Text('This stays pending and does not change the balance until the office verifies it.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
@@ -231,19 +230,16 @@ class _CollectionDialogState extends ConsumerState<CollectionDialog> {
       decoration: deco('Amount collected', prefix: '₹ ').copyWith(errorText: _amount.text.isNotEmpty && !_amountOk ? 'Enter an amount with at most 2 decimals' : null)),
     const SizedBox(height: 12),
     DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: const [DropdownMenuItem(value: 'CASH', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI'))], onChanged: (v) => setState(() => _method = v ?? 'CASH')),
-    if (_method == 'UPI') ...[const SizedBox(height: 12), TextField(key: const Key('collect-ref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),
-      decoration: deco('UPI transaction reference', help: 'Needed before you can submit it for verification.').copyWith(errorText: !_refOk ? '6-40 letters or digits (. _ @ / - allowed)' : null))],
   ]), actions: [
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
-    FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _amountOk && _refOk && !_busy ? () async {
+    FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _amountOk && !_busy ? () async {
       setState(() => _busy = true);
       final api = ref.read(apiProvider);
-      final ready = _method == 'CASH' || _ref.text.trim().isNotEmpty;
       final ok = await runAction(context, () async {
         final made = await api.postWith('/invoices/${widget.invoiceId}/collections',
-          {'amount': _amount.text.trim(), 'method': _method, if (_method == 'UPI' && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()}, headers: {'Idempotency-Key': _key});
-        if (ready && made is Map && made['id'] != null) await api.post('/payments/${made['id']}/submit', null);
-      }, success: ready ? 'Money recorded and sent to the office to verify.' : 'Collection recorded. Submit it for verification from Payments.');
+          {'amount': _amount.text.trim(), 'method': _method}, headers: {'Idempotency-Key': _key});
+        if (made is Map && made['id'] != null) await api.post('/payments/${made['id']}/submit', null);
+      }, success: 'Money recorded and sent to the office to verify.');
       if (!context.mounted) return;
       if (ok) { Navigator.pop(context, true); } else { setState(() => _busy = false); }
     } : null, child: Text(_busy ? 'Saving…' : 'Record collection')),

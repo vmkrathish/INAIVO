@@ -168,7 +168,7 @@ class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
       const Text('Overall bill discount', style: TextStyle(fontWeight: FontWeight.w700)),
       if (_was != null && _asked0 == null) Text('The replaced order ${s(o['replacesOrderNumber'], '')} had ${_was['type'] == null ? 'no discount' : _was['type'] == 'PERCENT' ? 'a ${_was['value']}% discount' : 'a discount of ${money(_was['value'])}'}.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 6),
-      ChoiceRow(options: [if (!hasDefault || admin) ('NONE', 'No discount'), if (hasDefault) ('DEFAULT', 'Customer default'), ('PERCENT', 'Percent (%)'), ('FIXED', 'Fixed amount (₹)')], value: _mode,
+      ChoiceRow(options: [if (!hasDefault || admin) ('NONE', 'No discount'), if (hasDefault) ('DEFAULT', 'Customer default (${o['defaultDiscountType'] == 'PERCENT' ? '${'${o['defaultDiscountValue']}'.replaceFirst(RegExp(r'\.?0+$'), '')}%' : money(o['defaultDiscountValue'])})'), ('PERCENT', 'Percent (%)'), ('FIXED', 'Fixed amount (₹)')], value: _mode,
           onChanged: (v) { if (v == null || v == _mode) return; setState(() { _mode = v; _value.clear(); _error = null; _preview = null; _previewError = null; }); _load(); }),
       if (_typed) Padding(padding: const EdgeInsets.only(top: 12), child: DiscountInput(kind: _mode, controller: _value, gross: _gross, error: _invalid,
           onTyped: (_) { setState(() { _preview = null; _error = null; }); _wait?.cancel(); _wait = Timer(const Duration(milliseconds: 350), _load); },

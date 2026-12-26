@@ -11,6 +11,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'phone_dial.dart';
+import '../users/discount_policy_card.dart';
 
 /// Turns a failed Customers request into something the person can act on (same wording and rules as the web app's customerError):
 ///  - code NOT_FOUND  -> the customer does not exist, or is not on a route this person may see;
@@ -570,6 +571,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (!active) Padding(padding: const EdgeInsets.only(bottom: 12), child: InfoBanner(tone: Tone.wait, text: 'This customer is ${s(u['status'], '').toLowerCase()}. They cannot sign in, and the account stays in history.')),
             SectionCard(title: 'Customer identity', child: _IdentityGrid(u)),
+            if (staff && canEdit && u['userId'] != null) ...[const SizedBox(height: 16), DiscountPolicyCard(userId: '${u['userId']}')],
             if (staff) ...[const SizedBox(height: 16), _Financials(id: widget.id), const SizedBox(height: 16), _Outstanding(id: widget.id)],
             const SizedBox(height: 16),
             SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

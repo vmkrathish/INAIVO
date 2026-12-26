@@ -20,7 +20,6 @@ const deliveryEventLabel = {
 const collectionStatusLabel = {'PENDING': 'Awaiting verification', 'CONFIRMED': 'Verified', 'REJECTED': 'Rejected', 'REVERSED': 'Reversed', 'CANCELLED': 'Cancelled', 'FAILED': 'Failed'};
 const payMethodLabel = {'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
 const paymentStatusLabel = {'UNPAID': 'Unpaid', 'PARTIALLY_PAID': 'Partially paid', 'PAID': 'Paid'};
-final _upiRef = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._@/-]{5,39}$');
 /// Rupees as whole paise, so a typed amount is compared exactly. Null when the text is not an amount with at most two decimals.
 int? paise(String? t) {
   final m = RegExp(r'^(\d{1,8})(?:\.(\d{1,2}))?$').firstMatch((t ?? '').trim());
@@ -299,8 +298,7 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
     final older = paise('${pos['olderDue']}') ?? 0, waiting = paise('${pos['awaitingOffice']}') ?? 0, credit = paise('${pos['credit']}') ?? 0;
     return [if (older > 0) 'Old bills pending ${_rs(older)}', if (waiting > 0) '${_rs(waiting)} already waiting for the office', if (credit > 0) 'Shop has ${_rs(credit)} credit'].join(' · ');
   }
-  String? get _refError => !_collects || _paid <= 0 || _method != 'UPI' ? null : (_upiRef.hasMatch(_ref.text.trim()) ? null : 'Enter the UPI transaction ID (6-40 letters or digits)');
-  bool get _collectOk => !_collects || (_amountError == null && _refError == null);
+  bool get _collectOk => !_collects || _amountError == null;
   bool get _reasonOk => _outcome == 'DELIVERED' || _reason.text.trim().length >= 3;
   bool get _ready => !_busy && _reasonOk && !_over && !(_outcome == 'DELIVERED' && _lines.any((i) => _cap(i) < n(i['outstandingPieces']))) && (_outcome != 'PARTIAL' || _any) && _collectOk;
   @override
@@ -336,8 +334,8 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
         const SizedBox(height: 10),
         SegmentedButton<String>(key: const Key('method'), showSelectedIcon: false, segments: const [ButtonSegment(value: 'CASH', label: Text('Cash')), ButtonSegment(value: 'UPI', label: Text('UPI')), ButtonSegment(value: 'BANK_TRANSFER', label: Text('Bank'))],
           selected: {_method}, onSelectionChanged: (v) => setState(() => _method = v.first)),
-        if (_method != 'CASH') ...[const SizedBox(height: 10), TextField(key: const Key('payref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),
-          decoration: deco(_method == 'UPI' ? 'UPI transaction ID' : 'Bank reference (optional)').copyWith(errorText: _refError))],
+        if (_method == 'BANK_TRANSFER') ...[const SizedBox(height: 10), TextField(key: const Key('payref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),
+          decoration: deco('Bank reference (optional)'))],
         const Text('This is recorded for the office to verify. The customer\'s balance changes once the office verifies it.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
       ],
     ],
@@ -352,7 +350,7 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
         'lines': _outcome == 'PARTIAL' ? [for (final i in _lines) if (_num(_delivered['${i['id']}']) + _num(_returned['${i['id']}']) > 0) {'itemId': i['id'], 'delivered': _num(_delivered['${i['id']}']), 'returned': _num(_returned['${i['id']}'])}] : [],
       };
       final amt = _collects ? _paid : 0;
-      final complete = {'amount': '${amt ~/ 100}.${(amt % 100).toString().padLeft(2, '0')}', if (amt > 0) 'method': _method, if (amt > 0 && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()};
+      final complete = {'amount': '${amt ~/ 100}.${(amt % 100).toString().padLeft(2, '0')}', if (amt > 0) 'method': _method, if (amt > 0 && _method == 'BANK_TRANSFER' && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()};
       final ok = await runAction(context, () => _collects
           ? ref.read(apiProvider).postWith('/deliveries/${widget.delivery['id']}/complete', complete, headers: {'Idempotency-Key': _key})     // one action: the delivery and the money, or neither
           : ref.read(apiProvider).postWith('/deliveries/${widget.delivery['id']}/attempts', body, headers: {'Idempotency-Key': _key}),

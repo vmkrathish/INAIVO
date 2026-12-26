@@ -48,7 +48,7 @@ void main() {
     for (final bad in ['', ' ', '-5', '1.234', 'abc', '1,000', '1e3', '123456789']) { expect(paise(bad), isNull, reason: bad); }
   });
 
-  testWidgets('salesman: Delivered Successfully with a partial UPI collection sends ONE request with the key, amount, mode and reference', (t) async {
+  testWidgets('salesman: Delivered Successfully with a partial UPI collection sends ONE request with the key, amount and mode', (t) async {
     final s = srv(withCol(col()));
     await openDialog(t, collector, s);
     expect(find.text('Amount Collected (₹)'), findsOneWidget); expect(find.text('Delivered Successfully'), findsOneWidget);
@@ -56,13 +56,11 @@ void main() {
     await amount(t, '7000');
     expect(find.byKey(const Key('method')), findsOneWidget);
     await t.tap(find.text('UPI')); await t.pumpAndSettle();
-    expect(t.widget<FilledButton>(submit()).onPressed, isNull);                         // a UPI collection needs its transaction ID
-    expect(find.text('Enter the UPI transaction ID (6-40 letters or digits)'), findsOneWidget);
-    await t.enterText(find.byKey(const Key('payref')), 'UTR778899'); await t.pumpAndSettle();
+    expect(find.byKey(const Key('payref')), findsNothing);                                // UPI: no transaction ID is asked for
     expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
     await t.tap(submit()); await t.pumpAndSettle();
     final p = s.posts('/deliveries/d1/complete').toList(); expect(p, hasLength(1));
-    expect(p.first.data, {'amount': '7000.00', 'method': 'UPI', 'reference': 'UTR778899'});
+    expect(p.first.data, {'amount': '7000.00', 'method': 'UPI'});
     expect((p.first.headers['Idempotency-Key'] as String).length, greaterThan(8));
     expect(s.posts('/deliveries/d1/attempts'), isEmpty);                                 // never the old path for a salesman who collects
     expect(find.textContaining('sent to the office to verify'), findsOneWidget);

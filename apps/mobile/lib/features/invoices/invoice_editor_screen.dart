@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../orders/discount_input.dart' show DiscountLimit;
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../design/tokens.g.dart';
@@ -233,7 +234,7 @@ class _EditorState extends ConsumerState<InvoiceEditorScreen> {
         onChanged: (v) => setState(() { _discType = v ?? 'NONE'; _discDirty = true; _touched = true; })),
       if (_discType != 'NONE') ...[
         const SizedBox(height: 10),
-        TextField(key: const Key('discount-value'), controller: _discValue, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]'))],
+        TextField(key: const Key('discount-value'), controller: _discValue, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [DiscountLimit(_discType == 'PERCENT' ? 100 : _estSubtotalPaise > 0 ? _estSubtotalPaise / 100 : 99999999.99)],
           onChanged: (_) => setState(() { _discDirty = true; _touched = true; }), decoration: deco(_discType == 'PERCENT' ? 'Percentage off (%)' : 'Amount off (₹)').copyWith(errorText: err, errorMaxLines: 3)),
         const SizedBox(height: 10),
         TextField(key: const Key('discount-reason'), controller: _discReason, maxLength: 300, onChanged: (_) => setState(() { _discDirty = true; _touched = true; }), decoration: deco('Reason or remarks', help: 'Optional, e.g. festival offer.')),

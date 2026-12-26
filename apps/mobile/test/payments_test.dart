@@ -98,26 +98,15 @@ void main() {
     await t.pumpWidget(host(const PaymentDetailScreen(id: 'p1'), customer, srv(p))); await t.pumpAndSettle();
     expect(find.text('Verify'), findsNothing); expect(find.text('Request reversal'), findsNothing); expect(find.text('Collected by'), findsNothing); expect(find.text('History'), findsNothing); expect(find.text('Applied to invoices'), findsOneWidget);
   });
-  testWidgets('collection dialog: UPI needs a valid reference and sends an idempotency key', (t) async {
+  testWidgets('collection dialog: UPI needs no transaction ID and sends an idempotency key', (t) async {
     size(t, 420, 3000); final s = srv(pay());
     await t.pumpWidget(host(Builder(builder: (c) => TextButton(onPressed: () => showDialog<bool>(context: c, builder: (_) => const CollectionDialog(invoiceId: 'i1', outstanding: '500.00')), child: const Text('open'))), salesman, s)); await t.pumpAndSettle();
     await t.tap(find.text('open')); await t.pumpAndSettle();
     await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle(); await t.tap(find.text('UPI').last); await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('collect-ref')), 'abc'); await t.pump();
-    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record collection')).onPressed, isNull);
-    await t.enterText(find.byKey(const Key('collect-ref')), 'UTR987654'); await t.pump();
+    expect(find.byKey(const Key('collect-ref')), findsNothing);
     await t.tap(find.widgetWithText(FilledButton, 'Record collection')); await t.pumpAndSettle();
     final c = s.posts('/invoices/i1/collections').single;
-    expect(c.data, {'amount': '500.00', 'method': 'UPI', 'reference': 'UTR987654'}); expect(c.headers['Idempotency-Key'], isNotEmpty);
-  });
-  testWidgets('regression: an invalid UPI reference shows the reference error and never an amount error (salesman dialog)', (t) async {
-    size(t, 420, 3000);
-    await t.pumpWidget(host(Builder(builder: (c) => TextButton(onPressed: () => showDialog<bool>(context: c, builder: (_) => const CollectionDialog(invoiceId: 'i1', outstanding: '500.00')), child: const Text('open'))), salesman, srv(pay()))); await t.pumpAndSettle();
-    await t.tap(find.text('open')); await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('collect-amount')), '100'); await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle(); await t.tap(find.text('UPI').last); await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('collect-ref')), 'ab'); await t.pump();
-    expect(find.text('6-40 letters or digits (. _ @ / - allowed)'), findsOneWidget); expect(find.text('Enter an amount with at most 2 decimals'), findsNothing);
-    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record collection')).onPressed, isNull);
+    expect(c.data, {'amount': '500.00', 'method': 'UPI'}); expect(c.headers['Idempotency-Key'], isNotEmpty);
   });
   testWidgets('regression: the same holds in the office "Record payment" dialog, and a bad amount still reports itself', (t) async {
     size(t, 420, 3000);

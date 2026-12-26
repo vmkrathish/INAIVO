@@ -16,7 +16,6 @@ import '../shell/app_shell.dart' show roleLabel;
 import '../catalogue/product_kit.dart' show InfoGroup;
 import '../customers/customers_screen.dart' show PhoneValue;
 import '../dashboard/dash_kit.dart' show DashTone;
-import 'discount_policy_card.dart';
 import 'users_screen.dart' show usersProvider;
 
 final userDetailProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/users/$id'));
@@ -125,7 +124,6 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
             ('Shop name', txt(c['shopName'], empty: 'Not provided')), ('Owner', txt(c['ownerName'], empty: 'Not provided')), ('GSTIN', txt(c['gstin'], empty: 'Not provided')),
             ('Address', txt(addr, empty: 'Not provided')), ('Route', txt(c['routeName'], empty: 'Not assigned')), ('Credit limit', txt(money(c['creditLimit']))),
           ]));
-          if (me.role == 'ADMIN' || me.role == 'OFFICE_STAFF') cards.add(DiscountPolicyCard(userId: u['id'] as String));
           final lat = (c['latitude'] as num?)?.toDouble(), lng = (c['longitude'] as num?)?.toDouble();
           if (shopMaps || lat != null) { cards.add(SectionCard(title: 'Shop location', subtitle: lat != null ? 'Saved map pin' : null,
             trailing: canEdit ? TextButton(onPressed: () => context.go('/users/${u['id']}/edit'), child: Text(lat != null ? 'Change' : 'Add')) : null,
