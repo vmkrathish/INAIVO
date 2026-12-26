@@ -131,5 +131,5 @@ def test_a_json_null_means_not_set_and_the_default_applies(client, world):
 
 def test_values_the_documents_do_not_decide_are_flagged_proposed_and_nothing_else_is(client, world):
     items = by_key(client.get(f"{API}/settings", headers=H(client, world, "office")).json())
-    assert {k for k, i in items.items() if i["proposed"]} == {"reminders.working_days"}   # quiet hours are confirmed
+    assert {k for k, i in items.items() if i["proposed"]} == set()   # quiet hours and working days are confirmed
     assert items["agency.timezone"]["proposed"] is False and items["delivery.max_attempts"]["proposed"] is False

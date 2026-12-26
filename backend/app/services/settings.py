@@ -22,7 +22,7 @@ _TIME = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 # key -> (group, label, help, kind, default, min, max, applied)   applied=False: stored and validated, but not enforced anywhere yet
 REGISTRY: dict[str, dict] = {}
 # Values the project documents do not decide (open question #12 in the Master Memory Capsule): they work, but the screens must show them as PROPOSED until the owner confirms them.
-PROPOSED = {"reminders.working_days"}   # quiet hours (21:00-08:00) were confirmed by the owner on 26-12-2026
+PROPOSED: set[str] = set()   # quiet hours (21:00-08:00) and working days (Monday-Saturday) were confirmed by the owner on 26-12-2026
 
 
 def _reg(key, group, label, help_, kind, default, lo=None, hi=None, applied=True):
@@ -36,7 +36,7 @@ _reg("reminders.interval_hours", "Reminders", "Hours between reminders", "After 
 _reg("reminders.max_repeats", "Reminders", "Most reminders per delivery", "Reminders stop after this many.", "int", 20, 1, 200)
 _reg("reminders.quiet_start", "Reminders", "Quiet hours start", "No reminder is created from this time (HH:MM, agency time zone).", "time", "21:00")
 _reg("reminders.quiet_end", "Reminders", "Quiet hours end", "Reminders can be created again from this time.", "time", "08:00")
-_reg("reminders.working_days", "Reminders", "Working days", "Reminders are created only on these days (1 = Monday ... 7 = Sunday). PROPOSED default, awaiting the owner's decision: the requirements leave weekends and holidays open.", "days", [1, 2, 3, 4, 5, 6])
+_reg("reminders.working_days", "Reminders", "Working days", "Reminders are created only on these days (1 = Monday ... 7 = Sunday).", "days", [1, 2, 3, 4, 5, 6])
 _reg("notifications.delivery_failed", "Notifications", "Notify the office of failed attempts", "In-app notification to admin and office staff. The delivery history is always kept.", "bool", True)
 _reg("notifications.delivery_review", "Notifications", "Notify the office when a delivery needs review", "In-app notification when all attempts are used.", "bool", True)
 _reg("notifications.delivery_reminder", "Notifications", "Send delivery reminders", "Turn off to stop the in-app reminder notifications (the reminder check still records its state).", "bool", True)
