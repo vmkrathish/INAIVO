@@ -35,4 +35,4 @@ def reset_overview(principal: Principal = Depends(require("settings:write")), db
 @router.post("/data-reset")
 def reset_records(body: DataResetIn, principal: Principal = Depends(require("settings:write")), db: Session = Depends(get_db)):
     """Removes business records for good. The administrator's own password and a reason are required."""
-    return data_reset.reset(db, principal, body.password, body.reason, body.godown_stock == "ZERO")
+    return data_reset.reset(db, principal, body.password, body.reason, body.godown_stock == "ZERO", body.parts)

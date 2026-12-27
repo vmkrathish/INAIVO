@@ -15,3 +15,4 @@ class DataResetIn(CamelModel):
     password: str = Field(min_length=1, max_length=200)
     reason: str = Field(min_length=10, max_length=500)
     godown_stock: Literal["KEEP", "ZERO"] = "KEEP"
+    parts: list[Literal["SALES", "PAYMENTS", "VEHICLE", "CLOSINGS", "INWARD", "HISTORY", "GODOWN", "NOTIFICATIONS"]] | None = Field(default=None, min_length=1, max_length=8)

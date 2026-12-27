@@ -12,7 +12,8 @@ from app.security.principal import Principal
 _MAX_WRONG = 5        # wrong passwords per administrator in 15 minutes
 
 _COUNTS = (("orders", "orders"), ("invoices", "invoices"), ("payments", "payments"), ("deliveries", "deliveries"), ("dispatches", "route_dispatches"),
-           ("vehicleLoads", "vehicle_loads"), ("vehicleClosings", "vehicle_closings"), ("stockInwards", "stock_inwards"))
+           ("vehicleLoads", "vehicle_loads"), ("vehicleClosings", "vehicle_closings"), ("stockInwards", "stock_inwards"),
+           ("notifications", "notifications"), ("stockHistory", "stock_movements"))
 
 
 def _admin(principal: Principal) -> None:
@@ -24,14 +25,17 @@ def overview(db: Session, principal: Principal) -> dict:
     _admin(principal)
     ready = db.execute(text("select to_regprocedure('public.data_reset(text,boolean)') is not null")).scalar()
     counts = {k: db.execute(text(f"select count(*) from {t}")).scalar() for k, t in _COUNTS}
+    for key, where in (("godownPieces", "l.vehicle_id is null"), ("vehiclePieces", "l.vehicle_id is not null")):
+        counts[key] = int(db.execute(text(f"select coalesce(sum(b.quantity_pieces), 0) from stock_balances b join stock_locations l on l.id = b.stock_location_id where {where}")).scalar())
     history = []
     if ready:
-        history = [{"at": r.created_at, "by": r.actor_name, "reason": r.reason, "godownStock": r.godown_stock}
-                   for r in db.execute(text("select created_at, actor_name, reason, godown_stock from data_reset_log order by created_at desc limit 20"))]
-    return {"ready": bool(ready), "counts": counts, "history": history}
+        history = [{"at": r.created_at, "by": r.actor_name, "reason": r.reason, "godownStock": r.godown_stock, "parts": r.parts}
+                   for r in db.execute(text("select created_at, actor_name, reason, godown_stock, removed->'parts' as parts from data_reset_log order by created_at desc limit 20"))]
+    partial = db.execute(text("select to_regprocedure('public.data_reset_parts(text,text[])') is not null")).scalar()
+    return {"ready": bool(ready), "partial": bool(partial), "counts": counts, "history": history}
 
 
-def reset(db: Session, principal: Principal, password: str, reason: str, zero_godown: bool) -> dict:
+def reset(db: Session, principal: Principal, password: str, reason: str, zero_godown: bool, parts: list[str] | None = None) -> dict:
     _admin(principal)
     if len(reason.strip()) < 10:
         raise bad_request("REASON_REQUIRED", "Write the reason in at least 10 characters")
@@ -45,7 +49,10 @@ def reset(db: Session, principal: Principal, password: str, reason: str, zero_go
         db.commit()
         raise bad_request("WRONG_PASSWORD", "That password is not correct. Nothing was removed.")
     try:
-        removed = db.execute(text("select data_reset(:r, :z)"), {"r": reason.strip(), "z": zero_godown}).scalar_one()
+        if parts is None:   # an app from before the choices existed: everything
+            removed = db.execute(text("select data_reset(:r, :z)"), {"r": reason.strip(), "z": zero_godown}).scalar_one()
+        else:
+            removed = db.execute(text("select data_reset_parts(:r, cast(:p as text[]))"), {"r": reason.strip(), "p": parts}).scalar_one()
         db.commit()
     except DBAPIError as e:
         db.rollback()
