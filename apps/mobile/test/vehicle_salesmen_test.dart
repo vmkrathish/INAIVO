@@ -31,6 +31,10 @@ void main() {
     final put = server.calls.lastWhere((c) => c.method == 'PUT');
     expect(put.path, '/inventory/vehicles/v1/salesmen');
     expect(Set.of((put.data as Map)['salesmanIds'] as List), {'s1', 's3'});
+    // after saving: success message, no error message, and the list is read again
+    expect(find.text('Assignment saved.'), findsOneWidget);
+    expect(find.textContaining('Something went wrong'), findsNothing);
+    expect(server.calls.where((c) => c.method == 'GET' && c.path == '/inventory/vehicles').length, greaterThan(1));
   });
 
   testWidgets('history: unavailable figures say so (not zero), shop bills expand, no amounts', (t) async {

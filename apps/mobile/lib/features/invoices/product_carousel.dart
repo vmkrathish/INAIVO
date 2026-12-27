@@ -156,7 +156,7 @@ class _ProductCarouselState extends ConsumerState<ProductCarousel> {
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: picked ? InaivoColors.forest : InaivoColors.line, width: picked ? 2 : 1)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          StoredImage(fileId: h['imageFileId'] as String?, name: s(h['name']), size: 44, viewable: false), const SizedBox(width: 10),
+          StoredImage(fileId: h['imageFileId'] as String?, name: s(h['name']), size: 44), const SizedBox(width: 10),
           Expanded(child: ConstrainedBox(constraints: BoxConstraints(minHeight: scale.scale(14) * 2.7), child: Text(s(h['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, height: 1.3)))),
         ]),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

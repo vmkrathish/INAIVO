@@ -60,7 +60,7 @@ class _PickerState extends ConsumerState<InwardProductPicker> {
         SearchField(hint: 'Search products by name or code', onChanged: (t) => setState(() { _q = t; _f = _go(t); })),
         Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(count == 0 ? 'No products selected' : '$count selected', key: const Key('picker-count'), style: TextStyle(color: count == 0 ? InaivoColors.inkMuted : DashTone.green.fg, fontWeight: FontWeight.w600, fontSize: 13))),
         Expanded(child: FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
-          if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go(_q)));
+          if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _go(_q); }));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           if (snap.data!.isEmpty) return const EmptyState(title: 'No product matches');
           return ListView.separated(itemCount: snap.data!.length, separatorBuilder: (_, __) => const SizedBox(height: 6), itemBuilder: (_, i) {

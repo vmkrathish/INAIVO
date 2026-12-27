@@ -20,7 +20,7 @@ class QuantityCard extends StatelessWidget {
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: error != null ? InaivoColors.brick : InaivoColors.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          StoredImage(fileId: imageFileId, name: name, size: 48, viewable: false, neutralPlaceholder: true), const SizedBox(width: 10),
+          StoredImage(fileId: imageFileId, name: name, size: 48, neutralPlaceholder: true), const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
             Text(facts, style: muted),

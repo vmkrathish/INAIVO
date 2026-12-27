@@ -45,7 +45,7 @@ class _ProductSheetState extends ConsumerState<_ProductSheet> {
     SearchField(hint: 'Search products by name or code', onChanged: (t) => setState(() { _q = t; _f = _go(t); })),
     const SizedBox(height: 8),
     Expanded(child: FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
-      if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go(_q)));
+      if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _go(_q); }));
       if (!snap.hasData) return const Center(child: CircularProgressIndicator());
       if (snap.data!.isEmpty) return const EmptyState(title: 'No product matches');
       return ListView(children: [for (final p in snap.data!) ListTile(title: Text(s(p['name'])), subtitle: Text('${s(p['productCode'])} · ${p['piecesPerCase'] ?? 1} per case'), onTap: () => Navigator.pop(context, p))]);

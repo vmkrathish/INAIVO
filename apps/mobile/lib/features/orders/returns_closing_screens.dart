@@ -7,6 +7,8 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 
+export 'closing_screens.dart';   // daily closing lives in its own file
+
 const _outcomeLabel = {'RESTOCK': 'Good: back to stock', 'DAMAGED': 'Damaged', 'REJECTED': 'Rejected', 'PENDING_INSPECTION': 'Needs inspection'};
 String signed(int v) => v > 0 ? '+$v' : '$v';
 
@@ -63,7 +65,7 @@ class _ReturnDialogState extends ConsumerState<_ReturnDialog> {
     if (manage) { _locs ??= ref.read(apiProvider).list('/inventory/locations'); }
     return FutureBuilder<Json>(future: _f, builder: (c, snap) {
       if (snap.hasError) return AlertDialog(content: ErrorPanel(snap.error!), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))]);
-      if (!snap.hasData) return const AlertDialog(content: SizedBox(height: 120, child: LoadingPanel()));
+      if (!snap.hasData) return const AlertDialog(content: SizedBox(height: 220, child: LoadingPanel()));
       final r = snap.data!, items = rows(r['items']), todo = items.where((i) => i['outcome'] == null || i['outcome'] == 'PENDING_INSPECTION').toList();
       return AlertDialog(title: Text('Return ${s(r['returnNumber'])}'), scrollable: true, content: SizedBox(width: 460, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [chip(r['status'] as String?), Text('${s(r['shopName'])} · ${s(r['orderNumber'], 'no order')} · ${dateText(r['requestedAt'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))]),
@@ -124,99 +126,4 @@ class _NewReturnState extends ConsumerState<_NewReturn> {
     }),
     if (_error != null && _eligible == null) Text(_error!, style: const TextStyle(color: InaivoColors.brick)),
   ])), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel'))]);
-}
-
-// ---------------------------------------------------------------- Daily closing
-class ClosingScreen extends ConsumerStatefulWidget {
-  const ClosingScreen({super.key});
-  @override ConsumerState<ClosingScreen> createState() => _ClosingState();
-}
-class _ClosingState extends ConsumerState<ClosingScreen> {
-  String _tab = 'OPEN'; int _gen = 0;
-  @override
-  Widget build(BuildContext context) {
-    final submit = canDo(ref, 'closing:submit'), review = canDo(ref, 'closing:review');
-    final status = _tab == 'OPEN' ? 'SUBMITTED' : _tab == 'ALL' ? null : _tab;
-    return PageScaffold(title: review ? 'Vehicle closings' : 'Daily closing', subtitle: review ? "Compare each vehicle's count with the books. A difference becomes an adjustment that an administrator approves; stock never changes here." : 'Count what is left on your vehicle at the end of the day.',
-      actions: [if (submit) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () async { final ok = await showDialog<bool>(context: context, builder: (_) => const _CountDialog()); if (ok == true) setState(() => _gen++); }, icon: const Icon(Icons.check), label: const Text("Start today's count"))],
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ChoiceRow(options: review ? const [('OPEN', 'To review'), ('REVIEWED', 'Reviewed'), ('REJECTED', 'Sent back'), ('ALL', 'All')] : const [('ALL', 'All'), ('REJECTED', 'Sent back')], value: review || _tab != 'OPEN' ? _tab : 'ALL', onChanged: (v) => setState(() => _tab = v ?? 'ALL')), const SizedBox(height: 14),
-        PagedList(key: ValueKey('$_gen$_tab'), path: '/closings', query: {'status': status}..removeWhere((_, v) => v == null), emptyTitle: 'No closings here',
-          itemBuilder: (c, r) => RecordCard(title: s(r['closingNumber']), subtitle: '${dateText(r['closingDate'])} · ${s(r['vehicleName'])} (${s(r['registrationNumber'])})', trailing: chip(r['stage'] as String?),
-            lines: [if (review) s(r['salesmanName']), if (review) n(r['varianceLines']) == 0 ? 'Differences: none' : 'Differences: ${r['varianceLines']} lines · ${signed(n(r['variancePieces']))} pcs'].where((e) => e.isNotEmpty).toList(),
-            chips: [if (review && r['status'] == 'SUBMITTED') const StatusChip('Needs review', tone: Tone.wait)],
-            onTap: () async { final ok = await showDialog<bool>(context: context, builder: (_) => _ClosingDialog(id: '${r['id']}')); if (ok == true) setState(() => _gen++); })),
-      ]));
-  }
-}
-
-class _ClosingDialog extends ConsumerStatefulWidget {
-  final String id;
-  const _ClosingDialog({required this.id});
-  @override ConsumerState<_ClosingDialog> createState() => _ClosingDialogState();
-}
-class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
-  late final Future<Json> _f = ref.read(apiProvider).map('/closings/${widget.id}'); bool _busy = false;
-  Future<void> _decide(bool approve) async {
-    String? note;
-    if (!approve) { note = await reasonDialog(context, title: 'Send back for a recount?', label: 'Reason', min: 3, confirm: 'Send back', danger: true, body: 'The salesman will be asked to count again.'); if (note == null) return; }
-    setState(() => _busy = true);
-    try { final r = await ref.read(apiProvider).post('/closings/${widget.id}/review', {'approve': approve, if (note != null) 'note': note}) as Json;
-      if (mounted) { notify(context, approve ? (n(r['varianceLines']) > 0 ? 'Reviewed. Adjustments were sent for administrator approval.' : 'Reviewed. No differences.') : 'Sent back for a recount.'); Navigator.pop(context, true); } }
-    catch (e) { if (mounted) { notify(context, failureText(e), error: true); setState(() => _busy = false); } }
-  }
-  @override
-  Widget build(BuildContext context) {
-    final review = canDo(ref, 'closing:review');
-    return FutureBuilder<Json>(future: _f, builder: (c, snap) {
-      if (snap.hasError) return AlertDialog(content: ErrorPanel(snap.error!), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))]);
-      if (!snap.hasData) return const AlertDialog(content: SizedBox(height: 120, child: LoadingPanel()));
-      final d = snap.data!;
-      return AlertDialog(title: Text('Closing ${s(d['closingNumber'])}'), scrollable: true, content: SizedBox(width: 480, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [chip(d['stage'] as String?), Text('${s(d['vehicleName'])} · ${s(d['salesmanName'])} · ${dateText(d['submittedAt'], time: true)}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))]),
-        if (d['reviewNote'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Note: ${d['reviewNote']}', style: const TextStyle(color: InaivoColors.slate))), const SizedBox(height: 10),
-        if (review) SimpleTable(headers: const ['Product', 'Books say', 'Counted', 'Difference', 'Adjustment'], numeric: const {1, 2, 3}, data: [for (final i in rows(d['items'])) [s(i['productName']), whole(i['expectedPieces']), whole(i['actualPieces']), signed(n(i['variancePieces'])), s(i['adjustmentNumber'])]])
-        else Text('Your count was submitted. ${d['stage'] == 'SENT_BACK' ? 'The office asked for a recount.' : d['stage'] == 'CLOSED' ? 'The office has accepted it.' : 'The office will review it.'}', style: const TextStyle(color: InaivoColors.inkMuted)),
-      ])), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Close')),
-        if (review && d['status'] == 'SUBMITTED') ...[OutlinedButton(style: OutlinedButton.styleFrom(foregroundColor: InaivoColors.brick), onPressed: _busy ? null : () => _decide(false), child: const Text('Send back')), FilledButton(onPressed: _busy ? null : () => _decide(true), child: const Text('Accept count'))]]);
-    });
-  }
-}
-
-class _CountDialog extends ConsumerStatefulWidget {
-  const _CountDialog();
-  @override ConsumerState<_CountDialog> createState() => _CountDialogState();
-}
-class _CountDialogState extends ConsumerState<_CountDialog> {
-  late Future<Json> _f = ref.read(apiProvider).map('/closings/preview'); late final Future<List<Json>> _mine = ref.read(apiProvider).list('/inventory/my-vehicles').catchError((_) => <Json>[]); final Map<String, TextEditingController> _qty = {}; final _notes = TextEditingController(); String? _error; bool _busy = false;
-  @override void dispose() { _notes.dispose(); for (final c in _qty.values) { c.dispose(); } super.dispose(); }
-  Future<void> _submit(Json pv, List<Json> products) async {
-    if (products.any((p) => (_qty['${p['productId']}']?.text.trim() ?? '').isEmpty)) { setState(() => _error = 'Enter a count for every product. Enter 0 if none are left.'); return; }
-    setState(() { _busy = true; _error = null; });
-    try { final r = await ref.read(apiProvider).post('/closings', {'vehicleId': (pv['vehicle'] as Map)['id'], if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(), 'lines': [for (final p in products) {'productId': p['productId'], 'actualPieces': int.parse(_qty['${p['productId']}']!.text.trim())}]}) as Json;
-      if (mounted) { notify(context, 'Closing ${r['closingNumber']} submitted'); Navigator.pop(context, true); } }
-    catch (e) { if (mounted) setState(() { _error = failureText(e); _busy = false; }); }
-  }
-  @override
-  Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, builder: (c, snap) {
-    if (snap.hasError) return AlertDialog(content: ErrorPanel(snap.error!), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))]);
-    if (!snap.hasData) return const AlertDialog(content: SizedBox(height: 120, child: LoadingPanel()));
-    final pv = snap.data!, products = rows(pv['products']), today = (pv['today'] as Map?)?.cast<String, dynamic>();
-    Widget body;
-    if (pv['vehicle'] == null) { body = const Text('No vehicle is assigned to you.'); }
-    else if (today != null) { body = Text("Today's closing (${today['closingNumber']}) is already ${'${today['status']}'.toLowerCase()}."); }
-    else { body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Count the pieces physically on ${s((pv['vehicle'] as Map)['vehicleName'])}. The office compares your count with the books.', style: const TextStyle(color: InaivoColors.inkMuted)),
-      for (final p in products) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _qty.putIfAbsent('${p['productId']}', TextEditingController.new), keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)], decoration: deco('${s(p['productName'])} (pieces)'))),
-      const SizedBox(height: 10), TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Note (optional)')),
-      if (_error != null) Text(_error!, style: const TextStyle(color: InaivoColors.brick))]); }
-    final picker = FutureBuilder<List<Json>>(future: _mine, builder: (c, m) {
-      final mine = m.data ?? const <Json>[];
-      if (mine.length < 2 || pv['vehicle'] == null) return const SizedBox.shrink();
-      return Padding(padding: const EdgeInsets.only(bottom: 10), child: ChoiceRow(options: [for (final x in mine) ('${x['id']}', s(x['vehicleName']))], value: '${(pv['vehicle'] as Map)['id']}',
-        onChanged: (id) => setState(() { _qty.clear(); _error = null; _f = ref.read(apiProvider).map('/closings/preview', query: {'vehicleId': id}); })));
-    });
-    return AlertDialog(title: const Text('Count your vehicle'), scrollable: true, content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [picker, body])), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-      if (pv['vehicle'] != null && today == null) FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(130, 44)), onPressed: _busy ? null : () => _submit(pv, products), child: Text(_busy ? 'Submitting…' : 'Submit count'))]);
-  });
 }

@@ -320,7 +320,7 @@ class _LineEditorState extends State<_LineEditor> {
     return Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: bad ? InaivoColors.brickTint : null, border: Border.all(color: bad ? InaivoColors.brick : InaivoColors.line), borderRadius: BorderRadius.circular(10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          StoredImage(fileId: line.imageFileId, name: line.name, size: 36, viewable: false), const SizedBox(width: 10),
+          StoredImage(fileId: line.imageFileId, name: line.name, size: 36), const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(describeProduct(line.name, line.perCase, complementary: line.complementary), key: const Key('line-description'), softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700)),
             Text('${line.code}${line.brand != null ? ' · ${line.brand}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),

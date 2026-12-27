@@ -303,7 +303,7 @@ class _CatalogueState extends ConsumerState<_Catalogue> {
   Future<List<Json>> _go() => widget.selectOnce ? wholeOrderCatalogue(ref.read(apiProvider)) : ref.read(apiProvider).list('/orders/catalogue', query: {'search': widget.search, 'inStockOnly': 'false'});
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
-    if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go()));
+    if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _go(); }));
     if (!snap.hasData) return const LoadingPanel();
     if (snap.data!.isEmpty) return const EmptyState(title: 'No products found', icon: Icons.search_off);
     final items = [for (final p in snap.data!) if (widget.filter.isEmpty || [p['name'], p['productCode'], p['brand']].any((v) => '${v ?? ''}'.toLowerCase().contains(widget.filter))) p];
@@ -357,7 +357,7 @@ class ProductPickCard extends StatelessWidget {
     final price = caseU?['unitPrice'], per = (p['casePieces'] as num?)?.toInt(), pieces = (p['orderablePieces'] as num?)?.toInt(), stock = pieces == null ? null : stockText(pieces, per);
     return Card(key: Key('product-card-$id'), margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: selected ? InaivoColors.forest : InaivoColors.line, width: selected ? 2 : 1)),
       child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Center(child: StoredImage(fileId: p['imageFileId'] as String?, name: s(p['name']), size: 96, viewable: false, neutralPlaceholder: true)),
+        Center(child: StoredImage(fileId: p['imageFileId'] as String?, name: s(p['name']), size: 96, neutralPlaceholder: true)),
         const SizedBox(height: 8),
         Text(s(p['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
         Text('Code: ${s(p['productCode'])}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),

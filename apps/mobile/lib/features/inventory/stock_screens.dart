@@ -159,7 +159,7 @@ class InwardDetailScreen extends ConsumerStatefulWidget {
 class _InwardDetailState extends ConsumerState<InwardDetailScreen> with PullRefresh {
   late Future<Json> _f = _load(); Json? _last;
   Future<Json> _load() async => _last = await ref.read(apiProvider).map('/inventory/inwards/${widget.id}');
-  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() => _f = Future.value(d)); }
+  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() { _f = Future.value(d); }); }
   @override
   Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, initialData: _last, builder: (c, snap) {
     if (snap.hasError) return PageScaffold(title: 'Stock inward', child: ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _load(); })));

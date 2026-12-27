@@ -47,7 +47,7 @@ class _SaleState extends ConsumerState<SaleScreen> {
         SectionCard(title: 'Products on your vehicle', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SearchField(hint: 'Search products', onChanged: (v) => setState(() { _q = v; _cat = _catalogue(); })), const SizedBox(height: 8),
           FutureBuilder<List<Json>>(future: _cat, builder: (c, snap) {
-            if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _cat = _catalogue()));
+            if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _cat = _catalogue(); }));
             if (!snap.hasData) return const LoadingPanel();
             if (snap.data!.isEmpty) return const EmptyState(title: 'Nothing matches', body: 'Only products on your vehicle can be sold.');
             return Column(children: [for (final p in snap.data!) for (final u in rows(p['units'])) ListTile(contentPadding: EdgeInsets.zero, title: Text(s(p['name'])), subtitle: Text('${s(u['displayName'])}${p['onVehiclePieces'] != null ? ' · ${p['onVehiclePieces']} pcs on vehicle' : ''}'),
