@@ -4,12 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
-import { Badge, Banner, Card, EmptyState, ErrorState, Field, PageHeader, Pager, SelectField, SkeletonRows, Tabs } from "../../components/ui.tsx";
+import { Badge, Banner, Button, Card, EmptyState, ErrorState, Field, PageHeader, Pager, SelectField, SkeletonRows, Tabs } from "../../components/ui.tsx";
 import { rs } from "../invoices/shared.tsx";
 import { PAY, PayState } from "./shared.tsx";
+import { CollectorDay, DaySheetDialog, isoDay } from "./money.tsx";
 import { METHOD_LABEL, PaymentCounts, PaymentList, ReversalList } from "./types.ts";
 
 const LIMIT = 25;
+type When = "today" | "yesterday" | "pick" | "all";
 type Tab = "awaiting" | "all" | "reversals";
 
 /** One page, three audiences: staff verify what salesmen collected and review reversals; a salesman sees his own collections; a customer sees their confirmed payments. */
@@ -17,6 +19,8 @@ export function PaymentsPage() {
   const can = useCan(), nav = useNavigate();
   const staff = can("payment:verify"), salesman = can("payment:collect"), customer = !staff && !salesman;
   const [tab, setTab] = useState<Tab>("awaiting"), [status, setStatus] = useState(""), [search, setSearch] = useState(""), [offset, setOffset] = useState(0);
+  const [when, setWhen] = useState<When>("today"), [picked, setPicked] = useState(isoDay), [sheet, setSheet] = useState(false);
+  const byDay = salesman && !staff && when !== "all";
   const counts = useQuery({ queryKey: [PAY, "counts"], queryFn: () => api("/payments/counts", {}, PaymentCounts), enabled: staff || salesman, refetchInterval: 30_000, retry: false });
   const reversals = staff && tab === "reversals";
   const qs = new URLSearchParams({ limit: String(LIMIT), offset: String(offset), ...(staff && tab === "awaiting" ? { stage: "awaiting" } : {}), ...(status && !(staff && tab === "awaiting") ? { status } : {}), ...(search.trim() ? { search: search.trim() } : {}) });
@@ -29,11 +33,15 @@ export function PaymentsPage() {
   const total = reversals ? rev.data?.total ?? 0 : list.data?.total ?? 0;
   return (
     <>
-      <PageHeader title={title} subtitle={sub} />
+      <PageHeader title={title} subtitle={sub} actions={staff ? <Button variant="secondary" onClick={() => setSheet(true)}>Day sheet</Button> : undefined} />
+      {sheet && <DaySheetDialog onClose={() => setSheet(false)} />}
+      {salesman && !staff && <Tabs value={when} onChange={setWhen} tabs={[{ value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "pick", label: "Pick date" }, { value: "all", label: "All" }]} />}
+      {byDay && when === "pick" && <Field label="Date" type="date" value={picked} max={isoDay()} onChange={e => e.target.value && setPicked(e.target.value)} />}
+      {byDay && <><Banner tone="info">A collection does not reduce the customer's balance until the office verifies it.</Banner><CollectorDay day={when === "pick" ? picked : isoDay(when === "yesterday" ? 1 : 0)} isToday={when === "today"} /></>}
       {staff && <Tabs value={tab} onChange={t => { setTab(t); setOffset(0); }} tabs={[{ value: "awaiting", label: `Awaiting verification${awaiting ? ` (${awaiting})` : ""}` }, { value: "all", label: "All payments" }, { value: "reversals", label: `Reversals${open ? ` (${open})` : ""}` }]} />}
       {salesman && (counts.data?.flagged ?? 0) > 0 && <Banner tone="warn"><b>{counts.data!.flagged}</b> of your collections were sent back by the office. Fix the reference and submit again.</Banner>}
       {salesman && (counts.data?.notSubmitted ?? 0) > 0 && <Banner tone="info"><b>{counts.data!.notSubmitted}</b> collection{counts.data!.notSubmitted === 1 ? "" : "s"} not submitted yet. Open one and choose Submit for verification.</Banner>}
-      <Card>
+      {!byDay && <Card>
         {!reversals && <div className="x-card-pad" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
           <Field label="Search" placeholder="Reference, shop or invoice" value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} />
           {!(staff && tab === "awaiting") && !customer && <SelectField label="Status" value={status} onChange={e => { setStatus(e.target.value); setOffset(0); }} placeholder="All statuses"
@@ -65,7 +73,7 @@ export function PaymentsPage() {
           </tbody></table></div>
         )}
         {total > LIMIT && <Pager offset={offset} limit={LIMIT} total={total} onPage={setOffset} />}
-      </Card>
+      </Card>}
     </>
   );
 }

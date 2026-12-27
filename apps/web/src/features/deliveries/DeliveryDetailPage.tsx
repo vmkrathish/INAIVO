@@ -1,5 +1,8 @@
 import { deliveryError } from "./errors.ts";
 import { useState } from "react";
+import { z } from "zod";
+import { usePaymentRules } from "../payments/money.tsx";
+import { validUpiRef } from "../payments/types.ts";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api.ts";
@@ -11,6 +14,10 @@ import { COLLECTION_STATUS_LABEL, DeliveryDetail, EVENT_LABEL, PAY_METHOD_LABEL,
 
 type Dlg = "record" | "retry" | "close" | null;
 type Outcome = "DELIVERED" | "PARTIAL" | "FAILED";
+type Method = "CASH" | "UPI" | "BANK_TRANSFER";
+/** Rupees as whole paise, so a typed amount is compared exactly. */
+const paise = (t?: string | null) => { const m = /^(\d{1,8})(?:\.(\d{1,2}))?$/.exec((t ?? "").trim()); return m ? Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0")) : null; };
+const rupees = (v: number) => money((v / 100).toFixed(2));
 
 export function DeliveryDetailPage() {
   const { id = "" } = useParams(), can = useCan(), toast = useToast(), refresh = useDeliveriesRefresh();
@@ -101,13 +108,33 @@ function RecordDialog({ d, onClose, onDone }: { d: DeliveryDetail; onClose: () =
   const gated = (outcome === "DELIVERED" && !allReleased) || (outcome === "PARTIAL" && released === 0);
   const any = lines.some(i => num(qty[i.id]?.delivered) > 0);
   const needReason = outcome !== "DELIVERED" && reason.trim().length < 3;
+  // Money: only the person who may collect it, only for a full delivery, and only if nothing was entered before.
+  const can = useCan(), rules = usePaymentRules(), col = d.collection;
+  const collects = outcome === "DELIVERED" && can("payment:collect") && !!col && (paise(col.pendingTotal) ?? 0) <= 0;
+  const [amount, setAmount] = useState(""), [method, setMethod] = useState<Method>("CASH"), [ref, setRef] = useState(""), [asking, setAsking] = useState(false);
+  const paid = paise(amount || "0") ?? -1, amountBad = collects && paid < 0;
+  const needRef = method === "UPI" && rules.upiReference;
+  const refMissing = collects && paid > 0 && needRef && !validUpiRef(ref);
+  const pos = (col?.position ?? null) as null | { thisBillDue?: string; olderDue?: string; awaitingOffice?: string; credit?: string };
+  const split = () => {
+    const owed = paise(col?.customerOutstanding) ?? 0, billDue = paise(pos?.thisBillDue ?? col?.invoiceRemaining) ?? 0, thisDue = !pos && owed < billDue ? owed : billDue;
+    const older = pos ? paise(pos.olderDue) ?? 0 : Math.max(owed - thisDue, 0), a = Math.min(paid, thisDue), b = Math.min(paid - a, older), extra = paid - a - b;
+    return [`${rupees(a)} to this bill`, b > 0 && `${rupees(b)} to old bills`, extra > 0 && `${rupees(extra)} extra: kept as credit for the next bill`].filter(Boolean).join(" · ");
+  };
+  const position = pos ? [(paise(pos.olderDue) ?? 0) > 0 && `Old bills pending ${rupees(paise(pos.olderDue)!)}`, (paise(pos.awaitingOffice) ?? 0) > 0 && `${rupees(paise(pos.awaitingOffice)!)} already waiting for the office`, (paise(pos.credit) ?? 0) > 0 && `Shop has ${rupees(paise(pos.credit)!)} credit`].filter(Boolean).join(" · ") : "";
+  const complete = useMutation({
+    mutationFn: () => api(`/deliveries/${d.id}/complete`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ amount: (Math.max(paid, 0) / 100).toFixed(2),
+      method: paid > 0 ? method : undefined, reference: paid > 0 && (method === "BANK_TRANSFER" || needRef) && ref.trim() ? ref.trim() : undefined }) }, z.unknown()),
+    onSuccess: () => { toast.success(paid > 0 ? (rules.officeVerifies ? `Delivery recorded. ${rupees(paid)} sent to the office to verify.` : `Delivery recorded. ${rupees(paid)} received.`) : "Delivery recorded."); onDone(); }, onError: e => toast.error(errorText(e)),
+  });
+  const submit = () => { if (!collects) return save.mutate(); if (paid > 0 && !asking) return setAsking(true); complete.mutate(); };
   const save = useMutation({
     mutationFn: () => api(`/deliveries/${d.id}/attempts`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ outcome, reason: reason.trim() || undefined,
       lines: outcome === "PARTIAL" ? lines.map(i => ({ itemId: i.id, delivered: num(qty[i.id]?.delivered), returned: num(qty[i.id]?.returned) })).filter(l => l.delivered + l.returned > 0) : [] }) }, DeliveryDetail),
     onSuccess: () => { toast.success("Outcome recorded."); onDone(); }, onError: e => toast.error(errorText(e)),
   });
   return (
-    <Modal title="Record delivery outcome" onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button loading={save.isPending} disabled={needReason || bad || gated || (outcome === "PARTIAL" && !any)} onClick={() => save.mutate()}>Record outcome</Button></>}>
+    <Modal title="Record delivery outcome" onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Close</Button>{collects && asking && <Button variant="secondary" onClick={() => setAsking(false)}>Change</Button>}<Button loading={save.isPending || complete.isPending} disabled={needReason || bad || gated || amountBad || refMissing || (outcome === "PARTIAL" && !any)} onClick={submit}>{collects ? (asking && paid > 0 ? "Yes, save" : "Delivered Successfully") : "Record outcome"}</Button></>}>
       <div style={{ display: "grid", gap: 14 }}>
         <SelectField label="What happened?" value={outcome} onChange={e => setOutcome(e.target.value as Outcome)} options={[{ value: "DELIVERED", label: "Delivered in full" }, { value: "PARTIAL", label: "Partly delivered" }, { value: "FAILED", label: "Not delivered" }]} />
         {outcome === "DELIVERED" && !gated && <p className="muted small" style={{ margin: 0 }}>All {d.outstandingPieces} remaining pieces are marked delivered.</p>}
@@ -120,6 +147,20 @@ function RecordDialog({ d, onClose, onDone }: { d: DeliveryDetail; onClose: () =
             <Field label="Returned" inputMode="numeric" value={qty[i.id]?.returned ?? ""} onChange={e => setQty(p => ({ ...p, [i.id]: { returned: e.target.value, delivered: p[i.id]?.delivered ?? "" } }))} />
           </div>)}
           {bad && <Banner tone="danger">A line has more than the quantity still to deliver, or more delivered than the office released.</Banner>}
+        </div>}
+        {collects && !gated && col && <div style={{ display: "grid", gap: 10 }}>
+          <b>Money collected</b>
+          <p className="muted small" style={{ margin: 0 }}>Invoice {money(col.invoiceTotal)} · this customer owes {money(col.customerOutstanding)}. Enter 0 if nothing was paid.</p>
+          {position && <p className="small" style={{ margin: 0, fontWeight: 600 }}>{position}</p>}
+          <Field label="Amount Collected (₹)" prefix="₹" inputMode="decimal" placeholder="0" value={amount} onChange={e => { setAmount(e.target.value.replace(/[^0-9.]/g, "").slice(0, 11)); setAsking(false); }} error={amountBad ? "Enter the amount as rupees with at most 2 decimals, or 0" : undefined} />
+          {paid > 0 && <>
+            <p className="small" style={{ margin: 0, fontWeight: 600 }} data-testid="split">{split()}</p>
+            <SelectField label="Method" value={method} onChange={e => { setMethod(e.target.value as Method); setAsking(false); }} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank" }]} />
+            {method === "BANK_TRANSFER" && <Field label="Bank reference (optional)" value={ref} onChange={e => setRef(e.target.value)} maxLength={40} />}
+            {needRef && <Field label="UPI transaction ID" value={ref} onChange={e => setRef(e.target.value)} maxLength={40} help="6 to 40 letters or digits" />}
+            <p className="muted small" style={{ margin: 0 }}>{rules.officeVerifies ? "This is recorded for the office to verify. The customer's balance changes once the office verifies it." : "This reduces the customer's balance at once."}</p>
+          </>}
+          {asking && paid > 0 && <p role="alert" style={{ margin: 0, fontWeight: 700 }}>Check before saving: {rupees(paid)} by {PAY_METHOD_LABEL[method]} from {d.shopName}. You can enter this only once.</p>}
         </div>}
         {outcome !== "DELIVERED" && <Field label="Reason" value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder={outcome === "FAILED" ? "e.g. shop closed, customer refused" : "e.g. customer took less"} error={needReason && reason ? "Enter at least 3 characters" : undefined} />}
       </div>

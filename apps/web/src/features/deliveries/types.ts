@@ -11,7 +11,7 @@ export const DeliveryRow = z.object({
   salesmanId: Id.nullish(), salesmanName: z.string().nullish(), totalPieces: z.number().int(), deliveredPieces: z.number().int(), returnedPieces: z.number().int(), outstandingPieces: z.number().int(), closedUndeliveredPieces: z.number().int().optional(), closureKind: z.string().nullish(), fulfilmentBlocked: z.boolean().optional(), orderStatus: z.string().nullish(),
   previousDeliveryId: Id.nullish(), previousDeliveryNumber: z.string().nullish(), nextDeliveryId: Id.nullish(),
   reminderStatus: z.string().nullish(), reminderCount: z.number().int().nullish(),
-  invoiceDate: z.string().nullish(), invoiceTotal: z.string().nullish(), paymentStatus: z.string().nullish(), collectedPending: z.string().nullish(),
+  invoiceDate: z.string().nullish(), invoiceTotal: z.string().nullish(), paymentStatus: z.string().nullish(), collectedPending: z.string().nullish(), paidTotal: z.string().nullish(),
 });
 export type DeliveryRow = z.infer<typeof DeliveryRow>;
 export const DeliveryList = z.object({ items: z.array(DeliveryRow), total: z.number().int() });
