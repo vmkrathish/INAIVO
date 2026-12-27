@@ -88,7 +88,7 @@ export function UserDetailPage() {
 
 
 /** A shop's standing discount (admin / office staff). It is copied onto each new invoice draft for the shop; the invoice's own discount always wins and can be changed per bill. */
-function DiscountPolicyCard({ userId }: { userId: string }) {
+export function DiscountPolicyCard({ userId }: { userId: string }) {
   const qc = useQueryClient(), toast = useToast();
   const q = useQuery({ queryKey: ["discount-policy", userId], queryFn: () => api(`/customers/${userId}/discount-policy`, {}, DiscountPolicy), staleTime: 0 });
   const [type, setType] = useState<"NONE" | "FIXED" | "PERCENT" | null>(null), [value, setValue] = useState<string | null>(null);

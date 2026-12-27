@@ -8,6 +8,7 @@ import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDate, formatDateTime, money } from "../../lib/format.ts";
 import { Badge, Banner, Button, Card, CardHead, ConfirmDialog, EmptyState, errorText, ErrorState, Field, LinkButton, PageLoader, Pager, SearchBox, SelectField, Skeleton, StatCard, StatusBadge, Tabs, useToast } from "../../components/ui.tsx";
+import { DiscountPolicyCard } from "../users/UserDetailPage.tsx";
 import { Credit, Owed } from "./CustomersPage.tsx";
 import { customerError } from "./errors.ts";
 import { IdentityGrid, ProfileHeader } from "./CustomerProfile.tsx";
@@ -73,6 +74,7 @@ export function CustomerDetailPage() {
 
       {staff && <Financials fin={fin} />}
       {staff && <OutstandingInvoices id={id} />}
+      {staff && canEdit && u.userId && <DiscountPolicyCard userId={u.userId} />}
 
       <Card>
         <div className="x-card-pad" style={{ paddingBottom: 0 }}><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>

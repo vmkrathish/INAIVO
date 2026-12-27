@@ -18,6 +18,10 @@ export function ReportView({ report }: { report: Report }) {
         </div>
         <div className="x-card-pad muted small">Complimentary items carry no price and are not part of any payable amount.</div>
       </Card>
+      {t.toCollect != null && <Card><CardHead title="Amount to collect" />
+        <div className="x-card-pad" data-testid="report-collection" style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+          <div><div className="muted small">This dispatch bills (unpaid)</div><b>{rs(t.due)}</b></div><div><div className="muted small">Previous outstanding</div><b>{rs(t.previousDue)}</b></div><div><div className="muted small">Total to collect</div><b>{rs(t.toCollect)}</b></div>
+        </div></Card>}
       <Card>
         <CardHead title="A. Consolidated product summary" sub="Merged by product (never by look-alike names), using each product's own pieces per case" />
         <div className="x-table-wrap"><table className="x-table cards" aria-label="Consolidated products"><thead><tr><th>Product</th><th className="num">Cases</th><th className="num">Loose pieces</th><th className="num">Total pieces</th><th className="num">Complimentary</th><th className="num">Total incl. complimentary</th></tr></thead><tbody>
@@ -52,6 +56,8 @@ function ShopBlock({ s }: { s: DShop }) {
         {s.complementaryItems.map(i => <li key={`c${i.productId}`} style={{ color: "var(--info, #0e7490)" }}>Complimentary: {i.name} – {qtyLabel(i.cases, i.loose)} <span className="muted small">(not payable)</span></li>)}
       </ul>
       <div className="small">Invoice <b>{s.invoiceNumber}</b> · {formatDate(s.invoiceDate)} · Amount <b>{rs(s.total)}</b> · Paid <b>{rs(s.paid)}</b> · Balance due <b>{rs(s.due)}</b></div>
+      {s.previousDue != null && <div className="small" data-testid="shop-collect"><b>Previous outstanding {rs(s.previousDue)} · To collect from shop {rs(s.shopToCollect)}</b>
+        {s.previousBills?.map((o, i) => <div key={i} className="muted">Older bill {o.invoiceNumber} – {rs(o.due)}</div>)}</div>}
     </div>
   );
 }

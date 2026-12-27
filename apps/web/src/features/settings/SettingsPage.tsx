@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { api } from "../../lib/api.ts";
+import { useAuth } from "../../lib/auth-store.ts";
+import { DataResetCard } from "./DataResetCard.tsx";
 import { Badge, Banner, Button, Card, ErrorState, errorText, Field, PageHeader, SkeletonRows, useToast } from "../../components/ui.tsx";
 
 const Item = z.object({
@@ -25,6 +27,7 @@ export function SettingsPage() {
     onError: e => toast.error(errorText(e)),
   });
   const items = q.data?.items ?? [];
+  const isAdmin = useAuth(s => s.user?.role) === "ADMIN";
   const editable = !!q.data?.canEdit;
   const val = (s: Setting) => (s.key in draft ? draft[s.key] : s.value);
   const set = (s: Setting, v: unknown) => setDraft(d => (JSON.stringify(v) === JSON.stringify(s.value) ? Object.fromEntries(Object.entries(d).filter(([k]) => k !== s.key)) : { ...d, [s.key]: v }));
@@ -56,6 +59,7 @@ export function SettingsPage() {
             </Card>))}
           {editable && changed > 0 && (
             <Card><div className="x-card-pad"><Field label="Reason for the change (optional, kept in the audit record)" value={reason} maxLength={300} onChange={e => setReason(e.target.value)} /></div></Card>)}
+          {isAdmin && <DataResetCard />}
         </>
       )}
     </>
@@ -73,7 +77,12 @@ function SettingRow({ s, v, editable, dirty, onChange }: { s: Setting; v: unknow
       <label key={d} style={{ display: "flex", gap: 4, alignItems: "center" }}><input type="checkbox" aria-label={d} checked={cur.includes(i + 1)} disabled={!editable}
         onChange={e => onChange((e.target.checked ? [...cur, i + 1] : cur.filter(x => x !== i + 1)).sort())} />{d}</label>))}</div>;
   } else if (s.kind === "time") {
-    control = <input id={id} className="x-input" type="time" value={String(v ?? "")} disabled={!editable} onChange={e => onChange(e.target.value)} style={{ maxWidth: 160 }} />;
+    const step = (by: number) => {   // 30-minute buttons, round the clock
+      const m = /^(\d\d):(\d\d)$/.exec(String(v || s.default || "00:00")), at = m ? Number(m[1]) * 60 + Number(m[2]) : 0, t = (at + by + 1440) % 1440;
+      onChange(`${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
+    };
+    control = <div style={{ display: "flex", gap: 8, alignItems: "center" }}><input id={id} className="x-input" type="time" value={String(v ?? "")} disabled={!editable} onChange={e => onChange(e.target.value)} style={{ maxWidth: 160 }} />
+      {editable && <><Button variant="secondary" sm aria-label="30 minutes earlier" onClick={() => step(-30)}>▼</Button><Button variant="secondary" sm aria-label="30 minutes later" onClick={() => step(30)}>▲</Button></>}</div>;
   } else if (s.kind === "readonly") {
     control = <div id={id} aria-label={s.label} style={{ fontWeight: 500 }}>{String(v ?? "")}</div>;
   } else if (s.kind === "tz") {
