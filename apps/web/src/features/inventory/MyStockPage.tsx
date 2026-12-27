@@ -5,6 +5,7 @@ import { MyMovementList, MyStock, SaleList } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Card, CardHead, EmptyState, ErrorState, PageHeader, Pager, SearchBox, Segmented, SkeletonRows, StatCard, Tabs } from "../../components/ui.tsx";
+import { DeliveredList, VehicleLoadView } from "./VehicleLoad.tsx";
 import { INV, live, movementLabel, Qty, useDebounced } from "./shared.tsx";
 
 const LIMIT = 25;
@@ -38,6 +39,9 @@ export function MyStockPage() {
             <StatCard label="Available now" value={sum("availablePieces").toLocaleString("en-IN")} hint="pieces free to sell" icon="truck" tone="info" />
           </div>
           <Tabs value={tab} onChange={setTab} tabs={[{ value: "stock", label: "Stock" }, { value: "moves", label: "Movement history" }, { value: "bills", label: "My sales" }]} />
+          {tab === "stock" && <VehicleLoadView vehicleId={d.vehicle.id} />}
+          {tab === "moves" && <DeliveredList movements />}
+          {tab === "bills" && <DeliveredList movements={false} />}
           {tab === "stock" && <Card>
             <div className="x-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search product" /></div>
             {flow.length === 0 ? <EmptyState icon="package" title={q ? "No products match" : "Nothing on your vehicle yet"}>{q ? "Try a different search." : "Stock appears here once the office loads it onto you."}</EmptyState> : (
