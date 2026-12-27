@@ -14,6 +14,8 @@ import { SignedImage } from "../../components/ui.tsx";
 import { AgencyLogoButton } from "./AgencyLogoPreview.tsx";
 import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
 import { PAYMENTS_PAUSED } from "../../lib/features.ts";
+import { PushPrompt } from "./PushPrompt.tsx";
+import { forgetDevice } from "../../lib/web-push.ts";
 
 interface Item { to?: string; paused?: boolean; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "custreq" | "pwreset" }
 const NAV: { title: string; items: Item[] }[] = [
@@ -78,7 +80,7 @@ export function Layout() {
   }, [open]);
   useEffect(() => { const h = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false); }; document.addEventListener("mousedown", h); return () => document.removeEventListener("mousedown", h); }, []);
   const title = loc.pathname === "/" ? "Dashboard" : TITLES.find(([p]) => loc.pathname.startsWith(p))?.[1] ?? "";
-  const signOut = () => { apiVoid("/auth/logout", { method: "POST" }).catch(() => { /* the session may already be gone */ }); clear(); nav("/sign-in", { replace: true }); };   // the request is sent with the token first, then the session is dropped at once: sign-out never waits on the server
+  const signOut = () => { forgetDevice(); apiVoid("/auth/logout", { method: "POST" }).catch(() => { /* the session may already be gone */ }); clear(); nav("/sign-in", { replace: true }); };   // the request is sent with the token first, then the session is dropped at once: sign-out never waits on the server
   const a = agency.data;
   const qcTop = useQueryClient();
   /** Pulling down on a touch screen re-reads the agency profile and logo and every query of the page on screen (filters and search stay as they are; cached rows stay visible meanwhile). */
@@ -119,7 +121,7 @@ export function Layout() {
           </div>
         </header>
         {(ptr.pull > 0 || ptr.busy) && <div className="x-ptr" role="status" aria-live="polite" style={{ height: ptr.pull }}>{ptr.busy ? "Refreshing…" : ptr.ready ? "Release to refresh" : "Pull down to refresh"}</div>}
-        <main className="x-content"><div key={loc.pathname} className="x-route"><Outlet /></div></main>
+        <main className="x-content"><PushPrompt userId={user.id} /><div key={loc.pathname} className="x-route"><Outlet /></div></main>
       </div>
     </>
   );
