@@ -111,7 +111,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               if (live && inv['remainingBalance'] != null) Text('Remaining balance ${rs(inv['remainingBalance'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
               if (inv['orderId'] != null) TextButton(key: const Key('invoice-order-link'), style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 24)), onPressed: () => context.go('/orders/${inv['orderId']}'), child: Text('Order ${s(inv['orderNumber'], '')}')),
             ]),
-            if (manage && live && n(inv['pendingOnInvoice']) > 0) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.info, title: '${rs(inv['pendingOnInvoice'])} collected by a salesman is waiting for verification. It does not reduce the balance yet.')),
+            if (manage && live && (num.tryParse('${inv['pendingOnInvoice']}') ?? 0) > 0) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.info, title: '${rs(inv['pendingOnInvoice'])} collected by a salesman is waiting for verification. It does not reduce the balance yet.')),
             if (draft && inv['canIssue'] != true && blockers.isNotEmpty && manage) Padding(padding: const EdgeInsets.only(top: 12), child: _Banner(tone: Tone.wait, title: 'This draft cannot be issued yet.', lines: blockers)),
             if (draft) const Padding(padding: EdgeInsets.only(top: 12), child: _Banner(tone: Tone.info, title: 'This is a draft preview. It has no invoice number and is not a tax invoice until it is issued. Issuing freezes it and does not change stock.')),
             if (cancelled) Padding(padding: const EdgeInsets.only(top: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -125,8 +125,8 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
             ActionRow([
               if (manage && draft) actionButton('Edit draft', () => context.go('/invoices/${widget.id}/edit'), icon: Icons.edit_outlined),
               if (manage && draft) actionButton('Issue invoice', inv['canIssue'] == true ? () => _post('issue', 'Invoice issued.') : null, icon: Icons.check, primary: true, busy: _busy == 'issue'),
-              if (manage && live && st != 'PAID') actionButton('Record payment', () => _payment(inv), icon: Icons.currency_rupee, primary: true),
-              if (!kPaymentsPaused && !manage && canDo(ref, 'payment:collect') && live && st != 'PAID') actionButton('Record collection', () => _collect(inv), icon: Icons.currency_rupee, primary: true),
+              if (manage && live && st != 'PAID' && (num.tryParse('${inv['pendingOnInvoice']}') ?? 0) <= 0) actionButton('Record payment', () => _payment(inv), icon: Icons.currency_rupee, primary: true),
+              if (!kPaymentsPaused && !manage && canDo(ref, 'payment:collect') && live && st != 'PAID' && inv['moneyWaiting'] != true && (num.tryParse('${inv['pendingOnInvoice']}') ?? 0) <= 0) actionButton('Record collection', () => _collect(inv), icon: Icons.currency_rupee, primary: true),
               actionButton('Print', () => _pdf(inv, 'print'), icon: Icons.print_outlined, busy: _busy == 'print'),
               actionButton('Download PDF', () => _pdf(inv, 'download'), icon: Icons.download_outlined, busy: _busy == 'download'),
               actionButton(draft ? 'Preview PDF' : 'Open PDF', () => _pdf(inv, 'view'), icon: Icons.visibility_outlined, busy: _busy == 'view'),

@@ -357,7 +357,8 @@ def get_dispatch(db: Session, principal: Principal, dispatch_id: UUID) -> dict:
     out["report"] = build_report(db, ids)
     out["deliveries"] = [dict(r) for r in db.execute(text("""select di.invoice_id, d.id as delivery_id, d.status, di.invoice_total,
             coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status in ('PENDING','CONFIRMED') and p.payment_method = 'CASH'), 0)::numeric(14,2) as cash,
-            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status in ('PENDING','CONFIRMED') and p.payment_method <> 'CASH'), 0)::numeric(14,2) as upi
+            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status in ('PENDING','CONFIRMED') and p.payment_method <> 'CASH'), 0)::numeric(14,2) as upi,
+            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status = 'PENDING'), 0)::numeric(14,2) as waiting
         from route_dispatch_invoices di left join deliveries d on d.dispatch_invoice_id = di.id where di.dispatch_id = :d order by di.sequence"""), {"d": dispatch_id}).mappings()]
     if principal.is_staff:          # balances are for the admin and the office only: a salesman's account cannot read every payment, so his figure would be wrong
         _add_collection(db, out["report"], ids, head["created_at"])

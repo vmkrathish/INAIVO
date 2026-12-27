@@ -4,6 +4,8 @@ import 'collector_day.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'confirm_money.dart';
+import 'day_sheet.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
@@ -90,7 +92,7 @@ class _PaymentsState extends ConsumerState<PaymentsScreen> {
         ], value: tab, onChanged: (v) => setState(() => _tab = v ?? 'all'))
         else if (_collector) ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('CONFIRMED', 'Confirmed'), ('REJECTED', 'Rejected'), ('CANCELLED', 'Cancelled')], value: tab, onChanged: (v) => setState(() => _tab = v)),
         if (staff || _collector) Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(top: 8),
-          child: actionButton('Daily cash / UPI report', () => showDialog(context: context, builder: (_) => const Dialog.fullscreen(child: DailyMoneyReport())), icon: Icons.summarize_outlined))),
+          child: actionButton(staff ? 'Day sheet' : 'Daily cash / UPI report', () => showDialog(context: context, builder: (_) => Dialog.fullscreen(child: staff ? const DaySheet() : const DailyMoneyReport())), icon: Icons.summarize_outlined))),
         const SizedBox(height: 10),
         if (!reversals) SearchField(hint: 'Search payment, shop or invoice', onChanged: (v) => setState(() => _search = v)),
         const SizedBox(height: 12),
@@ -260,6 +262,8 @@ class _CollectionDialogState extends ConsumerState<CollectionDialog> {
   ]), actions: [
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
     FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _amountOk && _upiOk && !_busy ? () async {
+      if (!await confirmMoney(context, amount: money(_amount.text.trim()), method: _method == 'CASH' ? 'Cash' : 'UPI', shop: 'this bill')) return;
+      if (!mounted) return;
       setState(() => _busy = true);
       final api = ref.read(apiProvider);
       final ok = await runAction(context, () async {

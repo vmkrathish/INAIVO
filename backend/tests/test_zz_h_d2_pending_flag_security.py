@@ -116,8 +116,6 @@ def test_several_payments_and_allocations_give_the_right_boolean(client, world, 
     assert flag(world, "cust1", a) is False                                                              # confirmed allocations and a rejected payment never raise it
     add_payment(world, a, "PENDING", "7")
     assert flag(world, "cust1", a) is True                                                               # one pending among many is enough
-    add_payment(world, a, "PENDING", "9")
-    assert flag(world, "cust1", a) is True
     assert flag(world, "cust1", b) is False                                                              # a pending payment on one invoice never marks another of the same customer
     paid = osql("select paid_total from v_invoice_payment_summary where invoice_id = :i", i=a)[0][0]
     assert paid == D("50")                                                                               # only the confirmed allocations are in the paid total

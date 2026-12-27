@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../payments/confirm_money.dart';
 import '../payments/payment_rules.dart';
 import '../payments/payment_screens.dart' show validUpiRef;
 import 'package:flutter/services.dart';
@@ -280,7 +281,7 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
   bool get _over => _outcome == 'PARTIAL' && (_overDelivered || _lines.any((i) => _num(_delivered['${i['id']}']) + _num(_returned['${i['id']}']) > n(i['outstandingPieces'])));
   bool get _any => _lines.any((i) => _num(_delivered['${i['id']}']) > 0);
   /// Only the salesman records money, and only when the whole delivery is handed over: the amount he collected goes in the same action as the delivery.
-  bool get _collects => _outcome == 'DELIVERED' && ref.read(authUserProvider)?.can('payment:collect') == true && widget.delivery['collection'] is Map;
+  bool get _collects => _outcome == 'DELIVERED' && ref.read(authUserProvider)?.can('payment:collect') == true && widget.delivery['collection'] is Map && (paise('${(widget.delivery['collection'] as Map)['pendingTotal']}') ?? 0) <= 0;   // already entered: not asked again
   Map get _col => widget.delivery['collection'] as Map;
   int get _paid => paise(_amount.text.isEmpty ? '0' : _amount.text) ?? -1;
   int get _owed => paise('${_col['customerOutstanding']}') ?? 0;
@@ -350,6 +351,8 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
   ]), actions: [
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
     FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _ready ? () async {
+      if (_collects && _paid > 0 && !await confirmMoney(context, amount: _rs(_paid), method: _method == 'CASH' ? 'Cash' : _method == 'UPI' ? 'UPI' : 'Bank', shop: s(widget.delivery['shopName']))) return;
+      if (!mounted) return;
       setState(() => _busy = true);
       final body = {
         'outcome': _outcome, if (_reason.text.trim().isNotEmpty && _outcome != 'DELIVERED') 'reason': _reason.text.trim(),

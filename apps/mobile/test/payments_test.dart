@@ -106,6 +106,7 @@ void main() {
     await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle(); await t.tap(find.text('UPI').last); await t.pumpAndSettle();
     expect(find.byKey(const Key('collect-ref')), findsNothing);
     await t.tap(find.widgetWithText(FilledButton, 'Record collection')); await t.pumpAndSettle();
+    await t.tap(find.text('Yes, save')); await t.pumpAndSettle();
     final c = s.posts('/invoices/i1/collections').single;
     expect(c.data, {'amount': '500.00', 'method': 'UPI'}); expect(c.headers['Idempotency-Key'], isNotEmpty);
   });

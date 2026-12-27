@@ -40,6 +40,8 @@ Future<void> openDialog(WidgetTester t, AuthUser u, Server s) async {
   await t.tap(find.text('Record outcome')); await t.pumpAndSettle();
 }
 Finder submit([String label = 'Delivered Successfully']) => find.widgetWithText(FilledButton, label).last;
+/// money is asked for once more before it is saved
+Future<void> save(WidgetTester t) async { await t.tap(submit()); await t.pumpAndSettle(); final yes = find.text('Yes, save'); if (yes.evaluate().isNotEmpty) { await t.tap(yes); await t.pumpAndSettle(); } }
 Future<void> amount(WidgetTester t, String v) async { await t.enterText(find.byKey(const Key('amount')), v); await t.pumpAndSettle(); }
 
 void main() {
@@ -59,6 +61,8 @@ void main() {
     expect(find.byKey(const Key('payref')), findsNothing);                                // UPI: no transaction ID is asked for
     expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
     await t.tap(submit()); await t.pumpAndSettle();
+    expect(find.text('You can enter this only once.'), findsOneWidget); expect(s.posts('/deliveries/d1/complete'), isEmpty);   // nothing saved before the salesman says yes
+    await t.tap(find.text('Yes, save')); await t.pumpAndSettle();
     final p = s.posts('/deliveries/d1/complete').toList(); expect(p, hasLength(1));
     expect(p.first.data, {'amount': '7000.00', 'method': 'UPI'});
     expect((p.first.headers['Idempotency-Key'] as String).length, greaterThan(8));
@@ -69,14 +73,14 @@ void main() {
   testWidgets('cash needs no reference and zero collection sends the delivery only', (t) async {
     final s = srv(withCol(col()));
     await openDialog(t, collector, s);
-    await t.tap(submit()); await t.pumpAndSettle();                                        // nothing typed = nothing was paid
+    await save(t);                                        // nothing typed = nothing was paid
     expect(s.posts('/deliveries/d1/complete').single.data, {'amount': '0.00'});
     expect(find.text('Delivery recorded.'), findsOneWidget);
     final s2 = srv(withCol(col()));
     await openDialog(t, collector, s2);
     await amount(t, '2500.50');
     expect(find.byKey(const Key('payref')), findsNothing);                                // cash: no reference field
-    await t.tap(submit()); await t.pumpAndSettle();
+    await save(t);
     expect(s2.posts('/deliveries/d1/complete').single.data, {'amount': '2500.50', 'method': 'CASH'});
   });
 
@@ -85,7 +89,7 @@ void main() {
     await openDialog(t, collector, s);
     await amount(t, '100'); await t.tap(find.text('Bank')); await t.pumpAndSettle();
     expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
-    await t.tap(submit()); await t.pumpAndSettle();
+    await save(t);
     expect(s.posts('/deliveries/d1/complete').single.data, {'amount': '100.00', 'method': 'BANK_TRANSFER'});
   });
 
@@ -107,11 +111,11 @@ void main() {
     final s = Flaky({'GET /deliveries/d1': withCol(col()), 'GET /deliveries/counts': {'active': 1, 'review': 0, 'delivered': 0, 'total': 1}});
     await openDialog(t, collector, s);
     await amount(t, '500');
-    await t.tap(submit()); await t.pumpAndSettle();
+    await save(t);
     expect(find.text('Delivery recorded.'), findsNothing); expect(find.textContaining('sent to the office'), findsNothing);
     expect(find.text('Amount Collected (₹)'), findsOneWidget);                              // still open: nothing was saved, nothing was claimed
     expect(find.textContaining('Unable to connect'), findsWidgets);
-    await t.tap(submit()); await t.pumpAndSettle();
+    await save(t);
     final p = s.posts('/deliveries/d1/complete').toList(); expect(p, hasLength(2));
     expect(p[0].headers['Idempotency-Key'], p[1].headers['Idempotency-Key']);               // the server then replays instead of recording twice
     expect(find.textContaining('sent to the office to verify'), findsOneWidget);

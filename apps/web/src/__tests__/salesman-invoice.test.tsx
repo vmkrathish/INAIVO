@@ -67,6 +67,7 @@ describe("A salesman opens the invoice he collects against", () => {
     const dlg = await screen.findByRole("dialog");
     fireEvent.change(within(dlg).getByLabelText(/Amount collected/), { target: { value: "100" } });
     fireEvent.click(within(dlg).getByRole("button", { name: /Record collection/ }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Yes, save" }));
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url.endsWith(`/invoices/${id(50)}/collections`))).toBe(true));
     const c = calls.find(x => x.method === "POST")!;
     expect(JSON.parse(c.body!)).toMatchObject({ amount: "100", method: "CASH" });

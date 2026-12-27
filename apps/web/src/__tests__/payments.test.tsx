@@ -157,6 +157,7 @@ describe("Collection dialog", () => {
     fireEvent.change(screen.getByLabelText(/UPI transaction reference/), { target: { value: "bad!" } });
     const go = screen.getByRole("button", { name: "Record collection" }) as HTMLButtonElement; expect(go.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/UPI transaction reference/), { target: { value: "UPI4821907365" } }); expect(go.disabled).toBe(false); fireEvent.click(go);
+    expect(done).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole("button", { name: "Yes, save" }));
     await waitFor(() => expect(done).toHaveBeenCalled());
     const c = calls.find(x => /collections$/.test(x.url))!; expect(c.method).toBe("POST"); expect(new Headers(c.headers).get("Idempotency-Key")).toBeTruthy(); expect(c.body).toContain("UPI4821907365");
   });

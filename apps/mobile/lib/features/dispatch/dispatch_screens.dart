@@ -349,17 +349,19 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
   Widget _billRow(Json sh, Json? x) {
     final status = '${x?['status'] ?? ''}', delivered = status == 'DELIVERED';
     final cash = double.tryParse('${x?['cash']}') ?? 0, upi = double.tryParse('${x?['upi']}') ?? 0, total = double.tryParse('${x?['invoiceTotal']}') ?? 0;
-    final paid = cash + upi <= 0 ? 'Unpaid' : cash + upi >= total ? 'Paid' : 'Part paid';
+    final waiting = double.tryParse('${x?['waiting']}') ?? 0;
+    final paid = waiting > 0 ? 'Money entered, waiting for office check' : cash + upi <= 0 ? 'Unpaid' : cash + upi >= total ? 'Paid' : 'Part paid';
     final state = delivered ? 'Delivered' : status == 'PARTIALLY_DELIVERED' ? 'Partly delivered' : status == 'FAILED' ? 'Not delivered' : 'Not delivered yet';
     final money_ = [if (cash > 0) 'Cash ${money(x?['cash'])}', if (upi > 0) 'UPI ${money(x?['upi'])}'].join(' + ');
     final canDeliver = x?['deliveryId'] != null && !delivered && status != 'CANCELLED' && canDo(ref, 'delivery:record');
-    final canTake = (delivered || status == 'PARTIALLY_DELIVERED') && canDo(ref, 'payment:collect');
+    final canTake = (delivered || status == 'PARTIALLY_DELIVERED') && waiting <= 0 && cash + upi < total && canDo(ref, 'payment:collect');   // entered once, never again
     return Column(key: ValueKey('bill-${sh['invoiceId']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
       ListTile(contentPadding: EdgeInsets.zero, leading: Icon(delivered ? Icons.check_box : Icons.check_box_outline_blank, color: delivered ? Colors.green : null),
         title: Text('${s(sh['invoiceNumber'])} · ${s(sh['shopName'])}'), subtitle: x == null ? null : Text('$state · $paid${money_.isEmpty ? '' : ' · $money_'}'),
         trailing: const Icon(Icons.chevron_right), onTap: () => context.go('/invoices/${sh['invoiceId']}')),
       if (canDeliver) actionButton('Deliver', () => _deliver('${x!['deliveryId']}'), icon: Icons.local_shipping_outlined, primary: true),
       if (canTake) actionButton('Add money', () => _money('${sh['invoiceId']}'), icon: Icons.payments_outlined),
+      if (waiting > 0 && canDo(ref, 'payment:verify')) actionButton('Check in Payments', () => context.go('/payments'), icon: Icons.fact_check_outlined),
     ]);
   }
 

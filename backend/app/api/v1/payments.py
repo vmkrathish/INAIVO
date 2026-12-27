@@ -56,6 +56,11 @@ def daily(day: date | None = Query(default=None, alias="date"), principal: Princ
     return out(svc.daily_report(db, principal, day))
 
 
+@router.get("/payments/day-sheet")
+def day_sheet(day: date | None = Query(default=None, alias="date"), principal: Principal = Depends(require("payment:verify")), db: Session = Depends(get_db)):
+    return out(svc.day_sheet(db, day))
+
+
 @router.get("/payments/rules")
 def rules(principal: Principal = Depends(require_any("payment:read", "payment:verify", "payment:collect")), db: Session = Depends(get_db)):
     return out(svc.rules(db))

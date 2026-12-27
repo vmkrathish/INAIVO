@@ -25,13 +25,15 @@ export function CollectionDialog({ invoiceId, outstanding, onClose, onDone }: { 
   const [amount, setAmount] = useState(""), [method, setMethod] = useState<"CASH" | "UPI">("CASH"), [ref, setRef] = useState(""), [key] = useState(newKey);
   const amountOk = AMOUNT.test(amount.trim()) && Number(amount) > 0;
   const refBad = method === "UPI" && ref.trim() !== "" && !validUpiRef(ref);
+  const [asking, setAsking] = useState(false);
   const save = useMutation({
     mutationFn: () => api(`/invoices/${invoiceId}/collections`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ amount: amount.trim(), method, reference: ref.trim() || undefined }) }, PaymentDetail),
     onSuccess: () => { toast.success("Collection recorded. Submit it for the office to verify."); onDone(); }, onError: e => toast.error(errorText(e)),
   });
   return (
-    <Modal title="Record a collection" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button loading={save.isPending} disabled={!amountOk || refBad} onClick={() => save.mutate()}>Record collection</Button></>}>
+    <Modal title="Record a collection" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Close</Button>{asking && <Button variant="secondary" onClick={() => setAsking(false)}>Change</Button>}<Button loading={save.isPending} disabled={!amountOk || refBad} onClick={() => asking ? save.mutate() : setAsking(true)}>{asking ? "Yes, save" : "Record collection"}</Button></>}>
       <div style={{ display: "grid", gap: 14 }}>
+        {asking && <p role="alert" style={{ margin: 0, fontWeight: 700 }}>Check before saving: ₹{amount.trim()} by {METHOD_LABEL[method]}. You can enter this only once.</p>}
         <p className="muted small" style={{ margin: 0 }}>This is pending until the office verifies it. The customer's balance changes only after verification.</p>
         <Field label="Amount collected" prefix="₹" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} error={amount && !amountOk ? "Enter an amount with at most 2 decimals" : undefined}
           help={outstanding ? `The customer owes ₹${outstanding}.` : undefined} />

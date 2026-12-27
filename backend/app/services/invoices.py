@@ -209,6 +209,7 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: boo
             inv["blockers"], inv["can_issue"] = blockers, not blockers
     else:
         inv.pop("notes", None)
+    inv["money_waiting"] = (inv.get("pending_on_invoice") or 0) > 0   # kept even for salesmen: it only says "already entered", so it is not entered twice
     if redact and principal.role == "SALESMAN":   # salesmen see the invoice, not the balances behind it (the printed document itself is unchanged)
         for k in ("previous_outstanding", "total_payable", "remaining_balance", "received_on_invoice", "pending_on_invoice"):
             inv[k] = None
