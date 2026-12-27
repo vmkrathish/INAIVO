@@ -163,7 +163,7 @@ describe("Daily closing", () => {
       return json({ items: [], total: 0 });
     });
     mount(<ClosingPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /start today's count/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /count my vehicle/i }));
     await screen.findByLabelText(/Sample Soap/);
     expect(screen.queryByText(/books say|expected/i)).toBeNull();
   });
