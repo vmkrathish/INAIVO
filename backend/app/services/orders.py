@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.domain.packaging import line_amount_decimal, piece_price
@@ -411,6 +412,7 @@ def place_order(db: Session, principal: Principal, req, key: str) -> tuple[dict,
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.order_placed(db, principal.user_id, oid)
     return get_order(db, principal, oid), False
 
 
@@ -457,6 +459,7 @@ def confirm_order(db: Session, principal: Principal, order_id: UUID, godown_id: 
         raise bad_request("NO_APPROVED_PRICE", "Some products on this order have no approved price yet. Approve their prices, then approve the order.")
     _call(db, principal, "select order_confirm(:o, :g)", {"o": order_id, "g": godown_id}, action="order.confirmed", order_id=order_id,
           detail={"note": (note or "").strip() or None, "godownId": str(godown_id) if godown_id else None})   # who approved and when is also on the order (confirmed_by / confirmed_at)
+    events.order_decided(db, principal.user_id, order_id, True)
     return get_order(db, principal, order_id)
 
 

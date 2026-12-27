@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core.errors import not_found
 from app.security.principal import Principal
@@ -124,11 +125,13 @@ def list_reversals(db: Session, principal: Principal, *, status: str | None, lim
 def record_collection(db: Session, principal: Principal, invoice_id: UUID, req, key: str | None) -> dict:
     pid = _call(db, principal, "select payment_record(:i, :a, :m, :r, :k, true)", {"i": invoice_id, "a": req.amount, "m": req.method, "r": req.reference, "k": key},
                 action="payment.collection_recorded", detail={"amount": str(req.amount), "method": req.method})
+    events.payment_waiting(db, principal.user_id, pid)
     return get_payment(db, principal, pid)
 
 
 def submit(db: Session, principal: Principal, payment_id: UUID) -> dict:
     _call(db, principal, "select payment_submit(:p)", {"p": payment_id}, action="payment.collection_submitted")
+    events.payment_waiting(db, principal.user_id, payment_id)
     return get_payment(db, principal, payment_id)
 
 
@@ -144,11 +147,13 @@ def update_reference(db: Session, principal: Principal, payment_id: UUID, refere
 
 def verify(db: Session, principal: Principal, payment_id: UUID) -> dict:
     _call(db, principal, "select payment_verify(:p)", {"p": payment_id}, action="payment.verified")
+    events.payment_decided(db, principal.user_id, payment_id, True)
     return get_payment(db, principal, payment_id)
 
 
 def reject(db: Session, principal: Principal, payment_id: UUID, reason: str) -> dict:
     _call(db, principal, "select payment_reject(:p, :r)", {"p": payment_id, "r": reason}, action="payment.rejected", detail={"reason": reason})
+    events.payment_decided(db, principal.user_id, payment_id, False)
     return get_payment(db, principal, payment_id)
 
 

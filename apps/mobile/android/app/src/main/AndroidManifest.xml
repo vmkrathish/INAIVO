@@ -5,10 +5,8 @@
     <!-- Device location is requested only when the person taps "Use current location" on the shop form. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <!-- Push notifications are not implemented yet (the Firebase packages are present but unused). Drop the permissions they add. -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove"/>
-    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove"/>
-    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" tools:node="remove"/>
+    <!-- Push notifications (Firebase). Android 13 and later ask the person before showing them. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <application
         android:label="Inaivo"
@@ -38,6 +36,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_notify"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

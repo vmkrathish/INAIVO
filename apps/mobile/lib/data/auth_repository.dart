@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../design/brand.dart';
 import 'api_client.dart';
 import 'api_failure.dart';
+import 'push.dart';
 import 'secure_storage.dart';
 import 'startup_timing.dart';
 
@@ -107,7 +108,13 @@ class AuthRepository implements AuthApi {
   }
 
   @override
-  Future<void> signOut() async { await _store.clear(); }
+  Future<void> signOut() async {
+    try {   // this phone stops getting this person's alerts; signing out never waits long for it or fails because of it
+      final token = await ref.read(pushProvider)?.currentToken();
+      if (token != null) await _dio.delete<void>('/auth/devices', data: {'token': token, 'platform': 'android'}).timeout(const Duration(seconds: 5));
+    } catch (_) {}
+    await _store.clear();
+  }
 
   @override
   Future<bool> sessionIsOver() async => await _store.readRefreshToken() == null;

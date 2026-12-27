@@ -38,6 +38,7 @@ class Settings(BaseSettings):
 
     # Server-side only. The service-role key is used for Storage signed URLs and never leaves the backend.
     supabase_url: str | None = None
+    fcm_credentials_path: str = "/etc/secrets/firebase-service-account.json"   # push is off while this file is missing
     supabase_service_role_key: SecretStr | None = None
     # Customer dispatch notifications: no SMS / WhatsApp provider is integrated yet. While this is empty, messages are stored as NOT_CONFIGURED and never reported as sent.
     notify_provider: str | None = None

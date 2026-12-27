@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.schemas.orders import ApproveDiscount
@@ -222,6 +223,7 @@ def place_for_customer(db: Session, principal: Principal, req, key: str) -> tupl
     except DBAPIError as e:
         db.rollback()
         raise _error(e) from e
+    events.order_placed(db, principal.user_id, oid)
     return osvc.get_order(db, principal, oid), False
 
 
@@ -235,6 +237,7 @@ def _after(db: Session, principal: Principal, order_id: UUID) -> dict:
 def reject(db: Session, principal: Principal, order_id: UUID, reason: str, internal_note: str | None) -> dict:
     require_flow(db)
     _run(db, "select order_reject(:o, :r, :n)", {"o": order_id, "r": reason, "n": internal_note})
+    events.order_decided(db, principal.user_id, order_id, False)
     return _after(db, principal, order_id)
 
 
@@ -552,6 +555,7 @@ def approve(db: Session, principal: Principal, order_id: UUID, godown_id: UUID |
     except DBAPIError as e:
         db.rollback()
         raise _error(e) from e
+    events.order_decided(db, principal.user_id, order_id, True)
     if requested:
         _notify_safe(db, lambda: notifications.notify(db, notifications.admin_ids(db), title="Discount approval needed", body=f"Order {head.order_number}: office staff requested a discount.",
                                                       kind="DISCOUNT_REQUESTED", ref_type="order", ref_id=order_id, dedupe=f"discount-requested:{requested}"))

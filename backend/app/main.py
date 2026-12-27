@@ -17,6 +17,7 @@ from app.core.context import client_ip_var, request_id_var
 from app.core.db import engine
 from app.core.logging import configure_logging
 from app.core.ratelimit import client_ip, configure as configure_ratelimit
+from app.notifications import push
 from app.security.redact import redact_body
 from app.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE
 
@@ -73,6 +74,8 @@ def create_app() -> FastAPI:
             body = b"".join([chunk async for chunk in response.body_iterator])   # a salesman never receives price fields, whatever the endpoint returns
             headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
             response = Response(redact_body(body, request.url.path), status_code=response.status_code, headers=headers, media_type="application/json")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and response.status_code < 300:
+            push.wake()   # send any alert this change created
         response.headers["X-Request-ID"] = rid
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -150,6 +153,7 @@ def create_app() -> FastAPI:
         return JSONResponse({"status": "not_ready", "checks": checks, "requestId": request_id_var.get()}, status_code=503)
 
     app.include_router(api_router)
+    push.start()
     return app
 
 
