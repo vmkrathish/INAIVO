@@ -15,7 +15,7 @@ import 'vehicle_sheets.dart';
 class Receipt {
   final String agency;
   final List<String> agencyLines;
-  final String? number, footer, mode;
+  final String? number, mode, phone;
   final String date, customer;
   final List<String> who;
   final List<(String name, String detail, String amount)> items;
@@ -23,12 +23,14 @@ class Receipt {
   final String total;
   final bool cancelled;
   const Receipt({required this.agency, this.agencyLines = const [], this.number, required this.date, required this.customer, this.who = const [], required this.items, this.sums = const [],
-    required this.total, this.money = const [], this.mode, this.footer, this.cancelled = false});
+    required this.total, this.money = const [], this.mode, this.phone, this.cancelled = false});
 
   /// Not yet billed: shown on screen only.
   bool get preview => number == null;
   String get heading => preview ? 'PREVIEW - NOT A BILL' : cancelled ? 'CANCELLED BILL' : 'BILL';
 }
+
+const receiptThanks = 'Thank you! Purchase again.';
 
 String receiptMoney(Object? v) {
   final x = double.tryParse('${v ?? ''}');
@@ -36,7 +38,7 @@ String receiptMoney(Object? v) {
 }
 
 /// Name, address, phone and GSTIN from either the agency profile (camelCase) or the copy stored with a bill (snake_case).
-({String name, List<String> lines, String? footer}) receiptAgency(Map<String, dynamic>? a) {
+({String name, List<String> lines}) receiptAgency(Map<String, dynamic>? a) {
   String? v(String camel, String snake) { final x = a?[camel] ?? a?[snake]; return x == null || '$x'.trim().isEmpty ? null : '$x'.trim(); }
   final place = [v('locality', 'locality'), v('city', 'city'), v('postalCode', 'postal_code')].whereType<String>().join(', ');
   final street = [v('addressLine1', 'address_line1'), v('addressLine2', 'address_line2')].whereType<String>().join(', ');
@@ -44,7 +46,7 @@ String receiptMoney(Object? v) {
     if (street.isNotEmpty) street, if (place.isNotEmpty) place,
     if (v('phone', 'phone') != null) 'Phone: ${v('phone', 'phone')}',
     if (v('gstin', 'gstin') != null) 'GSTIN: ${v('gstin', 'gstin')}',
-  ], footer: v('invoiceFooter', 'invoice_footer'));
+  ]);
 }
 
 List<(String, String, String)> receiptItems(List<Json> lines) => [
@@ -72,6 +74,7 @@ Future<Uint8List> buildReceiptPdf(Receipt r, {int widthMm = 80, bool compress = 
       if (r.number != null) line('No: ${r.number}', ''),
       line('Date: ${r.date}', ''),
       line('To: ${r.customer}', ''),
+      if (r.phone != null) line('Phone: ${r.phone}', ''),
       for (final w in r.who) line(w, ''),
       _dashes(),
       line('Item', 'Amount', bold: true),
@@ -86,7 +89,7 @@ Future<Uint8List> buildReceiptPdf(Receipt r, {int widthMm = 80, bool compress = 
       line('TOTAL', r.total, bold: true, size: base + 4),
       if (r.money.isNotEmpty) ...[_dashes(), for (final (a, b) in r.money) line(a, b), if (r.mode != null) line('Payment', r.mode!)],
       _dashes(),
-      centre(r.footer ?? 'Thank you! Visit again.', size: base),
+      centre(receiptThanks, size: base),
       pw.SizedBox(height: 14), // room to tear the paper
     ])));
   return doc.save();
@@ -116,6 +119,7 @@ class ReceiptPaper extends StatelessWidget {
       if (r.number != null) Text('No: ${r.number}', style: _t()),
       Text('Date: ${r.date}', style: _t()),
       Text('To: ${r.customer}', style: _t(bold: true)),
+      if (r.phone != null) Text('Phone: ${r.phone}', style: _t()),
       for (final w in r.who) Text(w, style: _t()),
       _dash(),
       _line('Item', 'Amount', bold: true),
@@ -130,7 +134,7 @@ class ReceiptPaper extends StatelessWidget {
       _line('TOTAL', r.total, bold: true, size: 19),
       if (r.money.isNotEmpty) ...[_dash(), for (final (a, b) in r.money) _line(a, b), if (r.mode != null) _line('Payment', r.mode!)],
       _dash(),
-      Text(r.footer ?? 'Thank you! Visit again.', textAlign: TextAlign.center, style: _t(size: 12)),
+      Text(receiptThanks, textAlign: TextAlign.center, style: _t(size: 12)),
     ]))));
 }
 

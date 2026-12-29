@@ -104,4 +104,5 @@ def card_payload(db: Session, p: AgencyProfile) -> dict:
     parts = [_clean(full.get("address_line1")), _clean(full.get("address_line2")), _clean(full.get("locality")), _clean(full.get("district")), last,
              _COUNTRIES.get((cc or "").upper(), cc)]
     return {"display_name": full["display_name"], "legal_name": _clean(full.get("legal_name")), "owner_name": _clean(full.get("owner_name")), "gstin": _clean(full.get("gstin")), "upi_id": _clean(full.get("upi_id")), "upi_payee_name": _clean(full.get("upi_payee_name")),
-            "phone": _clean(full.get("phone")), "email": _clean(full.get("email")), "address_block": ", ".join(x for x in parts if x) or None, "logo_file_id": full.get("logo_file_id")}
+            "phone": _clean(full.get("phone")), "email": _clean(full.get("email")), "address_block": ", ".join(x for x in parts if x) or None, "logo_file_id": full.get("logo_file_id"),
+            **{k: _clean(full.get(k)) for k in ("address_line1", "address_line2", "locality", "city")}, "postal_code": pin}

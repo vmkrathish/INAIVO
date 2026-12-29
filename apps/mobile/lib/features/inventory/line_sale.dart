@@ -99,7 +99,7 @@ class _LineSaleState extends ConsumerState<LineSaleScreen> {
       try { agency = await ref.read(agencyProvider.future); } catch (_) {/* the preview still opens */}
       if (!mounted) return;
       final pay = await showModalBottomSheet<Map<String, dynamic>>(context: context, isScrollControlled: true, showDragHandle: true,
-          builder: (_) => _Review(quote: quote, shopName: _cash ? 'Cash customer' : '${_shop!['shopName']}', cash: _cash, agency: agency));
+          builder: (_) => _Review(quote: quote, shopName: _cash ? 'Cash customer' : '${_shop!['shopName']}', cash: _cash, agency: agency, phone: _cash ? _mobile.text.trim() : '${_shop!['phone'] ?? ''}'));
       if (pay == null || !mounted) return;
       final body = {..._base, ...pay, 'expectedTotal': quote['total'], if (_cash && _name.text.trim().isNotEmpty) 'buyerName': _name.text.trim(), if (_cash && mobile.isNotEmpty) 'buyerMobile': mobile};
       final bill = (await ref.read(apiProvider).postWith('/line-sales', body, headers: {'Idempotency-Key': _key}) as Map).cast<String, dynamic>();
@@ -255,7 +255,8 @@ class _Review extends StatefulWidget {
   final String shopName;
   final bool cash;
   final Map<String, dynamic>? agency;
-  const _Review({required this.quote, required this.shopName, required this.cash, this.agency});
+  final String phone;
+  const _Review({required this.quote, required this.shopName, required this.cash, this.agency, this.phone = ''});
   @override
   State<_Review> createState() => _ReviewState();
 }
@@ -280,7 +281,7 @@ class _ReviewState extends State<_Review> {
     final roundOff = q['subtotal'] == null ? 0.0 : total - (_d(q['subtotal']) - discount);
     Receipt receipt() {
       final a = receiptAgency(widget.agency), balance = total - (paid < 0 ? 0 : paid);
-      return Receipt(agency: a.name, agencyLines: a.lines, footer: a.footer, date: DateFormat('d MMM y, h:mm a').format(_ist(DateTime.now().toIso8601String())), customer: widget.shopName,
+      return Receipt(agency: a.name, agencyLines: a.lines, phone: widget.phone.isEmpty ? null : widget.phone, date: DateFormat('d MMM y, h:mm a').format(_ist(DateTime.now().toIso8601String())), customer: widget.shopName,
           items: receiptItems(rows(q['lines'])), total: rupees(total),
           sums: [('Subtotal', _money(q['subtotal'])), if (discount > 0) (lineDiscountText(q), '- ${rupees(discount)}'), if (roundOff.abs() >= .005) ('Round off', rupees(roundOff))],
           money: [('Received', rupees(paid < 0 ? 0 : paid)), ('Balance', rupees(balance))], mode: _mode == 'CREDIT' ? 'Credit' : _mode == 'UPI' ? 'UPI' : 'Cash');
@@ -340,8 +341,9 @@ DateTime _ist(Object? v) => (DateTime.tryParse('${v ?? ''}') ?? DateTime.now()).
 /// The roll receipt of a bill that has been made.
 Receipt savedReceipt(Json d) {
   final a = receiptAgency((d['agency'] as Map?)?.cast<String, dynamic>()), discount = _d(d['discount']);
-  return Receipt(agency: a.name, agencyLines: a.lines, footer: a.footer, number: '${d['saleNumber']}', date: DateFormat('d MMM y, h:mm a').format(_ist(d['createdAt'])),
-      customer: [d['shopName'], d['buyerName'], d['buyerMobile']].where((x) => x != null && '$x'.isNotEmpty).join(' · '),
+  final phone = '${(d['buyer'] as Map?)?['phone'] ?? d['buyerMobile'] ?? ''}'.trim();
+  return Receipt(agency: a.name, agencyLines: a.lines, phone: phone.isEmpty ? null : phone, number: '${d['saleNumber']}', date: DateFormat('d MMM y, h:mm a').format(_ist(d['createdAt'])),
+      customer: [d['shopName'], d['buyerName']].where((x) => x != null && '$x'.isNotEmpty).join(' · '),
       who: [if (d['salesmanName'] != null) 'Salesman: ${d['salesmanName']}', if (d['registrationNumber'] != null) 'Vehicle: ${d['registrationNumber']}'],
       items: receiptItems(rows(d['items'])), total: _money(d['total']), cancelled: d['cancelled'] == true,
       sums: [('Subtotal', _money(d['subtotal'])), if (discount > 0) (lineDiscountText(d), '- ${rupees(discount)}'), if (_d(d['roundOff']) != 0) ('Round off', _money(d['roundOff']))],

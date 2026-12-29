@@ -18,9 +18,11 @@ def get_profile(principal: Principal = Depends(require("agency:read")), db: Sess
     if principal.has("agency:write"):
         return svc.profile_payload(db, profile)
     card = svc.card_payload(db, profile)
-    if principal.role in ("SALESMAN", "CUSTOMER"):   # they have no Agency Profile screen: the name and logo shown in the app header plus the public UPI payment details
+    if principal.role in ("SALESMAN", "CUSTOMER"):   # they have no Agency Profile screen: the name and logo shown in the app header plus the public UPI payment details.
+        # A salesman also prints the customer's receipt, so he gets the address, phone and GSTIN that go on it.
         # (the UPI id and payee name stay: salesmen collect and customers pay with them, and they are public payment details)
-        return {k: card[k] for k in ("display_name", "logo_file_id", "upi_id", "upi_payee_name")}
+        printed = ("phone", "gstin", "address_line1", "address_line2", "locality", "city", "postal_code") if principal.role == "SALESMAN" else ()
+        return {k: card[k] for k in ("display_name", "logo_file_id", "upi_id", "upi_payee_name") + printed}
     return card
 
 
