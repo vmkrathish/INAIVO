@@ -7,6 +7,7 @@ import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
 import '../deliveries/delivery_screens.dart' show deliveriesRevProvider, deliveryStatusLabel, deliveryTone;
+import 'my_stock_views.dart';
 
 /// What a salesman's vehicle is carrying: the bills on its dispatches, added up per product, less what has been delivered.
 /// Read only. It moves no stock: the godown stock left when the bills were dispatched, and each recorded delivery lowers what is left here.
@@ -237,6 +238,7 @@ class DeliveredList extends ConsumerWidget {
         path: '/deliveries',
         query: const {'stage': 'delivered'},
         emptyTitle: 'Nothing delivered yet',
+        empty: const QuietEmpty('Nothing delivered yet'),
         itemBuilder: (c, d) {
           num amt(Object? v) => num.tryParse('${v ?? ''}') ?? 0; // amounts arrive as text with paise
           final paid = amt(d['paidTotal']), waiting = amt(d['collectedPending']), total = amt(d['invoiceTotal']);

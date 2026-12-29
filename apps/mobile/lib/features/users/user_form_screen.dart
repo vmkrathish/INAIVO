@@ -11,6 +11,7 @@ import '../../data/validators.dart';
 import '../../data/password_policy.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/shop_check.dart';
 import '../../widgets/shop_map.dart';
 import '../shell/app_shell.dart' show roleLabel;
 import 'user_detail_screen.dart';
@@ -47,6 +48,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
   Capabilities _caps = Capabilities.none;   // set on every build; _save only sends what the server has said it can store
   String? _locationError;
   Map<String, dynamic>? _created;
+  String? _usedName, _usedPhone; String _loadedName = '';
   bool get _editing => widget.id != null;
 
   @override
@@ -63,6 +65,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
     final c = (u['customer'] as Map?)?.cast<String, dynamic>(), s = (u['salesman'] as Map?)?.cast<String, dynamic>();
     _c['fullName']!.text = u['fullName'] as String; _c['phone']!.text = u['phone'] as String; _c['email']!.text = (u['email'] as String?) ?? '';
     if (c != null) {
+      _loadedName = shopKey(c['shopName'] as String);
       _c['shopName']!.text = c['shopName'] as String; _c['ownerName']!.text = c['ownerName'] as String; _c['address']!.text = c['address'] as String;
       _c['city']!.text = c['city'] as String; _c['postalCode']!.text = c['postalCode'] as String; _c['gstin']!.text = (c['gstin'] as String?) ?? ''; _c['creditLimit']!.text = '${c['creditLimit'] ?? ''}';
       _routeId = (c['routeId'] as String?) ?? '';
@@ -79,6 +82,9 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
     final locErr = _role == 'CUSTOMER' && _caps.shopLocation ? locationError(_lat, _lng) : null;
     setState(() => _locationError = locErr);
     if (!_form.currentState!.validate() || locErr != null) return;
+    final key = shopKey(_t('shopName'));
+    if (_role == 'CUSTOMER' && _usedName == key && key != _loadedName) { notify(context, 'This shop name already exists. Add a number to it.', error: true); return; }
+    if (_usedPhone == _t('phone')) { notify(context, 'This phone number is already registered.', error: true); return; }
     setState(() => _saving = true);
     final api = ref.read(apiProvider);
     try {
@@ -152,14 +158,22 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
         if (!_editing) _section('Role', _hints[_role]!, [_Full(Wrap(spacing: 8, runSpacing: 8, children: [for (final r in allowed) ChoiceChip(label: Text(roleLabel(r)), selected: _role == r, onSelected: (_) => setState(() { _role = r; _locationError = null; }))]))]),
         _section(_role == 'CUSTOMER' ? 'Contact person' : 'Account', 'The phone number is what they sign in with.', [
           _field('fullName', 'Full name', required: true, onChanged: (_) => setState(() {})),
-          _field('phone', 'Phone number', required: true, type: TextInputType.phone, formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)], help: '10 digits. This is the sign-in.', check: Rules.phone),
+          Column(children: [
+            _field('phone', 'Phone number', required: true, type: TextInputType.phone, formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)], help: '10 digits. This is the sign-in.', check: Rules.phone, onChanged: (_) => setState(() {})),
+            ShopCheckHint(phone: _t('phone'), userId: widget.id, action: _editing ? 'save' : 'create', onTaken: (v) => _usedPhone = v),
+          ]),
           _field('email', 'Email', help: 'Optional.', type: TextInputType.emailAddress, check: Rules.optionalEmail),
           if (!_editing) _field('password', 'Temporary password', required: true, help: 'The standard temporary password. They must change it at first sign-in; you can type another.', check: validateNewPassword),
           if (!_editing) _Full(Align(alignment: Alignment.centerLeft, child: Wrap(children: [TextButton.icon(onPressed: () => setState(() => _c['password']!.text = defaultTemporaryPassword), icon: const Icon(Icons.refresh), label: const Text('Use standard password')), TextButton.icon(onPressed: () => setState(() => _c['password']!.text = generatePassword()), icon: const Icon(Icons.casino_outlined), label: const Text('Generate a random one'))]))),
         ]),
         if (_role == 'CUSTOMER') ...[
           _section('Shop', 'Where the agency delivers.', [
-            _field('shopName', 'Shop name', required: true), _field('ownerName', "Owner name", required: true),
+            Column(children: [
+              _field('shopName', 'Shop name', required: true, onChanged: (_) => setState(() {})),
+              ShopCheckHint(shopName: _t('shopName'), userId: widget.id, action: _editing ? 'save' : 'create', onTaken: (v) => _usedName = v,
+                onUse: (v) => setState(() => _c['shopName']!.text = v)),
+            ]),
+            _field('ownerName', "Owner name", required: true),
             _Full(_field('address', 'Address', required: true, lines: 2, help: 'Type the full address yourself. It is saved separately from the map location.')),
             _field('city', 'City', required: true, onChanged: (_) => setState(() {})), _field('postalCode', 'PIN code', required: true, type: TextInputType.number, formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)], check: Rules.pin, onChanged: (_) => setState(() {})),
             _field('gstin', 'GSTIN', help: 'Optional. Leave empty if not supplied.', formatters: [UpperCaseFormatter()], check: Rules.optionalGstin),

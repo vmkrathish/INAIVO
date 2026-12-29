@@ -64,13 +64,16 @@ def test_agency_card_is_read_only_identity_for_everyone_but_the_administrator(cl
     assert full["invoicePrefix"] == "SRS" and "taxEnabled" not in full
     for who in ("office", "salesman", "cust_user1"):
         card = client.get(f"{API}/agency/profile", headers=H(client, world, who)).json()
-        assert set(card) <= {"displayName", "legalName", "ownerName", "gstin", "upiId", "upiPayeeName", "phone", "email", "addressBlock", "logoFileId"}, card   # the UPI id is public payment information
+        assert set(card) <= {"displayName", "legalName", "ownerName", "gstin", "upiId", "upiPayeeName", "phone", "email", "addressBlock", "addressLine1", "addressLine2", "locality", "city", "postalCode", "logoFileId"}, card   # the UPI id is public payment information
         assert card["displayName"] == "Test Agency"
-        if who == "office":   # office staff keep the read-only identity card; salesmen and customers get only the header name/logo and the public UPI details
+        if who == "office":   # office staff keep the read-only identity card; customers get the header name/logo and UPI details, a salesman also what the receipt prints
             assert card["ownerName"] == "Test Owner" and card["gstin"] == "33AAAAA0000A1Z5"
             assert card["addressBlock"] == "12 Market Road, Near Bus Stand, Salem, Tamil Nadu - 636001, India"
+        elif who == "salesman":
+            assert card["phone"] == full["phone"] and card["gstin"] == full["gstin"] and card["addressLine1"] == full["addressLine1"], card
+            assert all(card.get(k) is None for k in ("ownerName", "legalName", "email", "addressBlock")), card
         else:
-            assert all(card.get(k) is None for k in ("ownerName", "legalName", "gstin", "phone", "email", "addressBlock")), card
+            assert all(card.get(k) is None for k in ("ownerName", "legalName", "gstin", "phone", "email", "addressBlock", "addressLine1", "city", "postalCode")), card
         assert client.put(f"{API}/agency/profile", headers=H(client, world, who), json=PROFILE).status_code == 403
         assert client.put(f"{API}/agency/logo", headers=H(client, world, who), json={"fileId": str(uuid.uuid4())}).status_code == 403
 

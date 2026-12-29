@@ -16,6 +16,7 @@ import '../common/qty_fields.dart';
 import 'qty_lines.dart';
 import 'stock_screens.dart';
 import 'vehicle_history.dart';
+import 'my_stock_views.dart';
 
 // ---------------------------------------------------------------- Vehicles & loading
 class VehiclesScreen extends ConsumerStatefulWidget {
@@ -283,11 +284,17 @@ class _MyStockScreenState extends ConsumerState<MyStockScreen> {
         if (_tab == 'moves') const SizedBox(height: 14),
         if (_tab == 'moves') SectionCard(title: 'Movement history', subtitle: 'Every change to the stock on your vehicle, newest first', child: PagedList(
           key: ValueKey('my-moves-${v['id']}'), path: '/inventory/my-stock/movements', query: {'vehicleId': '${v['id']}'}, emptyTitle: 'No movements yet',
-          itemBuilder: (c, r) => RecordCard(title: movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?), subtitle: s(r['productName']),
-            trailing: Text('${n(r['quantityDeltaPieces']) > 0 ? '+' : '-'}${describeQty(n(r['quantityDeltaPieces']).abs().toInt(), (r['casePieces'] as num?)?.toInt() ?? perCase['${r['productName']}'])}', style: const TextStyle(fontWeight: FontWeight.w700)), lines: [dateText(r['createdAt'], time: true)]))),
-          if (_tab == 'bills') const DeliveredList(movements: false),
-          if (_tab == 'bills') const SizedBox(height: 14),
+          combine: markDays,
+          itemBuilder: (c, r) {
+            final delta = n(r['quantityDeltaPieces']), when = dateText(r['createdAt'], time: true);
+            return MovementTile(day: r['_day'] as String?, product: s(r['productName']), label: movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?),
+              time: when.contains(', ') ? when.split(', ').last : when, coming: delta > 0,
+              quantity: '${delta > 0 ? '+' : '-'}${describeQty(delta.abs().toInt(), (r['casePieces'] as num?)?.toInt() ?? perCase['${r['productName']}'])}');
+          })),
           if (_tab == 'bills' && lineSales) LineSalesDay(vehicleId: '${v['id']}'),
+          if (_tab == 'bills' && lineSales) const SizedBox(height: 14),
+          if (_tab == 'bills') const DeliveredList(movements: false),
+          if (_tab == 'bills' && !lineSales) const SizedBox(height: 14),
           if (_tab == 'bills' && !lineSales) SectionCard(title: 'My sales', subtitle: 'Direct route sales you recorded, newest first', child: PagedList(
           key: const ValueKey('my-bills'), path: '/sales', emptyTitle: 'No sales yet', emptyBody: 'Sales you record from your vehicle appear here.',
           itemBuilder: (c, r) => RecordCard(title: s(r['invoiceNumber'] ?? r['orderNumber']), subtitle: s(r['shopName']),

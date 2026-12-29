@@ -48,7 +48,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Collected today'), findsOneWidget);
     expect(find.textContaining('Still pending'), findsOneWidget);
-    expect(find.text('Bala Mart\nSRS/2'), findsOneWidget);
+    for (final x in ['Bala Mart', 'SRS/2', 'Paid ₹400.00', '₹600.00', 'Anbu Stores', 'Not checked yet']) { expect(find.text(x), findsOneWidget, reason: x); }
     expect(find.text('Still pending: ₹600.00'), findsOneWidget);
     expect(server.calls.where((c) => c.path == '/payments'), isEmpty);
     expect(t.takeException(), isNull);

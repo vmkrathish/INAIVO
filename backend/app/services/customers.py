@@ -334,3 +334,7 @@ def list_activity(db: Session, principal: Principal, customer_id: UUID, *, limit
         items.append({"id": r["id"], "action": r["action"], "area": _AREA.get(r["entity_type"], r["entity_type"]), "entity_id": r["entity_id"], "at": r["created_at"],
                       "actor": r["actor"], "changed_fields": changed})
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+def name_check(db: Session, shop_name: str | None, phone: str | None, user_id, request_id) -> dict:
+    return db.execute(text("select customer_name_check(:s, :p, cast(:u as uuid), cast(:r as uuid))"), {"s": shop_name, "p": phone, "u": user_id, "r": request_id}).scalar_one()

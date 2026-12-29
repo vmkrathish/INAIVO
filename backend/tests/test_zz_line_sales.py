@@ -45,7 +45,7 @@ def test_cash_customer_bill_takes_vehicle_stock_once_and_records_money(client, w
     assert r.status_code == 201, r.text
     sale = r.json()
     assert Decimal(str(sale["subtotal"])) == Decimal("560") and Decimal(str(sale["items"][0]["amount"])) == Decimal("560")
-    assert sale["saleNumber"].startswith("LS-") and sale["buyerMobile"] == "9876543210" and sale["paymentStatus"] == "PENDING"
+    assert __import__("re").fullmatch(r"LS-20\d{6}-\d{5}", sale["saleNumber"]) and sale["buyerMobile"] == "9876543210" and sale["paymentStatus"] == "PENDING"
     assert bal(vloc, product) == 46
     again = post(client, world, body(world, product, 14, 560, buyerName="New person", buyerMobile="9876543210", expectedTotal=560), "line-sale-key-1")
     assert again.json()["id"] == sale["id"] and bal(vloc, product) == 46
@@ -91,3 +91,15 @@ def test_line_sale_is_never_offered_for_dispatch(client, world, agency, flow_on)
     r = client.get(f"{API}/dispatches/eligible-invoices?allRoutes=true", headers=H(client, world, "office"))
     assert r.status_code == 200, r.text
     assert "LS-" not in r.text
+
+
+def test_numbers_carry_the_full_date(client, world):
+    from app.services import inventory as inv
+    import re
+    from sqlalchemy import text
+    from app.core.db import session_factory
+    with session_factory()() as db:
+        pay = db.execute(text("select next_doc_number('PAYMENT')")).scalar_one()
+        grn = inv._next(db, "seq_inward", "GRN")
+    assert re.fullmatch(r"PAY-20\d{6}-\d{6}", pay), pay
+    assert re.fullmatch(r"GRN-20\d{6}-\d{5}", grn), grn
