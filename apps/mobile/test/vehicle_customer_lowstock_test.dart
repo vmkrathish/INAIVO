@@ -26,15 +26,14 @@ AuthUser _withPerms(AuthUser u, List<String> perms) => AuthUser(id: u.id, fullNa
 void main() {
   group('Vehicles & Loading', () {
     for (final (user, who) in [(_dispatcher, 'admin with dispatch rights'), (officeUser, 'office staff')]) {
-      testWidgets('$who: no "Merge Bills & Prepare Route Dispatch" button; Vehicles and Loading requests stay', (t) async {
+      testWidgets('$who: no "Merge Bills & Prepare Route Dispatch" button; loading requests and the Vehicles button stay', (t) async {
         size(t, 900, 1800);
         await t.pumpWidget(host(const VehiclesScreen(), user, Server({'/inventory/vehicles': <dynamic>[], '/inventory/loads': {'items': <dynamic>[], 'total': 0}})));
         await t.pumpAndSettle();
         expect(find.textContaining('Merge Bills'), findsNothing);
         expect(find.textContaining('Prepare Route Dispatch'), findsNothing);
-        expect(find.byKey(const Key('open-loads')), findsOneWidget); expect(find.textContaining('Loading requests'), findsOneWidget);
+        expect(find.byKey(const Key('open-vehicles')), findsOneWidget); expect(find.text('No loads yet'), findsOneWidget);
         expect(find.text('Load / unload'), findsOneWidget);                                   // the other actions are unchanged
-        if (user.role == 'ADMIN') expect(find.text('Add vehicle'), findsWidgets);
       });
     }
   });

@@ -38,9 +38,14 @@ class _VehicleDayState extends ConsumerState<VehicleDayScreen> {
         Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: color)),
       ]));
 
-  Widget _money(String label, double value, {Color? color}) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [
-        Expanded(child: Text(label, style: const TextStyle(color: InaivoColors.inkMuted))),
+  Widget _money(String label, double value, {Color color = Colors.white}) => Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Row(children: [
+        Expanded(child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 13))),
         Text(rupees(value), style: TextStyle(fontWeight: FontWeight.w800, color: color)),
+      ]));
+
+  Widget _count(String label, String value) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+        Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
       ]));
 
   Widget _note(String text) => Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFDF1CF), borderRadius: BorderRadius.circular(12)),
@@ -55,9 +60,11 @@ class _VehicleDayState extends ConsumerState<VehicleDayScreen> {
         ]),
         const SizedBox(height: 8),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [_figure('Taken', reportQtyText(r.taken, r.per)), _figure('Returned', reportQtyText(r.returned, r.per)), _figure('Went out', reportQtyText(r.wentOut, r.per), color: InaivoColors.forest)]),
-        const Divider(height: 18),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [_figure('Delivery recorded', reportQtyText(r.delivered, r.per)), _figure('Not recorded', reportQtyText(r.notRecorded, r.per), color: r.notRecorded > 0 ? InaivoColors.brick : null),
-          if (r.removed > 0) _figure('Stock correction', reportQtyText(r.removed, r.per), color: InaivoColors.brick)]),
+        if (r.notRecorded > 0 || r.removed > 0) ...[
+          const Divider(height: 18),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [_figure('Delivery recorded', reportQtyText(r.delivered, r.per)), _figure('Not recorded', reportQtyText(r.notRecorded, r.per), color: r.notRecorded > 0 ? InaivoColors.brick : null),
+            if (r.removed > 0) _figure('Stock correction', reportQtyText(r.removed, r.per), color: InaivoColors.brick)]),
+        ],
       ]));
 
   Widget _body(Json v, VehicleDay d) {
@@ -67,27 +74,27 @@ class _VehicleDayState extends ConsumerState<VehicleDayScreen> {
       if (d.pendingUnloads > 0) _note('An unload is waiting for approval. Approve it first, then these figures will be correct.')
       else if (returned.$1 + returned.$2 == 0) _note('No unload is approved for this day, so everything taken is counted as gone out.'),
       Container(key: const Key('day-value'), padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: InaivoColors.forest, borderRadius: BorderRadius.circular(16)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('Value to be accounted for', style: TextStyle(color: Colors.white70, fontSize: 13)),
           Text(rupees(d.value((r) => r.wentOut)), style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
           Text('${_cases(d.cases((r) => r.wentOut))} went out · retailer price', style: const TextStyle(color: Colors.white, fontSize: 13)),
+          const Divider(height: 20, color: Colors.white24),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [_count('Taken', _cases(d.cases((r) => r.taken))), _count('Returned', _cases(returned))]),
+          // shown only when something is missing: otherwise it is the same figure as the value above
+          if (notRecorded > 0) ...[const SizedBox(height: 8), _money('Delivered or line sold', d.value((r) => r.delivered)), _money('Not recorded (check with salesman)', notRecorded, color: const Color(0xFFFFD58A))],
+          if (d.collected != null) ...[const SizedBox(height: 8), _money('Money received from salesman that day', d.collected!),
+            if ((d.collected! - d.value((r) => r.delivered)).abs() >= 1) const Text('Money can include old dues and leave out credit bills.', style: TextStyle(fontSize: 12, color: Colors.white60))],
         ])),
-      const SizedBox(height: 10),
-      SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [_figure('Taken', _cases(d.cases((r) => r.taken))), _figure('Returned', _cases(returned)), _figure('Went out', _cases(d.cases((r) => r.wentOut)), color: InaivoColors.forest)]),
-        const Divider(height: 20),
-        _money('Delivered or line sold', d.value((r) => r.delivered)),
-        _money('Not recorded (check with salesman)', notRecorded, color: notRecorded > 0 ? InaivoColors.brick : null),
-        if (d.collected != null) _money('Money received from salesman that day', d.collected!, color: InaivoColors.forest),
-        if (d.collected != null) const Text('Money can include old dues and leave out credit bills.', style: TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
-      ])),
       if (d.unpriced) Padding(padding: const EdgeInsets.only(top: 10), child: _note('Some products have no price, so their value is not included.')),
       const SizedBox(height: 10),
       SheetButtons(fileName: 'Vehicle-${isoDay(_day)}.pdf', build: (agency) => buildVehicleDaySheet(d, v, _day, agency: agency)),
       const SizedBox(height: 14),
       const Text('Product wise', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
       const SizedBox(height: 8),
-      for (final r in d.rows) _product(r),
+      LayoutBuilder(builder: (c, box) {
+        final two = box.maxWidth >= 640, width = two ? (box.maxWidth - 10) / 2 : box.maxWidth;
+        return Wrap(spacing: 10, children: [for (final r in d.rows) SizedBox(width: width, child: _product(r))]);
+      }),
     ]);
   }
 
@@ -114,7 +121,7 @@ class _VehicleDayState extends ConsumerState<VehicleDayScreen> {
               if (day.connectionState != ConnectionState.done || !day.hasData) return const LoadingPanel();
               return _body(v, day.data!);
             }),
-            if (canDo(ref, 'closing:review')) LineSalesDay(key: ValueKey('ls-${v['id']}-${isoDay(_day)}'), vehicleId: '${v['id']}', date: isoDay(_day), hideWhenEmpty: true, padding: const EdgeInsets.only(top: 12)),
+            if (canDo(ref, 'closing:review')) LineSalesDay(key: ValueKey('ls-${v['id']}-${isoDay(_day)}'), vehicleId: '${v['id']}', date: isoDay(_day), hideWhenEmpty: true, compact: true, padding: const EdgeInsets.only(top: 12)),
             if (canDo(ref, 'inventory:write')) ...[
               const SizedBox(height: 12),
               FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 48)), icon: const Icon(Icons.download_outlined), label: const Text('Unload this vehicle'),

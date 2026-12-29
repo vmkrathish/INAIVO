@@ -23,7 +23,7 @@ void main() {
   testWidgets('a vehicle shows every salesman and the multi-select saves the whole set', (t) async {
     size(t, 390, 2200);
     final server = _server();
-    await t.pumpWidget(host(const VehiclesScreen(), _admin, server)); await t.pumpAndSettle();
+    await t.pumpWidget(host(const VehicleListScreen(), _admin, server)); await t.pumpAndSettle();
     expect(find.text('Asha'), findsOneWidget); expect(find.text('Bala'), findsOneWidget); expect(find.text('History'), findsOneWidget);
     await t.tap(find.text('Assign salesmen')); await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('pick-s2'))); await t.tap(find.byKey(const ValueKey('pick-s3'))); await t.pumpAndSettle();

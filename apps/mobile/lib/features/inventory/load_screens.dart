@@ -179,7 +179,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
         var cases = 0, loose = 0;
         for (final i in items) { final per = n(i['piecesPerCase']), t = n(i['totalPieces']); if (per > 0) { cases += t ~/ per; loose += t % per; } else { loose += t; } }
         return PageScaffold(title: '${s(d['loadNumber'], 'Load')} · ${_way(d)}', subtitle: '${s(d['vehicleName'])} · ${dateText(d['loadDate'])}',
-          actions: [TextButton.icon(onPressed: () => context.go('/inventory/loads'), icon: const Icon(Icons.arrow_back), label: const Text('Loading requests'))],
+          actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles & loading'))],
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (_rounds.length > 1) ...[_FullLoad(_rounds, currentId: widget.id), const SizedBox(height: 16)],
             SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

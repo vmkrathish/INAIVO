@@ -538,10 +538,12 @@ class LineSalesDay extends ConsumerStatefulWidget {
   final String? vehicleId;
   final String? date; // null = today
   final bool showBills;
+  /// A vehicle's day already shows the value and quantity above: only the split into cash, UPI and credit is new there.
+  final bool compact;
   /// On screens where line sales are only one part (Daily closing, a vehicle's day), say nothing on a day without any.
   final bool hideWhenEmpty;
   final EdgeInsets padding;
-  const LineSalesDay({super.key, this.vehicleId, this.date, this.showBills = true, this.hideWhenEmpty = false, this.padding = EdgeInsets.zero});
+  const LineSalesDay({super.key, this.vehicleId, this.date, this.showBills = true, this.compact = false, this.hideWhenEmpty = false, this.padding = EdgeInsets.zero});
   @override
   ConsumerState<LineSalesDay> createState() => _LineSalesDayState();
 }
@@ -571,7 +573,10 @@ class _LineSalesDayState extends ConsumerState<LineSalesDay> {
       final checkSum = check.fold<double>(0, (a, x) => a + _d(x['paid']));
       final cases = mixedSplit([for (final p in products) (n(p['pieces']), _per(p['piecesPerCase']))]);
       return Padding(padding: widget.padding, child: Column(key: const Key('line-sales-day'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        LineSalesHero(
+        if (widget.compact) SectionCard(key: const Key('line-sales-split'), title: 'Line sales · ${n(t['bills'])} ${n(t['bills']) == 1 ? 'bill' : 'bills'}${n(t['cancelled']) > 0 ? ' · ${n(t['cancelled'])} cancelled' : ''}',
+          child: Row(children: [for (final (label, value) in [('Cash', t['cash']), ('UPI', t['upi']), ('Credit', t['credit'])]) Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted)), Text(_money(value), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))]))]))
+        else LineSalesHero(
           title: 'Line sales${widget.date == null ? ' today' : ''}', total: _money(t['total']),
           detail: '${n(t['bills'])} ${n(t['bills']) == 1 ? 'bill' : 'bills'} · ${mixedText(cases.cases, cases.loose, cases.total)} sold${n(t['cancelled']) > 0 ? ' · ${n(t['cancelled'])} cancelled' : ''}',
           cash: _money(t['cash']), upi: _money(t['upi']), credit: _money(t['credit'])),

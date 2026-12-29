@@ -17,18 +17,17 @@ import 'vehicle_history.dart';
 import 'my_stock_views.dart';
 
 // ---------------------------------------------------------------- Vehicles & loading
-/// The loading and unloading requests, on their own page opened from Vehicles & loading.
-class LoadRequestsScreen extends ConsumerStatefulWidget {
-  const LoadRequestsScreen({super.key});
-  @override ConsumerState<LoadRequestsScreen> createState() => _LoadRequestsState();
+/// Home of Vehicles & loading: the loading and unloading requests. The vehicles themselves are behind the "Vehicles" button.
+class VehiclesScreen extends ConsumerStatefulWidget {
+  const VehiclesScreen({super.key});
+  @override ConsumerState<VehiclesScreen> createState() => _VehiclesState();
 }
-
-class _LoadRequestsState extends ConsumerState<LoadRequestsScreen> {
+class _VehiclesState extends ConsumerState<VehiclesScreen> {
   String? _status;
   @override
-  Widget build(BuildContext context) => PageScaffold(title: 'Loading requests', subtitle: 'Blue is loading onto a vehicle, orange is unloading back to the godown.',
+  Widget build(BuildContext context) => PageScaffold(title: 'Vehicles & Loading', subtitle: 'Blue is loading onto a vehicle, orange is unloading back to the godown.',
     actions: [
-      OutlinedButton.icon(key: const Key('back-to-vehicles'), style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles')),
+      OutlinedButton.icon(key: const Key('open-vehicles'), style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/vehicles/list'), icon: const Icon(Icons.local_shipping_outlined), label: const Text('Vehicles')),
       if (canDo(ref, 'inventory:write')) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads/new'), icon: const Icon(Icons.swap_vert), label: const Text('Load / unload'))],
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 12),
@@ -37,20 +36,20 @@ class _LoadRequestsState extends ConsumerState<LoadRequestsScreen> {
     ]));
 }
 
-class VehiclesScreen extends ConsumerStatefulWidget {
-  const VehiclesScreen({super.key});
-  @override ConsumerState<VehiclesScreen> createState() => _VehiclesState();
+/// The vehicles: who drives each one, what is on board, stock and history.
+class VehicleListScreen extends ConsumerStatefulWidget {
+  const VehicleListScreen({super.key});
+  @override ConsumerState<VehicleListScreen> createState() => _VehicleListScreenState();
 }
-class _VehiclesState extends ConsumerState<VehiclesScreen> {
+class _VehicleListScreenState extends ConsumerState<VehicleListScreen> {
   int _gen = 0;
   @override
   Widget build(BuildContext context) {
-    final manage = canDo(ref, 'vehicle:manage'), write = canDo(ref, 'inventory:write');
-    return PageScaffold(title: 'Vehicles & Loading', subtitle: 'Each vehicle is a mobile godown. Stock moves between the godown and a vehicle only through an approved loading or unloading.',
+    final manage = canDo(ref, 'vehicle:manage');
+    return PageScaffold(title: 'Vehicles', subtitle: 'Each vehicle is a mobile godown. Stock moves only through an approved loading or unloading.',
       actions: [
-        if (manage) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => _addVehicle(context), icon: const Icon(Icons.add), label: const Text('Add vehicle')),
-        OutlinedButton.icon(key: const Key('open-loads'), style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads'), icon: const Icon(Icons.list_alt_outlined), label: const Text('Loading requests')),
-        if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads/new'), icon: const Icon(Icons.swap_vert), label: const Text('Load / unload'))],
+        OutlinedButton.icon(key: const Key('back-to-loading'), style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles & loading')),
+        if (manage) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => _addVehicle(context), icon: const Icon(Icons.add), label: const Text('Add vehicle'))],
       child: _VehicleList(key: ValueKey(_gen), manage: manage, onChanged: () => setState(() => _gen++)));
   }
 
