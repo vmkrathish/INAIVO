@@ -29,7 +29,7 @@ void main() {
 
   test('the return note builds', () async {
     final r = Map<String, dynamic>.from(detailRoutes('Expired')['/returns/r1'] as Map);
-    expect((await buildReturnNote(r, 'SRS Agencies')).length, greaterThan(500));
+    expect((await buildReturnNote(r, {'displayName': 'SRS Agencies'})).length, greaterThan(500));
   });
 
   testWidgets('cases and value are clear; office cannot approve disposal but can reject with a reason', (t) async {

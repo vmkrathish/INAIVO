@@ -1,4 +1,5 @@
 """Customer returns and daily vehicle closing (Phase 2). Posting to the ledger happens only inside return_resolve / closing_review (migration 0013)."""
+import logging
 from uuid import UUID
 import json
 
@@ -212,6 +213,8 @@ def submit_closing(db: Session, principal: Principal, req) -> dict:
     return get_closing(db, cid)
 
 
+logger = logging.getLogger("inaivo.closing")
+
 _CLOSING_SQL = """
 select c.id, c.closing_number, c.closing_date, c.status, c.submitted_at, c.reviewed_at, c.review_note, c.notes, c.vehicle_id, ve.vehicle_name, ve.registration_number, c.salesman_id, u.full_name as salesman_name,
        rv.full_name as reviewed_by_name,
@@ -249,15 +252,48 @@ def get_closing(db: Session, closing_id: UUID) -> dict:
         select i.id, i.product_id, p.product_code, p.name as product_name, i.expected_pieces, i.actual_pieces, i.variance_pieces, a.adjustment_number, a.status as adjustment_status, a.kind as adjustment_kind
         from vehicle_closing_items i join products p on p.id = i.product_id left join stock_adjustments a on a.id = i.adjustment_id where i.closing_id = :i order by p.name"""), {"i": closing_id}).mappings()]
     with_case_size(db, items)
-    return {**_state(dict(head)), "items": items}
+    paid = _day_money(db, closing_id)
+    total = lambda method: f"{sum((r['amount'] for r in paid if r['method'] == method), 0):.2f}"
+    cash, upi = total("CASH"), total("UPI")
+    for r in paid:
+        r["amount"] = f"{r['amount']:.2f}"
+    return {**_state(dict(head)), "items": items, "money": {"cash": cash, "upi": upi, "payments": paid}}
 
 
 def review_closing(db: Session, principal: Principal, closing_id: UUID, approve: bool, note: str | None) -> dict:
     try:
         db.execute(text("select closing_review(:c, :a, :n)"), {"c": closing_id, "a": approve, "n": (note or "").strip() or None})
         audit(db, actor_id=principal.user_id, action="closing.reviewed" if approve else "closing.sent_back", entity_type="vehicle_closing", entity_id=closing_id, detail={"note": note})
+        if approve:
+            _confirm_day_cash(db, principal, closing_id)
         db.commit()
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
     return get_closing(db, closing_id)
+
+
+def _day_money(db: Session, closing_id: UUID) -> list[dict]:
+    """The money the salesman of this closing took that day: his own collections and the line sales of the vehicle."""
+    line = ""
+    if db.execute(text("select to_regclass('public.line_sales') is not null")).scalar_one():
+        line = """ or p.id in (select s.payment_id from line_sales s where s.vehicle_id = c.vehicle_id and (s.created_at at time zone 'Asia/Kolkata')::date = c.closing_date and s.cancelled_at is null)"""
+    return [dict(r) for r in db.execute(text(f"""
+        select p.id, cu.shop_name, i.invoice_number, p.payment_method::text as method, p.amount, p.status, p.transaction_reference as reference, p.submitted_at is not null as submitted
+        from vehicle_closings c
+        join payments p on p.status in ('PENDING', 'CONFIRMED') and p.payment_method::text <> 'RETURN_CREDIT' and (p.received_at at time zone 'Asia/Kolkata')::date = c.closing_date
+                       and (p.received_by = c.salesman_id{line})
+        join customers cu on cu.id = p.customer_id left join invoices i on i.id = p.context_invoice_id
+        where c.id = :i order by p.received_at, p.id"""), {"i": closing_id}).mappings()]
+
+
+def _confirm_day_cash(db: Session, principal: Principal, closing_id: UUID) -> None:
+    """Cash needs no separate office check: the office counts the day's total and accepting the closing receives it.
+    A payment that cannot be confirmed (for example the shop owes less by now) stays waiting and does not stop the closing. UPI is never touched."""
+    for pay in [r["id"] for r in _day_money(db, closing_id) if r["method"] == "CASH" and r["status"] == "PENDING" and r["submitted"]]:
+        try:
+            with db.begin_nested():
+                db.execute(text("select payment_verify(:p)"), {"p": pay})
+                audit(db, actor_id=principal.user_id, action="payment.verified", entity_type="payment", entity_id=pay, detail={"by": "closing", "closing_id": str(closing_id)})
+        except DBAPIError:
+            logger.warning("cash %s not confirmed with closing %s", pay, closing_id)

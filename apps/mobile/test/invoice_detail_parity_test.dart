@@ -42,8 +42,7 @@ void main() {
     FilledButton go() => t.widget<FilledButton>(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Record payment')));
     expect(go().onPressed, isNotNull);                                         // cash: no reference needed
     expect(find.textContaining('Optional: cheque number'), findsWidgets);
-    await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle();
-    await t.tap(find.text('UPI').last); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('pay-UPI'))); await t.pumpAndSettle();
     expect(find.textContaining('Required: 6-40'), findsOneWidget);
     expect(go().onPressed, isNull);                                            // empty
     final field = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).last;     // Amount is first, the reference is last

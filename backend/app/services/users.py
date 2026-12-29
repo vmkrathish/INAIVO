@@ -113,8 +113,22 @@ def _set_state(db: Session, customer_id, state: str | None) -> None:
         raise bad_request("STATE_NOT_AVAILABLE", "The customer state cannot be saved yet: the database update that adds it has not been applied")
 
 
+def _refuse_duplicate_shop(db: Session, shop_name: str, customer_id=None) -> None:
+    """One shop, one name: capitals and extra spaces do not make a new one. The lock stops two people creating it at the same moment."""
+    key = " ".join(shop_name.split()).lower()
+    if not key:
+        return
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": "shopname:" + key})
+    taken = db.execute(text("select 1 from customers where lower(btrim(regexp_replace(shop_name, '\\s+', ' ', 'g'))) = :k and (cast(:i as uuid) is null or id <> cast(:i as uuid)) limit 1"),
+                       {"k": key, "i": str(customer_id) if customer_id else None}).first()
+    if taken:
+        raise conflict("DUPLICATE_SHOP", "This shop name already exists. Add a number or the area to it.")
+
+
 def create_user(db: Session, principal: Principal, req, *, commit: bool = True) -> Users:
     _require(principal, "user:create:customer" if req.role == "CUSTOMER" else "user:create:staff")
+    if req.role == Role.CUSTOMER and req.shop_name:
+        _refuse_duplicate_shop(db, req.shop_name)
     user = Users(full_name=req.full_name.strip(), phone=req.phone, email=req.email.lower() if req.email else None, password_hash=hash_password(req.password or DEFAULT_TEMPORARY_PASSWORD),
                  role=req.role, created_by=principal.user_id, must_change_password=True)  # a password somebody else chose is always temporary
     db.add(user)
@@ -213,6 +227,8 @@ def update_user(db: Session, principal: Principal, user_id: UUID, req) -> None:
         if role == "CUSTOMER":
             c = db.scalar(select(Customers).where(Customers.user_id == user.id))
             if c:
+                if data.get("shop_name") and " ".join(data["shop_name"].split()).lower() != " ".join((c.shop_name or "").split()).lower():
+                    _refuse_duplicate_shop(db, data["shop_name"], c.id)
                 for k in ("shop_name", "owner_name", "address", "city", "postal_code", "gstin", "credit_limit"):
                     if k in data and data[k] is not None:
                         setattr(c, k, data[k])

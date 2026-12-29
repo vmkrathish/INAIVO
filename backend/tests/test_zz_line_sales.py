@@ -110,3 +110,26 @@ def test_numbers_carry_the_full_date(client, world):
         grn = inv._next(db, "seq_inward", "GRN")
     assert re.fullmatch(r"PAY-20\d{6}-\d{6}", pay), pay
     assert re.fullmatch(r"GRN-20\d{6}-\d{5}", grn), grn
+
+
+def test_accepting_the_closing_confirms_cash_and_leaves_upi_for_the_office(client, world, agency, flow_on):
+    product, vloc = setup(world)
+    cash = post(client, world, body(world, product, 1, 40), "close-cash-1")
+    upi = post(client, world, body(world, product, 1, 40, **{"reference": None}) | {"method": "UPI"}, "close-upi-1")
+    assert cash.status_code == 201 and upi.status_code == 201, (cash.text, upi.text)
+    assert cash.json()["paymentId"] and upi.json()["paymentId"]
+    sm, office = H(client, world, "salesman"), H(client, world, "office")
+    seen = client.get(f"{API}/closings/preview?vehicleId={world.vehicle}", headers=sm).json()
+    lines = [{"productId": i["productId"], "actualPieces": bal(vloc, i["productId"])} for i in seen["products"]]
+    sub = client.post(f"{API}/closings", headers=sm, json={"vehicleId": str(world.vehicle), "lines": lines})
+    assert sub.status_code == 201, sub.text
+    seen_money = client.get(f"{API}/closings/{sub.json()['id']}", headers=office).json()["money"]
+    mine = {p["id"]: p for p in seen_money["payments"]}
+    assert mine[cash.json()["paymentId"]]["method"] == "CASH" and mine[upi.json()["paymentId"]]["method"] == "UPI"
+    assert float(seen_money["cash"]) == sum(float(p["amount"]) for p in mine.values() if p["method"] == "CASH") > 0
+    assert client.post(f"{API}/closings/{sub.json()['id']}/review", headers=office, json={"approve": True}).status_code == 200
+    state = lambda r: osql("select status::text from payments where id = :i", i=r.json()["paymentId"])[0][0]
+    assert state(cash) == "CONFIRMED" and state(upi) == "PENDING"
+    ack = client.post(f"{API}/payments/{upi.json()['paymentId']}/verify", headers=office)
+    assert ack.status_code == 200, ack.text
+    assert state(upi) == "CONFIRMED"

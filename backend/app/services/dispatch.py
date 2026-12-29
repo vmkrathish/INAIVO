@@ -26,6 +26,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
 from app.services.inventory import translate
+from app.services.payments import modes_of
 from app.services.notifications import notify
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -369,8 +370,10 @@ def get_dispatch(db: Session, principal: Principal, dispatch_id: UUID) -> dict:
     states = {r[0]: (r[1], r[2], r[3]) for r in db.execute(text("select invoice_id, state, paid_at_dispatch, balance_at_dispatch from route_dispatch_invoices where dispatch_id = :d"), {"d": dispatch_id}).all()}
     deliveries = {r["invoice_id"]: dict(r) for r in db.execute(text("""select d.invoice_id, d.id, d.delivery_number, d.status, d.attempts_used, d.attempt_limit, d.review_required from deliveries d
             join route_dispatch_invoices di on di.invoice_id = d.invoice_id and di.dispatch_id = :d where d.dispatch_id = :d or d.id in (select id from deliveries where invoice_id = di.invoice_id and closed_at is null)"""), {"d": dispatch_id}).mappings()}
+    how = modes_of(db, list(states))
     for s in out["report"]["shops"]:
         st, paid0, bal0 = states[s["invoice_id"]]
+        s["paid_by"] = how.get(s["invoice_id"])
         s["delivery_status"] = st; s["delivery"] = deliveries.get(s["invoice_id"]); s["paid_at_dispatch"] = _money(paid0); s["balance_at_dispatch"] = _money(bal0)
     out["routes"] = [dict(r) for r in db.execute(text("select r.id, r.route_name, r.route_code from route_dispatch_routes dr join routes r on r.id = dr.route_id where dr.dispatch_id = :d order by r.route_name"), {"d": dispatch_id}).mappings()]
     out["events"] = [dict(r) for r in db.execute(text("select e.event, e.note, e.created_at, u.full_name as by_name from route_dispatch_events e left join users u on u.id = e.created_by where e.dispatch_id = :d order by e.created_at"), {"d": dispatch_id}).mappings()]

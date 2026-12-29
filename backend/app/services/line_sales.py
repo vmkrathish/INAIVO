@@ -67,7 +67,9 @@ def cancel(db: Session, principal: Principal, sale_id: UUID, reason: str) -> dic
 
 
 def get(db: Session, sale_id: UUID) -> dict:
-    return _one(db, "select line_sale_get(:s)", {"s": sale_id})
+    out = _one(db, "select line_sale_get(:s)", {"s": sale_id})   # refuses a bill the caller may not see, so the lookup below is only for one they may
+    pay = db.execute(text("select payment_id from line_sales where id = :s"), {"s": sale_id}).scalar_one_or_none()
+    return {**out, "paymentId": str(pay) if pay else None}
 
 
 def day(db: Session, on: date | None, vehicle_id: UUID | None) -> dict:

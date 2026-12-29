@@ -7,6 +7,18 @@ import '../design/tokens.g.dart';
 /// How two shop names are compared: capitals and extra spaces do not make a new name.
 String shopKey(String v) => v.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
+/// Every shop this user can see, read once when a form opens so that suggestions appear the moment a letter is typed.
+final shopDirectoryProvider = FutureProvider.autoDispose<List<Map>>((ref) async {
+  final api = ref.read(apiProvider), out = <Map>[];
+  for (var offset = 0; offset < 5000; offset += 100) {
+    final r = await api.map('/customers', query: {'limit': '100', 'offset': '$offset'});
+    final page = (r['items'] as List? ?? const []).cast<Map>();
+    out.addAll(page);
+    if (page.length < 100) break;
+  }
+  return out;
+});
+
 /// The box under a shop name (or phone number) that says, from the first letter or digit, whether it is used and which shops look like it.
 /// Give [shopName] or [phone]. If the server cannot answer, nothing is shown; the server still checks again on save.
 class ShopCheckHint extends ConsumerStatefulWidget {
@@ -17,7 +29,7 @@ class ShopCheckHint extends ConsumerStatefulWidget {
 }
 
 class _ShopCheckState extends ConsumerState<ShopCheckHint> {
-  Timer? _timer; Map<String, dynamic>? _result; List<Map> _shops = const []; String _asked = ''; String? _initial; bool _done = false;
+  Timer? _timer; Map<String, dynamic>? _result; String _asked = '', _told = ''; String? _initial;
 
   bool get _isPhone => widget.phone != null;
   String get _value => _isPhone ? widget.phone!.trim() : shopKey(widget.shopName ?? '');
@@ -32,41 +44,33 @@ class _ShopCheckState extends ConsumerState<ShopCheckHint> {
     final v = _value;
     if (widget.userId != null && v.isNotEmpty) _initial ??= v;
     if (v == _asked) return;
-    _asked = v; _result = null; _shops = const []; _done = false; _timer?.cancel();
-    if (_ready) _timer = Timer(const Duration(milliseconds: 350), () => _ask(v));
+    _asked = v; _result = null; _timer?.cancel();
+    // the server is the final word (it also knows staff numbers and waiting requests); the list on screen does not wait for it
+    if (_ready && (!_isPhone || _full)) _timer = Timer(const Duration(milliseconds: 120), () => _ask(v));
   }
 
   Future<void> _ask(String v) async {
-    final api = ref.read(apiProvider);
-    // exact check (names at any length, phone numbers once all 10 digits are in)
-    Map<String, dynamic>? exact;
-    if (!_isPhone || _full) {
-      try {
-        final r = await api.map('/customers/name-check', query: {
-          if (_isPhone) 'phone': v else 'shopName': widget.shopName!.trim(),
-          if (widget.userId != null) 'userId': widget.userId!, if (widget.requestId != null) 'requestId': widget.requestId!});
-        if (r['nameTaken'] != null) exact = r;
-      } catch (_) {/* no verdict; saving is still checked by the server */}
-    }
-    // shops that look like what is typed, from the first character
-    var shops = <Map>[];
     try {
-      final r = await api.map('/customers', query: {'search': v, 'limit': '50'});
-      shops = [for (final c in (r['items'] as List? ?? const []).cast<Map>())
-        if (_isPhone ? '${c['phone'] ?? ''}'.startsWith(v) : shopKey('${c['shopName'] ?? ''}').contains(v)) c];
-    } catch (_) {/* suggestions are a help only */}
-    if (!mounted || v != _value) return;
-    setState(() { _result = exact; _shops = shops; _done = true; });
-    if (exact?[_isPhone ? 'phoneTaken' : 'nameTaken'] == true) widget.onTaken?.call(v);
+      final r = await ref.read(apiProvider).map('/customers/name-check', query: {
+        if (_isPhone) 'phone': v else 'shopName': widget.shopName!.trim(),
+        if (widget.userId != null) 'userId': widget.userId!, if (widget.requestId != null) 'requestId': widget.requestId!});
+      if (!mounted || v != _value || r['nameTaken'] == null) return;
+      setState(() => _result = r);
+    } catch (_) {/* no verdict; saving is still checked by the server */}
   }
 
-  List<Map> get _matches {
+  String _keyOf(Map m) => _isPhone ? '${m['phone'] ?? ''}' : shopKey('${m['shopName'] ?? ''}');
+
+  List<Map> _matches(List<Map> shops) {
     final out = <Map>[], seen = <String>{};
-    for (final m in [..._shops, if (!_isPhone) ...(_result?['matches'] as List? ?? const []).cast<Map>()]) {
-      final key = shopKey('${m['shopName']}'), own = _initial != null && (_isPhone ? '${m['phone']}' == _initial : key == _initial);
-      if (!own && seen.add(key)) out.add(m);
+    for (final m in [
+      for (final c in shops) if (_isPhone ? _keyOf(c).startsWith(_value) : _keyOf(c).contains(_value)) c,
+      if (!_isPhone) ...(_result?['matches'] as List? ?? const []).cast<Map>(),
+    ]) {
+      final own = _initial != null && _keyOf(m) == _initial;
+      if (!own && seen.add(shopKey('${m['shopName']}'))) out.add(m);
     }
-    int rank(Map m) => (_isPhone ? '${m['phone']}' : shopKey('${m['shopName']}')).startsWith(_value) ? 0 : 1;
+    int rank(Map m) => _keyOf(m) == _value ? 0 : _keyOf(m).startsWith(_value) ? 1 : 2;
     out.sort((a, b) { final r = rank(a) - rank(b); return r != 0 ? r : '${a['shopName']}'.compareTo('${b['shopName']}'); });
     return out;
   }
@@ -80,13 +84,19 @@ class _ShopCheckState extends ConsumerState<ShopCheckHint> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_ready || !_done) return const SizedBox.shrink();
-    final taken = _result?[_isPhone ? 'phoneTaken' : 'nameTaken'] == true, matches = _matches;
-    final String? verdict = _result != null
-        ? (taken ? (_isPhone ? 'This phone number is already registered.' : 'This shop name already exists.') : (_isPhone ? 'Phone number is not used. You can ${widget.action}.' : 'Name is not used. You can ${widget.action}.'))
-        : _isPhone ? (matches.isEmpty ? 'No shop number starts with $_value.' : '${matches.length} shop ${matches.length == 1 ? 'number starts' : 'numbers start'} with $_value.') : null;
+    final shops = ref.watch(shopDirectoryProvider).valueOrNull;   // watched even while the field is empty, so it is ready before typing starts
+    if (!_ready) return const SizedBox.shrink();
+    final matches = _matches(shops ?? const []);
+    final taken = _result?[_isPhone ? 'phoneTaken' : 'nameTaken'] == true || ((!_isPhone || _full) && matches.any((m) => _keyOf(m) == _value));
+    if (taken && _told != _value) {
+      final v = _value; _told = v;
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) widget.onTaken?.call(v); });
+    }
+    final String? verdict = taken ? (_isPhone ? 'This phone number is already registered.' : 'This shop name already exists.')
+        : _result != null ? (_isPhone ? 'Phone number is not used. You can ${widget.action}.' : 'Name is not used. You can ${widget.action}.')
+        : !_isPhone || shops == null ? null : (matches.isEmpty ? 'No shop number starts with $_value.' : '${matches.length} shop ${matches.length == 1 ? 'number starts' : 'numbers start'} with $_value.');
     if (verdict == null && matches.isEmpty) return const SizedBox.shrink();
-    final color = taken ? InaivoColors.brick : _result != null ? InaivoColors.forest : const Color(0xFF3C5A78);
+    final color = taken ? InaivoColors.brick : _result != null || matches.isNotEmpty && !_isPhone ? InaivoColors.forest : const Color(0xFF3C5A78);
     final suggestion = _result?['suggestion'] as String?;
     return Container(key: ValueKey(_isPhone ? 'phone-check' : 'name-check'), width: double.infinity, margin: const EdgeInsets.only(top: 6), clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(color: Colors.white, border: Border.all(color: color.withValues(alpha: 0.4)), borderRadius: BorderRadius.circular(12)),

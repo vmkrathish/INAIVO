@@ -37,7 +37,7 @@ class OrdersScreen extends ConsumerStatefulWidget {
   @override ConsumerState<OrdersScreen> createState() => _OrdersState();
 }
 class _OrdersState extends ConsumerState<OrdersScreen> {
-  String _view = 'orders'; String? _status, _resStatus = 'ACTIVE'; String _search = ''; OrderFilterMap _filters = {};
+  String _view = 'orders'; String? _status, _resStatus; String _search = ''; OrderFilterMap _filters = {};
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'order:manage'), place = canDo(ref, 'order:place'), flow = ref.watch(orderFlowProvider).valueOrNull ?? false, createFor = flow && canDo(ref, 'order:create'), rep = !manage && !place && canDo(ref, 'order:create'), cols = rep ? _orderColsRep : _orderCols;
@@ -71,7 +71,7 @@ class _OrdersState extends ConsumerState<OrdersScreen> {
                 narrow: _OrderCard(key: Key('order-card-${r['id']}'), number: s(r['orderNumber']), shop: shop, type: type, date: date, cases: cases, invoice: invoice, total: total, status: status, onTap: open));
             }),
         ] else ...[
-          ChoiceRow(options: const [('ACTIVE', 'Active'), ('CONSUMED', 'Delivered'), ('RELEASED', 'Released'), (null, 'All')], value: _resStatus, onChanged: (v) => setState(() => _resStatus = v)), const SizedBox(height: 14),
+          ChoiceRow(options: const [(null, 'All'), ('ACTIVE', 'Active'), ('CONSUMED', 'Delivered'), ('RELEASED', 'Released')], value: _resStatus, onChanged: (v) => setState(() => _resStatus = v)), const SizedBox(height: 14),
           PagedList(key: ValueKey(_resStatus), path: '/orders/reservations', query: {'status': _resStatus}..removeWhere((_, v) => v == null), emptyTitle: 'No reservations',
             itemBuilder: (c, r) => RecordCard(title: s(r['productName']), subtitle: '${s(r['orderNumber'])} · ${s(r['shopName'])}', trailing: chip(r['status'] as String?),
               lines: ['Kept ${describeQty(n(r['reservedPieces']), (r['casePieces'] as num?)?.toInt())} · Delivered ${describeQty(n(r['consumedPieces']), (r['casePieces'] as num?)?.toInt())} · Released ${describeQty(n(r['releasedPieces']), (r['casePieces'] as num?)?.toInt())} · Active ${describeQty(n(r['activePieces']), (r['casePieces'] as num?)?.toInt())}', '${locationLabel(r['location'])} · ${dateText(r['createdAt'])}'], onTap: () => context.go('/orders/${r['orderId']}'))),
@@ -143,7 +143,7 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
         if (manage && o['lockedAt'] != null && st != 'CANCELLED') ...[const SizedBox(height: 16), ApprovedOrderCard(key: ValueKey('approved-${o['id']}-${inv?['id']}'), order: o, onChanged: _refresh)],
         const SizedBox(height: 16),
         SectionCard(title: 'Items', icon: Icons.inventory_2_outlined, accent: InaivoColors.forest, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final i in items) _ItemRow(item: i, prepared: prepared, released: o['deliveryProgress'] is Map)])),
-        if (deliveredLines(o).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Delivery bill', subtitle: 'Products handed over, with date and who recorded it.', icon: Icons.receipt_long_outlined, accent: const Color(0xFF3C5A78), child: SheetButtons(fileName: 'Delivery-${o['orderNumber']}.pdf', build: (_) => buildDeliveryBill(o)))],
+        if (deliveredLines(o).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Delivery bill', subtitle: 'Products handed over, with date and who recorded it.', icon: Icons.receipt_long_outlined, accent: const Color(0xFF3C5A78), child: SheetButtons(fileName: 'Delivery-${o['orderNumber']}.pdf', buildWith: (agency) => buildDeliveryBill(o, agency: agency)))],
         if (!manage && canDo(ref, 'order:create')) RepAmounts(order: o),
         if (prep) PreparationCard(key: ValueKey('${o['id']}:${o['billingRev']}:${o['preparationStatus']}:${o['discountConfirmed']}:${inv?['id']}'), order: o, onChanged: _refresh) else BillSummary(order: o),
         if (manage && rows(o['editHistory']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Edit history', subtitle: 'Changes made before approval. Removed lines are kept here.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -105,9 +105,11 @@ class ProductCarousel extends ConsumerStatefulWidget {
   final bool Function(String productId) isSelected;
   /// Edit order: Select adds once and the card reads Selected (no repeat adding). The invoice editor keeps its tick-to-add box.
   final bool selectOnce;
-  const ProductCarousel({super.key, required this.source, required this.onSelect, required this.isSelected, this.selectOnce = false, this.showPrice = true});
+  const ProductCarousel({super.key, required this.source, required this.onSelect, required this.isSelected, this.selectOnce = false, this.showPrice = true, this.showStock = true});
   /// Off where money plays no part (loading a vehicle).
   final bool showPrice;
+  /// Off where a product can be picked even with nothing in the godown (stock corrections, vehicle shortages).
+  final bool showStock;
   @override ConsumerState<ProductCarousel> createState() => _ProductCarouselState();
 }
 
@@ -168,7 +170,7 @@ class _ProductCarouselState extends ConsumerState<ProductCarousel> {
   }
 
   Widget _card(BuildContext context, Json h) {
-    final id = '${h['productId']}', per = n(h['piecesPerCase']), pieces = h['sellablePieces'] == null ? null : n(h['sellablePieces']), none = pieces == 0;
+    final id = '${h['productId']}', per = n(h['piecesPerCase']), pieces = h['sellablePieces'] == null ? null : n(h['sellablePieces']), none = widget.showStock && pieces == 0;
     final picked = widget.isSelected(id), unpriced = h['needsPrice'] == true;
     final available = pieces == null ? 'Not reported' : none ? 'None in the godown' : describeQty(pieces, per);
     final scale = MediaQuery.textScalerOf(context);
@@ -186,7 +188,7 @@ class _ProductCarouselState extends ConsumerState<ProductCarousel> {
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: fact('Brand', s(h['brand'], 'No brand'))), const SizedBox(width: 8), Expanded(child: fact('Per case', per < 1 ? 'No case size' : piecesText(per))),
         ]),
-        fact('Available', available, color: none ? InaivoColors.brick : null, lines: 2),
+        if (widget.showStock) fact('Available', available, color: none ? InaivoColors.brick : null, lines: 2),
         if (widget.showPrice) fact('Retail price', h['ratePerCase'] != null ? '${rs(h['ratePerCase'])} / case' : 'Not set', size: 16, color: InaivoColors.forest),
         const SizedBox(height: 10),
         if (widget.selectOnce) SelectButton(key: ValueKey('select-$id'), selected: picked, onSelect: () => _pick(h), unavailable: none ? 'Out of stock' : unpriced ? 'No price yet' : null)

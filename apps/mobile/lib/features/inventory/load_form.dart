@@ -1,3 +1,4 @@
+import 'load_screens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -183,10 +184,10 @@ class _LoadFormState extends ConsumerState<LoadFormScreen> {
   }
 
   Widget _way(String value, String label, IconData icon) {
-    final on = _direction == value;
+    final on = _direction == value, look = wayLook(value == 'UNLOAD');
     return Expanded(child: InkWell(key: ValueKey('direction-$value'), borderRadius: BorderRadius.circular(12), onTap: () { if (on) return; _direction = value; _fill(); },
-      child: Container(padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8), decoration: BoxDecoration(color: on ? InaivoColors.forest : Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: on ? InaivoColors.forest : InaivoColors.line)),
-        child: Column(children: [Icon(icon, color: on ? Colors.white : InaivoColors.forest), const SizedBox(height: 4), Text(label, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: on ? Colors.white : InaivoColors.ink))]))));
+      child: Container(padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8), decoration: BoxDecoration(color: on ? look.ink : look.tint, borderRadius: BorderRadius.circular(12), border: Border.all(color: look.ink, width: 1.4)),
+        child: Column(children: [Icon(icon, color: on ? Colors.white : look.ink), const SizedBox(height: 4), Text(label, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: on ? Colors.white : InaivoColors.ink))]))));
   }
 
   @override

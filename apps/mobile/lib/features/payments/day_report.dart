@@ -59,12 +59,18 @@ ReportTotals reportTotals(Json sheet) {
   return t;
 }
 
+/// How this shop's money came in that day, in words.
+String modeWords(Json x) {
+  final how = [if (paise(x['cash']) > 0) 'Cash', if (paise(x['upi']) > 0) 'UPI', if (paise(x['other']) > 0) 'Bank'];
+  return how.isEmpty ? '-' : how.join('+');
+}
+
 Future<Uint8List> buildDayReport(Json sheet, {required String agency, DateTime? now, bool compress = true}) {
   final shops = _list(sheet['shops']), notSent = _list(sheet['notSent']), t = reportTotals(sheet);
   final day = DateFormat('d MMM y').format(DateTime.parse('${sheet['date']}'));
   final bank = t.other != 0;
-  final heads = ['#', 'Shop', 'Bill No.', 'Bill value', 'Paid on bill', 'Bill balance', 'Previous', 'Cash', 'UPI', if (bank) 'Bank', 'Received', 'Shop balance'];
-  final widths = <double>[16, 90, 78, 44, 44, 42, 40, 44, 42, if (bank) 36, 46, 54];
+  final heads = ['#', 'Shop', 'Bill No.', 'Bill value', 'Paid on bill', 'Bill balance', 'Previous', 'Mode', 'Cash', 'UPI', if (bank) 'Bank', 'Received', 'Shop balance'];
+  final widths = <double>[16, 84, 74, 44, 42, 42, 40, 34, 44, 42, if (bank) 36, 46, 54];
   final body = <List<String>>[];
   var paidOnBills = 0;
   for (var n = 0; n < shops.length; n++) {
@@ -79,7 +85,7 @@ Future<Uint8List> buildDayReport(Json sheet, {required String agency, DateTime? 
         b != null ? '${b['number']}' : numbers.isEmpty ? 'No bill today' : numbers,
         b != null ? amount(paise(b['amount'])) : amount(paise(x['bill'])),
         b != null ? amount(paise(b['paid'])) : '-', b != null ? amount(paise(b['due'])) : '-',
-        once(x['previous']), once(x['cash']), once(x['upi']), if (bank) once(x['other']), once(x['received']),
+        once(x['previous']), first ? modeWords(x) : '', once(x['cash']), once(x['upi']), if (bank) once(x['other']), once(x['received']),
         first ? balanceText(paise(x['balance'])) : '',
       ]);
     }
@@ -88,7 +94,7 @@ Future<Uint8List> buildDayReport(Json sheet, {required String agency, DateTime? 
     if (shops.isEmpty) pw.Text('No bills or money on this day.', style: const pw.TextStyle(fontSize: 10))
     else reportTable(heads, body, widths, textColumns: 3, size: 6.8, total: [
       '', 'TOTAL (${shops.length} ${shops.length == 1 ? 'shop' : 'shops'})', '', amount(t.bill), amount(paidOnBills), amount(t.billDue),
-      amount(t.previous), amount(t.cash), amount(t.upi), if (bank) amount(t.other), amount(t.received), balanceText(t.net)]),
+      amount(t.previous), '', amount(t.cash), amount(t.upi), if (bank) amount(t.other), amount(t.received), balanceText(t.net)]),
     pw.SizedBox(height: 8),
     reportBoxes([
       reportBox('COLLECTION TODAY', [('Cash', rupees(t.cash), false), ('UPI', rupees(t.upi), false), if (bank) ('Bank', rupees(t.other), false), ('Total collection', rupees(t.received), true),

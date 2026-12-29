@@ -108,7 +108,9 @@ class _PaymentsState extends ConsumerState<PaymentsScreen> {
             emptyBody: _collector && !staff ? 'Record a collection from an invoice.' : null,
             itemBuilder: (c, p) => RecordCard(
               title: '${s(p['paymentReference'])} · ${money(p['amount'])}', subtitle: '${s(p['shopName'])}${p['invoiceNumber'] == null ? '' : ' · ${p['invoiceNumber']}'}',
-              trailing: payState(p), chips: [StatusChip(methodLabel['${p['method']}'] ?? s(p['method']), tone: Tone.neutral)],
+              trailing: payState(p), chips: [StatusChip(methodLabel['${p['method']}'] ?? s(p['method']), tone: Tone.neutral),
+                if (p['method'] == 'UPI' && p['stage'] == 'AWAITING_VERIFICATION' && canDo(ref, 'payment:verify')) ActionChip(key: ValueKey('ack-${p['id']}'), avatar: const Icon(Icons.verified_outlined, size: 18, color: InaivoColors.forest), label: const Text('Acknowledge UPI'),
+                  onPressed: () async { if (await acknowledgeUpi(context, ref.read(apiProvider), paymentId: '${p['id']}', amount: money(p['amount']), shop: s(p['shopName']), reference: p['reference'] as String?) && mounted) { setState(() => _rev++); _loadCounts(); } })],
               lines: [
                 if (p['reference'] != null) 'Ref ${p['reference']}',
                 if (staff && p['collectorName'] != null) 'Collected by ${p['collectorName']}',
@@ -197,9 +199,12 @@ class _PaymentDetailState extends ConsumerState<PaymentDetailScreen> {
           if (collector) actionButton('Submit for verification', () => _act('submit', 'Submitted for verification.'), icon: Icons.send_outlined, primary: true, busy: _busy),
           if (collector) actionButton('Withdraw collection', _busy ? null : () => _withdraw(p), icon: Icons.undo, danger: true),
           if (collector && p['method'] == 'UPI') actionButton(p['reference'] == null ? 'Add reference' : 'Edit reference', _busy ? null : () => _editReference(p), icon: Icons.edit_outlined),
-          if (verifier) actionButton('Verify', () async {
+          if (verifier && p['method'] == 'UPI') actionButton('Acknowledge UPI', () async {
+            if (await acknowledgeUpi(context, ref.read(apiProvider), paymentId: widget.id, amount: amount, shop: s(p['shopName']), reference: p['reference'] as String?) && mounted) _load();
+          }, icon: Icons.verified_outlined, primary: true, busy: _busy),
+          if (verifier && p['method'] != 'UPI') actionButton('Verify', () async {
             final ok = await confirmDialog(context, title: 'Verify this collection?', confirm: 'Verify and apply',
-              body: 'Confirm that $amount ${p['method'] == 'UPI' ? '(UPI ${p['reference']})' : 'cash'} was received from ${s(p['shopName'])}. It will be applied to their oldest unpaid invoices and reduce what they owe.');
+              body: 'Confirm that $amount was received from ${s(p['shopName'])}. It will be applied to their oldest unpaid invoices and reduce what they owe.');
             if (ok && mounted) await _act('verify', 'Verified. The balance has been updated.');
           }, icon: Icons.check, primary: true, busy: _busy),
           if (verifier) actionButton('Send back', _busy ? null : () => _withReason('flag', 'Sent back to the salesman.', 'Send back to the salesman?', 'What needs fixing', confirm: 'Send back', body: 'The salesman can correct the reference and submit it again.'), icon: Icons.reply),

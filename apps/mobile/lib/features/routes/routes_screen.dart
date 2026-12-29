@@ -59,7 +59,7 @@ class _RoutesState extends ConsumerState<RoutesScreen> {
       Row(children: [
         const Icon(Icons.local_shipping_outlined, size: 16, color: InaivoColors.inkMuted), const SizedBox(width: 5),
         Expanded(child: Text('Vehicle: ${r['vehicleName'] ?? 'none'}', style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted))),
-        Text('${n(r['stopCount'])} ${n(r['stopCount']) == 1 ? 'stop' : 'stops'}', style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)),
+        if (n(r['stopCount']) > 0) Text('${n(r['stopCount'])} delivery ${n(r['stopCount']) == 1 ? 'stop' : 'stops'}', style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)),
       ]),
     ]));
   }
@@ -176,6 +176,7 @@ class _RouteSheetState extends ConsumerState<RouteSheet> {
           ])),
       ],
       const SizedBox(height: 16), const Text('Delivery order (stops)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+      const Text('A stop is one place the vehicle visits. Add them in the order the driver should go. This is optional.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
       if (_stops.isEmpty) const Text('No stops yet.', style: TextStyle(color: InaivoColors.inkMuted)),
       for (var i = 0; i < _stops.length; i++) widget.manage
         ? Card(margin: const EdgeInsets.only(top: 8), child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -191,9 +192,9 @@ class _RouteSheetState extends ConsumerState<RouteSheet> {
             ]),
           ])))
         : Card(margin: const EdgeInsets.only(top: 8), child: ListTile(title: Text('${i + 1}. ${_stops[i].name.text}'), subtitle: Text([if (_stops[i].area.text.isNotEmpty) _stops[i].area.text, if (rows(d['stops']).length > i && rows(d['stops'])[i]['address'] != null) s(rows(d['stops'])[i]['address'])].join(' · ')))),
-      if (widget.manage) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
-        OutlinedButton.icon(onPressed: () => setState(() { _dirty = true; _stops.add(_Stop(customerId: null)); }), icon: const Icon(Icons.add), label: const Text('Add stop')), const SizedBox(width: 8),
-        FilledButton(onPressed: !_dirty || _busy || _stops.any((x) => x.name.text.trim().isEmpty) ? null : _saveStops, child: Text(_busy ? 'Saving…' : 'Save stops')),
+      if (widget.manage) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(130, 44)), onPressed: () => setState(() { _dirty = true; _stops.add(_Stop(customerId: null)); }), icon: const Icon(Icons.add), label: const Text('Add stop')),
+        FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(130, 44)), onPressed: !_dirty || _busy || _stops.any((x) => x.name.text.trim().isEmpty) ? null : _saveStops, child: Text(_busy ? 'Saving…' : 'Save stops')),
       ])),
       if (!widget.manage && !widget.salesman) const Padding(padding: EdgeInsets.only(top: 12), child: Text('Only an administrator can change routes. You can view them here.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
     ]);

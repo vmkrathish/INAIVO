@@ -1,6 +1,5 @@
 import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
-import '../common/location_name.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -12,35 +11,47 @@ import 'line_sale.dart';
 import 'vehicle_load.dart';
 import 'load_rounds.dart';
 import 'load_screens.dart';
-import '../common/qty_fields.dart';
-import 'qty_lines.dart';
-import 'stock_screens.dart';
+export 'adjustments_screen.dart';
+export 'movements_screen.dart';
 import 'vehicle_history.dart';
 import 'my_stock_views.dart';
 
 // ---------------------------------------------------------------- Vehicles & loading
+/// The loading and unloading requests, on their own page opened from Vehicles & loading.
+class LoadRequestsScreen extends ConsumerStatefulWidget {
+  const LoadRequestsScreen({super.key});
+  @override ConsumerState<LoadRequestsScreen> createState() => _LoadRequestsState();
+}
+
+class _LoadRequestsState extends ConsumerState<LoadRequestsScreen> {
+  String? _status;
+  @override
+  Widget build(BuildContext context) => PageScaffold(title: 'Loading requests', subtitle: 'Blue is loading onto a vehicle, orange is unloading back to the godown.',
+    actions: [
+      OutlinedButton.icon(key: const Key('back-to-vehicles'), style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles')),
+      if (canDo(ref, 'inventory:write')) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads/new'), icon: const Icon(Icons.swap_vert), label: const Text('Load / unload'))],
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 12),
+      PagedList(key: ValueKey('loads-$_status'), path: '/inventory/loads', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No loads yet',
+        combine: combineLoadRows, itemBuilder: (c, r) => r['rounds'] == null ? LoadRequestCard(r) : LoadTripCard(r)),
+    ]));
+}
+
 class VehiclesScreen extends ConsumerStatefulWidget {
   const VehiclesScreen({super.key});
   @override ConsumerState<VehiclesScreen> createState() => _VehiclesState();
 }
 class _VehiclesState extends ConsumerState<VehiclesScreen> {
-  String _tab = 'vehicles'; String? _status; int _gen = 0;
+  int _gen = 0;
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'vehicle:manage'), write = canDo(ref, 'inventory:write');
     return PageScaffold(title: 'Vehicles & Loading', subtitle: 'Each vehicle is a mobile godown. Stock moves between the godown and a vehicle only through an approved loading or unloading.',
       actions: [
         if (manage) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => _addVehicle(context), icon: const Icon(Icons.add), label: const Text('Add vehicle')),
+        OutlinedButton.icon(key: const Key('open-loads'), style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads'), icon: const Icon(Icons.list_alt_outlined), label: const Text('Loading requests')),
         if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/inventory/loads/new'), icon: const Icon(Icons.swap_vert), label: const Text('Load / unload'))],
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ChoiceRow(options: const [('vehicles', 'Vehicles'), ('loads', 'Loading requests')], value: _tab, onChanged: (v) => setState(() => _tab = v ?? 'vehicles')), const SizedBox(height: 12),
-        if (_tab == 'vehicles') _VehicleList(key: ValueKey(_gen), manage: manage, onChanged: () => setState(() => _gen++))
-        else ...[
-          ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 12),
-          PagedList(path: '/inventory/loads', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No loads yet',
-            combine: combineLoadRows, itemBuilder: (c, r) => r['rounds'] == null ? LoadRequestCard(r) : LoadTripCard(r)),
-        ],
-      ]));
+      child: _VehicleList(key: ValueKey(_gen), manage: manage, onChanged: () => setState(() => _gen++)));
   }
 
   Future<void> _addVehicle(BuildContext context) async {
@@ -96,100 +107,8 @@ class _VehicleListState extends ConsumerState<_VehicleList> with PullRefresh {
   }
 }
 
-// ---------------------------------------------------------------- Movements
 const movementLabels = {'INWARD_APPROVED': 'Stock inward', 'VEHICLE_LOAD_OUT': 'Loaded onto vehicle (out of godown)', 'VEHICLE_LOAD_IN': 'Loaded onto vehicle', 'VEHICLE_UNLOAD_OUT': 'Unloaded from vehicle',
   'VEHICLE_UNLOAD_IN': 'Unloaded into godown', 'DAMAGE_WRITE_OFF': 'Damaged', 'SHORTAGE_WRITE_OFF': 'Shortage', 'CORRECTION_ADD': 'Correction (added)', 'CORRECTION_REMOVE': 'Correction (removed)'};
-
-class MovementsScreen extends ConsumerStatefulWidget {
-  const MovementsScreen({super.key});
-  @override ConsumerState<MovementsScreen> createState() => _MovementsState();
-}
-class _MovementsState extends ConsumerState<MovementsScreen> {
-  String? _type, _from, _to;
-  @override
-  Widget build(BuildContext context) => PageScaffold(title: 'Stock Movements', subtitle: 'The permanent record of every change to stock. Entries are never edited or deleted: a mistake is fixed by a new, approved adjustment.',
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      DropdownButtonFormField<String?>(initialValue: _type, isExpanded: true, decoration: deco('Movement type'), items: [const DropdownMenuItem<String?>(value: null, child: Text('All types')), for (final e in movementLabels.entries) DropdownMenuItem<String?>(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _type = v)),
-      const SizedBox(height: 10),
-      DateRangeRow(from: _from, to: _to, onFrom: (d) => setState(() => _from = d), onTo: (d) => setState(() => _to = d), onClear: () => setState(() { _from = null; _to = null; })),
-      const SizedBox(height: 14),
-      PagedList(path: '/inventory/movements', pageSize: 50, query: {'type': _type, 'from': _from, 'to': _to}..removeWhere((_, v) => v == null), emptyTitle: 'No movements for these filters',
-        itemBuilder: (c, r) {
-          final d = n(r['quantityDeltaPieces']);
-          return RecordCard(title: s(r['productName']), subtitle: '${movementLabels[r['movementType']] ?? titleCase(r['movementType'] as String?)} · ${locationLabel(r['location'])}',
-            trailing: Text('${d > 0 ? '+' : '-'}${describeQty(d.abs().toInt(), (r['casePieces'] as num?)?.toInt())}', style: TextStyle(fontWeight: FontWeight.w700, color: d < 0 ? InaivoColors.brick : InaivoColors.forest)), lines: ['${dateText(r['createdAt'], time: true)} · ${s(r['createdByName'])}${r['notes'] != null ? ' · ${r['notes']}' : ''}']);
-        }),
-    ]));
-}
-
-// ---------------------------------------------------------------- Damage & adjustments
-const _kinds = {'DAMAGE': 'Damage', 'SHORTAGE': 'Shortage', 'CORRECTION_ADD': 'Correction (add)', 'CORRECTION_REMOVE': 'Correction (remove)'};
-class AdjustmentsScreen extends ConsumerStatefulWidget {
-  const AdjustmentsScreen({super.key});
-  @override ConsumerState<AdjustmentsScreen> createState() => _AdjustmentsState();
-}
-class _AdjustmentsState extends ConsumerState<AdjustmentsScreen> {
-  String? _status; int _gen = 0;
-  @override
-  Widget build(BuildContext context) {
-    final write = canDo(ref, 'inventory:write'), approve = canDo(ref, 'inventory:approve');
-    return PageScaffold(refreshable: false, title: 'Damage, Shortage & Adjustments', subtitle: 'Stock is never edited directly. A damage, shortage or correction is requested here and changes stock only after an administrator approves it.',
-      actions: [if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () async { final ok = await showDialog<bool>(context: context, builder: (_) => const _AdjustmentDialog()); if (ok == true) setState(() => _gen++); }, icon: const Icon(Icons.add), label: const Text('New adjustment'))],
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
-        PagedList(key: ValueKey('$_gen$_status'), path: '/inventory/adjustments', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No adjustments yet',
-          itemBuilder: (c, r) => RecordCard(title: '${s(r['adjustmentNumber'])} · ${_kinds[r['kind']] ?? r['kind']}', subtitle: '${s(r['productName'])} · ${locationLabel(r['location'])}', trailing: chip(r['status'] as String?),
-            lines: [mixedText(r['cases'], r['loosePieces'], r['quantityPieces']), s(r['reason']), 'Requested ${dateText(r['requestedAt'])} by ${s(r['requestedByName'])}${r['reviewNote'] != null ? ' · Review: ${r['reviewNote']}' : ''}'],
-            chips: [if (r['status'] == 'PENDING' && approve) ...[
-              ActionChip(avatar: const Icon(Icons.check_circle_outline, size: 18, color: InaivoColors.forest), label: const Text('Approve'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment', approve: true, effect: 'Approving applies this adjustment to the stock ledger now. It cannot be undone.')) setState(() => _gen++); }),
-              ActionChip(avatar: const Icon(Icons.cancel_outlined, size: 18, color: InaivoColors.brick), label: const Text('Reject'), onPressed: () async { if (await decide(context, ref, '/inventory/adjustments/${r['id']}/decision', noun: 'adjustment', approve: false, effect: '')) setState(() => _gen++); })]])),
-      ]));
-  }
-}
-
-class _AdjustmentDialog extends ConsumerStatefulWidget {
-  const _AdjustmentDialog();
-  @override ConsumerState<_AdjustmentDialog> createState() => _AdjustmentDialogState();
-}
-class _AdjustmentDialogState extends ConsumerState<_AdjustmentDialog> {
-  String? _location, _kind = 'DAMAGE'; Json? _product; final _cases = TextEditingController(), _loose = TextEditingController(), _reason = TextEditingController(); bool _busy = false;
-  late final Future<List<Json>> _locs = ref.read(apiProvider).list('/inventory/locations');
-  @override void dispose() { _cases.dispose(); _loose.dispose(); _reason.dispose(); super.dispose(); }
-  int get _c => int.tryParse(_cases.text.trim()) ?? 0;
-  int get _l => int.tryParse(_loose.text.trim()) ?? 0;
-  int? get _per { final v = _product?['piecesPerCase']; return v == null || n(v) < 1 ? null : n(v); }
-  // Taking stock out (damage, shortage, correction: remove) cannot exceed what is physically at that location; adding stock has no limit.
-  Json? _held; bool _heldFailed = false;
-  Future<void> _loadHeld() async {
-    final id = _product?['id']; _held = null; _heldFailed = false;
-    if (id == null) return;
-    try { final d = await ref.read(apiProvider).map('/inventory/stock/$id'); if (mounted && _product?['id'] == id) setState(() => _held = d); } catch (_) { if (mounted) setState(() => _heldFailed = true); }
-  }
-  int? get _availAt {
-    if (_kind == 'CORRECTION_ADD' || _product == null || _location == null) return null;
-    if (_heldFailed) return 0;
-    final d = _held; if (d == null) return null;
-    for (final r in [...rows(d['godown']), ...rows(d['vehicles'])]) { if ('${r['locationId']}' == _location) return n(r['availablePieces'] ?? r['totalPieces']); }
-    return 0;
-  }
-  bool get _ok => _location != null && _product != null && _c + _l > 0 && _reason.text.trim().length >= 3;
-  @override
-  Widget build(BuildContext context) => AlertDialog(title: const Text('New adjustment'), scrollable: true, content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
-    FutureBuilder<List<Json>>(future: _locs, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _location, isExpanded: true, decoration: deco('Location', help: snap.hasError ? 'Locations could not be loaded' : null),
-      items: [for (final l in (snap.data ?? const <Json>[]).where((l) => l['active'] == true)) DropdownMenuItem(value: '${l['id']}', child: Text(s(l['name']), overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _location = v))),
-    const SizedBox(height: 10), DropdownButtonFormField<String>(initialValue: _kind, isExpanded: true, decoration: deco('Type'), items: [for (final e in _kinds.entries) DropdownMenuItem(value: e.key, child: Text(e.value))], onChanged: (v) => setState(() => _kind = v)),
-    const SizedBox(height: 10), OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48), alignment: Alignment.centerLeft), icon: const Icon(Icons.inventory_2_outlined), label: Text(_product == null ? 'Choose product' : s(_product!['name']), overflow: TextOverflow.ellipsis),
-      onPressed: () async { final p = await pickProduct(context); if (p != null) { setState(() => _product = p); _loadHeld(); } }),
-    const SizedBox(height: 10), QtyFields(cases: _cases, loose: _loose, perCase: _per, available: _availAt, where: 'at this location', disabled: _product == null, hideSummary: true, onChanged: () => setState(() {})),
-    const SizedBox(height: 10), TextField(controller: _reason, maxLength: 500, maxLines: 2, onChanged: (_) => setState(() {}), decoration: deco('Reason', help: 'At least 3 characters')),
-  ])), actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
-    FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(110, 44)), onPressed: _ok && !_busy ? () async {
-      setState(() => _busy = true);
-      final ok = await runAction(context, () => ref.read(apiProvider).post('/inventory/adjustments', {'locationId': _location, 'productId': _product!['id'], 'kind': _kind, 'cases': _c, 'loose': _l, 'reason': _reason.text.trim()}), success: 'Submitted for approval.');
-      if (!context.mounted) return;
-      if (ok) { Navigator.pop(context, true); } else { setState(() => _busy = false); }
-    } : null, child: Text(_busy ? 'Saving…' : 'Submit'))]);
-}
 
 final _myVehicleProvider = StateProvider.autoDispose<String?>((ref) => null);
 final _myStockProvider = FutureProvider.autoDispose<Json>((ref) {

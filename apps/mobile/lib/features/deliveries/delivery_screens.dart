@@ -340,7 +340,7 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
       if (_paid > 0) ...[
         const SizedBox(height: 6), Text(_split, key: const Key('split'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         const SizedBox(height: 10),
-        SegmentedButton<String>(key: const Key('method'), showSelectedIcon: false, segments: const [ButtonSegment(value: 'CASH', label: Text('Cash')), ButtonSegment(value: 'UPI', label: Text('UPI')), ButtonSegment(value: 'BANK_TRANSFER', label: Text('Bank'))],
+        SegmentedButton<String>(key: const Key('method'), showSelectedIcon: false, segments: const [ButtonSegment(value: 'CASH', label: Text('Cash')), ButtonSegment(value: 'UPI', label: Text('UPI'))],
           selected: {_method}, onSelectionChanged: (v) => setState(() => _method = v.first)),
         if (_method == 'BANK_TRANSFER') ...[const SizedBox(height: 10), TextField(key: const Key('payref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),
           decoration: deco('Bank reference (optional)'))],

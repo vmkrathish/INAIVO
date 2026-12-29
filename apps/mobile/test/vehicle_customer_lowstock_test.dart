@@ -32,7 +32,7 @@ void main() {
         await t.pumpAndSettle();
         expect(find.textContaining('Merge Bills'), findsNothing);
         expect(find.textContaining('Prepare Route Dispatch'), findsNothing);
-        expect(find.text('Vehicles'), findsWidgets); expect(find.textContaining('Loading requests'), findsOneWidget);
+        expect(find.byKey(const Key('open-loads')), findsOneWidget); expect(find.textContaining('Loading requests'), findsOneWidget);
         expect(find.text('Load / unload'), findsOneWidget);                                   // the other actions are unchanged
         if (user.role == 'ADMIN') expect(find.text('Add vehicle'), findsWidgets);
       });

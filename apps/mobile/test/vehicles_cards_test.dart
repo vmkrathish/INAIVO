@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/data/auth_repository.dart';
 import 'package:inaivo/features/inventory/ops_screens.dart';
-import 'package:inaivo/widgets/kit.dart';
 
 import 'role_parity_test.dart' show Server, host, officeUser, size;
 
@@ -35,17 +34,17 @@ void main() {
       expect(find.textContaining('6 products · 1,440 pieces on board'), findsOneWidget);
     });
   }
-  testWidgets('Stock opens what is on board; a role that cannot manage vehicles gets Stock but no assign button; tabs switch to Loading requests', (t) async {
+  testWidgets('Stock opens what is on board; a role that cannot manage vehicles gets Stock but no assign button; Loading requests is its own page', (t) async {
     size(t, 390, 2200);
     await t.pumpWidget(host(const VehiclesScreen(), officeUser, _server())); await t.pumpAndSettle();
     expect(find.text('Assign salesman'), findsNothing); expect(find.text('Change salesman'), findsNothing);
     await t.tap(find.text('Stock').first); await t.pumpAndSettle();
     expect(find.text('Stock on Tempo 1'), findsOneWidget); expect(find.text('Coca-Cola 600ml'), findsOneWidget); expect(find.textContaining('2 cases + 6 pieces'), findsOneWidget);
     Navigator.of(t.element(find.text('Stock on Tempo 1'))).pop(); await t.pumpAndSettle();   // close the sheet
-    expect(find.byType(SegmentedTabs<String?>), findsOneWidget);
-    expect(find.text('Stock on Tempo 1'), findsNothing);
-    await t.tap(find.text('Loading requests')); await t.pumpAndSettle();
+    expect(find.byKey(const Key('open-loads')), findsOneWidget);
+    await t.pumpWidget(host(const LoadRequestsScreen(), officeUser, _server())); await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('vehicle-v1')), findsNothing);
+    expect(find.byKey(const Key('back-to-vehicles')), findsOneWidget);
     expect(find.text('No loads yet'), findsOneWidget);
   });
 }

@@ -84,13 +84,9 @@ void main() {
     expect(s2.posts('/deliveries/d1/complete').single.data, {'amount': '2500.50', 'method': 'CASH'});
   });
 
-  testWidgets('bank transfer: the reference is optional', (t) async {
-    final s = srv(withCol(col()));
-    await openDialog(t, collector, s);
-    await amount(t, '100'); await t.tap(find.text('Bank')); await t.pumpAndSettle();
-    expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
-    await save(t);
-    expect(s.posts('/deliveries/d1/complete').single.data, {'amount': '100.00', 'method': 'BANK_TRANSFER'});
+  testWidgets('bank transfer is not offered: only cash, UPI or credit', (t) async {
+    await openDialog(t, collector, srv(withCol(col())));
+    expect(find.text('Bank'), findsNothing);
   });
 
   testWidgets('an invalid, negative or too large amount cannot be submitted', (t) async {

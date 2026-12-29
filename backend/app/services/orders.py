@@ -23,6 +23,7 @@ from app.security.principal import Principal
 from app.services import inventory as inv
 from app.services import order_prep
 from app.services.inventory import _next, translate
+from app.services.payments import modes_of
 import json
 
 
@@ -279,7 +280,7 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
             select e.id, e.created_at, e.event, e.pieces, e.note, p.name as product_name, u.full_name as created_by_name
             from stock_reservation_events e join stock_reservations r on r.id = e.reservation_id join products p on p.id = r.product_id join users u on u.id = e.created_by
             where e.order_id = :i order by e.created_at, e.id"""), {"i": order_id}).mappings()]
-    detail = {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": dict(invoice) if invoice else None, "reservation_events": events}
+    detail = {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": {**invoice, "paid_by": modes_of(db, [invoice["id"]]).get(invoice["id"])} if invoice else None, "reservation_events": events}
     if staff:
         detail["customer_phone"] = db.execute(text("select c.phone from orders o join customers c on c.id = o.customer_id where o.id = :i"), {"i": order_id}).scalar()
     _attach_delivery(db, [detail])

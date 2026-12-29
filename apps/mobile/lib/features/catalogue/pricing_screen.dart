@@ -29,11 +29,10 @@ class PricingScreen extends ConsumerStatefulWidget {
 class _PricingScreenState extends ConsumerState<PricingScreen> {
   String _search = '', _brand = '', _category = '';
 
-  Widget _chips(String label, List<String> options, String value, ValueChanged<String> pick) => Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-    SizedBox(width: 66, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: InaivoColors.inkMuted))),
-    for (final o in ['', ...options]) ChoiceChip(key: Key('price-$label-$o'), label: Text(o.isEmpty ? 'All' : o, style: TextStyle(fontSize: 12.5, color: value == o ? Colors.white : InaivoColors.ink)), selected: value == o, showCheckmark: false,
-      selectedColor: InaivoColors.forest, backgroundColor: Colors.white, visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap, onSelected: (_) => setState(() => pick(o))),
-  ]));
+  Widget _menu(String label, List<String> options, String value, ValueChanged<String> pick) => DropdownButtonFormField<String>(
+    key: Key('price-menu-$label'), initialValue: options.contains(value) ? value : '', isExpanded: true, decoration: InputDecoration(labelText: label, isDense: true),
+    items: [for (final o in ['', ...options]) DropdownMenuItem(key: Key('price-$label-$o'), value: o, child: Text(o.isEmpty ? 'All' : o, overflow: TextOverflow.ellipsis))],
+    onChanged: (v) => setState(() => pick(v ?? '')));
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(authUserProvider)!;
@@ -43,10 +42,12 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
       title: 'Pricing', subtitle: "Piece MRP, case MRP and the retailer's price per case. Every price change is kept as a dated version and goes through approval.",
       child: SectionCard(padding: EdgeInsets.zero, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(padding: const EdgeInsets.all(14), child: SizedBox(width: 320, child: TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search products', isDense: true), onChanged: (v) => setState(() => _search = v.trim().toLowerCase())))),
-        if (q.valueOrNull != null) ...[
-          for (final (label, field, value, pick) in [('Brand', 'brand', _brand, (String v) => _brand = v), ('Category', 'category', _category, (String v) => _category = v)])
-            if (q.value!.any((p) => '${p[field] ?? ''}'.isNotEmpty)) _chips(label, ({for (final p in q.value!) '${p[field] ?? ''}'}..remove('')).toList()..sort(), value, pick),
-        ],
+        if (q.valueOrNull != null) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 12), child: Row(children: [
+          for (final (i, (label, field, value, pick)) in [('Brand', 'brand', _brand, (String v) => _brand = v), ('Category', 'category', _category, (String v) => _category = v)].indexed) ...[
+            if (i > 0) const SizedBox(width: 10),
+            Expanded(child: _menu(label, ({for (final p in q.value!) '${p[field] ?? ''}'}..remove('')).toList()..sort(), value, pick)),
+          ],
+        ])),
         const Divider(height: 1),
         AsyncView<List<Map<String, dynamic>>>(value: q, onRetry: () => ref.invalidate(productsProvider), builder: (all) {
           final rows = all.where((p) => (_search.isEmpty || '${p['name']} ${p['productCode']}'.toLowerCase().contains(_search)) && (_brand.isEmpty || p['brand'] == _brand) && (_category.isEmpty || p['category'] == _category)).toList();

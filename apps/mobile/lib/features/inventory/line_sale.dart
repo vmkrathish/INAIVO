@@ -357,8 +357,11 @@ class _ReviewState extends State<_Review> {
 String _paymentText(Json d) {
   if (_d(d['paid']) <= 0) return 'Credit';
   final method = d['method'] == 'UPI' ? 'UPI' : 'Cash';
-  return switch (d['paymentStatus']) { 'CONFIRMED' => '$method · verified', 'REJECTED' => '$method · removed', _ => '$method · waiting for office check' };
+  return switch (d['paymentStatus']) { 'CONFIRMED' => '$method · verified', 'REJECTED' => '$method · removed', _ => method == 'UPI' ? 'UPI · check needed' : 'Cash · received' };
 }
+
+/// Only a UPI payment waits for someone to look at the bank; cash is counted when the day is closed.
+bool upiToCheck(Map d) => d['cancelled'] != true && d['method'] == 'UPI' && _d(d['paid']) > 0 && d['paymentStatus'] == 'PENDING';
 
 DateTime _ist(Object? v) => (DateTime.tryParse('${v ?? ''}') ?? DateTime.now()).toUtc().add(const Duration(hours: 5, minutes: 30));
 
@@ -402,6 +405,38 @@ class LineBillScreen extends ConsumerStatefulWidget {
 
 class _LineBillState extends ConsumerState<LineBillScreen> {
   Future<Json>? _f;
+
+  bool _checking = false;
+
+  Future<void> _settle(Json d, bool arrived) async {
+    String? why;
+    if (!arrived) {
+      why = await reasonDialog(context, title: 'Money not received?', label: 'What did you find?', min: 3, confirm: 'Mark not received', danger: true, body: 'The bill stays. The payment is removed and the shop still owes the amount.');
+      if (why == null || !mounted) return;
+    } else if (await confirmDialog(context, title: 'Acknowledge ${_money(d['paid'])}?', body: 'Do this only after you see this UPI money in the bank or UPI app.', confirm: 'Acknowledge') != true) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _checking = true);
+    try {
+      await ref.read(apiProvider).post('/payments/${d['paymentId']}/${arrived ? 'verify' : 'reject'}', {if (why != null) 'reason': why});
+      if (mounted) notify(context, arrived ? 'Payment acknowledged.' : 'Marked as not received.');
+    } catch (e) {
+      if (mounted) notify(context, failureText(e), error: true);
+    }
+    if (mounted) setState(() { _checking = false; _f = null; });
+  }
+
+  Widget _upiCheck(Json d) => Container(key: const Key('upi-check'), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: const Color(0xFFFFF7E6), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE5B454), width: 1.5)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [const Icon(Icons.qr_code_2, color: Color(0xFF8A5A00)), const SizedBox(width: 8), Expanded(child: Text('Check this UPI payment · ${_money(d['paid'])}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5)))]),
+      const SizedBox(height: 6),
+      const Text('Open your bank or UPI app and see that the money arrived. Then acknowledge it.', style: TextStyle(fontSize: 13, color: InaivoColors.inkMuted)),
+      const SizedBox(height: 10),
+      FilledButton.icon(key: const Key('upi-ack'), style: FilledButton.styleFrom(minimumSize: const Size(0, 48)), onPressed: _checking ? null : () => _settle(d, true), icon: const Icon(Icons.verified_outlined), label: const Text('Acknowledge')),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(key: const Key('upi-reject'), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46), foregroundColor: InaivoColors.brick), onPressed: _checking ? null : () => _settle(d, false), icon: const Icon(Icons.close), label: const Text('Not received')),
+    ]));
 
   Future<void> _cancel() async {
     final reason = await showDialog<String>(context: context, builder: (_) => const _CancelDialog());
@@ -453,6 +488,7 @@ class _LineBillState extends ConsumerState<LineBillScreen> {
           _row('Balance', _money(d['credit']), color: _d(d['credit']) > 0 ? InaivoColors.brick : null),
           _row('Payment', _paymentText(d)),
         ])),
+        if (upiToCheck(d) && canDo(ref, 'payment:verify') && d['paymentId'] != null) ...[const SizedBox(height: 10), _upiCheck(d)],
         const SizedBox(height: 10),
         FilledButton.icon(key: const Key('print-receipt'), style: FilledButton.styleFrom(minimumSize: const Size(0, 50)), icon: const Icon(Icons.print), label: const Text('Print receipt'),
             onPressed: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => ReceiptPreviewScreen(savedReceipt(d))))),
@@ -531,6 +567,8 @@ class _LineSalesDayState extends ConsumerState<LineSalesDay> {
       }
       final t = (snap.data!['totals'] as Map?)?.cast<String, dynamic>() ?? {}, sales = rows(snap.data!['sales']), products = rows(snap.data!['products']);
       if (widget.hideWhenEmpty && sales.isEmpty) return const SizedBox.shrink();
+      final check = sales.where(upiToCheck).toList(), ordered = [...check, ...sales.where((x) => !upiToCheck(x))];
+      final checkSum = check.fold<double>(0, (a, x) => a + _d(x['paid']));
       final cases = mixedSplit([for (final p in products) (n(p['pieces']), _per(p['piecesPerCase']))]);
       return Padding(padding: widget.padding, child: Column(key: const Key('line-sales-day'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         LineSalesHero(
@@ -539,12 +577,14 @@ class _LineSalesDayState extends ConsumerState<LineSalesDay> {
           cash: _money(t['cash']), upi: _money(t['upi']), credit: _money(t['credit'])),
         if (widget.showBills) ...[
           const SizedBox(height: 10),
+          if (check.isNotEmpty && canDo(ref, 'payment:verify')) Container(key: const Key('upi-waiting'), margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFFF7E6), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE5B454))),
+            child: Row(children: [const Icon(Icons.notification_important_outlined, color: Color(0xFF8A5A00)), const SizedBox(width: 10), Expanded(child: Text('${check.length} UPI ${check.length == 1 ? 'payment' : 'payments'} to check · ${rupees(checkSum)}. Tap the bill below.', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)))])),
           if (sales.isEmpty) const QuietEmpty('No line sale on this day.'),
-          for (final x in sales) Padding(padding: const EdgeInsets.only(bottom: 10), child: LineBillCard(
-              key: ValueKey('line-${x['id']}'), onTap: () => context.push('/line-bill/${x['id']}'),
+          for (final x in ordered) Padding(padding: const EdgeInsets.only(bottom: 10), child: LineBillCard(
+              key: ValueKey('line-${x['id']}'), onTap: () async { await context.push('/line-bill/${x['id']}'); if (mounted) setState(() => _f = null); },
               shop: s(x['buyerName'] ?? x['shopName']), number: s(x['saleNumber']), who: s(x['salesmanName']), total: _money(x['total']), cancelled: x['cancelled'] == true,
               status: x['cancelled'] == true ? 'Cancelled' : _paymentText(x),
-              tone: x['cancelled'] == true || x['paymentStatus'] == 'REJECTED' ? Tone.bad : _d(x['paid']) <= 0 || x['paymentStatus'] != 'CONFIRMED' ? Tone.wait : Tone.good)),
+              tone: x['cancelled'] == true || x['paymentStatus'] == 'REJECTED' ? Tone.bad : _d(x['paid']) <= 0 || upiToCheck(x) ? Tone.wait : Tone.good)),
         ],
       ]));
     });

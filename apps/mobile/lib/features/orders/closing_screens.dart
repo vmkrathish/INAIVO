@@ -6,10 +6,12 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../inventory/vehicle_sheets.dart';
 import '../common/qty.dart';
 import '../inventory/line_sale.dart';
 import '../inventory/stock_screens.dart' show decide;
 import 'closing_day.dart';
+import '../payments/confirm_money.dart';
 
 /// Daily closing: the end-of-day count of each vehicle, in plain words with large targets. The server owns every figure.
 ///
@@ -186,6 +188,33 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
   late Future<Json> _f = ref.read(apiProvider).map('/closings/${widget.id}');
   bool _busy = false;
 
+  /// The day's money of this salesman: cash as one total to count, each UPI payment to acknowledge.
+  Widget _moneyCard(Json money_, bool open) {
+    String rs(Object? x) => money(x);
+    final upi = rows(money_['payments']).where((x) => x['method'] == 'UPI').toList();
+    return Container(key: const Key('closing-money'), margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Cash to count', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
+        Text(rs(money_['cash']), key: const Key('cash-total'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 28, color: InaivoColors.forest)),
+        if (open) const Text('Count it by hand. Accepting the count marks this cash as received.', style: TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)),
+        if (upi.isNotEmpty) ...[
+          const Divider(),
+          Text('UPI · ${rs(money_['upi'])}', style: const TextStyle(fontWeight: FontWeight.w800)),
+          for (final x in upi) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${s(x['shopName'])} · ${rs(x['amount'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text([s(x['invoiceNumber'], 'Line sale'), if (x['reference'] != null) 'ID ${x['reference']}'].join(' · '), style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+            ])),
+            const SizedBox(width: 8),
+            if (x['status'] == 'CONFIRMED') const Text('Acknowledged ✓', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w700, fontSize: 12.5))
+            else if (x['submitted'] == true && canDo(ref, 'payment:verify')) FilledButton(key: ValueKey('ack-${x['id']}'), style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 12)),
+              onPressed: () async { if (await acknowledgeUpi(context, ref.read(apiProvider), paymentId: '${x['id']}', amount: rs(x['amount']), shop: s(x['shopName']), reference: x['reference'] as String?) && mounted) setState(() { _f = ref.read(apiProvider).map('/closings/${widget.id}'); }); }, child: const Text('Acknowledge'))
+            else const Text('Not checked', style: TextStyle(color: InaivoColors.amber, fontWeight: FontWeight.w700, fontSize: 12.5)),
+          ])),
+        ],
+      ]));
+  }
+
   /// The administrator's step: approve or reject the stock correction the office's acceptance raised.
   Future<void> _correction(Json i, bool approve, bool last) async {
     setState(() => _busy = true);
@@ -287,6 +316,10 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
           body: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (review) ...[
               if (d['status'] != 'REJECTED') _steps(d['stage']),
+              LineSalesDay(vehicleId: '${d['vehicleId']}', date: '${d['closingDate']}'.split('T').first, showBills: false, hideWhenEmpty: true, padding: const EdgeInsets.only(bottom: 10)),
+              if (d['money'] != null) _moneyCard(Map<String, dynamic>.from(d['money'] as Map), open),
+              if (d['status'] != 'REJECTED') Padding(padding: const EdgeInsets.only(bottom: 10), child: SheetButtons(fileName: 'Closing-${d['closingNumber']}.pdf',
+                  buildWith: (agency) => closingSheetBytes(ref.read(apiProvider), '${d['closingDate']}'.split('T').first, [{...d, 'id': widget.id}], agency))),
               _Banner(icon: icon, text: text, ink: ink, fill: fill,
                   more: !open ? null : wrong == 0 ? 'You can accept this count.' : 'If the numbers are wrong, ask to count again. If they are right, accept: an administrator then approves the correction.'),
               if (d['reviewNote'] != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text('Note: ${d['reviewNote']}')),

@@ -63,7 +63,7 @@ final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
   '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/discount-requests': 'Discount Requests', '/password-reset-requests': 'Password reset requests', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
-  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/deliveries': 'Deliveries', '/settings': 'Settings', '/payments': 'Payments', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
+  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/deliveries': 'Deliveries', '/settings': 'Settings', '/payments': 'Payments', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Loading requests', '/inventory/loads/new': 'Load / unload', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
   '/inventory/reports': 'Stock reports', '/reports/sales': 'Sales report', '/my-stock': 'My stock', '/line-sale': 'New line bill', '/line-bill': 'Line sale bill', '/create-bill': 'Create Bill', '/shop': 'Shop', '/sales/new': 'Direct sale', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'New order', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.
@@ -148,12 +148,28 @@ class _ExitPrompt extends StatelessWidget {
   )));
 }
 
-class _Sidebar extends ConsumerWidget {
+class _Sidebar extends ConsumerStatefulWidget {
   final String location; final void Function(String) onNavigate;
   const _Sidebar({required this.location, required this.onNavigate});
-  bool _active(NavItem i) => i.path == '/' ? location == '/' : (i.path != null && (location == i.path || location.startsWith('${i.path}/')) && !(i.path == '/invoices' && location == '/invoices/new'));
+  @override ConsumerState<_Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends ConsumerState<_Sidebar> {
+  final _current = GlobalKey();
+  String get location => widget.location;
+  void Function(String) get onNavigate => widget.onNavigate;
+
+  /// The drawer is built afresh each time it opens: bring the current page's entry into view, near the top.
+  @override void initState() { super.initState(); _showCurrent(); }
+  @override void didUpdateWidget(_Sidebar old) { super.didUpdateWidget(old); if (old.location != widget.location) _showCurrent(); }
+  void _showCurrent() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final c = _current.currentContext;
+    if (c != null && mounted) Scrollable.ensureVisible(c, alignment: .12);
+  });
+  bool _active(NavItem i) => i.path == '/' ? location == '/' : (i.path != null && (location == i.path || location.startsWith('${i.path}/')) && !(i.path == '/invoices' && location == '/invoices/new'))
+      || (i.path == '/inventory/vehicles' && location.startsWith('/inventory/loads'));
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider);
     final pending = user?.can('product:write') == true ? (ref.watch(approvalsProvider).valueOrNull?['total'] as int? ?? 0) : 0;
     final resets = user?.can('user:reset-password') == true ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0;
@@ -170,16 +186,16 @@ class _Sidebar extends ConsumerWidget {
           Text('Distribution • Retail • Billing', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF9DBB9F), fontSize: 11)),
         ])),
       ])),
-      Expanded(child: ListView(padding: const EdgeInsets.only(bottom: 16), children: [
+      Expanded(child: SingleChildScrollView(key: const Key('menu-scroll'), padding: const EdgeInsets.only(bottom: 16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (final g in navGroups) ...() {
           final items = g.items.where((i) => i.visibleTo(user)).toList();
           if (items.isEmpty) return <Widget>[];
           return <Widget>[
             Padding(padding: const EdgeInsets.fromLTRB(22, 16, 22, 6), child: Text(g.title.toUpperCase(), style: const TextStyle(color: Color(0xFF78A07E), fontSize: 10.5, fontWeight: FontWeight.w600, letterSpacing: 1.1))),
-            for (final i in items) _NavTile(item: i, label: i.labelFor(user), soon: i.comingSoon(user), active: _active(i), count: badge(i.badge), onTap: i.path == null ? null : () => onNavigate(i.path!)),
+            for (final i in items) KeyedSubtree(key: _active(i) ? _current : null, child: _NavTile(item: i, label: i.labelFor(user), soon: i.comingSoon(user), active: _active(i), count: badge(i.badge), onTap: i.path == null ? null : () => onNavigate(i.path!))),
           ];
         }(),
-      ])),
+      ]))),
       const Padding(padding: EdgeInsets.fromLTRB(18, 12, 18, 16), child: Align(alignment: Alignment.centerLeft, child: Text(Brand.tagline, style: TextStyle(color: Color(0xFF86A98A), fontSize: 11.5)))),
     ])));
   }

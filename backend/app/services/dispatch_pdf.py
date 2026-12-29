@@ -187,10 +187,10 @@ def render_dispatch_sheet(d: dict, agency: str, logo: bytes | None = None) -> by
             who = [_p(f"Shop {n}: {inv['shop_name']}", s["shop"]), _p(f"Route: {inv.get('route_name') or 'No route'}", s["small"])]
             head = _table([[who, _p(f"Invoice {k} of {len(invoices)}", s["numb"]), badge]], [CONTENT_W - 14 - 57 * mm, 26 * mm, 31 * mm],
                           [*flat, ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("RIGHTPADDING", (1, 0), (1, 0), 8)])
-            money_cols = (("Invoice Amount", money(inv["total"])), ("Paid Amount", money(inv["paid"])), ("Outstanding Balance", money(inv["due"])))
+            money_cols = (("Invoice Amount", money(inv["total"])), ("Paid Amount", money(inv["paid"])), ("Outstanding Balance", money(inv["due"])), ("Paid By", inv.get("paid_by") or "Credit"))
             info = _table([[_p("Invoice No.", s["label"]), _p("Invoice Date", s["label"]), *[_p(a, s["labelr"]) for a, _ in money_cols]],
                            [_p(inv["invoice_number"], s["bold"]), _p(f"{inv['invoice_date']:%d-%m-%Y}", s["cell"]), *[_p(b, s["money"]) for _, b in money_cols]]],
-                          [(CONTENT_W - 14) * f for f in (0.26, 0.17, 0.19, 0.17, 0.21)], flat)
+                          [(CONTENT_W - 14) * f for f in (0.23, 0.14, 0.17, 0.15, 0.18, 0.13)], flat)
             rows = [[head, "", "", ""], [info, "", "", ""], [_p("Product", s["head"]), _p("Cases", s["headr"]), _p("Loose Pieces", s["headr"]), _p("Total Pieces", s["headr"])]]
             comp = []
             for i in inv["items"]:

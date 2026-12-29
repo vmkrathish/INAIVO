@@ -7,6 +7,7 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../common/doc_header.dart';
 import '../inventory/stock_card.dart' show StockProductImage;
 import '../inventory/vehicle_sheets.dart' show SheetButtons;
 
@@ -24,38 +25,55 @@ String? acceptOutcome(Object? reason) {
 String _outcomeText(Object? o) => const {'RESTOCK': 'Added back to godown stock', 'DAMAGED': 'Disposed, not added to godown stock', 'REJECTED': 'Rejected', 'PENDING_INSPECTION': 'Waiting for inspection'}['$o'] ?? 'Waiting for the agency';
 
 int? _per(Map i) => (i['casePieces'] as num?)?.toInt();
-String returnedQty(Map i) => describeQty(n(i['approvedQuantityPieces'] ?? i['quantityPieces']), _per(i));
+/// The pieces this line stands for: what was asked, or what was accepted once a decision is made.
+num returnedPieces(Map i) {
+  final decided = const ['RESTOCK', 'DAMAGED'].contains(i['outcome']);
+  return n(decided ? i['approvedQuantityPieces'] ?? i['quantityPieces'] : i['quantityPieces']);
+}
+
+String returnedQty(Map i) => describeQty(returnedPieces(i).toInt(), _per(i));
 
 /// Value of the goods on this return (rejected lines count nothing).
 double returnValue(Iterable<Map> items) => items.where((i) => i['outcome'] != 'REJECTED').fold(0.0, (a, i) =>
-    a + ((double.tryParse('${i['unitValue']}') ?? 0) * n(i['approvedQuantityPieces'] ?? i['quantityPieces']) * 100).round() / 100);
+    a + ((double.tryParse('${i['unitValue']}') ?? 0) * returnedPieces(i) * 100).round() / 100);
 
-/// A4 return note with three signatures.
-Future<Uint8List> buildReturnNote(Map r, String agency) async {
+/// A4 return note: agency block, return details, the goods, the value and three signatures. It is the office's paper record.
+Future<Uint8List> buildReturnNote(Map r, Map agency) async {
   final doc = pw.Document();
-  const grey = PdfColors.grey700, green = PdfColor.fromInt(0xFF2E6420);
+  const grey = PdfColors.grey700, line = PdfColors.grey500;
   final items = rows(r['items']);
-  pw.Widget fact(String label, String value) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 4), child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-    pw.SizedBox(width: 110, child: pw.Text(label, style: const pw.TextStyle(color: grey, fontSize: 10))),
-    pw.Expanded(child: pw.Text(value, style: const pw.TextStyle(fontSize: 11)))]));
   String plain(Object? v) => '${v ?? ''}'.replaceAll('·', '-');
+  pw.Widget fact(String label, String value) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 4), child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+    pw.SizedBox(width: 74, child: pw.Text(label, style: const pw.TextStyle(color: grey, fontSize: 9))),
+    pw.Expanded(child: pw.Text(value, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)))]));
+  pw.Widget box(String title, List<pw.Widget> children) => pw.Container(padding: const pw.EdgeInsets.all(8), decoration: pw.BoxDecoration(border: pw.Border.all(color: line, width: .7)),
+    child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [pw.Text(title, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.SizedBox(height: 6), ...children]));
+  pw.Widget step(String text, bool done) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 4), child: pw.Row(children: [
+    pw.Container(width: 9, height: 9, decoration: pw.BoxDecoration(color: done ? PdfColors.grey700 : null, border: pw.Border.all(width: .7))),
+    pw.SizedBox(width: 6), pw.Text(text, style: const pw.TextStyle(fontSize: 10))]));
+  final decided = const ['COMPLETED', 'REJECTED'].contains(r['status']);
   doc.addPage(pw.MultiPage(pageFormat: PdfPageFormat.a4, margin: const pw.EdgeInsets.all(36), build: (_) => [
-    pw.Text(agency, style: const pw.TextStyle(fontSize: 12, color: grey)),
-    pw.Text('Return note', style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold, color: green)),
+    agencyHeader(agency, title: 'Return note'),
+    pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+      pw.Expanded(child: box('1. Return', [fact('Return no.', s(r['returnNumber'])), fact('Order', s(r['orderNumber'], '-')), fact('Requested', dateText(r['requestedAt'], time: true)), fact('Reason', plain(r['reason']))])),
+      pw.SizedBox(width: 8),
+      pw.Expanded(child: box('2. Shop', [fact('Shop', s(r['shopName'], '-')), fact('Decided by', r['reviewedByName'] == null ? 'Not yet' : '${r['reviewedByName']}, ${dateText(r['reviewedAt'], time: true)}'), if (r['reviewNote'] != null) fact('Office note', plain(r['reviewNote']))])),
+    ]),
     pw.SizedBox(height: 12),
-    fact('Return no.', s(r['returnNumber'])), fact('Order', s(r['orderNumber'], '-')), fact('Shop', s(r['shopName'], '-')),
-    fact('Requested', dateText(r['requestedAt'], time: true)), fact('Reason', plain(r['reason'])),
-    if (r['reviewedByName'] != null) fact('Decided by', '${r['reviewedByName']}, ${dateText(r['reviewedAt'], time: true)}'),
-    if (r['reviewNote'] != null) fact('Office note', plain(r['reviewNote'])),
-    pw.SizedBox(height: 12),
+    pw.Text('3. Goods', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+    pw.SizedBox(height: 4),
     pw.TableHelper.fromTextArray(headers: ['No.', 'Product', 'Quantity', 'Result', 'Value (Rs)'],
       data: [for (var x = 0; x < items.length; x++) ['${x + 1}', s(items[x]['productName']), returnedQty(items[x]), _outcomeText(items[x]['outcome']), returnValue([items[x]]).toStringAsFixed(2)]],
       headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10), cellStyle: const pw.TextStyle(fontSize: 10), headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
-      columnWidths: {0: const pw.FixedColumnWidth(30), 1: const pw.FlexColumnWidth(2.4), 2: const pw.FlexColumnWidth(1.3), 3: const pw.FlexColumnWidth(2), 4: const pw.FlexColumnWidth(1.1)}),
-    pw.SizedBox(height: 8),
-    pw.Align(alignment: pw.Alignment.centerRight, child: pw.Text('Return value: Rs ${returnValue(items).toStringAsFixed(2)}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12))),
-    pw.SizedBox(height: 64),
-    pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [for (final who in ['Shop', 'Collected by', 'Approved by']) pw.Column(children: [pw.Text('______________________'), pw.SizedBox(height: 4), pw.Text(who, style: const pw.TextStyle(fontSize: 10))])]),
+      columnWidths: {0: const pw.FixedColumnWidth(30), 1: const pw.FlexColumnWidth(2.4), 2: const pw.FlexColumnWidth(1.3), 3: const pw.FlexColumnWidth(2), 4: const pw.FlexColumnWidth(1.1)},
+      cellAlignments: {0: pw.Alignment.centerLeft, 1: pw.Alignment.centerLeft, 4: pw.Alignment.centerRight}),
+    pw.SizedBox(height: 6),
+    pw.Align(alignment: pw.Alignment.centerRight, child: pw.Text('Return value: Rs ${returnValue(items).toStringAsFixed(2)}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 13))),
+    pw.SizedBox(height: 12),
+    box('4. Steps', [step('Return requested', true), step('Goods seen and checked', r['inspectedAt'] != null || decided), step('Office decision: ${r['status'] == 'REJECTED' ? 'rejected' : r['status'] == 'COMPLETED' ? 'accepted' : 'pending'}', decided), step('Credit given to the shop', r['status'] == 'COMPLETED')]),
+    pw.SizedBox(height: 56),
+    pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [for (final who in ['Shop (sign and seal)', 'Collected by', 'Approved by']) pw.Container(width: 150, padding: const pw.EdgeInsets.only(top: 4),
+      decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(width: .6))), child: pw.Text(who, textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: 10)))]),
   ]));
   return doc.save();
 }
@@ -110,7 +128,7 @@ class _ReturnDetailState extends ConsumerState<ReturnDetailPage> {
   }
 
   Widget _product(Json i, bool staff) {
-    final per = _per(i), pcs = n(i['approvedQuantityPieces'] != null && i['outcome'] != 'REJECTED' ? i['approvedQuantityPieces'] : i['quantityPieces']);
+    final per = _per(i), pcs = returnedPieces(i).toInt();
     return Padding(padding: const EdgeInsets.only(bottom: 10), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       StockProductImage(productId: '${i['productId']}', name: s(i['productName']), size: 56), const SizedBox(width: 12),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -164,7 +182,10 @@ class _ReturnDetailState extends ConsumerState<ReturnDetailPage> {
                 _choice('DAMAGED', _kind, 'Bad: dispose', 'Godown stock does not change.', () => _kind = 'DAMAGED'),
               ],
               _choice('PENDING_INSPECTION', _action, r['inspectorId'] == null ? 'Check first' : 'Ask someone else', 'A salesman or office user sees the goods and replies here.', () => _action = 'PENDING_INSPECTION'),
-              if (_action == 'PENDING_INSPECTION') Padding(padding: const EdgeInsets.only(bottom: 10), child: FutureBuilder<List<Json>>(future: _people, builder: (c, ps) => DropdownButtonFormField<String>(key: const Key('inspector'), initialValue: _person, isExpanded: true, decoration: deco('Who will check?'),
+              if (_action == 'PENDING_INSPECTION') Padding(padding: const EdgeInsets.only(bottom: 10), child: FutureBuilder<List<Json>>(future: _people, builder: (c, ps) => ps.hasError
+                ? Row(children: [const Expanded(child: Text('The list of names could not be read.', style: TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600))), TextButton(onPressed: () => setState(() => _people = null), child: const Text('Try again'))])
+                : !ps.hasData ? const LinearProgressIndicator()
+                : DropdownButtonFormField<String>(key: const Key('inspector'), initialValue: _person, isExpanded: true, decoration: deco('Who will check?'),
                 items: [for (final p in ps.data ?? const <Json>[]) DropdownMenuItem(value: '${p['id']}', child: Text('${s(p['fullName'])} · ${p['role'] == 'SALESMAN' ? 'Salesman' : 'Office'}', overflow: TextOverflow.ellipsis))], onChanged: (v) => _person = v))),
               _choice('REJECTED', _action, 'Reject', 'No stock change. A reason is needed.', () => _action = 'REJECTED'),
               if (_action != 'REJECTED') FutureBuilder<List<Json>>(future: _vehicles, builder: (c, vs) => DropdownButtonFormField<String>(initialValue: _vehicle, isExpanded: true, decoration: deco('Pickup vehicle (optional)'),
@@ -173,7 +194,7 @@ class _ReturnDetailState extends ConsumerState<ReturnDetailPage> {
               TextField(key: const Key('decision-note'), controller: _note, maxLength: 440, minLines: 2, maxLines: 4, decoration: deco(_action == 'REJECTED' ? 'Why is it rejected?' : _action == 'PENDING_INSPECTION' ? 'What to check (optional)' : 'Note (optional)').copyWith(counterText: '')),
               if (_action == 'ACCEPT' && needsAdmin) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Only an administrator can accept a return, because it gives the shop credit.', style: TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600))),
             ])),
-            _section('Return note for signature', SheetButtons(fileName: 'Return-${s(r['returnNumber'])}.pdf', build: (agency) => buildReturnNote(r, agency))),
+            _section('Return note for signature', SheetButtons(fileName: 'Return-${s(r['returnNumber'])}.pdf', buildWith: (agency) => buildReturnNote(r, agency))),
           ]))),
           if (decide) Container(padding: const EdgeInsets.fromLTRB(16, 10, 16, 12), decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: InaivoColors.line))),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

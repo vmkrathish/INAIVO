@@ -99,7 +99,7 @@ def test_village_and_district_are_refused_clearly_until_the_migration_is_applied
 
 # ---- people forms ---------------------------------------------------------------------------------------------------------------------------------------
 def customer(**kw):
-    return {"fullName": "Shop Owner", "phone": phone(), "password": PW, "role": "CUSTOMER", "shopName": "Corner Shop", "ownerName": "Shop Owner", "address": "1 Lane",
+    return {"fullName": "Shop Owner", "phone": phone(), "password": PW, "role": "CUSTOMER", "shopName": f"Corner Shop {phone()}", "ownerName": "Shop Owner", "address": "1 Lane",
             "city": "Town", "postalCode": "600001", **kw}
 
 

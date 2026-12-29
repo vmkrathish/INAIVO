@@ -26,6 +26,7 @@ from app.core import quantity as qty
 from app.services import order_prep
 from app.services.inventory import _case_size, _sqlstate, sellable_pieces, translate
 from app.services.invoice_pdf import render_invoice_pdf
+from app.services.payments import modes_of
 from app.storage.supabase import SupabaseStorage
 
 log = logging.getLogger("inaivo.invoices")
@@ -399,7 +400,7 @@ def pdf_context(db: Session, storage: SupabaseStorage | None, inv: dict) -> dict
             "totals": {"subtotal": inv["subtotal"], "cgst": inv["cgst_total"], "sgst": inv["sgst_total"], "igst": inv["igst_total"], "round_off": inv["round_off"], "gross": inv["grand_total"],
                        "balance_payable": inv["balance_payable"], "credit_available": inv["credit_available"], "amount_payable": inv["amount_payable"],
                        "discount_total": inv.get("discount_total"), "discount_type": inv.get("discount_type"), "discount_value": inv.get("discount_value"),
-                       "received": inv.get("received_on_invoice") or 0, "return_credit": inv.get("return_credit") or 0}}
+                       "received": inv.get("received_on_invoice") or 0, "paid_by": modes_of(db, [inv["id"]]).get(inv["id"]), "return_credit": inv.get("return_credit") or 0}}
 
 
 def _filename(inv: dict) -> str:

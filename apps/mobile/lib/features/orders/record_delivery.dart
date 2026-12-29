@@ -11,7 +11,7 @@ import '../payments/payment_rules.dart';
 import '../payments/payment_screens.dart' show validUpiRef;
 
 /// How the shop pays for this delivery. CREDIT records no money: the bill stays due.
-const deliveryPayMethods = [('CASH', 'Cash', Icons.payments_outlined), ('UPI', 'UPI', Icons.qr_code_2), ('BANK_TRANSFER', 'Bank', Icons.account_balance_outlined), ('CREDIT', 'Credit', Icons.schedule)];
+const deliveryPayMethods = [('CASH', 'Cash', Icons.payments_outlined), ('UPI', 'UPI', Icons.qr_code_2), ('CREDIT', 'Credit', Icons.schedule)];
 
 int _paise(Object? v) => ((double.tryParse('${v ?? ''}'.trim()) ?? 0) * 100).round();
 String _amountText(int paise) => paise % 100 == 0 ? '${paise ~/ 100}' : (paise / 100).toStringAsFixed(2);

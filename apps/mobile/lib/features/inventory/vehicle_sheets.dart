@@ -92,8 +92,8 @@ Future<Uint8List> buildVehicleDaySheet(VehicleDay day, Json vehicle, DateTime da
 
 /// View and download buttons for a sheet.
 class SheetButtons extends ConsumerStatefulWidget {
-  final String fileName; final Future<Uint8List> Function(String agency) build;
-  const SheetButtons({super.key, required this.fileName, required this.build});
+  final String fileName; final Future<Uint8List> Function(String agency)? build; final Future<Uint8List> Function(Map<String, dynamic> agency)? buildWith;
+  const SheetButtons({super.key, required this.fileName, this.build, this.buildWith});
   @override ConsumerState<SheetButtons> createState() => _SheetButtonsState();
 }
 
@@ -103,8 +103,9 @@ class _SheetButtonsState extends ConsumerState<SheetButtons> {
     setState(() => _busy = true);
     try {
       var agency = 'Vehicle sheet';
-      try { final a = await ref.read(agencyProvider.future); agency = '${a['displayName'] ?? a['legalName'] ?? agency}'; } catch (_) {/* the sheet still prints */}
-      final bytes = await widget.build(agency), actions = ref.read(pdfActionsProvider);
+      var profile = <String, dynamic>{};
+      try { profile = await ref.read(agencyProvider.future); agency = '${profile['displayName'] ?? profile['legalName'] ?? agency}'; } catch (_) {/* the sheet still prints */}
+      final bytes = widget.buildWith != null ? await widget.buildWith!(profile) : await widget.build!(agency), actions = ref.read(pdfActionsProvider);
       if (!mounted) return;
       if (download) {
         final path = await actions.save(bytes, widget.fileName);

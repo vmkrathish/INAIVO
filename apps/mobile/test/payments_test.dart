@@ -47,9 +47,10 @@ void main() {
   testWidgets('office verifies a salesman collection after confirming', (t) async {
     size(t, 420, 3000); final s = srv(pay());
     await t.pumpWidget(host(const PaymentDetailScreen(id: 'p1'), office, s)); await t.pumpAndSettle();
-    expect(find.text('Verify'), findsOneWidget); expect(find.text('Send back'), findsOneWidget); expect(find.text('Reject'), findsOneWidget); expect(find.text('Reverse payment'), findsNothing);
-    await t.tap(find.text('Verify')); await t.pumpAndSettle(); expect(find.text('Verify this collection?'), findsOneWidget);
-    await t.tap(find.text('Verify and apply')); await t.pumpAndSettle();
+    expect(find.text('Acknowledge UPI'), findsOneWidget); expect(find.text('Send back'), findsOneWidget); expect(find.text('Reject'), findsOneWidget); expect(find.text('Reverse payment'), findsNothing);
+    await t.tap(find.text('Acknowledge UPI')); await t.pumpAndSettle(); expect(find.text('Did this UPI money arrive?'), findsOneWidget);
+    expect(s.posts('/payments/p1/verify'), isEmpty);
+    await t.tap(find.text('Yes, acknowledge')); await t.pumpAndSettle();
     expect(s.posts('/payments/p1/verify'), hasLength(1));
   });
   testWidgets('reject needs a reason before it is sent', (t) async {
@@ -64,7 +65,7 @@ void main() {
   testWidgets('collector cannot verify their own collection', (t) async {
     size(t, 420, 3000);
     await t.pumpWidget(host(const PaymentDetailScreen(id: 'p1'), const AuthUser(id: 's1', fullName: 'Ravi', role: 'OFFICE_STAFF', phone: '9', permissions: ['payment:read', 'payment:verify']), srv(pay()))); await t.pumpAndSettle();
-    expect(find.text('Verify'), findsNothing); expect(find.text('Reject'), findsNothing);
+    expect(find.text('Verify'), findsNothing); expect(find.text('Acknowledge UPI'), findsNothing); expect(find.text('Reject'), findsNothing);
   });
   testWidgets('salesman submits an unsubmitted collection and has no staff controls', (t) async {
     size(t, 420, 3000); final s = srv(pay(stage: 'NOT_SUBMITTED', submitted: false));
@@ -114,7 +115,7 @@ void main() {
     size(t, 420, 3000);
     await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': invoice()}), pdf: FakePdf())); await t.pumpAndSettle();
     await t.tap(find.text('Record payment')); await t.pumpAndSettle();
-    await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle(); await t.tap(find.text('UPI').last); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('pay-UPI'))); await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'UPI transaction reference'), 'ab'); await t.pump();
     expect(find.textContaining('Enter an amount with at most 2 decimals'), findsNothing);
     expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record payment').last).onPressed, isNull);

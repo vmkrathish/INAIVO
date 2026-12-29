@@ -36,6 +36,22 @@ _STAFF_ONLY = ("collector_id", "collector_name", "collector_role", "verifier_id"
                "flagged_at", "reversed_at", "reversed_by_name", "open_reversal_id", "open_reversal_reason", "submitted_at")
 
 
+_MODE_WORDS = {"CASH": "Cash", "UPI": "UPI", "BANK_TRANSFER": "Bank", "OTHER": "Other", "RETURN_CREDIT": "Return credit"}
+
+
+def modes_of(db: Session, invoice_ids: list) -> dict:
+    """How money came in for each invoice, in words ("Cash + UPI"): confirmed amounts and collections still waiting. No entry = nothing paid yet."""
+    if not invoice_ids:
+        return {}
+    found: dict = {}
+    for inv, method in db.execute(text("""select a.invoice_id, p.payment_method::text from payment_allocations a join payments p on p.id = a.payment_id
+                                           where p.status = 'CONFIRMED' and a.invoice_id = any(:ids)
+                                          union select p.context_invoice_id, p.payment_method::text from payments p where p.status = 'PENDING' and p.context_invoice_id = any(:ids)
+                                          order by 2"""), {"ids": list(invoice_ids)}).all():
+        found.setdefault(inv, []).append(_MODE_WORDS.get(method, method))
+    return {k: " + ".join(v) for k, v in found.items()}
+
+
 def _shape(row: dict, principal: Principal) -> dict:
     d = dict(row)
     if principal.role == "CUSTOMER":                      # a customer sees what they paid, never who handled it or how it was reviewed

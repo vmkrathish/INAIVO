@@ -44,7 +44,16 @@ pw.Widget reportBox(String title, List<(String, String, bool)> lines) => pw.Cont
 pw.Widget reportBoxes(List<pw.Widget> boxes) => pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
       for (var i = 0; i < boxes.length; i++) ...[if (i > 0) pw.SizedBox(width: 6), pw.Expanded(child: boxes[i])]]);
 
-Future<Uint8List> reportDocument({required String agency, required String title, required String period, required List<pw.Widget> Function() build, DateTime? now, bool compress = true}) async {
+/// Address, phone, e-mail and tax numbers of the agency, as far as they are filled in.
+List<String> agencyLines(Map profile) {
+  String v(String k) => '${profile[k] ?? ''}'.trim();
+  return [
+    <String>{for (final k in ['addressLine1', 'addressLine2', 'city', 'district', 'state', 'postalCode']) if (v(k).isNotEmpty) v(k)}.join(', '),
+    [if (v('phone').isNotEmpty) 'Phone: ${v('phone')}', if (v('email').isNotEmpty) 'Email: ${v('email')}', if (v('gstin').isNotEmpty) 'GSTIN: ${v('gstin')}'].join('    '),
+  ].where((x) => x.isNotEmpty).toList();
+}
+
+Future<Uint8List> reportDocument({List<String> agencyLines = const [], required String agency, required String title, required String period, required List<pw.Widget> Function() build, DateTime? now, bool compress = true}) async {
   final theme = await reportTheme();
   final made = DateFormat('d MMM y, h:mm a').format(now ?? DateTime.now());
   final doc = pw.Document(title: '$title $period', author: agency, compress: compress);
@@ -55,6 +64,7 @@ Future<Uint8List> reportDocument({required String agency, required String title,
       pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
         pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
           pw.Text(agency, style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+          for (final l in agencyLines) pw.Text(l, style: const pw.TextStyle(fontSize: 7.5, color: reportMuted)),
           pw.Text(title.toUpperCase(), style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))]),
         pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
           pw.Text(period, style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),

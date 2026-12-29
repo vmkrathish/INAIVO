@@ -33,10 +33,24 @@ String differenceWords(int diff, int? per) => diff == 0 ? 'Match' : '${describeQ
 /// One vehicle's closing with its line sales of the same day.
 typedef VehicleClosing = ({Map<String, dynamic> closing, Map<String, dynamic> sales});
 
-Future<Uint8List> buildClosingDaySheet(List<VehicleClosing> vehicles, String date, {required String agency}) {
+/// Reads the closing(s) and that day's line sales, and prints them as one official sheet.
+Future<Uint8List> closingSheetBytes(Api api, String date, List<Map<String, dynamic>> heads, Map<String, dynamic> agency) async {
+  final vehicles = <VehicleClosing>[];
+  for (final h in heads.where((h) => h['status'] != 'REJECTED')) {
+    final closing = await api.map('/closings/${h['id']}');
+    Json sales = {};
+    try {
+      sales = await api.map('/line-sales', query: {'date': date, 'vehicleId': h['vehicleId']});
+    } catch (_) {/* a day without line sales still prints */}
+    vehicles.add((closing: closing, sales: sales));
+  }
+  return buildClosingDaySheet(vehicles, date, agency: '${agency['displayName'] ?? agency['legalName'] ?? 'Agency'}', profile: agency);
+}
+
+Future<Uint8List> buildClosingDaySheet(List<VehicleClosing> vehicles, String date, {required String agency, Map<String, dynamic> profile = const {}}) {
   final day = DateTime.tryParse(date);
   final open = vehicles.where((v) => v.closing['stage'] != 'CLOSED').length;
-  return reportDocument(agency: agency, title: 'Daily closing sheet', period: day == null ? date : DateFormat('EEEE, d MMM y').format(day), build: () => [
+  return reportDocument(agency: agency, title: 'Daily closing sheet', period: day == null ? date : DateFormat('EEEE, d MMM y').format(day), agencyLines: agencyLines(profile), build: () => [
         pw.Container(
             padding: const pw.EdgeInsets.all(5), decoration: pw.BoxDecoration(color: reportShade, border: pw.Border.all(width: .7)),
             child: pw.Text(open == 0 ? 'FINAL: every vehicle is checked and closed.' : 'NOT FINAL: $open ${open == 1 ? 'vehicle is' : 'vehicles are'} still waiting for the office or the administrator.',
@@ -60,6 +74,12 @@ List<pw.Widget> _vehicleSection(VehicleClosing v) {
     return d == null ? '-' : rupees(d);
   }
 
+  final bills = rows(v.sales['sales']).where((x) => x['cancelled'] != true).toList();
+  String paidBy(Map x) => (double.tryParse('${x['paid']}') ?? 0) <= 0 ? 'Credit' : x['method'] == 'UPI' ? 'UPI' : 'Cash';
+  String check(Map x) => (double.tryParse('${x['paid']}') ?? 0) <= 0 ? '-' : x['paymentStatus'] == 'REJECTED' ? 'Not received' : x['method'] != 'UPI' ? 'In cash total' : x['paymentStatus'] == 'CONFIRMED' ? 'Acknowledged' : 'TO CHECK';
+  final money_ = (c['money'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+  final taken = rows(money_['payments']);
+
   return [
     reportHeading('${s(c['vehicleName'])}  ·  ${s(c['registrationNumber'])}  ·  ${s(c['salesmanName'])}  ·  ${s(c['closingNumber'])}  ·  ${stageWords(c['stage'])}'),
     reportTable(['No.', 'Product', 'Pieces per case', 'Should be', 'Counted', 'Difference'], [
@@ -67,6 +87,22 @@ List<pw.Widget> _vehicleSection(VehicleClosing v) {
         ['${k + 1}', s(items[k]['productName']), casePer(items[k])?.toString() ?? '-', describeQty(n(items[k]['expectedPieces']), casePer(items[k])),
           describeQty(n(items[k]['actualPieces']), casePer(items[k])), differenceWords(n(items[k]['variancePieces']), casePer(items[k]))]
     ], [.5, 2.6, 1, 1.6, 1.6, 1.8], textColumns: 2, size: 8.5),
+    if (bills.isNotEmpty) ...[
+      reportHeading('Bills and payments'),
+      reportTable(['Bill', 'Shop', 'Bill total', 'Received', 'Mode', 'Office check'], [
+        for (final x in bills) [s(x['saleNumber']), s(x['buyerName'] ?? x['shopName']), money(x['total']), money(x['paid']), paidBy(x), check(x)]
+      ], [1.6, 2.4, 1.2, 1.2, .9, 1.4], textColumns: 2, size: 8.5),
+    ],
+    if (taken.isNotEmpty) ...[
+      reportHeading('All money received that day'),
+      reportTable(['No.', 'Shop', 'Invoice', 'Amount', 'Mode', 'Office check'], [
+        for (var k = 0; k < taken.length; k++)
+          ['${k + 1}', s(taken[k]['shopName']), s(taken[k]['invoiceNumber'], 'Line sale'), money(taken[k]['amount']), taken[k]['method'] == 'UPI' ? 'UPI' : taken[k]['method'] == 'CASH' ? 'Cash' : 'Bank',
+            taken[k]['method'] == 'CASH' ? 'In cash total' : taken[k]['status'] == 'CONFIRMED' ? 'Acknowledged' : 'TO CHECK']
+      ], [.5, 2.4, 1.6, 1.2, .8, 1.4], textColumns: 3, size: 8.5),
+      pw.SizedBox(height: 4),
+      pw.Text('CASH TO COUNT: ${money(money_['cash'])}      UPI: ${money(money_['upi'])}', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+    ],
     pw.SizedBox(height: 6),
     reportBoxes([
       reportBox('Stock check', [('Products counted', '${items.length}', false), ('Matching', '${items.length - short - extra}', false), ('Short', '$short', short > 0), ('Extra', '$extra', extra > 0)]),
@@ -87,20 +123,6 @@ class ClosingHistoryScreen extends ConsumerStatefulWidget {
 class _ClosingHistoryState extends ConsumerState<ClosingHistoryScreen> {
   Future<Json>? _f;
   String? _date;
-
-  Future<Uint8List> _sheet(String date, List<Map<String, dynamic>> heads, String agency) async {
-    final api = ref.read(apiProvider);
-    final vehicles = <VehicleClosing>[];
-    for (final h in heads.where((h) => h['status'] != 'REJECTED')) {
-      final closing = await api.map('/closings/${h['id']}');
-      Json sales = {};
-      try {
-        sales = await api.map('/line-sales', query: {'date': date, 'vehicleId': h['vehicleId']});
-      } catch (_) {/* a day without line sales still prints */}
-      vehicles.add((closing: closing, sales: sales));
-    }
-    return buildClosingDaySheet(vehicles, date, agency: agency);
-  }
 
   Future<void> _pick() async {
     final picked = await showDatePicker(context: context, initialDate: DateTime.tryParse(_date ?? '') ?? DateTime.now(), firstDate: DateTime(2026), lastDate: DateTime.now());
@@ -130,7 +152,7 @@ class _ClosingHistoryState extends ConsumerState<ClosingHistoryScreen> {
                 onTap: () async {
                   if (await widget.open(context, '${h['id']}') && mounted) setState(() => _f = null);
                 }),
-          if (live.isNotEmpty) ...[const SizedBox(height: 6), SheetButtons(fileName: 'Daily-closing-$date.pdf', build: (agency) => _sheet(date, heads, agency))],
+          if (live.isNotEmpty) ...[const SizedBox(height: 6), SheetButtons(fileName: 'Daily-closing-$date.pdf', buildWith: (agency) => closingSheetBytes(ref.read(apiProvider), date, heads, agency))],
         ]))));
   }
 

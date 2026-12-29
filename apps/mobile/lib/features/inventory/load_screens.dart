@@ -19,10 +19,15 @@ String loadPagePath(Object? vehicleId, String direction) => '/inventory/loads/ne
 String _way(Json r) => r['direction'] == 'UNLOAD' ? 'Unload' : 'Load';
 
 Widget _badge(Json r) {
-  final unload = r['direction'] == 'UNLOAD';
-  return Container(width: 44, height: 44, decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(12)),
-      child: Icon(unload ? Icons.download_outlined : Icons.upload_outlined, color: InaivoColors.forest));
+  final way = wayLook(r['direction'] == 'UNLOAD');
+  return Container(width: 48, height: 48, decoration: BoxDecoration(color: way.tint, borderRadius: BorderRadius.circular(12)),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(way.icon, color: way.ink, size: 22), Text(way.word, style: TextStyle(color: way.ink, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: .4))]));
 }
+
+/// Loading and unloading are told apart by colour, arrow and word everywhere.
+({Color ink, Color tint, IconData icon, String word}) wayLook(bool unload) => unload
+    ? (ink: const Color(0xFFB45309), tint: const Color(0xFFFDF0DF), icon: Icons.south_rounded, word: 'UNLOAD')
+    : (ink: const Color(0xFF1D5FA8), tint: const Color(0xFFE6F0FB), icon: Icons.north_rounded, word: 'LOAD');
 
 bool _canUnload(Json r) => r['direction'] != 'UNLOAD' && r['status'] == 'APPROVED' && r['vehicleId'] != null;
 
@@ -46,7 +51,7 @@ class LoadRequestCard extends ConsumerWidget {
     final quantity = r['cases'] != null ? reportCasesText(n(r['cases']), n(r['loosePieces'])) : ref.watch(loadCasesProvider('${r['id']}')).valueOrNull ?? '…';
     return Padding(padding: const EdgeInsets.only(bottom: 10), child: Material(color: Colors.white, borderRadius: BorderRadius.circular(14), child: InkWell(
       key: ValueKey('load-${r['id']}'), borderRadius: BorderRadius.circular(14), onTap: () => context.go('/inventory/loads/${r['id']}'),
-      child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.line)),
+      child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: wayLook(r['direction'] == 'UNLOAD').ink.withValues(alpha: .45), width: 1.4)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
             _badge(r), const SizedBox(width: 12),
@@ -57,7 +62,7 @@ class LoadRequestCard extends ConsumerWidget {
             chip(r['status'] as String?),
           ]),
           const SizedBox(height: 10),
-          Text(quantity, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: InaivoColors.forest)),
+          Text(quantity, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: wayLook(r['direction'] == 'UNLOAD').ink)),
           Text('$products ${products == 1 ? 'product' : 'products'} · ${dateText(r['loadDate'])} · by ${s(r['createdByName'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
           if (_canUnload(r) && canDo(ref, 'inventory:write')) Align(alignment: Alignment.centerRight, child: TextButton.icon(key: ValueKey('unload-${r['id']}'),
               onPressed: () => context.go(loadPagePath(r['vehicleId'], 'UNLOAD')), icon: const Icon(Icons.download_outlined), label: const Text('Unload this vehicle'))),
@@ -80,7 +85,7 @@ class LoadTripCard extends ConsumerWidget {
     var cases = 0, loose = 0;
     if (known) { for (final x in approved) { cases += n(x['cases']); loose += n(x['loosePieces']); } }
     var index = 0;
-    return Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.line)),
+    return Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: wayLook(false).ink.withValues(alpha: .45), width: 1.4)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           _badge(r), const SizedBox(width: 12),
@@ -90,7 +95,7 @@ class LoadTripCard extends ConsumerWidget {
           ])),
         ]),
         const SizedBox(height: 10),
-        if (known) Text(reportCasesText(cases, loose), key: const Key('trip-total'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: InaivoColors.forest)),
+        if (known) Text(reportCasesText(cases, loose), key: const Key('trip-total'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: wayLook(false).ink)),
         Text('On this vehicle from ${rounds.length} loadings${waiting > 0 ? ' · $waiting waiting for approval' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
         const SizedBox(height: 4),
         for (final x in rounds) InkWell(key: ValueKey('load-${x['id']}'), onTap: () => context.go('/inventory/loads/${x['id']}'),
@@ -174,7 +179,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
         var cases = 0, loose = 0;
         for (final i in items) { final per = n(i['piecesPerCase']), t = n(i['totalPieces']); if (per > 0) { cases += t ~/ per; loose += t % per; } else { loose += t; } }
         return PageScaffold(title: '${s(d['loadNumber'], 'Load')} · ${_way(d)}', subtitle: '${s(d['vehicleName'])} · ${dateText(d['loadDate'])}',
-          actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles'))],
+          actions: [TextButton.icon(onPressed: () => context.go('/inventory/loads'), icon: const Icon(Icons.arrow_back), label: const Text('Loading requests'))],
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (_rounds.length > 1) ...[_FullLoad(_rounds, currentId: widget.id), const SizedBox(height: 16)],
             SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
