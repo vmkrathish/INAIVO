@@ -6,6 +6,7 @@ alter type payment_method add value if not exists 'RETURN_CREDIT';
 
 alter table returns add column if not exists inspector_id uuid references users(id), add column if not exists assigned_at timestamptz, add column if not exists assigned_by uuid references users(id),
   add column if not exists inspection_result varchar(10) check (inspection_result in ('GOOD', 'BAD')), add column if not exists inspection_note text, add column if not exists inspected_at timestamptz;
+create index if not exists ix_returns_inspector on returns (inspector_id);
 
 -- collection figures count money only
 create or replace view v_confirmed_payments with (security_invoker = true) as select * from payments where status = 'CONFIRMED' and payment_method::text <> 'RETURN_CREDIT';
