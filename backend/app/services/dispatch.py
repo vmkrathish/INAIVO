@@ -33,7 +33,8 @@ _Z = Decimal("0.00")
 
 # Issued, not cancelled, with something still to hand over (a part-delivered or closed delivery can be dispatched again for what is left; a fully delivered invoice cannot), not already handed over (an order whose released stock has all been delivered), and not on a live dispatch. A fully FULFILLED order is still dispatchable
 # until the delivery module has recorded its goods as delivered: fulfilment releases the stock, the delivery records the hand-over.
-_ELIGIBLE = """i.issued_at is not null and i.status in ('ISSUED','ACKNOWLEDGED')
+_ELIGIBLE = """i.issued_at is not null and i.status in ('ISSUED','ACKNOWLEDGED') and coalesce(i.idempotency_key,'') not like 'LS:%'  -- a line sale is handed over on the spot, never dispatched
+  
   and (o.id is null or (o.status <> 'CANCELLED' and (o.status <> 'DELIVERED'
         or (select coalesce(sum(oi.fulfilled_pieces), 0) from order_items oi where oi.order_id = o.id)
            > (select coalesce(sum(di.delivered_quantity_pieces), 0) from delivery_items di join deliveries dd on dd.id = di.delivery_id where dd.order_id = o.id))))

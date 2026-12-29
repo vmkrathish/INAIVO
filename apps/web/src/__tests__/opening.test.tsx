@@ -53,12 +53,11 @@ describe("opening animation", () => {
     expect(tagline()).toBeNull();
   });
 
-  it("a saved session never waits for the 1.6 s sequence: it proceeds when the check ends (existing 450 ms minimum)", async () => {
+  it("a saved account opens at once: no opening, no waiting screen", async () => {
     useAuth.setState({ accessToken: "access-1", refreshToken: "refresh-token-0123456789abcdef", user: me });
     mount();
-    expect(screen.getByText("Checking your session…")).toBeTruthy();   // same screen while the check is pending
-    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-    expect(screen.queryByText("Checking your session…")).toBeNull();
+    expect(screen.queryByText("Checking your session…")).toBeNull(); expect(tagline()).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     expect(screen.getAllByText("Test Person").length).toBeGreaterThan(0);
   });
 
@@ -74,7 +73,7 @@ describe("opening animation", () => {
 
   it("a saved session the server rejects gets the same opening hold as a first launch (skippable), then sign-in", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ code: "UNAUTHORIZED", message: "no" }, 401));
-    useAuth.setState({ accessToken: "stale", refreshToken: "refresh-token-0123456789abcdef", user: me });
+    useAuth.setState({ accessToken: "stale", refreshToken: "refresh-token-0123456789abcdef", user: null });
     mount();
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(screen.queryByText("Checking your session…")).not.toBeNull(); expect(passwordField()).toBeNull();   // still holding although the answer is in
@@ -84,7 +83,7 @@ describe("opening animation", () => {
 
   it("…and a tap skips that hold", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ code: "UNAUTHORIZED", message: "no" }, 401));
-    useAuth.setState({ accessToken: "stale", refreshToken: "refresh-token-0123456789abcdef", user: me });
+    useAuth.setState({ accessToken: "stale", refreshToken: "refresh-token-0123456789abcdef", user: null });
     mount();
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(passwordField()).toBeNull();

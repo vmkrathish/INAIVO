@@ -219,7 +219,7 @@ b as (select customer_id, coalesce(sum(amount) filter (where day = :d), 0) as to
 m as (select customer_id, coalesce(sum(amount) filter (where day = :d and method = 'CASH'), 0) as cash, coalesce(sum(amount) filter (where day = :d and method = 'UPI'), 0) as upi,
              coalesce(sum(amount) filter (where day = :d and method not in ('CASH','UPI')), 0) as other, coalesce(sum(amount) filter (where day = :d), 0) as received,
              coalesce(sum(amount) filter (where day = :d and status = 'PENDING'), 0) as waiting, coalesce(sum(amount), 0) as upto from money where day <= :d group by customer_id)
-select c.shop_name, b.numbers, coalesce(b.today, 0) as bill, coalesce(m.cash, 0) as cash, coalesce(m.upi, 0) as upi, coalesce(m.other, 0) as other,
+select c.id as customer_id, c.shop_name, b.numbers, coalesce(b.today, 0) as bill, coalesce(m.cash, 0) as cash, coalesce(m.upi, 0) as upi, coalesce(m.other, 0) as other,
        coalesce(m.received, 0) as received, coalesce(m.waiting, 0) as waiting, coalesce(b.upto, 0) - coalesce(m.upto, 0) as balance
   from customers c left join b on b.customer_id = c.id left join m on m.customer_id = c.id
  where coalesce(b.today, 0) > 0 or coalesce(m.received, 0) > 0 order by c.shop_name
@@ -236,6 +236,17 @@ select i.invoice_number, c.shop_name, v.grand_total as amount, (coalesce(i.issue
 """
 
 
+_DAY_BILLS = """
+select c.shop_name, i.customer_id, i.invoice_number as number, v.grand_total as amount,
+       coalesce((select sum(a.allocated_amount) from payment_allocations a join payments p on p.id = a.payment_id
+                  where a.invoice_id = i.id and p.status = 'CONFIRMED' and (p.received_at at time zone 'Asia/Kolkata')::date <= :d), 0)
+     + coalesce((select sum(p.amount) from payments p where p.context_invoice_id = i.id and p.status = 'PENDING' and (p.received_at at time zone 'Asia/Kolkata')::date <= :d), 0) as paid
+  from invoices i join invoice_versions v on v.id = i.current_version_id join customers c on c.id = i.customer_id
+ where i.status in ('ISSUED','REVISION_PENDING','ACKNOWLEDGED') and (coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date = :d
+ order by i.invoice_number
+"""
+
+
 def day_sheet(db: Session, day) -> dict:
     """One line per shop that was billed or paid on the day: previous outstanding + bills of the day - received = balance. Also the bills not yet sent on a vehicle."""
     d = day or db.execute(text("select (now() at time zone 'Asia/Kolkata')::date")).scalar()
@@ -244,7 +255,11 @@ def day_sheet(db: Session, day) -> dict:
     for r in rows:
         r["previous"] = r["balance"] + r["received"] - r["bill"]
     totals = {k: f"{sum((r[k] for r in rows), 0):.2f}" for k in keys}
-    shops = [{"shop_name": r["shop_name"], "invoice_numbers": r["numbers"]} | {k: f"{r[k]:.2f}" for k in keys} for r in rows]
+    bills: dict = {}
+    for b in db.execute(text(_DAY_BILLS), {"d": d}).mappings():
+        due = max(b["amount"] - b["paid"], 0)
+        bills.setdefault(b["customer_id"], []).append({"number": b["number"], "amount": f"{b['amount']:.2f}", "paid": f"{b['paid']:.2f}", "due": f"{due:.2f}"})
+    shops = [{"shop_name": r["shop_name"], "invoice_numbers": r["numbers"], "bills": bills.get(r["customer_id"], [])} | {k: f"{r[k]:.2f}" for k in keys} for r in rows]
     not_sent = [{"invoice_number": r["invoice_number"], "shop_name": r["shop_name"], "amount": f"{r['amount']:.2f}", "date": str(r["day"])}
                 for r in db.execute(text(_NOT_SENT), {"d": d}).mappings()]
     return {"date": str(d), "shops": shops, "totals": totals, "not_sent": not_sent}

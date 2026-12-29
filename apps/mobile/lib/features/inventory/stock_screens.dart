@@ -147,7 +147,7 @@ class _InwardsState extends ConsumerState<InwardsScreen> {
       ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
       PagedList(path: '/inventory/inwards', query: {'status': _status, 'search': _search}..removeWhere((_, v) => v == null || v == ''), emptyTitle: 'No inwards yet',
         itemBuilder: (c, r) => RecordCard(title: s(r['inwardNumber']), subtitle: '${dateText(r['inwardDate'])} · ${s(r['supplier'], 'No supplier')}', trailing: chip(r['status'] as String?),
-          lines: ['${plural(n(r['itemCount']), 'product')} · ${plural(n(r['totalPieces']), 'piece')} · by ${s(r['submittedByName'])}'], onTap: () => context.go('/inventory/inwards/${r['id']}'))),
+          lines: ['${plural(n(r['itemCount']), 'product')} · ${mixedText(r['cases'], r['loosePieces'], r['totalPieces'])} · by ${s(r['submittedByName'])}'], onTap: () => context.go('/inventory/inwards/${r['id']}'))),
     ]));
 }
 
@@ -171,7 +171,7 @@ class _InwardDetailState extends ConsumerState<InwardDetailScreen> with PullRefr
           FactList([('Status', chip(d['status'] as String?)), ('Supplier', txt(d['supplier'])), ('Supplier invoice', txt(d['supplierInvoiceNumber'])), ('Submitted by', txt(d['submittedByName'])),
             if (d['approvedByName'] != null) ('Decided by', txt('${d['approvedByName']} · ${dateText(d['approvedAt'], time: true)}')), if (d['decisionNote'] != null) ('Note', txt(d['decisionNote'])), if (d['notes'] != null) ('Remarks', txt(d['notes']))]),
           if (pending && canDo(ref, 'inventory:approve')) Padding(padding: const EdgeInsets.only(top: 12), child: decisionButtons(context, ref, '/inventory/inwards/${widget.id}/decision', noun: 'inward',
-            effect: 'Approving adds ${whole(rows(d['items']).fold<int>(0, (t, i) => t + n(i['totalPieces'])))} pieces (${rows(d['items']).length} products) to the godown stock now. It is recorded once and cannot be undone.', onDone: () => setState(() { _f = _load(); }))),
+            effect: 'Approving adds ${_inwardQty(rows(d['items']))} to the godown stock now (${rows(d['items']).length} products). It is recorded once and cannot be undone.', onDone: () => setState(() { _f = _load(); }))),
         ])),
         const SizedBox(height: 16),
         SectionCard(title: 'Products', child: SimpleTable(headers: const ['Product', 'Quantity', 'Pieces', 'Unit cost'], numeric: const {1, 2, 3},
@@ -281,4 +281,9 @@ class _AddSupplierState extends State<_AddSupplierDialog> {
       content: TextField(key: const Key('supplier-name'), controller: _c, autofocus: true, maxLength: 200, textCapitalization: TextCapitalization.words, onChanged: (_) => setState(() {}), decoration: deco('Supplier name')),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')), FilledButton(onPressed: ok ? () => Navigator.pop(context, _c.text.trim()) : null, child: const Text('Save supplier'))]);
   }
+}
+
+String _inwardQty(List<Json> items) {
+  final q = mixedSplit([for (final i in items) (n(i['totalPieces']), (i['piecesPerCase'] as num?)?.toInt())]);
+  return mixedText(q.cases, q.loose, q.total);
 }

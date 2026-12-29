@@ -22,8 +22,8 @@ void main() {
       size(t, w);
       await t.pumpWidget(host(const OfficeDashboard(), officeUser, _server())); await t.pumpAndSettle();
       expect(t.takeException(), isNull);
-      expect(find.textContaining('Notifications'), findsOneWidget);
-      expect(find.text('Delivery still pending'), findsOneWidget);
+      expect(find.textContaining('Notifications'), findsNothing);   // they are behind the bell in the top bar
+      expect(find.text('Delivery still pending'), findsNothing);
       expect(find.text('Record stock inward'), findsOneWidget);
       expect(find.text('Quick actions'), findsNothing);   // removed on every dashboard; "Load a vehicle" now lives only in the sidebar (Vehicles & Loading)
     });
@@ -34,7 +34,7 @@ void main() {
       expect(find.text('Create Bill'), findsWidgets);   // the dashboard's primary action and the sidebar entry: both go to /create-bill
       expect(find.text('Quick actions'), findsNothing);
       expect(find.text('Customer requests'), findsWidgets);
-      expect(find.textContaining('Notifications'), findsNothing);   // the web salesman dashboard has none
+      expect(find.textContaining('Notifications'), findsNothing);
     });
   }
 }

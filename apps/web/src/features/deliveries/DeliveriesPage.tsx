@@ -1,3 +1,4 @@
+import { mixedText } from "../../lib/qty.ts";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -68,7 +69,7 @@ export function DeliveriesPage() {
                 <td data-label="Shop">{d.shopName}</td><td data-label="Dispatch">{d.dispatchNumber ? <>{d.dispatchNumber}<div className="muted small">{d.dispatchDate ? formatDate(d.dispatchDate) : ""}</div></> : <span className="muted">Waiting for a dispatch</span>}</td>
                 {staff && <td data-label="Salesman">{d.salesmanName ?? "—"}</td>}
                 <td className="num" data-label="Invoice">{d.invoiceTotal ? money(d.invoiceTotal) : "—"}</td><td data-label="Payment">{d.paymentStatus ? (PAY_STATUS_LABEL[d.paymentStatus] ?? d.paymentStatus) : "—"}{Number(d.collectedPending ?? 0) > 0 && <div className="muted small">{money(d.collectedPending)} awaiting verification</div>}</td>
-                <td className="num" data-label="Delivered">{d.deliveredPieces} / {d.totalPieces} pcs</td><td data-label="Attempts">{d.attemptsUsed} of {d.attemptLimit}</td>
+                <td className="num" data-label="Delivered">{mixedText(d.deliveredCases, d.deliveredLoosePieces, d.deliveredPieces)}<div className="muted small">of {mixedText(d.totalCases, d.totalLoosePieces, d.totalPieces)}</div></td><td data-label="Attempts">{d.attemptsUsed} of {d.attemptLimit}</td>
                 <td data-label="State"><DeliveryState status={d.status} review={d.reviewRequired} closed={!!d.closedAt} /></td>
                 <td className="num"><Link className="x-btn secondary sm" to={`/deliveries/${d.id}`} onClick={e => e.stopPropagation()}>Open</Link></td>
               </tr>))}

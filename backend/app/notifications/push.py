@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import session_factory, set_context
+from app.services.notifications import prune
 
 log = logging.getLogger("inaivo.push")
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
@@ -37,7 +38,7 @@ class Fcm:
 
     def send(self, device_token: str, title: str, body: str, data: dict) -> tuple[str, str | None]:
         """('SENT' | 'FAILED' | 'DEAD', short reason). DEAD: Google says this token will never work again."""
-        message = {"token": device_token, "notification": {"title": title, "body": body}, "data": data, "android": {"priority": "HIGH"}}
+        message = {"token": device_token, "notification": {"title": title, "body": body}, "data": data, "android": {"priority": "HIGH", "notification": {"channel_id": "inaivo_alerts"}}}
         r = self.client.post(f"https://fcm.googleapis.com/v1/projects/{self.project}/messages:send", json={"message": message},
                              headers={"Authorization": f"Bearer {self._token()}"})
         if r.status_code == 200:
@@ -101,6 +102,7 @@ def wake() -> None:
 
 
 def _run(fcm: Fcm) -> None:
+    pruned_at = 0.0
     while True:
         _wake.wait(60)
         _wake.clear()
@@ -108,6 +110,11 @@ def _run(fcm: Fcm) -> None:
             with session_factory()() as db:
                 while sweep(db, fcm) == BATCH:
                     pass
+                if time.monotonic() - pruned_at > 3600 or not pruned_at:
+                    set_context(db, worker=True, auth=True)
+                    prune(db)
+                    db.commit()
+                    pruned_at = time.monotonic()
         except Exception as e:  # noqa: BLE001
             log.warning("push sweep failed", extra={"fields": {"error": type(e).__name__}})
 

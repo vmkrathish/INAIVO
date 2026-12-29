@@ -11,6 +11,7 @@ from app.schemas.common import CamelModel, to_camel_dict
 from app.schemas.inventory import AdjustmentCreate, Decision, InwardCreate, LoadCreate, SupplierCreate, VehicleAssign, VehicleSalesmen, VehicleCreate, VehicleUpdate
 from app.security.principal import Principal
 from app.services import inventory as svc
+from app.services import reports
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
 
@@ -227,3 +228,9 @@ def availability(product_ids: list[UUID] | None = Query(default=None, alias="pro
                  db: Session = Depends(get_db)):
     """Available / Out of stock per product. No quantity, cost or location is ever returned here."""
     return out(svc.availability(db, product_ids))
+
+
+@router.get("/reports/sales")
+def sales_report(date_from: date = Query(alias="from"), date_to: date = Query(alias="to"), principal: Principal = Depends(require("payment:verify")), db: Session = Depends(get_db)):
+    """Office and administrator only: it carries sales values."""
+    return out(reports.sales_report(db, date_from, date_to))

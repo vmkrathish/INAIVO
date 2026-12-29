@@ -92,7 +92,7 @@ void main() {
     await t.pumpWidget(host(const DispatchScreen(), office, srv)); await t.pumpAndSettle(); await _merge(t);
     expect(jsonDecode(jsonEncode(srv.posts('/dispatches/preview').single.data)), {'invoiceIds': ['inv1', 'inv2', 'inv3']});
     expect(find.text('A. Consolidated product summary'), findsOneWidget); expect(find.text('B. Individual shop breakdown'), findsOneWidget);
-    expect(find.textContaining('Cases 30 · Loose 6 · Total 726 pcs'), findsOneWidget); expect(find.textContaining('Complimentary: 1 case (24 pcs)'), findsOneWidget);
+    expect(find.textContaining('Cases 30 · Loose 6 · Total 726 pcs'), findsOneWidget); expect(find.textContaining('Complimentary: 1 case'), findsOneWidget);
     expect(find.textContaining('Including complimentary: 31 cases + 6 pieces · 750 pcs'), findsOneWidget);
     expect(keyed('shop-block'), findsNWidgets(3)); expect(find.textContaining('(not payable)'), findsOneWidget);
     expect(find.textContaining('Balance due ₹1,000.00'), findsOneWidget);

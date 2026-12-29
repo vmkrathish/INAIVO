@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../common/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -10,7 +11,6 @@ import 'role_dashboards.dart';
 import 'customer_dashboard.dart';
 import '../admin/password_resets_screen.dart' show passwordResetCountProvider;
 import '../../data/startup_timing.dart';
-import '../shell/notifications.dart';
 import '../shell/app_shell.dart' show requestCountsProvider;
 
 /// Real figures from GET /dashboard: nothing here is estimated or filled in by the app.
@@ -56,7 +56,6 @@ class DashboardScreen extends ConsumerWidget {
       title: '${greeting()}, $first', refreshable: true,
       header: _AdminHero(user: user, d: q.valueOrNull),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (user.can('product:write')) const NotificationsCard(),
         if (routes.isNotEmpty) Padding(key: const Key('dashboard-route-filter'), padding: const EdgeInsets.only(bottom: 12), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 4, children: [
           const Text('Route', style: TextStyle(fontSize: 13, color: InaivoColors.inkMuted)),
           DropdownButton<String?>(key: const Key('dashboard-route'), value: routes.any((r) => r['id'] == route) ? route : null, items: [
@@ -79,7 +78,7 @@ class _AdminHero extends StatelessWidget {
   Widget build(BuildContext context) {
     final people = d == null ? null : _m(d!['people']), stock = d == null ? null : _m(d!['stock']);
     return DashHero(kicker: 'Administrator', title: '${greeting()}, ${user.fullName.split(' ').first}',
-      sub: d == null ? 'Loading your agency…' : '${whole(people!['customers'])} active customers · ${whole(stock!['godownPieces'])} pieces in the godown',
+      sub: d == null ? 'Loading your agency…' : '${whole(people!['customers'])} active customers · ${mixedText(stock!['godownCases'], stock['godownLoosePieces'], stock['godownPieces'])} in the godown',
       actions: [
         if (user.can('order:create')) const DashAction('Create Bill', '/create-bill', Icons.add_shopping_cart_outlined, primary: true),
         if (user.can('order:read') && !user.can('order:create')) const DashAction('View orders', '/orders', Icons.shopping_cart_outlined, primary: true),
@@ -90,15 +89,52 @@ class _AdminHero extends StatelessWidget {
 
 /// The smaller lines under the godown total: whole cases (each product in its own pack size) and the loose pieces left over.
 List<String> godownSplitLines(Map<String, dynamic> stock) => [
-  '${whole((stock['godownCases'] as num?) ?? 0)} Cases (mixed packs)',
-  '${whole((stock['godownLoosePieces'] as num?) ?? 0)} Loose Pieces',
+  '+ ${whole((stock['godownLoosePieces'] as num?) ?? 0)} Loose Pieces',
+  '${whole((stock['godownPieces'] as num?) ?? 0)} pieces in all',
 ];
 
 /// The godown total's two small lines as one widget (cases and loose pieces).
-Widget godownHint(Map<String, dynamic> stock, {String lead = 'Pieces on hand'}) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-  Text(lead, style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+Widget godownHint(Map<String, dynamic> stock) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
   for (final l in godownSplitLines(stock)) Text(l, style: const TextStyle(fontSize: 12, color: Color(0xFF6A776E))),
 ]);
+
+/// Sales and collections, one period at a time: what happened today, or the running totals.
+class _SalesPanel extends StatefulWidget {
+  final Map<String, dynamic> sales; final AuthUser user; final double? outstanding; final String? outstandingText; final int draftCount;
+  const _SalesPanel({required this.sales, required this.user, required this.outstanding, required this.outstandingText, required this.draftCount});
+  @override State<_SalesPanel> createState() => _SalesPanelState();
+}
+
+class _SalesPanelState extends State<_SalesPanel> {
+  bool _today = true;
+  @override
+  Widget build(BuildContext context) {
+    final sales = widget.sales, user = widget.user, today = sales['today'] as Map<String, dynamic>?, open = sales['openOrders'] as Map<String, dynamic>?;
+    final orders = user.can('order:read') ? '/orders' : null;
+    num count(Object? v) => (v as num?) ?? 0;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Align(alignment: Alignment.centerLeft, child: SegmentedButton<bool>(key: const Key('sales-period'), showSelectedIcon: false,
+        segments: const [ButtonSegment(value: true, label: Text('Today')), ButtonSegment(value: false, label: Text('Overall'))],
+        selected: {_today}, onSelectionChanged: (v) => setState(() => _today = v.first))),
+      const SizedBox(height: 12),
+      if (_today && today == null) const Text("Today's figures will appear after the server is updated.", key: Key('sales-today-wait'), style: TextStyle(color: InaivoColors.inkMuted))
+      else if (_today) DashGrid(children: [
+        KpiCard('Sales today', money(today!['invoicedTotal']), Icons.trending_up, tone: DashTone.green, hint: '${count(today['invoices'])} ${count(today['invoices']) == 1 ? 'bill' : 'bills'} issued today'),
+        KpiCard('Collected today', money(today['collectedTotal']), Icons.check_circle_outline, tone: DashTone.green, hint: 'Confirmed payments today'),
+        KpiCard('Payments received today', '${count(today['payments'])}', Icons.account_balance_wallet_outlined, tone: DashTone.green, to: user.can('payment:read') ? '/payments' : null, hint: 'Number of payments'),
+        KpiCard('Orders today', '${count(today['orders'])}', Icons.shopping_cart_outlined, tone: DashTone.teal, to: orders, hint: 'Placed today'),
+      ])
+      else DashGrid(children: [
+        if (widget.outstanding != null) KpiCard('Outstanding balances', widget.outstandingText!, Icons.currency_rupee, tone: widget.outstanding! > 0 ? DashTone.red : DashTone.slate, to: user.can('user:read:customer') ? '/customers' : null, hint: 'Owed by customers from the start until now; not invoiced minus collected'),
+        KpiCard('Pending orders', open == null ? '—' : '${count(open['total'])}', Icons.shopping_cart_outlined, tone: DashTone.teal, to: orders,
+          hint: open == null ? 'Appears after the server is updated' : '${count(open['waitingApproval'])} not approved · ${count(open['notDelivered'])} not delivered'),
+        KpiCard('Invoiced (issued invoices)', money(sales['invoicedTotal']), Icons.trending_up, tone: DashTone.green, hint: 'All issued invoices'),
+        KpiCard('Collected', money(sales['collectedTotal']), Icons.check_circle_outline, tone: DashTone.green, hint: '${count(sales['payments'])} confirmed payments'),
+      ]),
+      if (!_today && widget.draftCount > 0) Padding(key: const Key('draft-note'), padding: const EdgeInsets.only(top: 12), child: Text('Not counted: ${widget.draftCount} draft ${widget.draftCount == 1 ? 'invoice' : 'invoices'} worth ${money(sales['draftTotal'])}.', style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted))),
+    ]);
+  }
+}
 
 class _Body extends StatelessWidget {
   final Map<String, dynamic> d; final AuthUser user; final int resetCount; final Map<String, dynamic>? counts, owed;
@@ -112,37 +148,14 @@ class _Body extends StatelessWidget {
     final pendingTotal = _i(approvals['total']);
     final summary = owed == null ? null : _m(owed!['summary']);
     final outstanding = summary == null ? null : _d(summary['totalOutstanding']);
-    final maxMoney = [_d(sales['invoicedTotal']), _d(sales['collectedTotal']), outstanding ?? 0, 1.0].reduce((a, b) => a > b ? a : b);
     final draftCount = _i(sales['draftCount']);
     final custWaiting = counts == null ? 0 : _i(counts!['customerRequestsPending']);
     final waiting = pendingTotal + custWaiting;
     String share(num part) { if (godown <= 0) return ''; final p = part / godown * 100; return p > 0 && p < 0.1 ? '<0.1% of godown' : '${p.toStringAsFixed(1)}% of godown'; }
 
-    final salesCard = SectionCard(title: 'Sales and collections', subtitle: d['route'] != null ? 'All time, for shops on ${_m(d['route'])['name']}' : 'All time, from recorded orders, issued invoices and confirmed payments', child: sales['hasData'] != true
+    final salesCard = SectionCard(title: 'Sales and collections', subtitle: d['route'] != null ? 'Today and all time, for shops on ${_m(d['route'])['name']}' : 'From recorded orders, issued invoices and confirmed payments', child: sales['hasData'] != true
       ? const DashEmpty(icon: Icons.trending_up, title: 'No sales recorded yet', body: 'Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.')
-      : LayoutBuilder(builder: (context, c) {
-          final lead = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Invoiced (issued invoices)', style: TextStyle(fontSize: 13, color: InaivoColors.inkMuted)),
-            Padding(padding: const EdgeInsets.only(top: 2, bottom: 14), child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(money(sales['invoicedTotal']), style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: DashTone.green.fg, fontFeatures: const [FontFeature.tabularFigures()])))),
-            RankBars(max: maxMoney, rows: [
-              RankRow('Issued invoices', _d(sales['invoicedTotal']), display: money(sales['invoicedTotal'])),
-              RankRow('Payments collected', _d(sales['collectedTotal']), display: money(sales['collectedTotal'])),
-              if (outstanding != null) RankRow('Outstanding (all customers)', outstanding, display: money(summary!['totalOutstanding']), tone: DashTone.red),
-            ]),
-            const Padding(padding: EdgeInsets.only(top: 12), child: Text('Each total is drawn on the same scale for comparison. Outstanding is the balance customers owe today across all customers; it is not invoiced minus collected.', style: TextStyle(fontSize: 12, color: InaivoColors.inkMuted))),
-          ]);
-          final side = DashGrid(children: [
-            KpiCard('Collected', money(sales['collectedTotal']), Icons.check_circle_outline, tone: DashTone.green, hint: 'Confirmed payments received'),
-            if (outstanding != null) KpiCard('Outstanding balances', money(summary!['totalOutstanding']), Icons.currency_rupee, tone: outstanding > 0 ? DashTone.red : DashTone.slate, to: user.can('user:read:customer') ? '/customers' : null, hint: 'Owed by customers on issued invoices'),
-            KpiCard('Orders', _i(sales['orders']), Icons.shopping_cart_outlined, tone: DashTone.teal, to: user.can('order:read') ? '/orders' : null, hint: 'Not cancelled'),
-            KpiCard('Payments received', _i(sales['payments']), Icons.account_balance_wallet_outlined, tone: DashTone.green, hint: 'Confirmed payments'),
-          ]);
-          final note = draftCount > 0 ? Padding(key: const Key('draft-note'), padding: const EdgeInsets.only(top: 12), child: Text('Not counted: $draftCount draft ${draftCount == 1 ? 'invoice' : 'invoices'} worth ${money(sales['draftTotal'])}.', style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted))) : const SizedBox.shrink();
-          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            c.maxWidth >= 640 ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: lead), const SizedBox(width: 18), Expanded(flex: 2, child: side)]) : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [lead, const SizedBox(height: 14), side]),
-            note,
-          ]);
-        }));
+      : _SalesPanel(sales: sales, user: user, outstanding: outstanding, outstandingText: outstanding == null ? null : money(summary!['totalOutstanding']), draftCount: draftCount));
 
     final wideCols = MediaQuery.sizeOf(context).width >= 820;
     final productsGroup = MetricGroup(title: 'Products and inventory', icon: Icons.inventory_2_outlined, tone: DashTone.blue, wideColumns: wideCols ? 4 : 2,
@@ -150,7 +163,7 @@ class _Body extends StatelessWidget {
       children: [
         KpiCard('All products', _i(products['total']), Icons.inventory_2_outlined, tone: DashTone.blue, to: '/products', hint: '${products['approved']} approved · ${products['inactive']} inactive · ${products['pending']} pending · ${products['rejected']} rejected'),
         KpiCard('Approved products', _i(products['approved']), Icons.check_circle_outline, tone: DashTone.teal, to: '/products', hint: 'Approved and on sale; inactive ones are not counted'),
-        KpiCard('Godown stock', godown, Icons.warehouse_outlined, tone: DashTone.blue, to: user.can('inventory:read') ? '/inventory/stock' : null, hint: godownHint(stock)),
+        KpiCard('Godown stock', '${whole((stock['godownCases'] as num?) ?? 0)} Cases', Icons.warehouse_outlined, tone: DashTone.blue, to: user.can('inventory:read') ? '/inventory/stock' : null, hint: godownHint(stock)),
         KpiCard('Low-stock products', _i(stock['lowStockCount']), Icons.warning_amber_outlined, tone: _i(stock['lowStockCount']) > 0 ? DashTone.amber : DashTone.slate, hot: _i(stock['lowStockCount']) > 0, hint: 'Under $threshold cases in the godown'),
       ]);
     final peopleGroup = MetricGroup(title: 'Customers and team', icon: Icons.groups_outlined, tone: DashTone.purple, wideColumns: wideCols ? 3 : 2,
@@ -174,12 +187,12 @@ class _Body extends StatelessWidget {
 
     final categoryCard = SectionCard(title: 'Stock by category', subtitle: 'Pieces held in the godown, largest categories first', child: godown == 0
       ? const DashEmpty(icon: Icons.warehouse_outlined, title: 'No stock recorded yet', body: 'Godown stock appears here once stock inward is approved.')
-      : RankBars(tone: DashTone.blue, unit: ' pcs', rows: [for (final c in cats) RankRow('${c['name']}', _d(c['pieces']), sub: share(_d(c['pieces'])))]));
+      : RankBars(tone: DashTone.blue, unit: ' pcs', rows: [for (final c in cats) RankRow('${c['name']}', _d(c['pieces']), sub: share(_d(c['pieces'])), display: mixedText(c['cases'], c['loosePieces'], c['pieces']))]));
     final lowCard = SectionCard(title: 'Low-stock products', subtitle: 'Below $threshold cases in the godown (default rule)', child: low.isEmpty
       ? DashEmpty(icon: Icons.check_circle_outline, title: 'Nothing is running low', body: 'Every approved product has at least $threshold cases.')
-      : WarnList([for (final p in low) WarnRow('${p['name']}', '${whole(p['pieces'])} pcs · ${p['cases'] ?? '—'} cases', (p['cases'] == null || _i(p['cases']) >= 1) ? 'Low' : 'Under one case', sub: '${p['productCode']}', to: '/products/${p['productId']}', red: p['cases'] != null && _i(p['cases']) < 1)]));
+      : WarnList([for (final p in low) WarnRow('${p['name']}', describeQty(_i(p['pieces']), (p['casePieces'] as num?)?.toInt()), (p['cases'] == null || _i(p['cases']) >= 1) ? 'Low' : 'Under one case', sub: '${p['productCode']}', to: '/products/${p['productId']}', red: p['cases'] != null && _i(p['cases']) < 1)]));
     final topCard = SectionCard(title: 'Top products', subtitle: 'Best sellers by pieces ordered', child: RankBars(ranked: true, unit: ' pcs',
-      rows: [for (final b in best) RankRow('${b['name']}', _d(b['pieces']), sub: '${b['productCode']}', to: '/products/${b['productId']}')],
+      rows: [for (final b in best) RankRow('${b['name']}', _d(b['pieces']), display: describeQty(_i(b['pieces']), (b['casePieces'] as num?)?.toInt()), sub: '${b['productCode']}', to: '/products/${b['productId']}')],
       empty: const DashEmpty(icon: Icons.emoji_events_outlined, title: 'No sales data yet', body: "The best sellers appear once customers' orders exist.")));
     final activityCard = !user.can('audit:read') ? null : SectionCard(title: 'Recent activity', subtitle: 'The latest actions by your team', child: activity == null || activity.isEmpty
       ? const DashEmpty(icon: Icons.schedule, title: 'No activity yet') : Timeline(activity));

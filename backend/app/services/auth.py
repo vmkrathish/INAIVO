@@ -90,6 +90,9 @@ def login(db: Session, identifier: str, password: str, device_label: str | None)
     return out
 
 
+RETRY_WINDOW = timedelta(days=7)   # how long a lost refresh answer can be asked for again
+
+
 def refresh(db: Session, token: str) -> dict:
     set_context(db, auth=True)
     row = db.scalar(select(RefreshTokens).where(RefreshTokens.token_hash == hash_token(token)).with_for_update())
@@ -97,7 +100,10 @@ def refresh(db: Session, token: str) -> dict:
         raise unauthorized("Invalid refresh token")
     user = db.get(Users, row.user_id)
     now = _now()
-    if row.revoked_at is not None:
+    if row.revoked_at is not None and (retry := _unused_successor(db, row, now)) is not None:
+        # The answer to the last refresh never arrived (weak network, app closed): the replacement was never used. Retire it and issue another; nobody is signed out.
+        retry.revoked_at = now
+    elif row.revoked_at is not None:
         if row.replaced_by is not None:  # a rotated token was presented again: assume theft and end the whole session family
             db.execute(update(RefreshTokens).where(RefreshTokens.family_id == row.family_id, RefreshTokens.revoked_at.is_(None)).values(revoked_at=now))
             audit(db, actor_id=row.user_id, action="auth.refresh_reuse_detected", entity_type="user", entity_id=row.user_id)
@@ -110,6 +116,14 @@ def refresh(db: Session, token: str) -> dict:
     row.revoked_at, row.replaced_by = now, out.pop("_row").id
     db.commit()
     return out
+
+
+def _unused_successor(db: Session, row: RefreshTokens, now: datetime) -> RefreshTokens | None:
+    """The token that replaced `row`, only while it has never been used or revoked and the replacement is recent. Anything else is treated as a re-used token."""
+    if row.replaced_by is None or now - row.revoked_at > RETRY_WINDOW:
+        return None
+    nxt = db.scalar(select(RefreshTokens).where(RefreshTokens.id == row.replaced_by).with_for_update())
+    return nxt if nxt is not None and nxt.revoked_at is None else None
 
 
 def logout(db: Session, principal: Principal) -> None:

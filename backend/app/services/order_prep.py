@@ -361,7 +361,8 @@ def approval_preview(db: Session, order_id: UUID, mode: str, value) -> dict:
                               from order_items where order_id = :o group by product_id, product_name_snapshot order by product_name_snapshot"""), {"o": order_id}).mappings().all()
     free = inv.sellable_pieces(db, [r["product_id"] for r in rows])
     stock = [{"product_name": r["name"], "ordered_pieces": int(r["pieces"]), "available_pieces": int(free.get(r["product_id"], 0)), "enough": free.get(r["product_id"], 0) >= r["pieces"],
-              "unpriced": bool(r["unpriced"])} for r in rows]
+              "unpriced": bool(r["unpriced"]), "product_id": r["product_id"]} for r in rows]
+    inv.with_case_size(db, stock)
     return {"subtotal": o["subtotal"], "discount_type": kind, "discount_value": val if kind else None, "discount_amount": amount,
             "final_amount": (Decimal(o["subtotal"]) - amount).quantize(Decimal("1"), rounding=ROUND_HALF_UP), "default_discount_type": o["default_discount_type"],
             "default_discount_value": o["default_discount_value"], "stock": stock}

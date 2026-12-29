@@ -1,3 +1,4 @@
+import { describe } from "../../lib/qty.ts";
 import { createPortal } from "react-dom";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -84,7 +85,7 @@ export function ApproveDialog({ order, onClose }: { order: OrderDetail; onClose:
       <div style={{ display: "grid", gap: 12 }}>
         <Banner tone="info">{order.orderNumber}: approving keeps stock for the ordered quantities and moves the order to Confirmed. It records who approved it and when.</Banner>
         {flow && (<>
-          {base.data && <ul className="x-list" aria-label="Stock check">{base.data.stock.map(s => <li key={s.productName}><span>{s.productName}: {s.orderedPieces} pieces ordered, {s.availablePieces} available</span>{!s.enough && <b className="x-err"> · not enough</b>}</li>)}</ul>}
+          {base.data && <ul className="x-list" aria-label="Stock check">{base.data.stock.map(s => <li key={s.productName}><span>{s.productName}: {describe(s.orderedPieces, s.casePieces)} ordered, {describe(s.availablePieces, s.casePieces)} available</span>{!s.enough && <b className="x-err"> · not enough</b>}</li>)}</ul>}
           <b>Overall bill discount</b>
           {was && !asked && <small className="muted">The replaced order {order.replacesOrderNumber} had {was.type ? (was.type === "PERCENT" ? `a ${Number(was.value)}% discount` : `a discount of ${rupees(was.value ?? "0")}`) : "no discount"}.</small>}
           <Segmented className="x-seg--solid" value={mode} onChange={v => { if (v !== mode) { setMode(v); setValue(""); setErr(""); } }} options={options} />
@@ -181,9 +182,9 @@ export function PreparationCard({ o }: { o: OrderDetail }) {
       <CardHead title="Order preparation" sub={inputs ? "Set the prepared quantity for each line (never more than ordered), then confirm." : "Quantities confirmed."} />
       <div style={{ padding: "0 16px 16px", display: "grid", gap: 12 }}>
         <div className="x-table-wrap"><table className="x-table cards" aria-label="Prepared quantities"><thead><tr><th>Product</th><th className="num">Ordered</th><th className="num">Prepared</th></tr></thead><tbody>
-          {o.items.map(i => <tr key={i.id}><td className="lead">{i.productName}<div className="muted small">{i.orderedQuantity} × {i.unitName}</div></td><td className="num" data-label="Ordered">{i.quantityPieces}</td>
+          {o.items.map(i => <tr key={i.id}><td className="lead">{i.productName}<div className="muted small">{i.orderedQuantity} × {i.unitName}</div></td><td className="num" data-label="Ordered">{describe(i.quantityPieces, i.casePieces)}</td>
             <td className="num" data-label="Prepared">{inputs ? <input className="x-input" aria-label={`Prepared pieces of ${i.productName}`} inputMode="numeric" style={{ width: 90, textAlign: "right" }} value={qty[i.id] ?? ""}
-              onChange={e => setQty(s => ({ ...s, [i.id]: e.target.value.replace(/\D/g, "") }))} /> : <b>{i.preparedPieces ?? i.quantityPieces}</b>}</td></tr>)}
+              onChange={e => setQty(s => ({ ...s, [i.id]: e.target.value.replace(/\D/g, "") }))} /> : <b>{describe(i.preparedPieces ?? i.quantityPieces, i.casePieces)}</b>}</td></tr>)}
         </tbody></table></div>
         {inputs && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <Button variant="secondary" loading={save.isPending} disabled={busy || !!over || total < 1} onClick={() => save.mutate()}>Save quantities</Button>

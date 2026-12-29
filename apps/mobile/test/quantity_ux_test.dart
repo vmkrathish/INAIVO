@@ -87,7 +87,7 @@ void main() {
     expect((_text(t, 'p1', 'qty-cases'), _text(t, 'p1', 'qty-loose')), ('3', '1')); expect(find.byKey(const Key('qty-invalid')), findsNothing);
     await _type(t, 'p1', 'qty-cases', '9');
     expect((_text(t, 'p1', 'qty-cases'), _text(t, 'p1', 'qty-loose')), ('9', '1'));
-    expect(find.text('Not enough stock. Requested 9 cases + 1 loose = 109 pieces; available 5 cases (60 pieces).'), findsOneWidget);
+    expect(find.text('Not enough stock. Requested 9 cases + 1 piece; available 5 cases.'), findsOneWidget);
     expect(t.widget<FilledButton>(find.byKey(const Key('review-changes'))).onPressed, isNull);
   });
 }

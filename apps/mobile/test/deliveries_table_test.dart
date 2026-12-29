@@ -22,7 +22,7 @@ void main() {
     expect(t.takeException(), isNull);
     expect(find.byType(TableHead), findsOneWidget); expect(find.byType(RecordCard), findsNothing);
     for (final h in ['Delivery', 'Shop', 'Dispatch', 'Salesman', 'Delivered', 'Attempts', 'State']) { expect(find.descendant(of: find.byType(TableHead), matching: find.text(h)), findsOneWidget, reason: h); }
-    expect(find.text('Waiting for a dispatch'), findsOneWidget); expect(find.text('0 / 48 pcs'), findsOneWidget); expect(find.text('0 of 3'), findsOneWidget);
+    expect(find.text('Waiting for a dispatch'), findsOneWidget); expect(find.text('0 pieces of 48 pieces'), findsOneWidget); expect(find.text('0 of 3'), findsOneWidget);
   });
   testWidgets('390 px keeps the phone cards', (t) async {
     size(t, 390, 1800);

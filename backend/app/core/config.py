@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     jwt_issuer: str = "inaivo"
     jwt_audience: str = "inaivo-clients"
     access_ttl_minutes: int = 15
-    refresh_ttl_days: int = 30
+    refresh_ttl_days: int = 365
 
 
     cors_origins: str = "http://localhost:5173,http://localhost:5174"  # web app (Vite) and Flutter web (flutter run --web-port 5174)

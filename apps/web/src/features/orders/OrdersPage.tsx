@@ -1,3 +1,4 @@
+import { mixedText, describe } from "../../lib/qty.ts";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -40,7 +41,7 @@ export function OrdersPage() {
               {rows.map((o: OrderRow) => <tr key={o.id}>{rep ? <><td className="lead" data-label="Shop"><div><Link to={`/orders/${o.id}`}><b>{o.shopName ?? "Unnamed shop"}</b></Link>{o.customerCode && <div className="muted small">{o.customerCode}</div>}{o.routeName && <div className="muted small">{o.routeName}</div>}</div></td>
                 <td data-label="Order"><div><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div></div></td></>
                 : <td className="lead"><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div></td>}
-                <td data-label="Type">{TYPE_LABEL[o.orderType]}</td><td className="num" data-label="Items">{o.lineCount} · {o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces}/{o.pieces} pcs{o.deliveryProgress && <div className="muted small" data-testid="order-delivery-state">{DELIVERY_LABEL[o.deliveryProgress.status] ?? o.deliveryProgress.status}</div>}</td><td className="num" data-label="Total"><OrderAmount o={o} /></td><td data-label="Status"><StateBadge status={o.status} /></td><td data-label="Payment"><PaymentBadge status={o.paymentStatus} /></td></tr>)}
+                <td data-label="Type">{TYPE_LABEL[o.orderType]}</td><td className="num" data-label="Items">{o.lineCount} · {mixedText(o.cases, o.loosePieces, o.pieces)}<div className="muted small">{o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces} of {o.pieces} pcs delivered</div>{o.deliveryProgress && <div className="muted small" data-testid="order-delivery-state">{DELIVERY_LABEL[o.deliveryProgress.status] ?? o.deliveryProgress.status}</div>}</td><td className="num" data-label="Total"><OrderAmount o={o} /></td><td data-label="Status"><StateBadge status={o.status} /></td><td data-label="Payment"><PaymentBadge status={o.paymentStatus} /></td></tr>)}
             </tbody></table></div>)}
           {q.data && <Pager offset={offset} limit={LIMIT} total={q.data.total} onPage={setOffset} />}
         </Card>)}
@@ -72,7 +73,7 @@ function Schedule({ rows }: { rows: OrderRow[] }) {
             <td className="lead"><Link to={`/orders/${o.id}`}>{o.orderNumber}</Link><div className="muted small">{formatDateTime(o.orderDate)}</div><div className="muted small">{TYPE_LABEL[o.orderType]}</div>{(o.origin || o.createdByName) && <div className="muted small" data-testid="row-source">{sourceText(o)}</div>}</td>
             <td data-label="Shop">{o.shopName}{o.customerPhone && <div className="small"><a href={`tel:${o.customerPhone}`}>{o.customerPhone}</a></div>}{o.routeName && <div className="muted small">{o.routeName}</div>}</td>
             <td data-label="Products">{items.slice(0, 3).map((t, n) => <div key={n} className="small">{t}</div>)}{items.length > 3 && <div className="muted small">+{items.length - 3} more</div>}
-              <div className="muted small">{o.lineCount} · {o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces}/{o.pieces} pcs delivered</div></td>
+              <div className="muted small">{o.lineCount} · {mixedText(o.cases, o.loosePieces, o.pieces)} · {o.deliveryProgress ? o.deliveryProgress.deliveredPieces : o.fulfilledPieces} of {o.pieces} pcs delivered</div></td>
             <td className="num" data-label="Amount"><OrderAmount o={o} /></td>
             <td data-label="Approval"><StateBadge status={o.status} />{o.confirmedByName && <div className="muted small">{o.confirmedByName}{o.confirmedAt ? ` · ${formatDateTime(o.confirmedAt)}` : ""}</div>}</td>
             <td data-label="Invoice">{o.invoiceNumber ? <><div>{o.invoiceNumber}</div>{o.paymentStatus && <PaymentBadge status={o.paymentStatus} />}</> : <span className="muted small">Not invoiced</span>}</td>
@@ -92,7 +93,7 @@ function Reservations() {
       {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : rows.length === 0 ? <EmptyState icon="warehouse" title="No reservations">Confirmed orders appear here.</EmptyState> : (
         <div className="x-table-wrap"><table className="x-table cards" aria-label="Reservations"><thead><tr><th>Order</th><th>Product</th><th>Location</th><th className="num">Reserved</th><th className="num">Delivered</th><th className="num">Released</th><th>Status</th></tr></thead><tbody>
           {rows.map(r => <tr key={r.id}><td className="lead"><Link to={`/orders/${r.orderId}`}>{r.orderNumber}</Link><div className="muted small">{r.shopName}</div></td><td data-label="Product">{r.productName}</td><td data-label="Location">{r.location}</td>
-            <td className="num" data-label="Reserved">{r.reservedPieces}</td><td className="num" data-label="Delivered">{r.consumedPieces}</td><td className="num" data-label="Released">{r.releasedPieces}</td><td data-label="Status"><StateBadge status={r.status} /></td></tr>)}
+            <td className="num" data-label="Reserved">{describe(r.reservedPieces, r.casePieces)}</td><td className="num" data-label="Delivered">{describe(r.consumedPieces, r.casePieces)}</td><td className="num" data-label="Released">{describe(r.releasedPieces, r.casePieces)}</td><td data-label="Status"><StateBadge status={r.status} /></td></tr>)}
         </tbody></table></div>)}
     </Card>
   );
@@ -163,8 +164,8 @@ export function OrderDetailPage() {
         {manage && o.lockedAt && o.status !== "CANCELLED" && <ApprovedOrderCard o={o} />}
         <Card>
           <CardHead title="Items" />
-          <div className="x-table-wrap"><table className="x-table cards" aria-label="Order items"><thead><tr><th>Product</th><th>Unit</th><th className="num">Pieces</th>{o.preparationStatus === "PREPARED" && <th className="num">Prepared</th>}<th className="num">{o.deliveryProgress ? "Released" : "Delivered"}</th>{manage && <th className="num">Kept</th>}<th className="num">Price</th><th className="num">Total</th></tr></thead><tbody>
-            {o.items.map(i => <tr key={i.id}><td className="lead">{i.productName}<div className="muted small">{i.productCode}</div></td><td data-label="Unit">{i.orderedQuantity} × {i.unitName}{i.unitPieces && i.unitPieces > 1 ? <div className="muted small">{i.unitPieces} Qty / {i.unitName}</div> : null}</td><td className="num" data-label="Pieces">{i.quantityPieces}</td>{o.preparationStatus === "PREPARED" && <td className="num" data-label="Prepared">{i.preparedPieces ?? i.quantityPieces}</td>}<td className="num" data-label="Delivered">{i.fulfilledPieces}</td>
+          <div className="x-table-wrap"><table className="x-table cards" aria-label="Order items"><thead><tr><th>Product</th><th>Unit</th><th className="num">Quantity</th>{o.preparationStatus === "PREPARED" && <th className="num">Prepared</th>}<th className="num">{o.deliveryProgress ? "Released" : "Delivered"}</th>{manage && <th className="num">Kept</th>}<th className="num">Price</th><th className="num">Total</th></tr></thead><tbody>
+            {o.items.map(i => <tr key={i.id}><td className="lead">{i.productName}<div className="muted small">{i.productCode}</div></td><td data-label="Unit">{i.orderedQuantity} × {i.unitName}{i.unitPieces && i.unitPieces > 1 ? <div className="muted small">{i.unitPieces} Qty / {i.unitName}</div> : null}</td><td className="num" data-label="Quantity">{describe(i.quantityPieces, i.casePieces)}</td>{o.preparationStatus === "PREPARED" && <td className="num" data-label="Prepared">{describe(i.preparedPieces ?? i.quantityPieces, i.casePieces)}</td>}<td className="num" data-label="Delivered">{describe(i.fulfilledPieces, i.casePieces)}</td>
               {manage && <td className="num" data-label="Kept">{i.reservationStatus === "ACTIVE" ? Math.max((i.reservedPieces ?? 0) - (i.consumedPieces ?? 0) - (i.releasedPieces ?? 0), 0) : "—"}</td>}<td className="num" data-label="Price">{i.unitPrice == null ? "To be confirmed" : rupees(i.unitPrice)}</td><td className="num strong" data-label="Total">{i.lineTotal == null ? "—" : rupees(i.lineTotal)}</td></tr>)}
           </tbody></table></div>
         </Card>
@@ -210,7 +211,7 @@ function FulfilDialog({ order, onClose }: { order: OrderDetail; onClose: () => v
         <Banner tone="info">Stock leaves exactly once, when you record the delivery. Delivering part of an order is fine.</Banner>
         <SelectField label="Deliver from" value={source} onChange={e => { setSource(e.target.value as "GODOWN" | "VEHICLE"); key.reset(); }} options={[{ value: "GODOWN", label: "Godown (reserved stock)" }, { value: "VEHICLE", label: "A vehicle" }]} />
         {source === "VEHICLE" && <SelectField label="Vehicle" required value={vehicle} onChange={e => { setVehicle(e.target.value); key.reset(); }} placeholder="Choose a vehicle" options={(vq.data ?? []).filter(v => v.active).map(v => ({ value: v.id, label: `${v.vehicleName} · ${v.registrationNumber} · ${v.totalPieces} pcs` }))} />}
-        {todo.map(i => <Field key={i.id} label={`${i.productName} (${target(i) - i.fulfilledPieces} pieces left)`} inputMode="numeric" value={qty[i.id] ?? ""} onChange={e => { key.reset(); setQty(s => ({ ...s, [i.id]: e.target.value.replace(/\D/g, "") })); }} />)}
+        {todo.map(i => <Field key={i.id} label={`${i.productName} (${describe(target(i) - i.fulfilledPieces, i.casePieces)} left)`} inputMode="numeric" value={qty[i.id] ?? ""} onChange={e => { key.reset(); setQty(s => ({ ...s, [i.id]: e.target.value.replace(/\D/g, "") })); }} />)}
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>
     </Modal>

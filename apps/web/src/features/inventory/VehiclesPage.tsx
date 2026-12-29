@@ -1,3 +1,4 @@
+import { mixedText, describe } from "../../lib/qty.ts";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
@@ -30,12 +31,12 @@ export function VehiclesPage() {
           {vq.isLoading ? <SkeletonRows onRetry={() => vq.refetch()} /> : vq.isError ? <ErrorState error={vq.error} onRetry={() => vq.refetch()} /> : (vq.data ?? []).length === 0 ? (
             <EmptyState icon="truck" title="No vehicles yet" action={manage ? <Button icon="plus" onClick={() => setAdding(true)}>Add the first vehicle</Button> : undefined}>Add a vehicle, assign a salesman, then load stock onto it.</EmptyState>
           ) : (
-            <div className="x-table-wrap"><table className="x-table cards x-table--rich" aria-label="Vehicles"><thead><tr><th>Vehicle</th><th>Registration</th><th>Salesman</th><th className="num">Products</th><th className="num">Pieces on board</th><th>Status</th><th /></tr></thead><tbody>
+            <div className="x-table-wrap"><table className="x-table cards x-table--rich" aria-label="Vehicles"><thead><tr><th>Vehicle</th><th>Registration</th><th>Salesman</th><th className="num">Products</th><th className="num">On board</th><th>Status</th><th /></tr></thead><tbody>
               {vq.data!.map(v => (
                 <tr key={v.id}>
                   <td className="lead"><div className="x-veh"><span className="x-veh-ic" aria-hidden="true"><Icon name="truck" /></span><span className="name">{v.vehicleName}</span></div></td><td data-label="Registration"><span className="x-plate">{v.registrationNumber}</span></td>
                   <td data-label="Salesman">{v.salesmen?.length ? <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>{v.salesmen.map(s => <span key={s.id} className="x-person"><Icon name="user" />{s.name}</span>)}</span> : v.salesmanName ? <span className="x-person"><Icon name="user" />{v.salesmanName}</span> : <Badge tone="warn">Not assigned</Badge>}</td>
-                  <td className="num" data-label="Products">{v.productCount}</td><td className="num strong" data-label="Pieces on board">{v.totalPieces.toLocaleString("en-IN")}</td>
+                  <td className="num" data-label="Products">{v.productCount}</td><td className="num strong" data-label="On board">{mixedText(v.cases, v.loosePieces, v.totalPieces)}</td>
                   <td data-label="Status">{v.active ? <Badge tone="success">Active</Badge> : <Badge>Inactive</Badge>}</td>
                   <td className="num"><span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                     <Button sm variant="secondary" onClick={() => setStock(v)}>Stock</Button>
@@ -125,8 +126,8 @@ function VehicleStock({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
   return (
     <Modal title={`${vehicle.vehicleName} · ${vehicle.registrationNumber}`} onClose={onClose} wide footer={<Button onClick={onClose}>Close</Button>}>
       {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (q.data?.items ?? []).length === 0 ? <EmptyState icon="truck" title="Nothing on board">Load stock onto this vehicle to see it here.</EmptyState> : (
-        <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Product</th><th className="num">Stock</th><th className="num">Total pieces</th><th>Status</th></tr></thead><tbody>
-          {q.data!.items.map(r => <tr key={r.productId}><td className="lead">{r.productName}<div className="muted small">{r.productCode}</div></td><td className="num" data-label="Stock"><Qty cases={r.cases} loose={r.loosePieces} perCase={r.piecesPerCase} /></td><td className="num strong" data-label="Total pieces">{r.totalPieces}</td><td data-label="Status"><StockBadge status={r.status} /></td></tr>)}
+        <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Product</th><th className="num">Stock</th><th className="num">Total</th><th>Status</th></tr></thead><tbody>
+          {q.data!.items.map(r => <tr key={r.productId}><td className="lead">{r.productName}<div className="muted small">{r.productCode}</div></td><td className="num" data-label="Stock"><Qty cases={r.cases} loose={r.loosePieces} perCase={r.piecesPerCase} /></td><td className="num strong" data-label="Total">{describe(r.totalPieces, r.piecesPerCase)}</td><td data-label="Status"><StockBadge status={r.status} /></td></tr>)}
         </tbody></table></div>)}
     </Modal>
   );
@@ -178,9 +179,9 @@ function LoadsTab() {
     <Card>
       <CardHead title="Loading requests" action={<Segmented value={status} onChange={s => { setStatus(s); setOffset(0); }} options={[{ value: "PENDING", label: "Waiting" }, { value: "APPROVED", label: "Approved" }, { value: "REJECTED", label: "Rejected" }, { value: "ALL", label: "All" }]} />} />
       {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : rows.length === 0 ? <EmptyState icon="truck" title="No loading requests here">{status === "PENDING" ? "Nothing is waiting for approval." : "Nothing to show."}</EmptyState> : (
-        <div className="x-table-wrap"><table className="x-table cards" aria-label="Loading requests"><thead><tr><th>Reference</th><th>When</th><th>Type</th><th>Vehicle</th><th>Salesman</th><th className="num">Pieces</th><th>Requested by</th><th>Status</th></tr></thead><tbody>
+        <div className="x-table-wrap"><table className="x-table cards" aria-label="Loading requests"><thead><tr><th>Reference</th><th>When</th><th>Type</th><th>Vehicle</th><th>Salesman</th><th className="num">Quantity</th><th>Requested by</th><th>Status</th></tr></thead><tbody>
           {rows.map(r => <tr key={r.id}><td className="lead"><button className="name x-linkbtn" onClick={() => setOpen(r.id)}>{r.loadNumber ?? "—"}</button></td><td data-label="When">{formatDateTime(r.loadDate)}</td><td data-label="Type">{r.direction === "LOAD" ? "Load" : "Unload"}</td>
-            <td data-label="Vehicle">{r.vehicleName}<div className="muted small">{r.registrationNumber}</div></td><td data-label="Salesman">{r.salesmanName}</td><td className="num strong" data-label="Pieces">{r.totalPieces.toLocaleString("en-IN")}</td><td data-label="Requested by">{r.createdByName}</td><td data-label="Status"><StatusBadge status={r.status} /></td></tr>)}
+            <td data-label="Vehicle">{r.vehicleName}<div className="muted small">{r.registrationNumber}</div></td><td data-label="Salesman">{r.salesmanName}</td><td className="num strong" data-label="Quantity">{mixedText(r.cases, r.loosePieces, r.totalPieces)}</td><td data-label="Requested by">{r.createdByName}</td><td data-label="Status"><StatusBadge status={r.status} /></td></tr>)}
         </tbody></table></div>)}
       {q.data && <Pager offset={offset} limit={LIMIT} total={q.data.total} onPage={setOffset} />}
       {open && <LoadDetail id={open} onClose={() => setOpen(null)} canApprove={can("inventory:approve")} onDone={m => { refresh(); toast.success(m); }} />}
@@ -204,8 +205,8 @@ function LoadDetail({ id, onClose, canApprove, onDone }: { id: string; onClose: 
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}><StatusBadge status={d.status} /><span>{d.vehicleName} · {d.registrationNumber}</span><span className="muted">Salesman: {d.salesmanName}</span></div>
           <div className="muted small">Requested by {d.createdByName} · {formatDateTime(d.loadDate)}{d.approvedByName && ` · decided by ${d.approvedByName}`}</div>
           {d.rejectionReason && <Banner tone="danger">{d.rejectionReason}</Banner>}{d.notes && <p className="muted" style={{ margin: 0 }}>{d.notes}</p>}
-          <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Product</th><th className="num">Quantity</th><th className="num">Total pieces</th></tr></thead><tbody>
-            {d.items.map(i => <tr key={i.productId}><td className="lead">{i.productName}<div className="muted small">{i.productCode}</div></td><td className="num" data-label="Quantity"><Qty cases={i.cases} loose={i.loosePieces} perCase={i.piecesPerCase} /></td><td className="num strong" data-label="Total pieces">{pieces(i.totalPieces)}</td></tr>)}
+          <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Product</th><th className="num">Quantity</th><th className="num">Total</th></tr></thead><tbody>
+            {d.items.map(i => <tr key={i.productId}><td className="lead">{i.productName}<div className="muted small">{i.productCode}</div></td><td className="num" data-label="Quantity"><Qty cases={i.cases} loose={i.loosePieces} perCase={i.piecesPerCase} /></td><td className="num strong" data-label="Total">{describe(i.totalPieces, i.piecesPerCase)}</td></tr>)}
           </tbody></table></div>
         </div>)}
       {reject && <ConfirmDialog title="Reject this request?" confirmLabel="Reject" danger busy={decide.isPending} reason={{ label: "Reason", min: 3 }} onClose={() => setReject(false)} onConfirm={n => decide.mutate({ approve: false, note: n })}><span>No stock will move.</span></ConfirmDialog>}

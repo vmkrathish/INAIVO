@@ -1,3 +1,4 @@
+import { describe } from "../../lib/qty.ts";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -68,7 +69,7 @@ function ReturnDialog({ id, onClose }: { id: string; onClose: () => void }) {
           {manage && todo.length > 0 && <Banner tone="info">Damaged goods are decided by an administrator. Office staff can mark goods as good, rejected or needing inspection.</Banner>}
           {r.items.map(i => (
             <div key={i.id} className="x-ret-item">
-              <div><b>{i.productName}</b> <span className="muted small">{i.productCode}</span><div className="muted small">{i.quantityPieces} pieces · {rupees(i.unitValue)} each</div></div>
+              <div><b>{i.productName}</b> <span className="muted small">{i.productCode}</span><div className="muted small">{describe(i.quantityPieces, i.casePieces)} · {rupees(i.unitValue)} each</div></div>
               {i.outcome && i.outcome !== "PENDING_INSPECTION" ? <span>{OUTCOME_LABEL[i.outcome]}{i.location ? ` · ${locationLabel(i.location)}` : ""}</span> : manage ? (
                 <SelectField label="Decision" value={out[i.id] ?? ""} onChange={e => setOut(s => ({ ...s, [i.id]: e.target.value as ReturnOutcome }))} placeholder={i.outcome === "PENDING_INSPECTION" ? "Needs inspection" : "Choose"}
                   options={(["RESTOCK", "DAMAGED", "REJECTED", "PENDING_INSPECTION"] as const).filter(o => (o !== "DAMAGED" || admin) && !(o === "PENDING_INSPECTION" && i.outcome === "PENDING_INSPECTION")).map(o => ({ value: o, label: OUTCOME_LABEL[o] }))} />
@@ -108,7 +109,7 @@ function NewReturn({ presetOrder, onClose }: { presetOrder: string; onClose: () 
       <div style={{ display: "grid", gap: 12 }}>
         <SelectField label="Order" required value={order} onChange={e => { setOrder(e.target.value); setQty({}); }} placeholder="Choose a delivered order" options={delivered.map(o => ({ value: o.id, label: `${o.orderNumber} · ${rupees(o.grandTotal)}` }))} />
         {order && (el.isLoading ? <SkeletonRows /> : el.isError ? <ErrorState error={el.error} onRetry={() => el.refetch()} /> : (el.data ?? []).filter(i => i.eligiblePieces > 0).length === 0 ? <EmptyState icon="undo" title="Nothing to return">Everything delivered on this order has already been returned.</EmptyState> :
-          (el.data ?? []).filter(i => i.eligiblePieces > 0).map(i => <Field key={i.productId} label={`${i.productName} (up to ${i.eligiblePieces} pieces)`} inputMode="numeric" value={qty[i.productId] ?? ""} onChange={e => setQty(s => ({ ...s, [i.productId]: e.target.value.replace(/\D/g, "") }))} />))}
+          (el.data ?? []).filter(i => i.eligiblePieces > 0).map(i => <Field key={i.productId} label={`${i.productName} (up to ${describe(i.eligiblePieces, i.casePieces)})`} inputMode="numeric" value={qty[i.productId] ?? ""} onChange={e => setQty(s => ({ ...s, [i.productId]: e.target.value.replace(/\D/g, "") }))} />))}
         <TextareaField label="Reason" required value={reason} maxLength={500} onChange={e => setReason(e.target.value)} />
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>

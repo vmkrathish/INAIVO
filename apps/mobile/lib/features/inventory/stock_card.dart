@@ -171,8 +171,8 @@ class StockProductCard extends StatelessWidget {
           : IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: physical), const SizedBox(width: 8), Expanded(child: reserved), const SizedBox(width: 8), Expanded(child: available)]));
       }),
       if (damaged > 0 || incoming > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 12, runSpacing: 4, children: [
-        if (damaged > 0) _Note(Icons.report_gmailerrorred_outlined, 'Damaged (kept apart, not sellable): ${piecesText(damaged)}', InaivoColors.brick),
-        if (incoming > 0) _Note(Icons.move_to_inbox_outlined, 'Incoming: ${piecesText(incoming)}', InaivoColors.slate),
+        if (damaged > 0) _Note(Icons.report_gmailerrorred_outlined, 'Damaged (kept apart, not sellable): ${describeQty(damaged, per)}', InaivoColors.brick),
+        if (incoming > 0) _Note(Icons.move_to_inbox_outlined, 'Incoming: ${describeQty(incoming, per)}', InaivoColors.slate),
       ])),
       const SizedBox(height: 8),
       Container(padding: const EdgeInsets.only(top: 8), decoration: const BoxDecoration(border: Border(top: BorderSide(color: InaivoColors.line))), child: Wrap(spacing: 14, runSpacing: 3, crossAxisAlignment: WrapCrossAlignment.center, children: [

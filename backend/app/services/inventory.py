@@ -244,7 +244,9 @@ def list_inwards(db: Session, *, status: str | None, search: str | None, limit: 
     rows = [dict(r) for r in db.execute(text(f"""select w.id, w.inward_number, w.status::text as status, w.inward_date, w.supplier_invoice_number, case when s.name like '[DEMO]%' then null else s.name end as supplier,
                                                          su.full_name as submitted_by_name, w.submitted_by, w.approved_at,
                                                          (select count(*) from stock_inward_items i where i.stock_inward_id = w.id) as item_count,
-                                                         (select coalesce(sum(i.quantity_pieces), 0)::bigint from stock_inward_items i where i.stock_inward_id = w.id) as total_pieces
+                                                         (select coalesce(sum(i.quantity_pieces), 0)::bigint from stock_inward_items i where i.stock_inward_id = w.id) as total_pieces,
+                                                         (select coalesce(sum(x.quantity_pieces / cs.piece_quantity), 0)::bigint from stock_inward_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.stock_inward_id = w.id) as cases,
+                                                         (select coalesce(sum(case when cs.piece_quantity is null then x.quantity_pieces else x.quantity_pieces % cs.piece_quantity end), 0)::bigint from stock_inward_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.stock_inward_id = w.id) as loose_pieces
                                                   {sql} order by w.inward_date desc, w.inward_number desc limit :lim offset :off"""), p).mappings()]
     return {"items": rows, "total": total}
 
@@ -310,6 +312,8 @@ _VEHICLE_SQL = """
 select v.id, v.registration_number, v.vehicle_name, v.active, l.id as location_id,
        s.salesman_id, s.salesman_name, coalesce(s.salesmen, '[]'::json) as salesmen,
        coalesce((select sum(b.quantity_pieces) from stock_balances b where b.stock_location_id = l.id), 0) as total_pieces,
+       (select coalesce(sum(x.quantity_pieces / cs.piece_quantity), 0)::bigint from stock_balances x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.stock_location_id = l.id) as cases,
+       (select coalesce(sum(case when cs.piece_quantity is null then x.quantity_pieces else x.quantity_pieces % cs.piece_quantity end), 0)::bigint from stock_balances x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.stock_location_id = l.id) as loose_pieces,
        coalesce((select count(*) from stock_balances b where b.stock_location_id = l.id and b.quantity_pieces > 0), 0) as product_count
 from vehicles v left join stock_locations l on l.vehicle_id = v.id
 left join lateral (
@@ -474,7 +478,9 @@ def list_loads(db: Session, *, status: str | None, vehicle_id: UUID | None, limi
     rows = [dict(r) for r in db.execute(text(f"""select v.id, v.load_number, v.direction, v.status, v.load_date, ve.vehicle_name, ve.registration_number, sm.full_name as salesman_name,
                                                         cu.full_name as created_by_name, v.created_by, v.approved_at,
                                                         (select count(*) from vehicle_load_items i where i.vehicle_load_id = v.id) as item_count,
-                                                        (select coalesce(sum(i.quantity_pieces), 0)::bigint from vehicle_load_items i where i.vehicle_load_id = v.id) as total_pieces
+                                                        (select coalesce(sum(i.quantity_pieces), 0)::bigint from vehicle_load_items i where i.vehicle_load_id = v.id) as total_pieces,
+                                                        (select coalesce(sum(x.quantity_pieces / cs.piece_quantity), 0)::bigint from vehicle_load_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.vehicle_load_id = v.id) as cases,
+                                                        (select coalesce(sum(case when cs.piece_quantity is null then x.quantity_pieces else x.quantity_pieces % cs.piece_quantity end), 0)::bigint from vehicle_load_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.vehicle_load_id = v.id) as loose_pieces
                                                  {sql} order by v.load_date desc, v.load_number desc limit :lim offset :off"""), p).mappings()]
     return {"items": rows, "total": total}
 
@@ -593,6 +599,7 @@ def movements(db: Session, *, product_id: UUID | None, location_id: UUID | None,
     rows = [dict(r) for r in db.execute(text(f"""select m.id, m.created_at, m.movement_type, m.quantity_delta_pieces, m.reference_type, m.reference_id, m.notes, p.id as product_id, p.name as product_name,
                                                         p.product_code, l.id as location_id, l.name as location, l.location_type::text as location_type, u.full_name as created_by_name
                                                  {sql} order by m.created_at desc, m.id desc limit :lim offset :off"""), p).mappings()]
+    with_case_size(db, rows)
     return {"items": rows, "total": total}
 
 
@@ -633,12 +640,12 @@ def report_products(db: Session, date_from: date | None, date_to: date | None) -
         c, lo = split(total, r["per_case"])
         out.append({"product_id": r["product_id"], "product_code": r["product_code"], "product_name": r["product_name"], "godown_pieces": int(r["godown_pieces"]),
                     "vehicle_pieces": int(r["vehicle_pieces"]), "total_pieces": total, "cases": c, "loose_pieces": lo, "inward_pieces": int(r["inward_pieces"]),
-                    "damaged_pieces": int(r["damaged_pieces"]), "shortage_pieces": int(r["shortage_pieces"])})
+                    "damaged_pieces": int(r["damaged_pieces"]), "shortage_pieces": int(r["shortage_pieces"]), "case_pieces": r["per_case"]})
     return out
 
 
 def report_salesmen(db: Session, date_from: date | None, date_to: date | None) -> list[dict]:
-    return [dict(r) | {k: int(r[k]) for k in ("held_pieces", "loaded_pieces", "unloaded_pieces", "sold_pieces", "returned_pieces", "damaged_pieces")} for r in db.execute(text("""
+    out = [dict(r) | {k: int(r[k]) for k in ("held_pieces", "loaded_pieces", "unloaded_pieces", "sold_pieces", "returned_pieces", "damaged_pieces")} for r in db.execute(text("""
         select ve.id as vehicle_id, ve.vehicle_name, ve.registration_number, a.salesman_id, a.salesman_name, l.id as location_id,
                coalesce((select sum(b.quantity_pieces) from stock_balances b where b.stock_location_id = l.id), 0) as held_pieces,
                coalesce((select sum(m.quantity_delta_pieces) from stock_movements m where m.stock_location_id = l.id and m.movement_type = 'VEHICLE_LOAD_IN' and m.created_at >= :df and m.created_at < :dt), 0) as loaded_pieces,
@@ -651,6 +658,27 @@ def report_salesmen(db: Session, date_from: date | None, date_to: date | None) -
                              from vehicle_assignments va join users u on u.id = va.salesman_id
                             where va.vehicle_id = ve.id and va.assigned_from <= now() and (va.assigned_to is null or va.assigned_to > now())) a on true
         order by a.salesman_name nulls last, ve.vehicle_name"""), _range(date_from, date_to)).mappings()]
+    per_product: dict = {}
+    for r in db.execute(text("""
+        select stock_location_id as location_id, product_id,
+               coalesce(sum(quantity_delta_pieces) filter (where movement_type = 'VEHICLE_LOAD_IN' and created_at >= :df and created_at < :dt), 0) as loaded,
+               coalesce(-sum(quantity_delta_pieces) filter (where movement_type = 'VEHICLE_UNLOAD_OUT' and created_at >= :df and created_at < :dt), 0) as unloaded,
+               coalesce(-sum(quantity_delta_pieces) filter (where movement_type like 'SALE%' and created_at >= :df and created_at < :dt), 0) as sold,
+               coalesce(sum(quantity_delta_pieces) filter (where movement_type like 'RETURN%' and created_at >= :df and created_at < :dt), 0) as returned,
+               coalesce(-sum(quantity_delta_pieces) filter (where movement_type = 'DAMAGE_WRITE_OFF' and created_at >= :df and created_at < :dt), 0) as damaged
+        from stock_movements group by stock_location_id, product_id"""), _range(date_from, date_to)).mappings():
+        per_product.setdefault(r["location_id"], {})[r["product_id"]] = dict(r)
+    held: dict = {}
+    for r in db.execute(text("select stock_location_id, product_id, quantity_pieces from stock_balances")).all():
+        held.setdefault(r[0], {})[r[1]] = int(r[2])
+    with_case_size(db, sizes := [{"product_id": i} for i in {p for d in (*per_product.values(), *held.values()) for p in d}])
+    per = {r["product_id"]: r["case_pieces"] for r in sizes}
+    for row in out:
+        loc = row["location_id"]
+        for key in ("held", "loaded", "unloaded", "sold", "returned", "damaged"):
+            pairs = [(q, per.get(p)) for p, q in held.get(loc, {}).items()] if key == "held" else [(m[key], per.get(p)) for p, m in per_product.get(loc, {}).items()]
+            row[f"{key}_cases"], row[f"{key}_loose"] = qty.mixed_pack_split(pairs)
+    return out
 
 
 # ---- salesman: My Stock ----------------------------------------------------------------------------------------------------------------------------------
@@ -663,8 +691,9 @@ def my_stock(db: Session, principal: Principal, *, search: str | None, status: s
     if v is None:
         return {"vehicles": [], "vehicle": None, "items": [], "summary": {"products": 0, "out_of_stock": 0, "low": 0, "total_pieces": 0}, "recent": []}
     stock = stock_rows(db, location_type="VEHICLE", location_id=v["location_id"], held_only=True, search=search, status=status, limit=500)
-    recent = [dict(r) for r in db.execute(text("""select m.created_at, m.movement_type, m.quantity_delta_pieces, p.name as product_name from stock_movements m join products p on p.id = m.product_id
+    recent = [dict(r) for r in db.execute(text("""select m.created_at, m.movement_type, m.quantity_delta_pieces, p.name as product_name, m.product_id from stock_movements m join products p on p.id = m.product_id
                                                   where m.stock_location_id = :l order by m.created_at desc, m.id desc limit 30"""), {"l": v["location_id"]}).mappings()]
+    with_case_size(db, recent)
     return {"vehicles": mine, "vehicle": {"id": v["id"], "vehicle_name": v["vehicle_name"], "registration_number": v["registration_number"], "location_id": v["location_id"]},
             "items": stock["items"], "summary": stock["summary"], "recent": recent, "flow": vehicle_flow(db, v["location_id"], principal.user_id)}
 
@@ -704,8 +733,9 @@ def my_movements(db: Session, principal: Principal, *, product_id: UUID | None, 
     p = {"l": v["location_id"], "pr": product_id, "lim": limit, "off": offset}
     where = "m.stock_location_id = :l and (cast(:pr as uuid) is null or m.product_id = :pr)"
     total = db.execute(text(f"select count(*) from stock_movements m where {where}"), p).scalar_one()
-    rows = [dict(r) for r in db.execute(text(f"""select m.id, m.created_at, m.movement_type, m.quantity_delta_pieces, m.reference_type, p.name as product_name, p.product_code
+    rows = [dict(r) for r in db.execute(text(f"""select m.id, m.created_at, m.movement_type, m.quantity_delta_pieces, m.reference_type, p.name as product_name, p.product_code, p.id as product_id
                                                  from stock_movements m join products p on p.id = m.product_id where {where} order by m.created_at desc, m.id desc limit :lim offset :off"""), p).mappings()]
+    with_case_size(db, rows)
     return {"items": rows, "total": total}
 
 
@@ -753,3 +783,12 @@ def create_supplier(db: Session, principal: Principal, name: str, phone: str | N
     audit(db, actor_id=principal.user_id, action="inventory.supplier_created", entity_type="supplier", entity_id=row["id"], detail={"name": clean})
     db.commit()
     return dict(row)
+
+
+def with_case_size(db: Session, rows: list[dict]) -> list[dict]:
+    """Adds each row's own case size (None = no case), so screens can show cases first. Rows need product_id."""
+    ids = list({r["product_id"] for r in rows})
+    sizes = dict(db.execute(text("select product_id, piece_quantity from product_packaging_options where unit_code = 'CASE' and active and product_id = any(:ids)"), {"ids": ids}).all()) if ids else {}
+    for r in rows:
+        r["case_pieces"] = sizes.get(r["product_id"])
+    return rows

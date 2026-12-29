@@ -8,7 +8,7 @@ import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Icon } from "../../components/Icon.tsx";
 import { Banner, Button, Card, EmptyState, errorText, ErrorState, Field, Modal, PageHeader, SearchBox, Segmented, SkeletonRows, StatCard, useToast } from "../../components/ui.tsx";
-import { describe as describeQty, piecesText, thresholdPieces } from "../../lib/qty.ts";
+import { describe as describeQty, piecesText, thresholdPieces, mixedText, describe } from "../../lib/qty.ts";
 import { INV, live, Qty, useApprovedProducts, useDebounced, useInventoryRefresh } from "./shared.tsx";
 import { StockCard } from "./StockCard.tsx";
 import { locationLabel } from "../../lib/locationName.ts";
@@ -51,7 +51,7 @@ export function GodownStockPage() {
       {s && (
         <div className="x-grid stats">
           <StatCard label="Total products" value={s.products} icon="package" />
-          <StatCard label="Total pieces" value={s.totalPieces.toLocaleString("en-IN")} icon="warehouse" tone="teal" />
+          <StatCard label="Stock in hand" value={mixedText(s.totalCases, s.totalLoosePieces, s.totalPieces)} icon="warehouse" tone="teal" />
           <StatCard label="Low stock" value={s.low} icon="alert" tone="amber" hint={s.low ? "At or below the alert level" : undefined} />
           <StatCard label="Out of stock" value={s.outOfStock} icon="alert" tone="danger" />
         </div>)}
@@ -84,7 +84,7 @@ function ProductStockModal({ id, name, onClose }: { id: string; name: string; on
       {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : all.length === 0 ? <EmptyState icon="warehouse" title="Not held anywhere yet" /> : (
         <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Location</th><th className="num">Stock</th><th className="num">Total pieces</th><th className="num">Waiting for approval</th><th className="num">Damaged (all time)</th></tr></thead><tbody>
           {all.map(r => <tr key={r.locationId}><td className="lead">{locationLabel(r.location)}</td><td className="num" data-label="Stock"><Qty cases={r.cases} loose={r.loosePieces} perCase={r.piecesPerCase} /></td><td className="num strong" data-label="Total pieces">{piecesText(r.totalPieces)}</td>
-            <td className="num" data-label="Waiting for approval">{r.pendingInwardPieces ? `+${piecesText(r.pendingInwardPieces)} in` : "—"}{r.pendingOutPieces ? ` · ${piecesText(r.pendingOutPieces)} out` : ""}</td><td className="num" data-label="Damaged">{r.damagedPieces ? piecesText(r.damagedPieces) : "—"}</td></tr>)}
+            <td className="num" data-label="Waiting for approval">{r.pendingInwardPieces ? `+${describe(r.pendingInwardPieces, r.piecesPerCase)} in` : "—"}{r.pendingOutPieces ? ` · ${describe(r.pendingOutPieces, r.piecesPerCase)} out` : ""}</td><td className="num" data-label="Damaged">{r.damagedPieces ? describe(r.damagedPieces, r.piecesPerCase) : "—"}</td></tr>)}
         </tbody></table></div>)}
     </Modal>
   );

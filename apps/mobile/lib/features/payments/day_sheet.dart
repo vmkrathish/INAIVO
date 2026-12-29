@@ -4,6 +4,9 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../invoices/pdf_actions.dart';
+import '../shell/app_shell.dart' show agencyProvider;
+import 'day_report.dart' hide Json;
 
 num _n(Object? v) => num.tryParse('${v ?? ''}') ?? 0;
 
@@ -22,6 +25,22 @@ class _DaySheetState extends ConsumerState<DaySheet> {
   Future<void> _pick() async {
     final d = await showDatePicker(context: context, initialDate: _day, firstDate: DateTime(2026), lastDate: DateTime.now());
     if (d != null && mounted) setState(() { _day = d; _f = _fetch(); });
+  }
+
+  bool _making = false;
+  Future<void> _report(Json sheet) async {
+    setState(() => _making = true);
+    try {
+      final full = await withBills(ref.read(apiProvider), sheet);
+      String agency = 'Daily report';
+      try { final a = await ref.read(agencyProvider.future); agency = '${a['displayName'] ?? a['legalName'] ?? agency}'; } catch (_) {/* the report still prints */}
+      final bytes = await buildDayReport(full, agency: agency);
+      if (mounted) await ref.read(pdfActionsProvider).view(context, bytes, 'Day-report-$_iso.pdf');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('The report could not be made. Check your connection and try again.')));
+    } finally {
+      if (mounted) setState(() => _making = false);
+    }
   }
 
   Widget _cell(String label, Object? value, {Color? color, bool big = false}) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -51,6 +70,8 @@ class _DaySheetState extends ConsumerState<DaySheet> {
           if (!snap.hasData) return const LoadingPanel();
           final r = snap.data!, t = (r['totals'] as Map?) ?? const {}, shops = rows(r['shops']), notSent = rows(r['notSent']);
           return ListView(padding: const EdgeInsets.all(12), children: [
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: FilledButton.icon(key: const Key('sheet-report'), style: FilledButton.styleFrom(minimumSize: const Size(0, 46)),
+              onPressed: _making ? null : () => _report(r), icon: const Icon(Icons.picture_as_pdf_outlined), label: Text(_making ? 'Preparing report…' : 'View report (PDF)'))),
             _box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('All shops (${shops.length})', style: const TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 8), _figures(t, big: true),

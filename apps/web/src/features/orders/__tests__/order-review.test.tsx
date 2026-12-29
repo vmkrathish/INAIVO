@@ -39,7 +39,7 @@ describe("order review by role", () => {
     order = base({ status: "CONFIRMED" });
     fireEvent.change(screen.getByLabelText(/Note/), { target: { value: "checked" } });
     await waitFor(() => expect((screen.getAllByRole("button", { name: "Approve order" }).pop() as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByLabelText("Stock check").textContent).toContain("24 pieces ordered, 100 available");
+    expect(screen.getByLabelText("Stock check").textContent).toContain("24 pieces ordered, 100 pieces available");
     fireEvent.click(screen.getAllByRole("button", { name: "Approve order" }).pop()!);
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === `/orders/${U(50)}/confirm`)).toBe(true));
     expect(calls.find(c => c.method === "POST")!.body).toEqual({ note: "checked", discount: { mode: "NONE" } });

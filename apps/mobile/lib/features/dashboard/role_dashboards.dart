@@ -6,7 +6,6 @@ import '../../data/auth_repository.dart';
 import '../../data/startup_timing.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
-import '../shell/notifications.dart';
 import '../shell/app_shell.dart' show requestCountsProvider;
 import 'dash_kit.dart';
 import 'dashboard_screen.dart' show godownHint;
@@ -46,7 +45,6 @@ class OfficeDashboard extends ConsumerWidget {
           if (user.can('order:create')) const DashAction('Create Bill', '/create-bill', Icons.add_shopping_cart_outlined, primary: true),
         ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const NotificationsCard(),   // the web office dashboard shows the person's notifications first
       if (counts.hasError) ErrorPanel(counts.error!, onRetry: () => ref.invalidate(requestCountsProvider)),
       _groups(context, [
         MetricGroup(title: 'Waiting for the office', icon: Icons.schedule, tone: DashTone.amber, wideColumns: 2,
@@ -56,8 +54,8 @@ class OfficeDashboard extends ConsumerWidget {
             KpiCard('Stock inwards pending', v(inwards?['total']), Icons.move_to_inbox_outlined, tone: DashTone.amber, hot: n(inwards?['total']) > 0, to: '/inventory/inwards', hint: 'Waiting to be received'),
           ]),
         MetricGroup(title: 'Inventory', icon: Icons.warehouse_outlined, tone: DashTone.blue, wideColumns: 3, children: [
-          KpiCard('Godown stock (pieces)', sum == null ? '–' : whole(sum['totalPieces']), Icons.warehouse_outlined, tone: DashTone.blue, to: '/inventory/stock',
-            hint: sum == null ? null : godownHint({'godownCases': sum['totalCases'], 'godownLoosePieces': sum['totalLoosePieces']})),
+          KpiCard('Godown stock', sum == null ? '–' : '${whole((sum['totalCases'] as num?) ?? 0)} Cases', Icons.warehouse_outlined, tone: DashTone.blue, to: '/inventory/stock',
+            hint: sum == null ? null : godownHint({'godownCases': sum['totalCases'], 'godownLoosePieces': sum['totalLoosePieces'], 'godownPieces': sum['totalPieces']})),
           KpiCard('Low stock', sum == null ? '–' : '${n(sum['low'])}', Icons.warning_amber_outlined, tone: n(sum?['low']) > 0 ? DashTone.amber : DashTone.slate, hot: n(sum?['low']) > 0, to: '/inventory/stock', hint: 'Products running low'),
           KpiCard('Finished', sum == null ? '–' : '${n(sum['outOfStock'])}', Icons.remove_circle_outline, tone: DashTone.red, to: '/inventory/stock', hint: 'Products out of stock'),
         ]),
@@ -89,25 +87,26 @@ class SalesmanDashboard extends ConsumerWidget {
     if (stock.hasValue && day != null) startupMark('T8 dashboard figures loaded');
     final d = stock.valueOrNull, flow = rows(d?['flow']), vehicle = (d?['vehicle'] as Map?)?.cast<String, dynamic>();
     final free = flow.fold<int>(0, (t, f) => t + n(f['availablePieces'])), sold = flow.fold<int>(0, (t, f) => t + n(f['sold']));
+    final freeSplit = mixedSplit([for (final f in flow) (n(f['availablePieces']), (f['piecesPerCase'] as num?)?.toInt())]), soldSplit = mixedSplit([for (final f in flow) (n(f['sold']), (f['piecesPerCase'] as num?)?.toInt())]);
     final today = (day?['today'] as Map?)?.cast<String, dynamic>(), pendingLoads = n(day?['pendingLoads']);
     String v(Object? x) => x == null ? '–' : '$x';
     final closed = day?['closing'] != null;
     final onVehicle = (flow.where((f) => n(f['availablePieces']) > 0).toList()..sort((a, b) => n(b['availablePieces']).compareTo(n(a['availablePieces'])))).take(8).toList();
     return PageScaffold(title: '${greeting()}, ${user.fullName.split(' ').first}',
       header: DashHero(kicker: vehicle != null ? '${s(vehicle['vehicleName'])} · ${s(vehicle['registrationNumber'])}' : 'My day', title: '${greeting()}, ${user.fullName.split(' ').first}',
-        sub: vehicle != null ? '${whole(free)} pieces are free on your vehicle.' : stock.isLoading ? 'Loading your day…' : 'No vehicle is assigned to you yet. Ask the office.',
+        sub: vehicle != null ? '${mixedText(freeSplit.cases, freeSplit.loose, free)} free on your vehicle.' : stock.isLoading ? 'Loading your day…' : 'No vehicle is assigned to you yet. Ask the office.',
         actions: const [DashAction('Create Bill', '/create-bill', Icons.add, primary: true), DashAction('Customer requests', '/customer-requests', Icons.storefront_outlined)]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (stock.hasError) ErrorPanel(stock.error!, onRetry: () => ref.invalidate(_myStockProvider)),
       _groups(context, [
         MetricGroup(title: 'Today', icon: Icons.calendar_today_outlined, tone: DashTone.green, wideColumns: 3, children: [
           KpiCard('Sales today', today == null ? '–' : whole(today['sales']), Icons.shopping_cart_outlined, tone: DashTone.green, to: '/orders', hint: 'Field sales you recorded'),
-          KpiCard('Pieces sold today', today == null ? '–' : whole(today['pieces']), Icons.inventory_2_outlined, tone: DashTone.green, to: '/orders', hint: "Across today's sales"),
+          KpiCard('Sold today', today == null ? '–' : mixedText(today['cases'], today['loosePieces'], today['pieces']), Icons.inventory_2_outlined, tone: DashTone.green, to: '/orders', hint: "Across today's sales"),
           KpiCard('Daily closing', day == null ? '–' : closed ? 'Done' : 'Not done', Icons.event_available_outlined, tone: closed ? DashTone.green : DashTone.amber, hot: day != null && !closed, to: '/closing', hint: (day?['closing'] as Map?)?['closingNumber'] as String? ?? 'Submit it at the end of the day'),
         ]),
         MetricGroup(title: 'My vehicle', icon: Icons.local_shipping_outlined, tone: DashTone.blue, wideColumns: 3, children: [
-          KpiCard('Free on my vehicle (pieces)', stock.isLoading ? '–' : whole(free), Icons.local_shipping_outlined, tone: DashTone.blue, to: '/my-stock', hint: 'Available to sell'),
-          KpiCard('Sold so far (pieces)', stock.isLoading ? '–' : whole(sold), Icons.shopping_cart_outlined, tone: DashTone.teal, to: '/my-stock', hint: 'From the stock you loaded'),
+          KpiCard('Free on my vehicle', stock.isLoading ? '–' : mixedText(freeSplit.cases, freeSplit.loose, free), Icons.local_shipping_outlined, tone: DashTone.blue, to: '/my-stock', hint: 'Available to sell'),
+          KpiCard('Sold so far', stock.isLoading ? '–' : mixedText(soldSplit.cases, soldSplit.loose, sold), Icons.shopping_cart_outlined, tone: DashTone.teal, to: '/my-stock', hint: 'From the stock you loaded'),
           if (pendingLoads > 0) KpiCard('Loads waiting', pendingLoads, Icons.move_to_inbox_outlined, tone: DashTone.amber, hot: true, to: '/my-stock', hint: 'Stock the office is sending'),
         ]),
         MetricGroup(title: 'Pending work', icon: Icons.schedule, tone: DashTone.amber, wideColumns: 3, children: [
@@ -116,12 +115,12 @@ class SalesmanDashboard extends ConsumerWidget {
       ]),
       const SizedBox(height: 16),
       SectionCard(title: 'Stock on my vehicle', subtitle: 'Pieces still free to sell, by product', child: RankBars(tone: DashTone.blue, unit: ' pcs',
-        rows: [for (final f in onVehicle) RankRow(s(f['productName']), n(f['availablePieces']).toDouble(), sub: 'Loaded ${whole(f['loaded'])} · sold ${whole(f['sold'])}')],
+        rows: [for (final f in onVehicle) RankRow(s(f['productName']), n(f['availablePieces']).toDouble(), display: describeQty(n(f['availablePieces']), (f['piecesPerCase'] as num?)?.toInt()), sub: 'Loaded ${describeQty(n(f['loaded']), (f['piecesPerCase'] as num?)?.toInt())} · sold ${describeQty(n(f['sold']), (f['piecesPerCase'] as num?)?.toInt())}')],
         empty: DashEmpty(icon: Icons.local_shipping_outlined, title: vehicle != null ? 'Nothing free on your vehicle' : 'No vehicle assigned', body: vehicle != null ? 'Ask the office for a load.' : 'Ask the office to assign you a vehicle.'))),
       const SizedBox(height: 16),
       ResponsiveGrid(maxColumns: 2, tabletColumns: 2, children: [
         SectionCard(title: 'My recent sales', subtitle: 'Your latest direct route sales', trailing: TextButton(onPressed: () => context.go('/orders'), child: const Text('See all')),
-          child: _list(ref.watch(_salesProvider), () => ref.invalidate(_salesProvider), 'No sales yet', (b) => ListTile(contentPadding: EdgeInsets.zero, title: Text('${s(b['orderNumber'])} · ${s(b['shopName'], 'Shop')}'), subtitle: Text('${whole(b['pieces'])} pieces · ${dateText(b['orderDate'])}'), onTap: () => context.go('/orders/${b['id']}')))),
+          child: _list(ref.watch(_salesProvider), () => ref.invalidate(_salesProvider), 'No sales yet', (b) => ListTile(contentPadding: EdgeInsets.zero, title: Text('${s(b['orderNumber'])} · ${s(b['shopName'], 'Shop')}'), subtitle: Text('${mixedText(b['cases'], b['loosePieces'], b['pieces'])} · ${dateText(b['orderDate'])}'), onTap: () => context.go('/orders/${b['id']}')))),
         SectionCard(title: 'My customer requests', trailing: TextButton(onPressed: () => context.go('/customer-requests'), child: const Text('See all')),
           child: _list(ref.watch(_custReqProvider(false)), () => ref.invalidate(_custReqProvider), 'No customer requests', (r) => ListTile(contentPadding: EdgeInsets.zero, title: Text('${s(r['requestNumber'])} · ${s(r['requestType'] == 'NEW_CUSTOMER' ? r['shopName'] : r['customerShopName'])}'), subtitle: Text('${titleCase(r['status'] as String?)} · ${dateText(r['requestedAt'])}'), onTap: () => context.go('/customer-requests')))),
       ]),

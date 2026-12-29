@@ -22,6 +22,7 @@ class AuthUser {
   final List<String> permissions;
   const AuthUser({required this.id, this.email, required this.fullName, required this.role, required this.phone, this.mustChangePassword = false, this.avatarFileId, this.permissions = const []});
   bool can(String p) => permissions.contains(p);
+  Map<String, dynamic> toJson() => {'id': id, 'email': email, 'fullName': fullName, 'role': role, 'phone': phone, 'mustChangePassword': mustChangePassword, 'avatarFileId': avatarFileId, 'permissions': permissions};
   factory AuthUser.fromJson(Map<String, dynamic> j) => AuthUser(
     id: j['id'], email: j['email'], fullName: j['fullName'], role: j['role'], phone: j['phone'], mustChangePassword: j['mustChangePassword'] == true, avatarFileId: j['avatarFileId'] as String?,
     permissions: (j['permissions'] as List? ?? const []).cast<String>());
@@ -47,20 +48,40 @@ abstract class AuthApi {
   Future<bool> sessionIsOver() async => true;
 }
 
+/// A sign-in that can be shown before the server has answered (the account saved on this device).
+abstract class SavedAccount {
+  Future<AuthUser?> savedUser();
+  Future<void> remember(AuthUser user);
+}
+
 final authRepoProvider = Provider<AuthApi>((ref) => AuthRepository(ref));
 
-class AuthRepository implements AuthApi {
+class AuthRepository implements AuthApi, SavedAccount {
   final Ref ref;
   AuthRepository(this.ref);
   Dio get _dio => ref.read(dioProvider);
   SecureTokenStore get _store => ref.read(secureStorageProvider);
 
   @override
+  Future<AuthUser?> savedUser() async {
+    try {
+      if (await _store.readRefreshToken() == null) return null;
+      final s = await _store.readUser();
+      return s == null ? null : AuthUser.fromJson(jsonDecode(s) as Map<String, dynamic>);
+    } catch (_) { return null; }
+  }
+
+  @override
+  Future<void> remember(AuthUser user) => _store.writeUser(jsonEncode(user.toJson()));
+
+  @override
   Future<AuthUser> signIn(String identifier, String password) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>('/auth/login', data: {'identifier': identifier, 'password': password});
       await _store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
-      return AuthUser.fromJson(res.data!['user']);
+      final user = AuthUser.fromJson(res.data!['user']);
+      unawaited(remember(user));   // never holds up signing in
+      return user;
     } catch (e) { throw ApiFailure.from(e); }
   }
 
@@ -144,14 +165,38 @@ class SessionNotifier extends StateNotifier<SessionState> {
   void skipOpening() { _skipped = true; final c = _skip; if (c != null && !c.isCompleted) c.complete(); }
   bool _skipped = false;
 
+  /// Opens at once for a person already signed in on this device, then asks the server in the background. No network never signs anyone out:
+  /// only the server refusing the session (or the person signing out) does.
+  Future<void> _confirm(AuthApi repo, SavedAccount saved) async {
+    try {
+      final u = await repo.restore();
+      if (!mounted || state.status != SessionStatus.signedIn) return;
+      if (u == null) { expired(); return; }
+      startupMark('T4-T6 account, role and permissions confirmed');
+      unawaited(saved.remember(u));
+      updateUser(u);
+    } catch (_) {/* no answer: stay signed in; the screens ask again when they can */}
+  }
+
   /// Start-up session check, run once. Also used by Retry after a network failure.
   Future<void> restore() async {
     state = const SessionState(SessionStatus.checking);
+    final Object repo = _repo;
+    if (repo is SavedAccount) {
+      final kept = await repo.savedUser();
+      if (!mounted) return;
+      if (kept != null) {
+        state = SessionState(SessionStatus.signedIn, kept);
+        unawaited(_confirm(_repo, repo));
+        return;
+      }
+    }
     final started = now();
     SessionState next;
     try {
       final u = await _repo.restore().timeout(restoreLimit);
       if (u != null) startupMark('T4-T6 account, role and permissions confirmed');
+      if (u != null && repo is SavedAccount) unawaited(repo.remember(u));
       next = u == null ? const SessionState(SessionStatus.signedOut) : SessionState(SessionStatus.signedIn, u);   // a temporary password is handled by the forced change-password step, not by sending the person to the web app
     } catch (_) {
       next = const SessionState(SessionStatus.offline);   // the saved session is kept; Retry tries again
@@ -182,7 +227,12 @@ class SessionNotifier extends StateNotifier<SessionState> {
   }
 
   /// After the user edits their own profile: keep the session, replace the user so every screen shows the saved values.
-  void updateUser(AuthUser u) { if (mounted && state.status == SessionStatus.signedIn) state = SessionState(SessionStatus.signedIn, u); }
+  void updateUser(AuthUser u) {
+    if (!mounted || state.status != SessionStatus.signedIn) return;
+    state = SessionState(SessionStatus.signedIn, u);
+    final Object repo = _repo;
+    if (repo is SavedAccount) unawaited(repo.remember(u));
+  }
 
   Future<void> signOut() async { await _repo.signOut(); if (mounted) state = const SessionState(SessionStatus.signedOut); }
 

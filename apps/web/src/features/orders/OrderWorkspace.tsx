@@ -11,10 +11,12 @@ import { QuantityCard, SelectButton } from "./QuantityCard.tsx";
 import { Badge, Banner, Button, Card, CardHead, EmptyState, ErrorState, errorText, SearchBox, SkeletonRows, TextareaField, Thumb, useToast } from "../../components/ui.tsx";
 import { idem, live, ORD, rupees, useActionKey, useOrdersRefresh } from "./shared.tsx";
 import { CustomerSearch, type PickedCustomer } from "./CustomerSearch.tsx";
+import { QuickFilters } from "./QuickFilters.tsx";
+import { filterProducts, NO_FILTERS } from "../../lib/productFilters.ts";
 import { useAuth } from "../../lib/auth-store.ts";
 import { useDebounced } from "../inventory/shared.tsx";
 import { fullProductName } from "../../lib/pack.ts";
-import { check, piecesText, split, totalFor, stockError } from "../../lib/qty.ts";
+import { check, piecesText, split, totalFor, stockError, mixedText, mixedSplit, describe } from "../../lib/qty.ts";
 
 /**
  * The ordering workspace shared by Create Bill (staff and salesmen choose the customer) and the customer's own Shop.
@@ -70,7 +72,8 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
   const known = useRef(new Map<string, CatalogueItem>());
   for (const p of cat.data ?? []) known.current.set(p.productId, p);
   const needle = office ? search.trim().toLowerCase() : "";
-  const items = (cat.data ?? []).filter(p => !needle || [p.name, p.productCode, p.brand].some(v => (v ?? "").toLowerCase().includes(needle)));
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const items = filterProducts(cat.data ?? [], filters).filter(p => !needle || [p.name, p.productCode, p.brand].some(v => (v ?? "").toLowerCase().includes(needle)));
   const limitOf = (p: CatalogueItem) => p.orderablePieces;
   const rows = order.flatMap(id => { const p = known.current.get(id); return p ? [{ p, e: sel[id] ?? { cases: "", loose: "" }, c: compute(p, sel[id] ?? { cases: "", loose: "" }, limitOf(p)) }] : []; });
   const lines = rows.flatMap(r => (r.c.error ? [] : r.c.items.map(i => ({ productId: r.p.productId, packagingOptionId: i.unitId, quantity: i.qty }))));
@@ -170,6 +173,7 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
 
   const steps = office ? STEPS_OFFICE : STEPS_OWN, at = office ? (!customer ? 0 : order.length === 0 ? 1 : !allValid ? 2 : 3) : (order.length === 0 ? 0 : !allValid ? 1 : 2);
   const totalPieces = rows.reduce((n, r) => n + r.c.total, 0);
+  const cartSplit = mixedSplit(rows.map(r => [r.c.total ?? 0, r.p.casePieces] as const));
 
   return (
     <div data-testid="order-workspace">
@@ -191,8 +195,9 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
           <Card>
             <CardHead title="Select products" sub={order.length ? `${order.length} selected. Choose as many as you need, then enter quantities.` : "Choose as many products as you need, then enter quantities. Prices are the agency's approved prices."} />
             <div className="x-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search by product name, code or brand" /></div>
+            <QuickFilters products={cat.data ?? []} value={filters} onChange={setFilters} />
             {cat.isLoading ? <SkeletonRows onRetry={() => cat.refetch()} /> : cat.isError ? <ErrorState error={cat.error} onRetry={() => cat.refetch()} /> : items.length === 0 ? (
-              <EmptyState icon="package" title={q ? "No products match" : "No products yet"}>{q ? "Try a different search." : "Products appear here once the agency adds them."}</EmptyState>
+              <EmptyState icon="package" title={q || filters.categoryId || filters.brandId ? "No products match" : "No products yet"}>{q || filters.categoryId || filters.brandId ? "Try a different search or filter." : "Products appear here once the agency adds them."}</EmptyState>
             ) : <div className="x-hscroll" data-testid="product-scroller" role="list" aria-label="Matching products" tabIndex={0}>{items.map(p => <ProductCard key={p.productId} p={p} selected={order.includes(p.productId)} onToggle={() => toggle(p)} selectOnce={office} />)}</div>}
           </Card>
           <Card>
@@ -219,7 +224,7 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
           <div ref={reviewRef} id="review" />
           <CardHead title={office ? "Review order" : "Your cart"} sub={order.length ? `${order.length} ${order.length === 1 ? "product" : "products"}` : "Nothing added yet"} />
           <div style={{ padding: 16, display: "grid", gap: 12 }}>
-            {order.length === 0 ? <span className="muted small">Select products to build the order.</span> : typedInvalid ? <small className="x-err">Fix the quantities marked above to see the amounts.</small> : <OrderSummary lines={order.length} pieces={totalPieces} quote={quote.data} loading={quotable && quote.isFetching} failed={quotable && quote.isError ? quote.error : null} needsCustomer={office && !customer} />}
+            {order.length === 0 ? <span className="muted small">Select products to build the order.</span> : typedInvalid ? <small className="x-err">Fix the quantities marked above to see the amounts.</small> : <OrderSummary lines={order.length} pieces={totalPieces} split={cartSplit} quote={quote.data} loading={quotable && quote.isFetching} failed={quotable && quote.isError ? quote.error : null} needsCustomer={office && !customer} />}
             {rows.some(r => !r.p.priced) && <Banner tone="info">Some items have no price yet. The agency confirms the price when it confirms the order.</Banner>}
             <TextareaField label="Note (optional)" value={notes} maxLength={500} onChange={e => setNotes(e.target.value)} />
             {office ? <Banner tone="info">The order goes to the agency for review like any customer order. No invoice is made and no stock is kept or deducted until the agency approves it.</Banner>
@@ -231,7 +236,7 @@ export function OrderWorkspace({ mode, onDone }: { mode: Mode; onDone: (o: Order
         </Card>
       </div>
       {order.length > 0 && createPortal(<div className="x-sticky-bar" data-testid="sticky-bar">   {/* on <body>: a page card with a transform would otherwise trap this fixed bar inside the page instead of the screen */}
-        <span><b>{order.length}</b> {order.length === 1 ? "product" : "products"} · {piecesText(totalPieces)}{quote.data?.finalAmount != null && <> · <b>{rupees(quote.data.finalAmount)}</b></>}</span>
+        <span><b>{order.length}</b> {order.length === 1 ? "product" : "products"} · {mixedText(cartSplit.cases, cartSplit.loose, totalPieces)}{quote.data?.finalAmount != null && <> · <b>{rupees(quote.data.finalAmount)}</b></>}</span>
         <Button sm onClick={() => reviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>Review</Button>
       </div>, document.body)}
     </div>
@@ -260,7 +265,7 @@ function ProductCard({ p, selected, onToggle, selectOnce }: { p: CatalogueItem; 
         {p.casePieces ? <div className="muted small">{p.casePieces} pieces per case</div> : null}
         <div className="small">{caseUnit?.unitPrice ? <>{selectOnce ? "Retail price per case" : "Approved case price"}: <b>{rupees(caseUnit.unitPrice)}</b></> : <span className="muted">Price to be confirmed</span>}</div>
         {stock != null && <div className="small" data-testid="card-stock">Available to order: {stock}</div>}
-        {p.godownPhysicalPieces != null && <div className="muted small" data-testid="card-godown">In godown: {stockText(p.godownPhysicalPieces, p.casePieces)} · Reserved: {(p.godownReservedPieces ?? 0).toLocaleString("en-IN")} pieces</div>}
+        {p.godownPhysicalPieces != null && <div className="muted small" data-testid="card-godown">In godown: {stockText(p.godownPhysicalPieces, p.casePieces)} · Reserved: {describe(p.godownReservedPieces ?? 0, p.casePieces)}</div>}
         <div>{p.availability && <Badge tone={out ? "danger" : "success"}>{out ? "Out of stock" : "Available"}</Badge>}</div>
       </div>
       {selectOnce ? <SelectButton name={p.name} selected={selected} unavailable={out ? "Out of stock" : !p.priced ? "No price yet" : null} onSelect={onToggle} />
@@ -271,14 +276,14 @@ function ProductCard({ p, selected, onToggle, selectOnce }: { p: CatalogueItem; 
 
 /** The order summary: product count, total quantity and the amounts the SERVER calculated (nothing here is a price calculation). The discount shown is view-only: this screen has no discount
  *  input for anyone. A default discount is recorded on the order when it is created; office staff request any other discount on the order, and only an administrator approves it. */
-function OrderSummary({ lines, pieces, quote, loading, failed, needsCustomer }: { lines: number; pieces: number; quote: OrderQuote | undefined; loading: boolean; failed: unknown; needsCustomer: boolean }) {
+function OrderSummary({ lines, pieces, split: cs, quote, loading, failed, needsCustomer }: { lines: number; pieces: number; split: { cases: number; loose: number }; quote: OrderQuote | undefined; loading: boolean; failed: unknown; needsCustomer: boolean }) {
   const d = quote?.discount;
   const discount = !d ? null : d.state === "DEFAULT_APPLIES" ? `${d.type == null ? "Agency discount" : d.type === "PERCENT" ? `${Number(d.value)}% default discount` : `${rupees(d.value)} default discount`}${d.amount !== undefined && d.amount !== null ? ` · −${rupees(d.amount)}` : ""}`
     : d.state === "NONE" ? "No default discount" : "Any discount is decided by the agency";
   return (
     <div className="x-summary" data-testid="order-summary" aria-label="Order summary" style={{ display: "grid", gap: 6, borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Products</span><b>{quote?.productCount ?? lines}</b></div>
-      <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Total quantity</span><b>{piecesText(quote?.totalPieces ?? pieces)}</b></div>
+      <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Total quantity</span><b>{mixedText(cs.cases, cs.loose, quote?.totalPieces ?? pieces)}</b></div>
       {needsCustomer ? <span className="muted small">Choose the customer to see the amounts.</span> : failed ? <small className="x-err" role="alert">{errorText(failed)}</small> : !quote ? <span className="muted small" role="status">{loading ? "Calculating…" : "Enter quantities to see the amounts."}</span> : <>
         <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Subtotal</span><b data-testid="quote-subtotal">{quote.subtotal === undefined ? "—" : rupees(quote.subtotal)}</b></div>
         <div style={{ display: "flex", justifyContent: "space-between" }}><span className="muted">Discount</span><span data-testid="quote-discount">{discount}</span></div>

@@ -1,3 +1,4 @@
+import { describe } from "../../lib/qty.ts";
 import { z } from "zod";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -70,9 +71,9 @@ function ClosingDialog({ id, onClose }: { id: string; onClose: () => void }) {
               <div key={i.id} className="x-shop-card" data-testid="closing-line">
                 <div className="name"><b>{i.productName}</b> <span className="muted small">{i.productCode}</span></div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.4fr", gap: 8, textAlign: "center", alignItems: "center" }}>
-                  <div><b>{i.expectedPieces}</b><div className="muted small">Should be</div></div>
-                  <div><b>{i.actualPieces}</b><div className="muted small">Counted</div></div>
-                  <div><Badge tone={i.variancePieces === 0 ? "success" : i.variancePieces > 0 ? "warn" : "danger"}>{i.variancePieces === 0 ? "Correct" : i.variancePieces > 0 ? `${i.variancePieces} extra` : `${-i.variancePieces} missing`}</Badge></div>
+                  <div><b>{describe(i.expectedPieces, i.casePieces)}</b><div className="muted small">Should be</div></div>
+                  <div><b>{describe(i.actualPieces, i.casePieces)}</b><div className="muted small">Counted</div></div>
+                  <div><Badge tone={i.variancePieces === 0 ? "success" : i.variancePieces > 0 ? "warn" : "danger"}>{i.variancePieces === 0 ? "Correct" : i.variancePieces > 0 ? `${describe(i.variancePieces, i.casePieces)} extra` : `${describe(-i.variancePieces, i.casePieces)} missing`}</Badge></div>
                 </div>
                 {i.adjustmentNumber && <div className="muted small">Correction <Link to="/inventory/adjustments">{i.adjustmentNumber}</Link></div>}
               </div>))}

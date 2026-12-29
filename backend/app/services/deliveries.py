@@ -25,14 +25,18 @@ select d.id, d.delivery_number, d.status, d.attempts_used, d.attempt_limit, d.re
        (select coalesce(sum(quantity_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as total_pieces,
        (select coalesce(sum(delivered_quantity_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as delivered_pieces,
        (select coalesce(sum(returned_quantity_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as returned_pieces,
+       (select coalesce(sum(x.quantity_pieces / cs.piece_quantity), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as total_cases,
+       (select coalesce(sum(case when cs.piece_quantity is null then x.quantity_pieces else x.quantity_pieces % cs.piece_quantity end), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as total_loose_pieces,
+       (select coalesce(sum(x.delivered_quantity_pieces / cs.piece_quantity), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as delivered_cases,
+       (select coalesce(sum(case when cs.piece_quantity is null then x.delivered_quantity_pieces else x.delivered_quantity_pieces % cs.piece_quantity end), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as delivered_loose_pieces,
        (select coalesce(sum(closed_undelivered_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as closed_undelivered_pieces, d.closure_kind, d.previous_delivery_id, (select p.delivery_number from deliveries p where p.id = d.previous_delivery_id) as previous_delivery_number,
        (select n.id from deliveries n where n.previous_delivery_id = d.id order by n.created_at desc limit 1) as next_delivery_id,
        (select r.status from delivery_reminders r where r.delivery_id = d.id and r.status <> 'STOPPED' order by r.sequence desc limit 1) as reminder_status,
        (select max(r.sequence) from delivery_reminders r where r.delivery_id = d.id and r.status <> 'STOPPED') as reminder_count,
        (select i.invoice_date from invoices i where i.id = d.invoice_id) as invoice_date,
        (select v.grand_total from invoices i join invoice_versions v on v.id = i.current_version_id where i.id = d.invoice_id) as invoice_total,
-       (select s.paid_total from v_invoice_payment_summary s where s.invoice_id = d.invoice_id) as paid_total,
-       (select s.pending_on_invoice from v_invoice_payment_summary s where s.invoice_id = d.invoice_id) as pending_total
+       (select m.paid_total from delivery_bill_money(d.invoice_id) m) as paid_total,
+       (select m.pending_total from delivery_bill_money(d.invoice_id) m) as pending_total
 from deliveries d join lateral delivery_context(d.id) c on true left join route_dispatches rd on rd.id = d.dispatch_id
 left join vehicles v on v.id = d.vehicle_id left join users u on u.id = d.assigned_salesman_id
 """
@@ -95,7 +99,7 @@ def get_delivery(db: Session, principal: Principal, delivery_id: UUID) -> dict:
     out = _shape(head)
     out["items"] = [dict(r) | {"outstanding_pieces": int(r["quantity_pieces"]) - int(r["delivered_quantity_pieces"]) - int(r["returned_quantity_pieces"]) - int(r["closed_undelivered_quantity_pieces"])} for r in db.execute(text(
         """select di.id, di.product_id, coalesce(p.name, '') as name, p.product_code as code, di.quantity_pieces, di.delivered_quantity_pieces, di.returned_quantity_pieces, di.closed_undelivered_pieces as closed_undelivered_quantity_pieces,
-                  delivery_item_deliverable(di.id)::bigint as deliverable_pieces, ii.pieces_per_case, ii.unit_price, ii.line_total, ii.discount
+                  delivery_item_deliverable(di.id)::bigint as deliverable_pieces, coalesce(ii.pieces_per_case, (select cs.piece_quantity from product_packaging_options cs where cs.product_id = di.product_id and cs.unit_code = 'CASE' and cs.active)) as pieces_per_case, ii.unit_price, ii.line_total, ii.discount
            from delivery_items di join products p on p.id = di.product_id left join invoice_items ii on ii.id = di.invoice_item_id where di.delivery_id = :i order by ii.line_no nulls last, di.id"""),
         {"i": delivery_id}).mappings()]
     # an order-linked delivery can only hand over what the office fulfilled; the screens show this instead of letting the salesman hit a refusal

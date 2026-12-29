@@ -1,9 +1,9 @@
 from fastapi import APIRouter
 
-from . import admin, agency, auth, capabilities, catalogue, customers, deliveries, dispatches, files, geo, internal, inventory, invoices, notifications, orders, payments, requests, routes, settings, shop, users
+from . import admin, agency, auth, capabilities, catalogue, customers, deliveries, dispatches, files, geo, internal, inventory, invoices, line_sales, notifications, orders, payments, requests, routes, settings, shop, users
 
 api_router = APIRouter(prefix="/api/v1")
-for r in (auth.router, agency.router, users.router, catalogue.router, admin.router, files.router, inventory.router, invoices.router, dispatches.router, deliveries.router, geo.router, internal.router, orders.router, requests.router, routes.router, shop.router, capabilities.router, notifications.router, payments.router, settings.router, customers.router):
+for r in (auth.router, agency.router, users.router, catalogue.router, admin.router, files.router, inventory.router, invoices.router, line_sales.router, dispatches.router, deliveries.router, geo.router, internal.router, orders.router, requests.router, routes.router, shop.router, capabilities.router, notifications.router, payments.router, settings.router, customers.router):
     api_router.include_router(r)
 
 from app.storage.local_files import enabled as _local_images_enabled  # noqa: E402

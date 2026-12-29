@@ -35,7 +35,7 @@ class _ReturnsState extends ConsumerState<ReturnsScreen> {
         ChoiceRow(options: const [(null, 'All'), ('REQUESTED', 'Requested'), ('APPROVED', 'Approved'), ('COMPLETED', 'Completed'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),
         PagedList(key: ValueKey('$_gen$_status'), path: '/returns', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No returns', 
           itemBuilder: (c, r) => RecordCard(title: s(r['returnNumber']), subtitle: '${s(r['shopName'])} · ${s(r['orderNumber'], 'no order')}', trailing: chip(r['status'] as String?),
-            lines: ['${dateText(r['requestedAt'])} · ${n(r['lineCount'])} lines · ${whole(r['pieces'])} pieces${n(r['pendingInspection']) > 0 ? ' · ${r['pendingInspection']} to inspect' : ''}', if (r['reason'] != null) 'Reason: ${r['reason']}'],
+            lines: ['${dateText(r['requestedAt'])} · ${n(r['lineCount'])} lines · ${mixedText(r['cases'], r['loosePieces'], r['pieces'])}${n(r['pendingInspection']) > 0 ? ' · ${r['pendingInspection']} to inspect' : ''}', if (r['reason'] != null) 'Reason: ${r['reason']}'],
             onTap: () async { final ok = await showDialog<bool>(context: context, builder: (_) => _ReturnDialog(id: '${r['id']}')); if (ok == true) setState(() => _gen++); })),
       ]));
   }
@@ -73,7 +73,7 @@ class _ReturnDialogState extends ConsumerState<_ReturnDialog> {
         if (r['reviewNote'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Office note: ${r['reviewNote']}', style: const TextStyle(color: InaivoColors.slate))),
         if (manage && todo.isNotEmpty && !admin) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Damaged goods are decided by an administrator. Office staff can mark goods as good, rejected or needing inspection.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
         for (final i in items) Container(margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.all(10), decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w700)), Text('${s(i['productCode'])} · ${whole(i['quantityPieces'])} pieces · ${money(i['unitValue'])} each', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+          Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w700)), Text('${s(i['productCode'])} · ${describeQty(n(i['quantityPieces']), (i['casePieces'] as num?)?.toInt())} · ${money(i['unitValue'])} each', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
           if (i['outcome'] != null && i['outcome'] != 'PENDING_INSPECTION') Text('${_outcomeLabel[i['outcome']] ?? i['outcome']}${i['location'] != null ? ' · ${locationLabel(i['location'])}' : ''}')
           else if (manage) DropdownButtonFormField<String>(initialValue: _out['${i['id']}'], isExpanded: true, decoration: deco('Decision'), items: [for (final o in _outcomeLabel.keys.where((o) => (o != 'DAMAGED' || admin) && !(o == 'PENDING_INSPECTION' && i['outcome'] == 'PENDING_INSPECTION'))) DropdownMenuItem(value: o, child: Text(_outcomeLabel[o]!))], onChanged: (v) => setState(() => _out['${i['id']}'] = v))
           else Text(i['outcome'] != null ? _outcomeLabel['${i['outcome']}']! : 'Waiting for the agency', style: const TextStyle(color: InaivoColors.inkMuted)),

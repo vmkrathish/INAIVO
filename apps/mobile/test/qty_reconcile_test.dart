@@ -29,7 +29,7 @@ void main() {
     test('53 cases of 12 against 600 pieces is capped to 50 + 0 with the warning', () {
       final r = reconcileQty('53', '', 12, available: 600);
       expect((int.parse(r.cases), int.parse(r.loose.isEmpty ? '0' : r.loose)), (50, 0));
-      expect(r.message, 'Only 50 cases (600 pieces) are available in the godown. Requested quantity exceeds available stock.');
+      expect(r.message, 'Only 50 cases are available in the godown. Requested quantity exceeds available stock.');
     });
     test('excess loose pieces are capped', () {
       final r = reconcileQty('', '700', 12, available: 600);
@@ -39,7 +39,7 @@ void main() {
     test('partial case keeps exact pieces, never rounded up', () {
       final r = reconcileQty('3', '', 12, available: 28);
       expect((int.parse(r.cases), int.parse(r.loose)), (2, 4));
-      expect(r.message, contains('2 cases + 4 pieces (28 pieces)'));
+      expect(r.message, contains('2 cases + 4 pieces'));
     });
     test('within stock is accepted without warning, reducing clears the warning', () {
       expect(reconcileQty('50', '', 12, available: 600).message, isNull);

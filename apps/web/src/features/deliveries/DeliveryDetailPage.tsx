@@ -1,3 +1,4 @@
+import { mixedText, mixedSplit, describe } from "../../lib/qty.ts";
 import { deliveryError } from "./errors.ts";
 import { useState } from "react";
 import { z } from "zod";
@@ -59,7 +60,7 @@ export function DeliveryDetailPage() {
           <Row k="Vehicle" v={d.registrationNumber ?? "—"} /><Row k="Salesman" v={d.salesmanName ?? "—"} />
         </dl></Card>
         <Card><CardHead title="Progress" /><dl className="x-dl" style={{ margin: 0, padding: 16, display: "grid", gap: 8 }}>
-          <Row k="Ordered" v={`${d.totalPieces} pcs`} /><Row k="Delivered" v={`${d.deliveredPieces} pcs`} /><Row k="Returned at the door" v={`${d.returnedPieces} pcs`} />{(d.closedUndeliveredPieces ?? 0) > 0 && <Row k="Closed, not delivered" v={`${d.closedUndeliveredPieces} pcs`} />}<Row k="Still to deliver" v={`${d.outstandingPieces} pcs`} />
+          <Row k="Ordered" v={mixedText(d.totalCases, d.totalLoosePieces, d.totalPieces)} /><Row k="Delivered" v={mixedText(d.deliveredCases, d.deliveredLoosePieces, d.deliveredPieces)} /><Row k="Returned at the door" v={ofItems(d, i => i.returnedQuantityPieces, d.returnedPieces)} />{(d.closedUndeliveredPieces ?? 0) > 0 && <Row k="Closed, not delivered" v={ofItems(d, i => i.closedUndeliveredQuantityPieces ?? 0, d.closedUndeliveredPieces ?? 0)} />}<Row k="Still to deliver" v={ofItems(d, i => i.outstandingPieces, d.outstandingPieces)} />
           <Row k="Attempts" v={`${d.attemptsUsed} of ${d.attemptLimit}`} />
           {staff && <Row k="Reminders" v={d.reminders.length === 0 ? "None yet" : d.reminders.map(r => `#${r.sequence} ${REMINDER_LABEL[r.status] ?? r.status}`).join(" · ")} />}
         </dl></Card>
@@ -76,7 +77,7 @@ export function DeliveryDetailPage() {
       {d.collection.payments.length > 0 && <div style={{ padding: "0 16px 16px" }}><div className="muted small" style={{ marginBottom: 6 }}>Collections</div><ul style={{ margin: 0, paddingLeft: 18 }}>{d.collection.payments.map(p => <li key={p.id}>{money(p.amount)} · {PAY_METHOD_LABEL[p.method] ?? p.method} · {COLLECTION_STATUS_LABEL[p.status] ?? p.status}{p.reference ? ` · ref ${p.reference}` : ""}{p.collectedByName ? ` · ${p.collectedByName}` : ""}</li>)}</ul></div>}
       </Card>}
       <Card><CardHead title="Items" /><div className="x-table-wrap"><table className="x-table" aria-label="Items"><thead><tr><th>Product</th><th className="num">Ordered</th><th className="num">Unit price</th><th className="num">Line total</th><th className="num">Delivered</th><th className="num">Returned</th><th className="num">Outstanding</th></tr></thead><tbody>
-        {d.items.map(i => <tr key={i.id}><td>{i.name}{i.code && <div className="muted small">{i.code}</div>}</td><td className="num">{i.quantityPieces}</td><td className="num">{i.unitPrice ? money(i.unitPrice) : "—"}</td><td className="num">{i.lineTotal ? money(i.lineTotal) : "—"}</td><td className="num">{i.deliveredQuantityPieces}</td><td className="num">{i.returnedQuantityPieces}</td><td className="num">{i.outstandingPieces}</td></tr>)}
+        {d.items.map(i => <tr key={i.id}><td>{i.name}{i.code && <div className="muted small">{i.code}</div>}</td><td className="num">{describe(i.quantityPieces, i.piecesPerCase)}</td><td className="num">{i.unitPrice ? money(i.unitPrice) : "—"}</td><td className="num">{i.lineTotal ? money(i.lineTotal) : "—"}</td><td className="num">{describe(i.deliveredQuantityPieces, i.piecesPerCase)}</td><td className="num">{describe(i.returnedQuantityPieces, i.piecesPerCase)}</td><td className="num">{describe(i.outstandingPieces, i.piecesPerCase)}</td></tr>)}
       </tbody></table></div></Card>
       <Card><CardHead title="Attempt history" sub="Earlier attempts are never changed" />
         {d.attempts.length === 0 ? <div className="x-card-pad muted">No attempt recorded yet.</div> : <div className="x-card-pad" style={{ display: "grid", gap: 10 }}>
@@ -90,6 +91,12 @@ export function DeliveryDetailPage() {
       {dlg === "close" && <ConfirmDialog title="Close delivery" danger confirmLabel="Close delivery" reason={{ label: "Why is it being closed?", min: 3 }} busy={review.isPending} onClose={() => setDlg(null)} onConfirm={n => review.mutate({ decision: "CLOSE", note: n ?? "" })}>Whatever was not delivered is closed as not delivered. It is not recorded as returned. The invoice and its history are kept.</ConfirmDialog>}
     </>
   );
+}
+
+/** A header figure, cases first. The case split comes from the lines, each by its own case size; the total is the server's. */
+function ofItems(d: DeliveryDetail, pick: (i: DeliveryDetail["items"][number]) => number, total: number) {
+  const s = mixedSplit(d.items.map(i => [pick(i), i.piecesPerCase] as const));
+  return s.total === total ? mixedText(s.cases, s.loose, total) : mixedText(0, 0, total);
 }
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
@@ -142,7 +149,7 @@ function RecordDialog({ d, onClose, onDone }: { d: DeliveryDetail; onClose: () =
         {outcome === "PARTIAL" && <div style={{ display: "grid", gap: 10 }}>
           <p className="muted small" style={{ margin: 0 }}>Enter the pieces delivered and, if goods came back, the pieces returned. Anything left over stays outstanding for another attempt.</p>
           {lines.map(i => <div key={i.id} style={{ display: "grid", gap: 8, gridTemplateColumns: "1fr 110px 110px", alignItems: "end" }}>
-            <div><b>{i.name}</b><div className="muted small">{i.outstandingPieces} pcs outstanding{cap(i) < i.outstandingPieces ? ` · ${cap(i)} released by the office` : ""}</div></div>
+            <div><b>{i.name}</b><div className="muted small">{describe(i.outstandingPieces, i.piecesPerCase)} outstanding{cap(i) < i.outstandingPieces ? ` · ${cap(i)} released by the office` : ""}</div></div>
             <Field label="Delivered" inputMode="numeric" value={qty[i.id]?.delivered ?? ""} onChange={e => setQty(p => ({ ...p, [i.id]: { delivered: e.target.value, returned: p[i.id]?.returned ?? "" } }))} />
             <Field label="Returned" inputMode="numeric" value={qty[i.id]?.returned ?? ""} onChange={e => setQty(p => ({ ...p, [i.id]: { returned: e.target.value, delivered: p[i.id]?.delivered ?? "" } }))} />
           </div>)}

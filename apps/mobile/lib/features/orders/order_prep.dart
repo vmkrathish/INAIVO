@@ -163,7 +163,7 @@ class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
     return AlertDialog(title: const Text('Approve this order?'), scrollable: true, insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24), content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('${o['orderNumber']}: stock is kept for the ordered quantities and the order moves to Confirmed. Who approved it, and when, is recorded.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 10),
-      for (final x in stock) Text('${s(x['productName'])}: ${whole(x['orderedPieces'])} pieces ordered, ${whole(x['availablePieces'])} available${x['enough'] == true ? '' : ' · not enough'}', style: x['enough'] == true ? null : bad),
+      for (final x in stock) Text('${s(x['productName'])}: ${describeQty(n(x['orderedPieces']), (x['casePieces'] as num?)?.toInt())} ordered, ${describeQty(n(x['availablePieces']), (x['casePieces'] as num?)?.toInt())} available${x['enough'] == true ? '' : ' · not enough'}', style: x['enough'] == true ? null : bad),
       const SizedBox(height: 12),
       const Text('Overall bill discount', style: TextStyle(fontWeight: FontWeight.w700)),
       if (_was != null && _asked0 == null) Text('The replaced order ${s(o['replacesOrderNumber'], '')} had ${_was['type'] == null ? 'no discount' : _was['type'] == 'PERCENT' ? 'a ${_was['value']}% discount' : 'a discount of ${money(_was['value'])}'}.', style: const TextStyle(color: InaivoColors.inkMuted)),
@@ -331,10 +331,10 @@ class _PreparationCardState extends ConsumerState<PreparationCard> {
     return Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(title: 'Order preparation', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(inputs ? 'Set the prepared quantity for each line (never more than ordered), then confirm.' : 'Quantities confirmed.', style: const TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 8),
       for (final i in _items) Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w600)), Text('Ordered ${whole(i['quantityPieces'])} pieces', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w600)), Text('Ordered ${describeQty(n(i['quantityPieces']), (i['casePieces'] as num?)?.toInt())}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
         SizedBox(width: 110, child: inputs
           ? TextField(controller: _qty['${i['id']}'], keyboardType: TextInputType.number, textAlign: TextAlign.right, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: deco('Prepared'), onChanged: (_) => setState(() {}))
-          : Text(whole(i['preparedPieces'] ?? i['quantityPieces']), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700))),
+          : Text(describeQty(n(i['preparedPieces'] ?? i['quantityPieces']), (i['casePieces'] as num?)?.toInt()), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700))),
       ])),
       if (inputs) ...[
         const SizedBox(height: 8),
@@ -365,6 +365,11 @@ const kMinSearch = 2, kSearchLimit = 25;
 /// "CUS-0001 · Ravi · Salem · 9000000001" (the customer ID comes first when the server sends one).
 String _who(Json c) => [if (c['customerCode'] != null && '${c['customerCode']}'.isNotEmpty) '${c['customerCode']}', s(c['ownerName']), s(c['city']), s(c['phone'])].join(' · ');
 const kSearchDebounce = Duration(milliseconds: 300);
+const _orderForTitle = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .6, color: InaivoColors.forest);
+Widget _shopBadge(Json c) {
+  final name = s(c['shopName']).trim();
+  return CircleAvatar(radius: 19, backgroundColor: InaivoColors.forest, child: Text((name.length > 2 ? name.substring(0, 2) : name).toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)));
+}
 
 /// Type-ahead customer search for placing an order on someone's behalf. The server searches shop name, owner and phone; this asks only after a pause in typing and at least [kMinSearch] characters.
 class CustomerSearchField extends ConsumerStatefulWidget {
@@ -393,22 +398,37 @@ class _CustomerSearchFieldState extends ConsumerState<CustomerSearchField> {
   Widget build(BuildContext context) {
     final sel = widget.selected;
     if (sel != null) {
-      return Card(margin: EdgeInsets.zero, child: ListTile(key: const Key('picked-customer'), title: Text(s(sel['shopName']), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(_who(sel)),
-        trailing: TextButton(onPressed: () { _text.clear(); setState(() { _rows = null; _term = ''; _error = null; _loading = false; }); widget.onChanged(null); }, child: const Text('Change'))));
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+        decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.forest, width: 2)),
+        child: ListTileTheme(data: const ListTileThemeData(contentPadding: EdgeInsets.zero), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('ORDER FOR', style: _orderForTitle),
+          ListTile(key: const Key('picked-customer'), leading: _shopBadge(sel), title: Text(s(sel['shopName']), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(_who(sel)),
+            trailing: TextButton(onPressed: () { _text.clear(); setState(() { _rows = null; _term = ''; _error = null; _loading = false; }); widget.onChanged(null); }, child: const Text('Change'))),
+        ])),
+      );
     }
     final long = _text.text.trim().length >= kMinSearch, rows = _rows ?? const <Json>[];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      TextField(key: const Key('customer-search'), controller: _text, onChanged: _typed, decoration: deco('Order for', hint: 'Search by customer ID, shop name, owner or phone')),
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('ORDER FOR', style: _orderForTitle),
+      const SizedBox(height: 8),
+      TextField(key: const Key('customer-search'), controller: _text, onChanged: _typed, style: const TextStyle(fontSize: 15),
+        decoration: const InputDecoration(prefixIcon: Icon(Icons.storefront_outlined), hintText: 'Shop name, owner, phone or ID',
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)), borderSide: BorderSide(color: InaivoColors.forest, width: 1.5)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)), borderSide: BorderSide(color: InaivoColors.forest, width: 2)))),
       const SizedBox(height: 6),
       if (!long) Text('Type at least $kMinSearch characters of the customer ID, shop name, owner or phone number.', key: const Key('customer-search-hint'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))
       else if (_loading) const Row(children: [SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 8), Text('Searching…')])
       else if (_error != null) Row(children: [Expanded(child: Text(failureText(_error!), style: const TextStyle(color: InaivoColors.brick))), TextButton(onPressed: () { setState(() { _loading = true; _error = null; }); _search(_text.text.trim()); }, child: const Text('Retry'))])
       else if (_rows != null && rows.isEmpty) Text('No customer matches “$_term”. Check the spelling or try the phone number.', style: const TextStyle(color: InaivoColors.inkMuted))
       else if (_rows != null) Card(margin: EdgeInsets.zero, child: Column(children: [
-        for (final c in rows) ListTile(dense: true, title: Text(s(c['shopName']), style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text(_who(c)), onTap: () => widget.onChanged(c)),
+        for (final c in rows) ListTile(dense: true, leading: _shopBadge(c), title: Text(s(c['shopName']), style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text(_who(c)), onTap: () => widget.onChanged(c)),
         if (rows.length >= kSearchLimit) const Padding(padding: EdgeInsets.all(8), child: Text('Showing the first $kSearchLimit. Type more to narrow the list.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       ])),
-    ]);
+    ]));
   }
 }
 

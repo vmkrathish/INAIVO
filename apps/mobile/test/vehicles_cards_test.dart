@@ -40,7 +40,7 @@ void main() {
     await t.pumpWidget(host(const VehiclesScreen(), officeUser, _server())); await t.pumpAndSettle();
     expect(find.text('Assign salesman'), findsNothing); expect(find.text('Change salesman'), findsNothing);
     await t.tap(find.text('Stock').first); await t.pumpAndSettle();
-    expect(find.text('Stock on Tempo 1'), findsOneWidget); expect(find.text('Coca-Cola 600ml'), findsOneWidget); expect(find.text('54 pieces'), findsOneWidget);
+    expect(find.text('Stock on Tempo 1'), findsOneWidget); expect(find.text('Coca-Cola 600ml'), findsOneWidget); expect(find.textContaining('2 cases + 6 pieces'), findsOneWidget);
     Navigator.of(t.element(find.text('Stock on Tempo 1'))).pop(); await t.pumpAndSettle();   // close the sheet
     expect(find.byType(SegmentedTabs<String?>), findsOneWidget);
     expect(find.text('Stock on Tempo 1'), findsNothing);

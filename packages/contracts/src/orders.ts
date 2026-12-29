@@ -23,7 +23,7 @@ export type OrderDeliveryProgress = z.infer<typeof OrderDeliveryProgress>;
 
 export const OrderRow = z.object({
   id: Id, orderNumber: z.string(), orderType: OrderType, status: OrderStatus, orderDate: z.string(), grandTotal: Money.optional(), customerId: Id, shopName: z.string().nullable(), customerCode: z.string().nullable().optional(),
-  salesmanId: Id.nullable(), salesmanName: z.string().nullable(), lineCount: Int, pieces: Int, fulfilledPieces: Int, invoiceNumber: z.string().nullable(), unpricedLines: Int.optional(),
+  salesmanId: Id.nullable(), salesmanName: z.string().nullable(), lineCount: Int, pieces: Int, fulfilledPieces: Int, cases: Int.optional(), loosePieces: Int.optional(), fulfilledCases: Int.optional(), fulfilledLoosePieces: Int.optional(), invoiceNumber: z.string().nullable(), unpricedLines: Int.optional(),
   origin: OrderOrigin.nullable().optional(), preparationStatus: PreparationStatus.nullable().optional(),
   deliveryProgress: OrderDeliveryProgress.nullable().optional(),
   /** Read-only, derived by the server from the live invoice and the ledger's CONFIRMED allocations. Separate from the order, invoice and delivery states. */
@@ -36,12 +36,12 @@ export type OrderRow = z.infer<typeof OrderRow>;
 export const OrderList = z.object({ items: z.array(OrderRow), total: Int });
 
 /** A direct route sale as the salesman sees it: never its value. */
-export const SaleRow = z.object({ id: Id, orderNumber: z.string(), orderDate: z.string(), shopName: z.string().nullable(), pieces: Int, lineCount: Int, invoiceNumber: z.string().nullable().optional() });
+export const SaleRow = z.object({ id: Id, orderNumber: z.string(), orderDate: z.string(), shopName: z.string().nullable(), pieces: Int, cases: Int.optional(), loosePieces: Int.optional(), lineCount: Int, invoiceNumber: z.string().nullable().optional() });
 export type SaleRow = z.infer<typeof SaleRow>;
 export const SaleList = z.object({ items: z.array(SaleRow), total: Int });
 
 export const OrderItem = z.object({
-  id: Id, productId: Id, packagingOptionId: Id.optional(), productCode: z.string(), productName: z.string(), unitName: z.string(), unitPieces: Int.optional(), orderedQuantity: Int, quantityPieces: Int, fulfilledPieces: Int, unitPrice: Money.nullable().optional(), lineTotal: Money.nullable().optional(),
+  id: Id, productId: Id, packagingOptionId: Id.optional(), productCode: z.string(), productName: z.string(), unitName: z.string(), unitPieces: Int.optional(), casePieces: Int.nullish(), orderedQuantity: Int, quantityPieces: Int, fulfilledPieces: Int, unitPrice: Money.nullable().optional(), lineTotal: Money.nullable().optional(),
   reservedPieces: Int.nullable().optional(), consumedPieces: Int.nullable().optional(), releasedPieces: Int.nullable().optional(), reservationStatus: z.string().nullable().optional(),
   preparedPieces: Int.nullable().optional(),
 });
@@ -102,14 +102,14 @@ export type OrderEditPreview = z.infer<typeof OrderEditPreview>;
 
 export const CatalogueUnit = z.object({ id: Id, unitCode: z.string(), displayName: z.string(), pieceQuantity: Int, unitPrice: Money.nullable() });
 export const CatalogueItem = z.object({
-  productId: Id, productCode: z.string(), name: z.string(), brand: z.string().nullable(), imageFileId: z.string().nullish(), priced: z.boolean(), casePieces: Int.nullable().optional(), caseLabel: z.string().nullable().optional(), units: z.array(CatalogueUnit),
+  productId: Id, productCode: z.string(), name: z.string(), brand: z.string().nullable(), brandId: z.string().nullish(), categoryId: z.string().nullish(), category: z.string().nullish(), imageFileId: z.string().nullish(), priced: z.boolean(), casePieces: Int.nullable().optional(), caseLabel: z.string().nullable().optional(), units: z.array(CatalogueUnit),
   availability: z.enum(["AVAILABLE", "OUT_OF_STOCK"]).optional(), onVehiclePieces: Int.optional(), orderablePieces: Int.optional(), godownPhysicalPieces: Int.optional(), godownReservedPieces: Int.optional(),
 });
 export type CatalogueItem = z.infer<typeof CatalogueItem>;
 
 export const ReservationRow = z.object({
   id: Id, orderId: Id, orderNumber: z.string(), shopName: z.string().nullable(), productId: Id, productCode: z.string(), productName: z.string(), location: z.string(),
-  reservedPieces: Int, consumedPieces: Int, releasedPieces: Int, activePieces: Int, status: z.enum(["ACTIVE", "CONSUMED", "RELEASED"]), createdAt: z.string(),
+  reservedPieces: Int, consumedPieces: Int, releasedPieces: Int, activePieces: Int, casePieces: Int.nullish(), status: z.enum(["ACTIVE", "CONSUMED", "RELEASED"]), createdAt: z.string(),
 });
 export const ReservationList = z.object({ items: z.array(ReservationRow), total: Int });
 
@@ -125,7 +125,7 @@ export const OrderQuote = z.object({
 export type OrderQuote = z.infer<typeof OrderQuote>;
 export const SalesDashboard = z.object({
   vehicle: z.object({ id: Id, vehicleName: z.string(), registrationNumber: z.string() }).nullable(),
-  today: z.object({ sales: Int, pieces: Int }), stock: z.object({ pieces: Int, products: Int }),
+  today: z.object({ sales: Int, pieces: Int, cases: Int.optional(), loosePieces: Int.optional() }), stock: z.object({ pieces: Int, products: Int, cases: Int.optional(), loosePieces: Int.optional() }),
   closing: z.object({ id: Id, closingNumber: z.string(), status: z.string() }).nullable(), pendingLoads: Int, recent: z.array(z.object({ id: Id, orderNumber: z.string() }).passthrough()),
 });
 
@@ -140,12 +140,12 @@ export const ReturnRow = z.object({
 export type ReturnRow = z.infer<typeof ReturnRow>;
 export const ReturnList = z.object({ items: z.array(ReturnRow), total: Int });
 export const ReturnItem = z.object({
-  id: Id, productId: Id, productCode: z.string(), productName: z.string(), quantityPieces: Int, approvedQuantityPieces: Int, unitValue: Money, approvedValue: Money,
+  id: Id, productId: Id, productCode: z.string(), productName: z.string(), quantityPieces: Int, approvedQuantityPieces: Int, unitValue: Money, approvedValue: Money, casePieces: Int.nullish(),
   outcome: ReturnOutcome.nullable(), postedAt: When, location: z.string().nullable().optional(), note: z.string().nullable(),
 });
 export const ReturnDetail = ReturnRow.extend({ items: z.array(ReturnItem) });
 export type ReturnDetail = z.infer<typeof ReturnDetail>;
-export const EligibleItem = z.object({ productId: Id, productName: z.string(), productCode: z.string(), deliveredPieces: Int, returnedPieces: Int, unitValue: Money.nullable(), eligiblePieces: Int });
+export const EligibleItem = z.object({ productId: Id, productName: z.string(), productCode: z.string(), deliveredPieces: Int, returnedPieces: Int, unitValue: Money.nullable(), eligiblePieces: Int, casePieces: Int.nullish() });
 
 export const ClosingStage = z.enum(["AWAITING_REVIEW", "SENT_BACK", "AWAITING_ADMIN", "CLOSED"]);
 export const ClosingRow = z.object({
@@ -156,7 +156,7 @@ export const ClosingRow = z.object({
 export type ClosingRow = z.infer<typeof ClosingRow>;
 export const ClosingList = z.object({ items: z.array(ClosingRow), total: Int });
 export const ClosingItem = z.object({
-  id: Id, productId: Id, productCode: z.string(), productName: z.string(), expectedPieces: Int, actualPieces: Int, variancePieces: Int,
+  id: Id, productId: Id, productCode: z.string(), productName: z.string(), expectedPieces: Int, actualPieces: Int, variancePieces: Int, casePieces: Int.nullish(),
   adjustmentNumber: z.string().nullable(), adjustmentStatus: z.string().nullable(), adjustmentKind: z.string().nullable(),
 });
 export const ClosingDetail = ClosingRow.extend({ items: z.array(ClosingItem) });
@@ -203,6 +203,6 @@ export type OrderDraftSummary = z.infer<typeof OrderDraftSummary>;
 export const ApprovalPreview = z.object({
   subtotal: Money, discountType: z.enum(["PERCENT", "FIXED"]).nullable(), discountValue: Money.nullable(), discountAmount: Money, finalAmount: Money,
   defaultDiscountType: z.enum(["PERCENT", "FIXED"]).nullable(), defaultDiscountValue: Money.nullable(),
-  stock: z.array(z.object({ productName: z.string(), orderedPieces: Int, availablePieces: Int, enough: z.boolean(), unpriced: z.boolean() })),
+  stock: z.array(z.object({ productName: z.string(), orderedPieces: Int, availablePieces: Int, enough: z.boolean(), unpriced: z.boolean(), casePieces: Int.nullish() })),
 });
 export type ApprovalPreview = z.infer<typeof ApprovalPreview>;

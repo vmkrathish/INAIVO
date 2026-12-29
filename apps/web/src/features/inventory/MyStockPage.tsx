@@ -1,3 +1,4 @@
+import { describe } from "../../lib/qty.ts";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -49,15 +50,15 @@ export function MyStockPage() {
                 {flow.map(f => { const per = f.piecesPerCase ?? null; return (
                   <tr key={f.productId}><td className="lead">{f.productName}<div className="muted small">{f.productCode}</div></td>
                     <td className="num" data-label="Loaded">{f.loaded || "—"}</td><td className="num" data-label="Sold">{f.sold || "—"}</td><td className="num" data-label="Returned">{f.returned || "—"}</td><td className="num" data-label="Damaged">{f.damaged || "—"}</td>
-                    <td className="num" data-label="On vehicle">{f.currentPieces}</td>
-                    <td className="num strong" data-label="Available">{f.availablePieces}<div className="muted small"><Qty cases={per ? Math.floor(f.availablePieces / per) : 0} loose={per ? f.availablePieces % per : f.availablePieces} perCase={per} /></div></td></tr>); })}
+                    <td className="num" data-label="On vehicle">{describe(f.currentPieces, f.piecesPerCase)}</td>
+                    <td className="num strong" data-label="Available">{describe(f.availablePieces, f.piecesPerCase)}</td></tr>); })}
               </tbody></table></div>)}
           </Card>}
           {tab === "moves" && <Card><CardHead title="Movement history" sub="Every change to the stock on your vehicle, newest first" />
             {moves.isLoading ? <SkeletonRows onRetry={() => moves.refetch()} /> : moves.isError ? <ErrorState error={moves.error} onRetry={() => moves.refetch()} /> : (moves.data?.items.length ?? 0) === 0 ? <EmptyState icon="repeat" title="No movements yet" /> : (
               <div className="x-table-wrap"><table className="x-table cards" aria-label="Movement history"><thead><tr><th>When</th><th>What</th><th>Product</th><th className="num">Change</th></tr></thead><tbody>
                 {moves.data!.items.map(m => <tr key={m.id}><td className="muted" data-label="When">{formatDateTime(m.createdAt)}</td><td className="lead">{movementLabel(m.movementType)}</td><td data-label="Product">{m.productName}</td>
-                  <td className="num strong" data-label="Change">{m.quantityDeltaPieces > 0 ? "+" : ""}{m.quantityDeltaPieces}</td></tr>)}
+                  <td className="num strong" data-label="Change">{m.quantityDeltaPieces > 0 ? "+" : "-"}{describe(Math.abs(m.quantityDeltaPieces), m.casePieces)}</td></tr>)}
               </tbody></table></div>)}
             {moves.data && <Pager offset={offset} limit={LIMIT} total={moves.data.total} onPage={setOffset} />}
           </Card>}

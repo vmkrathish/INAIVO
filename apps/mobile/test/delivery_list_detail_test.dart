@@ -30,7 +30,7 @@ void main() {
     size(t, 420, 3400);
     await t.pumpWidget(host(const DeliveryDetailScreen(id: 'd1'), collector, srv(rich()))); await t.pumpAndSettle();
     expect(find.text('Invoice date'), findsOneWidget);
-    expect(find.text('24 pcs × ₹40.00 = ₹960.00'), findsOneWidget);
+    expect(find.textContaining('24 pieces × ₹40.00 = ₹960.00'), findsOneWidget);
     expect(find.text('Invoice total'), findsWidgets);
   });
 

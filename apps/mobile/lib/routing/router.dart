@@ -1,3 +1,9 @@
+import '../features/inventory/vehicle_day_screen.dart';
+import '../features/inventory/line_sale.dart';
+import '../features/inventory/load_screens.dart';
+import '../features/inventory/load_form.dart';
+import '../features/reports/sales_report_screen.dart';
+import '../features/reports/stock_report_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -141,12 +147,15 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/dispatches/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['dispatch:read'], child: DispatchScreen()))),
           GoRoute(path: '/dispatches/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['dispatch:read'], child: DispatchDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/inventory/vehicles', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: VehiclesScreen()))),
-          GoRoute(path: '/inventory/loads/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:write'], child: LoadFormScreen()))),
+          GoRoute(path: '/inventory/loads/new', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:write'], child: LoadFormScreen(key: ValueKey(s.uri.toString()), vehicleId: s.uri.queryParameters['vehicle'], direction: s.uri.queryParameters['direction'])))),
           GoRoute(path: '/inventory/loads/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read'], child: LoadDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/inventory/movements', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: MovementsScreen()))),
           GoRoute(path: '/inventory/adjustments', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: AdjustmentsScreen()))),
+          GoRoute(path: '/reports/sales', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['payment:verify'], child: SalesReportScreen()))),
           GoRoute(path: '/inventory/reports', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: ReportsScreen()))),
           GoRoute(path: '/vehicles/:id/history', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read', 'stock:mine'], child: VehicleHistoryScreen(key: ValueKey('history-${s.pathParameters['id']}'), id: s.pathParameters['id']!)))),
+          GoRoute(path: '/line-sale', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['sale:line'], child: LineSaleScreen(key: ValueKey('line-sale-${s.uri.queryParameters['vehicle']}'), vehicleId: s.uri.queryParameters['vehicle'])))),
+          GoRoute(path: '/line-bill/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['sale:line', 'closing:review'], child: LineBillScreen(s.pathParameters['id']!)))),
           GoRoute(path: '/my-stock', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['stock:mine'], child: MyStockScreen()))),
           // Business operations
           GoRoute(path: '/create-bill', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:place', 'order:create'], child: CreateBillScreen(customerId: s.uri.queryParameters['customer'], customerQuery: s.uri.queryParameters['q'])))),
@@ -166,6 +175,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/invoices/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:manage'], child: InvoiceEditorScreen(id: s.pathParameters['id'])))),
           GoRoute(path: '/returns', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['return:read'], child: ReturnsScreen(presetOrder: s.uri.queryParameters['order'])))),
           GoRoute(path: '/closing', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['closing:read'], child: ClosingScreen()))),
+          GoRoute(path: '/closing/vehicle-day', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['closing:review'], child: VehicleDayScreen(key: ValueKey(s.uri.toString()), vehicleId: s.uri.queryParameters['vehicle'])))),
         ],
       ),
     ],

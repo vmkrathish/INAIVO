@@ -1,3 +1,4 @@
+import { mixedText } from "../../lib/qty.ts";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -90,7 +91,7 @@ export function VehicleLoadView({ vehicleId }: { vehicleId: string }) {
   );
 }
 
-const Done = z.object({ total: z.number(), items: z.array(z.object({ id: z.string(), shopName: z.string().nullish(), invoiceNumber: z.string().nullish(), deliveredAt: z.string().nullish(), closedAt: z.string().nullish(), invoiceTotal: z.string().nullish(), paidTotal: z.string().nullish(), collectedPending: z.string().nullish(), deliveredPieces: N }).passthrough()) });
+const Done = z.object({ total: z.number(), items: z.array(z.object({ id: z.string(), deliveredCases: z.number().optional(), deliveredLoosePieces: z.number().optional(), shopName: z.string().nullish(), invoiceNumber: z.string().nullish(), deliveredAt: z.string().nullish(), closedAt: z.string().nullish(), invoiceTotal: z.string().nullish(), paidTotal: z.string().nullish(), collectedPending: z.string().nullish(), deliveredPieces: N }).passthrough()) });
 
 /** Delivered bills from the vehicle: as stock that left (movements), or with what is paid on each. */
 export function DeliveredList({ movements }: { movements: boolean }) {
@@ -105,7 +106,7 @@ export function DeliveredList({ movements }: { movements: boolean }) {
           {q.data.items.map(d => {
             const total = Number(d.invoiceTotal ?? 0), got = Number(d.paidTotal ?? 0) + Number(d.collectedPending ?? 0), pending = Math.max(total - got, 0), at = d.deliveredAt ?? d.closedAt;
             return <div key={d.id} className="x-shop-card">
-              <div className="head"><div className="name"><Link to={`/deliveries/${d.id}`}>{d.shopName}</Link></div>{movements ? <b>-{d.deliveredPieces} pcs</b> : <Badge tone={pending > 0 ? "danger" : "success"}>{pending > 0 ? (got > 0 ? "Part paid" : "Not paid") : "Paid"}</Badge>}</div>
+              <div className="head"><div className="name"><Link to={`/deliveries/${d.id}`}>{d.shopName}</Link></div>{movements ? <b>-{mixedText(d.deliveredCases, d.deliveredLoosePieces, Number(d.deliveredPieces))}</b> : <Badge tone={pending > 0 ? "danger" : "success"}>{pending > 0 ? (got > 0 ? "Part paid" : "Not paid") : "Paid"}</Badge>}</div>
               <div className="muted small">{d.invoiceNumber}{at ? ` · ${formatDateTime(at)}` : ""}</div>
               {!movements && <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, textAlign: "center" }}>
                 <div><div className="muted small">Bill</div><b>{money(total.toFixed(2))}</b></div><div><div className="muted small">Collected</div><b>{money(got.toFixed(2))}</b></div><div><div className="muted small">Pending</div><b>{money(pending.toFixed(2))}</b></div></div>}

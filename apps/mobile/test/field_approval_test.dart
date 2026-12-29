@@ -87,8 +87,8 @@ void main() {
     expect(kPendingApprovalMessage, 'Your product changes have been submitted for Admin approval. The existing approved product information will remain active until the changes are approved.');
   });
 
-  test('godown card lines: cases (mixed packs) and loose pieces, zeros when empty or missing', () {
-    expect(godownSplitLines({'godownCases': 4120, 'godownLoosePieces': 215}), ['4,120 Cases (mixed packs)', '215 Loose Pieces']);
-    expect(godownSplitLines({}), ['0 Cases (mixed packs)', '0 Loose Pieces']);
+  test('godown card lines: loose pieces then all pieces (cases are the big figure), zeros when empty or missing', () {
+    expect(godownSplitLines({'godownCases': 4120, 'godownLoosePieces': 215}), ['+ 215 Loose Pieces', '0 pieces in all']);
+    expect(godownSplitLines({}), ['+ 0 Loose Pieces', '0 pieces in all']);
   });
 }

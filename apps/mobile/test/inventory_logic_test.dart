@@ -49,14 +49,14 @@ void main() {
     testWidgets('caps at what the godown holds (7 cases = 168 pieces), turns red, and keeps Submit usable only for the capped value', (t) async {
       await t.pumpWidget(const MaterialApp(home: _Harness(168)));
       expect(find.byKey(const Key('qty-available')), findsOneWidget);
-      expect(find.textContaining('Available in godown: 7 cases (168 pieces)'), findsOneWidget);
+      expect(find.textContaining('Available in godown: 7 cases'), findsOneWidget);
       expect(submitEnabled(t), isFalse);
       await enter(t, '7', '');
       expect(submitEnabled(t), isTrue);
       expect(find.byKey(const Key('qty-warning')), findsNothing);
       await enter(t, '8', '');
       expect(find.byKey(const Key('qty-warning')), findsOneWidget);
-      expect(find.textContaining('Only 7 cases (168 pieces) are available in the godown. Requested quantity exceeds available stock.'), findsOneWidget);
+      expect(find.textContaining('Only 7 cases are available in the godown. Requested quantity exceeds available stock.'), findsOneWidget);
       expect((shown(t, 0), shown(t, 1)), (7, 0));
       expect(submitEnabled(t), isTrue);
       await enter(t, '7', '1');
@@ -70,7 +70,7 @@ void main() {
       expect((shown(t, 0), shown(t, 1)), (1, 6));
       expect(find.byKey(const Key('qty-warning')), findsOneWidget);
     });
-    testWidgets('1 case + 456 loose pieces rewrites the fields to 20 cases + 0 (480 pieces)', (t) async {
+    testWidgets('1 case + 456 loose pieces rewrites the fields to 20 cases + 0', (t) async {
       await t.pumpWidget(const MaterialApp(home: _Harness(1000)));
       await enter(t, '1', '456');
       expect((shown(t, 0), shown(t, 1)), (20, 0));
@@ -101,12 +101,12 @@ void main() {
       expect(inTile('tile-physical', '100 cases'), findsOneWidget); expect(inTile('tile-physical', '1,200 pieces'), findsOneWidget);
       expect(inTile('tile-reserved', '0 pieces'), findsOneWidget); expect(find.textContaining('Damaged ('), findsNothing);       // damaged shows only when there is some
       expect(inTile('tile-available', '100 cases'), findsOneWidget); expect(inTile('tile-available', '1,200 pieces'), findsOneWidget);
-      expect(find.text('Alert threshold: 1 case (12 pieces) · Default'), findsOneWidget);
+      expect(find.text('Alert threshold: 1 case · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextField, 'Low-stock threshold (Cases)'), '2');
       await t.enterText(find.widgetWithText(TextField, 'Low-stock threshold (Loose pieces)'), '4');
       await t.pump();
-      expect(find.textContaining('2 cases + 4 pieces (28 pieces)'), findsOneWidget);
+      expect(find.textContaining('2 cases + 4 pieces'), findsOneWidget);
       await t.ensureVisible(find.text('Save alert level')); await t.tap(find.text('Save alert level')); await t.pumpAndSettle();
       final put = server.calls.where((c) => c.method == 'PUT').single;
       expect(put.path, '/inventory/products/p1/low-stock');
@@ -117,7 +117,7 @@ void main() {
       final server = Server({'/inventory/stock': {'items': [stockRow(low: 28)], 'total': 1, 'categories': [], 'summary': {}}, '/inventory/stock/p1': {'godown': [stockRow(low: 28)], 'vehicles': []}});
       await t.pumpWidget(host(const GodownStockScreen(), salesUser.copyWithPerms(['inventory:read']), server));
       await t.pumpAndSettle();
-      expect(find.text('Alert threshold: 2 cases + 4 pieces (28 pieces) · Default'), findsOneWidget);
+      expect(find.text('Alert threshold: 2 cases + 4 pieces · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();
       expect(find.text('Save alert level'), findsNothing);
     });

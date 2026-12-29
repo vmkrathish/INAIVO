@@ -16,6 +16,7 @@ import { DESKTOP_QUERY, useMediaQuery } from "../../lib/useMediaQuery.ts";
 import { PAYMENTS_PAUSED } from "../../lib/features.ts";
 import { PushPrompt } from "./PushPrompt.tsx";
 import { forgetDevice } from "../../lib/web-push.ts";
+import { NotificationBell } from "./NotificationBell.tsx";
 
 interface Item { to?: string; paused?: boolean; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "custreq" | "pwreset" }
 const NAV: { title: string; items: Item[] }[] = [
@@ -111,6 +112,7 @@ export function Layout() {
         <header className="x-header">
           {!desktop && <button ref={burgerRef} className="x-btn ghost sm x-burger" onClick={() => setOpen(o => !o)} aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="main-nav"><Icon name="menu" /></button>}
           <div className="title">{title}</div><div className="spacer" />
+          <NotificationBell />
           <AgencyChip link={user.role !== "SALESMAN" && user.role !== "CUSTOMER"} logo={<AgencyLogoButton fileId={a?.logoFileId} name={a?.displayName ?? "Your agency"} />}>
             <span style={{ minWidth: 0 }}><div className="x-agency-name">{a?.displayName ?? "Your agency"}</div><div className="x-agency-sub">{a?.ownerName ? `Owner: ${a.ownerName}` : "Agency"}</div></span>
           </AgencyChip>

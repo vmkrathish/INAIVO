@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.audit.service import audit
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
-from app.services.inventory import _next, translate
+from app.services.inventory import _next, translate, with_case_size
 from app.services.orders import _customer_id, _vehicle_location
 
 # ---- returns --------------------------------------------------------------------------------------------------------------------------------------------
@@ -31,7 +31,7 @@ def eligible_items(db: Session, order_id: UUID) -> list[dict]:
     rows = [dict(r) for r in db.execute(text(_ELIGIBLE_SQL), {"o": order_id}).mappings()]
     for r in rows:
         r["eligible_pieces"] = max(int(r["delivered_pieces"]) - int(r["returned_pieces"]), 0)
-    return rows
+    return with_case_size(db, rows)
 
 
 def create_return(db: Session, principal: Principal, req) -> dict:
@@ -97,6 +97,7 @@ def get_return(db: Session, principal: Principal, return_id: UUID) -> dict:
                x.outcome, x.posted_at, l.name as location, x.note
         from return_items i join products p on p.id = i.product_id left join return_item_outcomes x on x.return_item_id = i.id left join stock_locations l on l.id = x.stock_location_id
         where i.return_id = :i order by p.name"""), {"i": return_id}).mappings()]
+    with_case_size(db, items)
     if not principal.is_staff:
         for it in items:
             it.pop("location", None)
@@ -194,6 +195,7 @@ def get_closing(db: Session, closing_id: UUID) -> dict:
     items = [dict(r) for r in db.execute(text("""
         select i.id, i.product_id, p.product_code, p.name as product_name, i.expected_pieces, i.actual_pieces, i.variance_pieces, a.adjustment_number, a.status as adjustment_status, a.kind as adjustment_kind
         from vehicle_closing_items i join products p on p.id = i.product_id left join stock_adjustments a on a.id = i.adjustment_id where i.closing_id = :i order by p.name"""), {"i": closing_id}).mappings()]
+    with_case_size(db, items)
     return {**_state(dict(head)), "items": items}
 
 

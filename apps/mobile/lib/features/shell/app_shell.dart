@@ -1,4 +1,5 @@
 import 'agency_logo_preview.dart';
+import 'notifications.dart';
 import '../payments/payments_pause.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -45,6 +46,7 @@ const navGroups = <NavGroup>[
     NavItem('Routes', Icons.route_outlined, path: '/routes', anyOf: ['route:read', 'route:manage']),
     NavItem('Deliveries', Icons.local_shipping_outlined, path: '/deliveries', perm: 'delivery:read', soonFor: deliveryRoles), NavItem('Payments', Icons.account_balance_wallet_outlined, path: '/payments', perm: 'payment:read', soonFor: paymentRoles, paused: kPaymentsPaused), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
     NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read'),
+    NavItem('Sales Report', Icons.show_chart, path: '/reports/sales', perm: 'payment:verify', hideFor: ['SALESMAN', 'CUSTOMER']),
     NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests)]),
   NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined, path: '/inventory/stock', perm: 'inventory:read'), NavItem('Stock Inward', Icons.move_to_inbox_outlined, path: '/inventory/inwards', perm: 'inventory:read'),
     NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Route Dispatches', Icons.alt_route, path: '/dispatches', perm: 'dispatch:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
@@ -62,7 +64,7 @@ final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
   '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/discount-requests': 'Discount Requests', '/password-reset-requests': 'Password reset requests', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
   '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/deliveries': 'Deliveries', '/settings': 'Settings', '/payments': 'Payments', '/dispatches/new': 'Merge bills & dispatch', '/inventory/loads': 'Vehicles & loading', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
-  '/inventory/reports': 'Stock reports', '/my-stock': 'My stock', '/create-bill': 'Create Bill', '/shop': 'Shop', '/sales/new': 'Direct sale', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'New order', '/returns': 'Returns', '/closing': 'Daily closing'};
+  '/inventory/reports': 'Stock reports', '/reports/sales': 'Sales report', '/my-stock': 'My stock', '/line-sale': 'New line bill', '/line-bill': 'Line sale bill', '/create-bill': 'Create Bill', '/shop': 'Shop', '/sales/new': 'Direct sale', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'New order', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.
 final exitAppProvider = Provider<void Function()>((ref) => () { SystemNavigator.pop(); });
@@ -218,7 +220,7 @@ class _Header extends ConsumerWidget {
     final canOpenProfile = !(user?.role == 'SALESMAN' || user?.role == 'CUSTOMER');   // only staff can open the Agency Profile; others just see the branding
     final logoId = agency?['logoFileId'] != null ? '${agency!['logoFileId']}' : null;
     final agencyChip = Container(
-      constraints: BoxConstraints(maxWidth: phone ? 168 : 280), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),
+      constraints: BoxConstraints(maxWidth: phone ? (w < 360 ? 92 : w < 400 ? 124 : 160) : 280), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         // the logo has its own tap target (it opens the preview); the name beside it opens the profile
         Semantics(button: true, label: logoId != null ? 'View $name logo' : '$name: no logo uploaded', excludeSemantics: true, child: InkWell(
@@ -263,6 +265,8 @@ class _Header extends ConsumerWidget {
           if (!showMenu || !phone) const SizedBox(width: 4),
           Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: InaivoColors.ink, letterSpacing: -.1))),
           const SizedBox(width: 8),
+          const NotificationBell(),
+          const SizedBox(width: 2),
           Flexible(flex: 0, child: agencyChip),
           const SizedBox(width: 6),
           account,

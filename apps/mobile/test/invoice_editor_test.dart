@@ -85,7 +85,7 @@ void main() {
     size(t, 420, 3000); final s = server();
     await t.pumpWidget(host(const InvoiceEditorScreen(), adminUser, s)); await t.pumpAndSettle();
     expect(find.text('Coca-Cola Original Taste 1.25 Litre Pet Bottle'), findsOneWidget);                 // nothing typed
-    for (final v in ['Coca-Cola', '12 pieces', '50 cases (600 pieces)', '₹480.00 / case']) { expect(find.text(v), findsOneWidget, reason: v); }
+    for (final v in ['Coca-Cola', '12 pieces', '50 cases', '₹480.00 / case']) { expect(find.text(v), findsOneWidget, reason: v); }
     expect(find.textContaining('omplement'), findsNothing);
     final search = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Search products'));
     await t.enterText(search, 'zzz'); await t.pump(const Duration(milliseconds: 400)); await t.pumpAndSettle();
@@ -111,7 +111,7 @@ void main() {
     expect(t.widget<TextField>(qty).controller!.text, '1'); expect(t.widget<TextField>(find.byKey(const Key('loose-field'))).controller!.text, '');                       // a new line starts at one case
     await enterQty(t, '53');
     expect(t.widget<TextField>(qty).controller!.text, '50');                                                                   // never left above the stock: cut back to exactly the maximum
-    expect(find.text('Adjusted to the maximum available: 50 cases (600 pieces).'), findsOneWidget);
+    expect(find.text('Adjusted to the maximum available: 50 cases.'), findsOneWidget);
     expect(find.text('50 cases = 600 pieces'), findsOneWidget);
     await enterQty(t, '49.11');
     expect(find.text('49 cases + 11 pieces = 599 pieces'), findsOneWidget); expect(find.byKey(const Key('qty-note')), findsNothing);

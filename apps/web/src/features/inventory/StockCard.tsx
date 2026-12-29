@@ -2,7 +2,7 @@ import { memo, type CSSProperties } from "react";
 import { StockRow } from "@inaivo/contracts";
 import { Icon } from "../../components/Icon.tsx";
 import { Button, Thumb } from "../../components/ui.tsx";
-import { casesText, describe as describeQty, piecesText, split } from "../../lib/qty.ts";
+import { casesText, describe as describeQty, piecesText, split, describe } from "../../lib/qty.ts";
 import { locationLabel } from "../../lib/locationName.ts";
 import { StockBadge } from "./shared.tsx";
 import { brandTint } from "../../lib/tag-colors.ts";
@@ -54,9 +54,9 @@ export const StockCard = memo(function StockCard({ r, imageFileId, canEdit, onOp
       </div>
       {(r.damagedPieces > 0 || r.pendingInwardPieces > 0 || r.pendingOutPieces > 0) && (
         <div className="x-sc-notes">
-          {r.damagedPieces > 0 && <span className="x-sc-note dmg"><Icon name="alert" />Damaged (kept apart, not sellable): {piecesText(r.damagedPieces)}</span>}
-          {r.pendingInwardPieces > 0 && <span className="x-sc-note"><Icon name="inbox" />+{piecesText(r.pendingInwardPieces)} awaiting approval</span>}
-          {r.pendingOutPieces > 0 && <span className="x-sc-note"><Icon name="truck" />{piecesText(r.pendingOutPieces)} reserved for loading</span>}
+          {r.damagedPieces > 0 && <span className="x-sc-note dmg"><Icon name="alert" />Damaged (kept apart, not sellable): {describe(r.damagedPieces, per)}</span>}
+          {r.pendingInwardPieces > 0 && <span className="x-sc-note"><Icon name="inbox" />+{describe(r.pendingInwardPieces, per)} awaiting approval</span>}
+          {r.pendingOutPieces > 0 && <span className="x-sc-note"><Icon name="truck" />{describe(r.pendingOutPieces, per)} reserved for loading</span>}
         </div>)}
       <div className="x-sc-foot">
         <span className="x-sc-threshold" data-testid="alert-threshold"><Icon name="alert" /><span className="x-sc-threshold-k">Alert threshold:</span>{" "}<b>{describeQty(r.lowStockAt, per)}</b>{" "}<span className={`x-sc-src ${r.lowStockCustom ? "custom" : "default"}`} data-testid="alert-source">{r.lowStockCustom ? "Custom" : "Default"}</span></span>

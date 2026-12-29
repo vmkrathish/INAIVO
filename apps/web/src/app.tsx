@@ -84,7 +84,7 @@ const MIN_SPLASH_MS = 450;
  *  A temporary network failure or timeout keeps the saved session and offers Retry; only a real "no longer valid" answer clears it and sends the person to sign in. */
 function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; message: string; retry: () => void } {
   const token = useAuth(s => s.accessToken);
-  const [state, setState] = useState<"checking" | "ok" | "offline" | "none">(!token ? "none" : isSessionVerified() ? "ok" : "checking");
+  const [state, setState] = useState<"checking" | "ok" | "offline" | "none">(!token ? "none" : isSessionVerified() || useAuth.getState().user ? "ok" : "checking");
   const [message, setMessage] = useState(NETWORK_MESSAGE);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(a => a + 1), []);
@@ -93,6 +93,8 @@ function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; mes
   useEffect(() => {
     if (!token) { setState(holding.current ? "checking" : "none"); return; }
     if (isSessionVerified()) { setState("ok"); return; }
+    // Already signed in on this device: open now and ask the server behind it. Only a refusal clears the session, which lands on sign-in.
+    if (useAuth.getState().user) { setState("ok"); void checkSession().catch(() => undefined); return; }
     let live = true; const started = Date.now(); setState("checking");
     holding.current = !openingPlayed && startup.openingMs > 0;
     let timer: ReturnType<typeof setTimeout> | undefined;

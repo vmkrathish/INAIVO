@@ -9,6 +9,7 @@ from tests.conftest import osql
 from tests.test_deliveries_phase1 import get, key, two  # noqa: F401  (two is a fixture)
 from tests.test_dispatch import bill, shop, stock_total  # noqa: F401
 from tests.test_invoices import L, agency  # noqa: F401
+from tests.test_discounts_balances import pay
 from tests.test_phase2 import API, H
 
 
@@ -312,3 +313,19 @@ def test_with_payments_still_paused_the_delivery_collection_works_but_office_ver
     c = get(client, world, "office", two["dA"]).json()["collection"]
     assert c["payments"][0]["status"] == "PENDING" and Decimal(c["customerOutstanding"]) == total       # the balance honestly does not move until verification
     assert client.post(f"{API}/invoices/{two['A']['id']}/collections", headers={**H(client, world, "salesman"), "Idempotency-Key": key()}, json={"amount": "1.00", "method": "CASH"}).status_code == 403
+
+
+def test_money_the_office_takes_later_shows_on_the_salesmans_delivered_bill(client, world, mine, payments_open):
+    two = mine; did, inv = two["dA"], two["A"]["id"]; total = total_of(inv)
+    assert complete(client, world, "salesman", did, 0).status_code == 201
+
+    def row():
+        r = client.get(f"{API}/deliveries", params={"stage": "delivered"}, headers=H(client, world, "salesman"))
+        assert r.status_code == 200, r.text
+        return next(x for x in r.json()["items"] if x["id"] == str(did))
+
+    assert Decimal(row()["paidTotal"]) == 0
+    part = (total / 2).quantize(Decimal("0.01"))
+    assert pay(client, world, inv, str(part)).status_code == 201           # recorded by the office, not by the salesman
+    got = row()
+    assert Decimal(got["paidTotal"]) + Decimal(got["collectedPending"]) == part

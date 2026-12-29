@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../inventory/line_sale.dart';
 
 /// Daily closing: the end-of-day count of each vehicle, in plain words with large targets. The server owns every figure.
 ///
@@ -65,6 +67,11 @@ class _ClosingState extends ConsumerState<ClosingScreen> {
         if (submit) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(200, 52)), onPressed: () => _open(const _CountDialog()), icon: const Icon(Icons.inventory_2_outlined), label: const Text('Count my vehicle')),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (review && canDo(ref, 'inventory:read')) Padding(padding: const EdgeInsets.only(bottom: 14), child: Material(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(16),
+          child: ListTile(key: const Key('open-vehicle-day'), leading: const Icon(Icons.calculate_outlined, color: InaivoColors.forest), trailing: const Icon(Icons.chevron_right),
+            title: const Text('Taken vs returned', style: TextStyle(fontWeight: FontWeight.w800)), subtitle: const Text('Value that went out on each vehicle today'),
+            onTap: () => context.go('/closing/vehicle-day')))),
+        if (canDo(ref, 'sale:line') || review) const LineSalesDay(hideWhenEmpty: true, padding: EdgeInsets.only(bottom: 14)),
         ChoiceRow(
             options: review ? const [('ALL', 'All'), ('OPEN', 'To check'), ('REVIEWED', 'Accepted'), ('REJECTED', 'Sent back')] : const [('ALL', 'All'), ('REJECTED', 'Sent back')],
             value: _tab,
@@ -203,8 +210,8 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
         Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
         const SizedBox(height: 8),
         Row(children: [
-          _figure('Should be', whole(i['expectedPieces'])),
-          _figure('Counted', whole(i['actualPieces'])),
+          _figure('Should be', describeQty(n(i['expectedPieces']), (i['casePieces'] as num?)?.toInt())),
+          _figure('Counted', describeQty(n(i['actualPieces']), (i['casePieces'] as num?)?.toInt())),
           Expanded(child: Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8), decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(10)),
               child: Text(tag, textAlign: TextAlign.center, style: TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 14.5)))),
         ]),

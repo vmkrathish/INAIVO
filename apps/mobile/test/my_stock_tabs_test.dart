@@ -22,13 +22,13 @@ void main() {
     });
     await t.pumpWidget(host(const MyStockScreen(), _salesman, server));
     await t.pumpAndSettle();
-    expect(find.text('Extra stock loaded for direct sales'), findsOneWidget);
+    expect(find.text('Available stock'), findsOneWidget);
     expect(server.calls.where((c) => c.path.contains('my-stock/movements')), isEmpty, reason: 'history is fetched only when its tab is opened');
     await t.tap(find.text('Movement history'));
     await t.pumpAndSettle();
-    expect(find.text('+40'), findsOneWidget);
-    expect(find.text('-6'), findsOneWidget);
-    expect(find.text('Extra stock loaded for direct sales'), findsNothing);
+    expect(find.text('+4 cases'), findsOneWidget);   // cases even when the server sends no case size
+    expect(find.text('-6 pieces'), findsOneWidget);
+    expect(find.text('Available stock'), findsNothing);
     expect(server.calls.where((c) => c.path == '/inventory/my-stock/movements').single.queryParameters['offset'], 0);
   });
 

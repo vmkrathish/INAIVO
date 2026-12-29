@@ -10,7 +10,7 @@ import { idem, live, ORD, rupees, useActionKey, useOrdersRefresh } from "./share
 import { CustomerSearch, type PickedCustomer } from "./CustomerSearch.tsx";
 import { useDebounced } from "../inventory/shared.tsx";
 import { fullProductName, packLabel } from "../../lib/pack.ts";
-import { check, describe as describeQty, piecesText, split } from "../../lib/qty.ts";
+import { check, describe as describeQty, piecesText, split, describe } from "../../lib/qty.ts";
 
 interface CartLine { productId: string; name: string; code: string; unitId: string; unitName: string; unitPrice: string | null; qty: number; pieces: number }
 const CART_KEY = "inaivo.cart.v1";
@@ -140,7 +140,7 @@ function ProductRow({ p, sale, onAdd, limit, inCart }: { p: CatalogueItem; sale:
     <div className="x-prod-row">
       <div style={{ minWidth: 0 }}>
         <b>{p.name}</b>{pack && <span className="muted small"> – {pack}</span>}<div className="muted small">{p.productCode}{p.brand ? ` · ${p.brand}` : ""}</div>
-        <div style={{ marginTop: 4 }}>{sale ? <Badge tone={out ? "danger" : "success"}>{out ? "None on vehicle" : `${piecesText(p.onVehiclePieces ?? 0)} on vehicle`}</Badge> : <Badge tone={out ? "danger" : "success"}>{out ? "Out of stock" : "Available"}</Badge>}
+        <div style={{ marginTop: 4 }}>{sale ? <Badge tone={out ? "danger" : "success"}>{out ? "None on vehicle" : `${describe(p.onVehiclePieces ?? 0, p.casePieces)} on vehicle`}</Badge> : <Badge tone={out ? "danger" : "success"}>{out ? "Out of stock" : "Available"}</Badge>}
           {!p.priced && <Badge tone="warn">{sale ? "Price not set" : "Price to be confirmed"}</Badge>}</div>
       </div>
       <div className="x-prod-ctl">

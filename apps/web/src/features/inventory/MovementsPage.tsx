@@ -1,3 +1,4 @@
+import { describe } from "../../lib/qty.ts";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
@@ -41,7 +42,7 @@ export function MovementsPage() {
           <div className="x-table-wrap"><table className="x-table cards" aria-label="Stock movements"><thead><tr><th>When</th><th>Movement</th><th>Product</th><th>Location</th><th className="num">Change</th><th>By</th></tr></thead><tbody>
             {rows.map(m => <tr key={m.id}><td data-label="When" className="muted">{formatDateTime(m.createdAt)}</td><td className="lead">{movementLabel(m.movementType)}</td>
               <td data-label="Product">{m.productName}<div className="muted small">{m.productCode}</div></td><td data-label="Location">{locationLabel(m.location)}</td>
-              <td className="num strong" data-label="Change" style={{ color: m.quantityDeltaPieces < 0 ? "var(--danger, #b3261e)" : "var(--forest, #1f6f43)" }}>{m.quantityDeltaPieces > 0 ? "+" : ""}{m.quantityDeltaPieces.toLocaleString("en-IN")}</td><td data-label="By">{m.createdByName}</td></tr>)}
+              <td className="num strong" data-label="Change" style={{ color: m.quantityDeltaPieces < 0 ? "var(--danger, #b3261e)" : "var(--forest, #1f6f43)" }}>{m.quantityDeltaPieces > 0 ? "+" : "-"}{describe(Math.abs(m.quantityDeltaPieces), m.casePieces)}</td><td data-label="By">{m.createdByName}</td></tr>)}
           </tbody></table></div>)}
         {q.data && <Pager offset={offset} limit={LIMIT} total={q.data.total} onPage={setOffset} />}
       </Card>

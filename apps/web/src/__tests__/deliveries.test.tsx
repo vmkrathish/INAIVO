@@ -160,7 +160,7 @@ describe("Recording an outcome", () => {
     as(SALES); serve(); mount(<DeliveryDetailPage />, "/deliveries/" + id(50));
     const a = await screen.findByTestId("attempt");
     expect(a.textContent).toContain("Attempt 1"); expect(a.textContent).toContain("Partly delivered"); expect(a.textContent).toContain("Biscuit: 9 delivered");
-    expect(screen.getByText("Still to deliver").nextSibling?.textContent).toBe("15 pcs");
+    expect(screen.getByText("Still to deliver").nextSibling?.textContent).toBe("15 pieces");
   });
 });
 
@@ -247,7 +247,7 @@ describe("Audit rules", () => {
     expect(await screen.findByText(/Closed by the office as not delivered/)).toBeTruthy();
     expect(screen.getAllByText("Closed - not delivered").length).toBeGreaterThan(0);
     expect(screen.getByText("Closed, not delivered")).toBeTruthy();
-    expect(screen.getByText("Returned at the door").nextSibling?.textContent).toBe("0 pcs");
+    expect(screen.getByText("Returned at the door").nextSibling?.textContent).toBe("0 pieces");
   });
 });
 

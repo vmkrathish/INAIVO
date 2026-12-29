@@ -135,12 +135,12 @@ class _DeliveriesState extends ConsumerState<DeliveriesScreen> {
               Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(s(d['deliveryNumber']), style: const TextStyle(fontWeight: FontWeight.w700)), Text(s(d['invoiceNumber'], '—'), style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted))]),
               Text(s(d['shopName']), overflow: TextOverflow.ellipsis), dispatch, if (staff) Text(s(d['salesmanName'], '—'), overflow: TextOverflow.ellipsis),
               Text(d['invoiceTotal'] == null ? '—' : money(d['invoiceTotal'])), _payCell(d),
-              Text('${n(d['deliveredPieces'])} / ${n(d['totalPieces'])} pcs'), Text('${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}'), deliveryState(d),
+              Text('${mixedText(d['deliveredCases'], d['deliveredLoosePieces'], d['deliveredPieces'])} of ${mixedText(d['totalCases'], d['totalLoosePieces'], d['totalPieces'])}'), Text('${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}'), deliveryState(d),
             ], narrow: RecordCard(
               title: '${s(d['deliveryNumber'])} · ${s(d['shopName'])}', subtitle: '${s(d['invoiceNumber'], '—')}${waiting ? ' · Waiting for a dispatch' : ' · ${d['dispatchNumber']}'}',
               trailing: StatusChip(deliveryStatusLabel['${d['status']}'] ?? titleCase('${d['status']}'), tone: deliveryTone('${d['status']}')),
               chips: [if (d['reviewRequired'] == true) const StatusChip('Needs review', tone: Tone.bad)],
-              lines: ['${n(d['deliveredPieces'])} of ${n(d['totalPieces'])} pcs delivered · attempt ${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}',
+              lines: ['${mixedText(d['deliveredCases'], d['deliveredLoosePieces'], d['deliveredPieces'])} delivered of ${mixedText(d['totalCases'], d['totalLoosePieces'], d['totalPieces'])} · attempt ${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}',
                 if (d['invoiceTotal'] != null) 'Invoice ${money(d['invoiceTotal'])} · ${_payText(d)}',
                 if (d['phone'] != null && '${d['phone']}'.isNotEmpty) 'Phone ${d['phone']}',
                 if (staff && d['salesmanName'] != null) 'Salesman ${d['salesmanName']}'],
@@ -219,9 +219,9 @@ class _DeliveryDetailState extends ConsumerState<DeliveryDetailScreen> {
         ])),
         const SizedBox(height: 12),
         SectionCard(title: 'Progress', child: Column(children: [
-          _kv('Ordered', '${n(d['totalPieces'])} pcs'), _kv('Delivered', '${n(d['deliveredPieces'])} pcs'), _kv('Returned at the door', '${n(d['returnedPieces'])} pcs'),
-          if (n(d['closedUndeliveredPieces']) > 0) _kv('Closed, not delivered', '${n(d['closedUndeliveredPieces'])} pcs'),
-          _kv('Still to deliver', '${n(d['outstandingPieces'])} pcs'), _kv('Attempts', '${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}'),
+          _kv('Ordered', mixedText(d['totalCases'], d['totalLoosePieces'], d['totalPieces'])), _kv('Delivered', mixedText(d['deliveredCases'], d['deliveredLoosePieces'], d['deliveredPieces'])), _kv('Returned at the door', _ofItems(d, 'returnedQuantityPieces', 'returnedPieces')),
+          if (n(d['closedUndeliveredPieces']) > 0) _kv('Closed, not delivered', _ofItems(d, 'closedUndeliveredQuantityPieces', 'closedUndeliveredPieces')),
+          _kv('Still to deliver', _ofItems(d, 'outstandingPieces', 'outstandingPieces')), _kv('Attempts', '${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}'),
           if (staff) _kv('Reminders', reminders.isEmpty ? 'None yet' : reminders.map((r) => '#${r['sequence']} ${reminderLabel['${r['status']}'] ?? r['status']}').join(' · ')),
         ])),
         if (d['collection'] is Map) ...[const SizedBox(height: 12), _MoneyCard(Map<String, dynamic>.from(d['collection'] as Map))],
@@ -229,8 +229,8 @@ class _DeliveryDetailState extends ConsumerState<DeliveryDetailScreen> {
         SectionCard(title: 'Items', child: Column(children: [
           for (final i in items) Padding(padding: const EdgeInsets.only(bottom: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(s(i['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
-            if (i['unitPrice'] != null) Text('${n(i['quantityPieces'])} pcs × ${money(i['unitPrice'])}${i['lineTotal'] != null ? ' = ${money(i['lineTotal'])}' : ''}', key: Key('line-${i['id']}')),
-            Text('Ordered ${n(i['quantityPieces'])} · delivered ${n(i['deliveredQuantityPieces'])} · returned ${n(i['returnedQuantityPieces'])}${n(i['closedUndeliveredQuantityPieces']) > 0 ? ' · closed ${n(i['closedUndeliveredQuantityPieces'])}' : ''} · outstanding ${n(i['outstandingPieces'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+            if (i['unitPrice'] != null) Text('${describeQty(n(i['quantityPieces']), (i['piecesPerCase'] as num?)?.toInt())} × ${money(i['unitPrice'])}${i['lineTotal'] != null ? ' = ${money(i['lineTotal'])}' : ''}', key: Key('line-${i['id']}')),
+            Text('Ordered ${describeQty(n(i['quantityPieces']), (i['piecesPerCase'] as num?)?.toInt())} · delivered ${describeQty(n(i['deliveredQuantityPieces']), (i['piecesPerCase'] as num?)?.toInt())} · returned ${describeQty(n(i['returnedQuantityPieces']), (i['piecesPerCase'] as num?)?.toInt())}${n(i['closedUndeliveredQuantityPieces']) > 0 ? ' · closed ${n(i['closedUndeliveredQuantityPieces'])}' : ''} · outstanding ${n(i['outstandingPieces'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
           ])),
           if (d['invoiceTotal'] != null) _kv('Invoice total', money(d['invoiceTotal'])),
         ])),
@@ -318,7 +318,7 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
     if (_outcome == 'PARTIAL') ...[
       const Text('Enter the pieces delivered and, if goods came back, the pieces returned. Anything left stays outstanding for another attempt.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
       for (final i in _lines) Padding(padding: const EdgeInsets.only(top: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${s(i['name'])} · ${n(i['outstandingPieces'])} pcs outstanding${_cap(i) < n(i['outstandingPieces']) ? ' · ${_cap(i)} can be delivered' : ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+        Text('${s(i['name'])} · ${describeQty(n(i['outstandingPieces']), (i['piecesPerCase'] as num?)?.toInt())} outstanding${_cap(i) < n(i['outstandingPieces']) ? ' · ${_cap(i)} can be delivered' : ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
         Row(children: [
           Expanded(child: TextField(key: Key('delivered-${i['id']}'), controller: _c(_delivered, '${i['id']}'), keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], onChanged: (_) => setState(() {}), decoration: deco('Delivered'))),
           const SizedBox(width: 10),
@@ -408,4 +408,11 @@ class _MoneyCard extends StatelessWidget {
       ],
     ]));
   }
+}
+
+/// A header figure, cases first. The case split comes from the lines, each by its own case size; the total is the server's.
+String _ofItems(Map d, String itemKey, String totalKey) {
+  final total = n(d[totalKey]);
+  final q = mixedSplit([for (final i in rows(d['items'])) (n(i[itemKey]), (i['piecesPerCase'] as num?)?.toInt())]);
+  return q.total == total ? mixedText(q.cases, q.loose, total) : mixedText(0, 0, total);
 }

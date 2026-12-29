@@ -245,7 +245,7 @@ class DeliveredList extends ConsumerWidget {
           return RecordCard(
             title: s(d['shopName']),
             subtitle: '${s(d['invoiceNumber'], '')} · ${dateText(d['deliveredAt'] ?? d['closedAt'], time: true)}',
-            trailing: Text('-${n(d['deliveredPieces'])} pcs', style: const TextStyle(fontWeight: FontWeight.w700)),
+            trailing: Text('-${mixedText(d['deliveredCases'], d['deliveredLoosePieces'], d['deliveredPieces'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
             onTap: () => context.push('/deliveries/${d['id']}'),
           );
         },

@@ -62,7 +62,7 @@ void main() {
     testWidgets('a product without its own level shows "Default" and the default in cases, with no Use default button', (t) async {
       size(t, 420, 2400);
       await t.pumpWidget(host(const GodownStockScreen(), adminUser, _stock(_row(low: 144), defaultCases: 12))); await t.pumpAndSettle();
-      expect(find.textContaining('Alert threshold: 12 cases (144 pieces) · Default'), findsOneWidget);
+      expect(find.textContaining('Alert threshold: 12 cases · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola 1.25L')); await t.pumpAndSettle();
       expect(find.textContaining('Using the default of 12 cases = 144 pieces for this product (12 per case)'), findsOneWidget);
       expect(find.byKey(const Key('use-default')), findsNothing);

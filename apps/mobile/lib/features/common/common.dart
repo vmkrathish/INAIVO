@@ -9,6 +9,7 @@ import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import 'qty.dart';
+export 'qty.dart';
 
 typedef Json = Map<String, dynamic>;
 

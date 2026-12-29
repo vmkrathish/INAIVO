@@ -1,8 +1,9 @@
 import 'dart:ui' show PointerDeviceKind;
+import '../catalogue/product_filters.dart';
 import 'package:flutter/physics.dart' show Simulation;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../invoices/product_carousel.dart' show wholeOrderCatalogue;
+import '../invoices/product_carousel.dart' show ProductCarousel, orderCatalogueProvider, wholeOrderCatalogue;
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../design/tokens.g.dart';
@@ -35,7 +36,7 @@ class _Sel { Json product; final TextEditingController cases = TextEditingContro
 
 class _ShopState extends ConsumerState<ShopScreen> {
   String? _customer; Json? _picked, _done;
-  String _q = ''; final _notes = TextEditingController(); String? _error; bool _busy = false; String _key = newKey();
+  String _q = ''; ProductFilters _filters = ProductFilters.none; final _notes = TextEditingController(); String? _error; bool _busy = false; String _key = newKey();
   final _sel = <String, _Sel>{};   // insertion order = the order the person selected them
   String? _notice; String _quoteSig = ''; Json? _quote; final _reviewKey = GlobalKey();
   Json? _draft; String _dkey = newKey(); List<Json> _drafts = const []; bool _draftBusy = false;   // the ORDER draft being edited (id, rev) and the creator's saved drafts
@@ -191,6 +192,7 @@ class _ShopState extends ConsumerState<ShopScreen> {
   Future<void> _reloadStock() async {
     try {
       final byId = {for (final p in await wholeOrderCatalogue(ref.read(apiProvider))) '${p['productId']}': p};
+      if (mounted && widget.forCustomer) ref.invalidate(orderCatalogueProvider);
       if (mounted) setState(() { for (final e in _sel.entries) { e.value.product = byId[e.key] ?? e.value.product; } _stockRead++; });
     } catch (_) {/* the server's message is still shown */}
   }
@@ -232,9 +234,12 @@ class _ShopState extends ConsumerState<ShopScreen> {
       SectionCard(title: 'Select products', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(_sel.isEmpty ? 'Choose as many products as you need, then enter quantities.' : '${_sel.length} selected. Choose more, or enter quantities below.', key: const Key('select-hint'), style: const TextStyle(color: InaivoColors.inkMuted)),
         const SizedBox(height: 8),
-        SearchField(hint: 'Search by product name, code or brand', onChanged: (v) => setState(() => _q = v)), const SizedBox(height: 12),
-        // Create Bill loads the whole catalogue once and filters it here; the customer's Shop searches on the server.
-        _Catalogue(key: ValueKey('${fc ? 'all' : _q}#$_stockRead'), search: fc ? '' : _q, filter: fc ? _q.trim().toLowerCase() : '', selected: _sel.keys.toSet(), onToggle: _toggle, selectOnce: fc),
+        // Create Bill uses the same product cards as Edit order (whole catalogue, searched and filtered on the device); the customer's Shop searches on the server.
+        if (fc) ProductCarousel(source: orderCatalogueProvider, selectOnce: true, isSelected: _sel.containsKey, onSelect: (h) { _toggle(h['raw'] as Map<String, dynamic>); return null; })
+        else ...[
+          SearchField(hint: 'Search by product name, code or brand', onChanged: (v) => setState(() => _q = v)), const SizedBox(height: 8),
+          _Catalogue(key: ValueKey('$_q#$_stockRead'), search: _q, filters: _filters, onFilters: (f) => setState(() => _filters = f), selected: _sel.keys.toSet(), onToggle: _toggle),
+        ],
       ])),
       const SizedBox(height: 16),
       SectionCard(title: 'Quantities', child: _sel.isEmpty
@@ -291,33 +296,33 @@ class _CartRow extends StatelessWidget {
 }
 
 class _Catalogue extends ConsumerStatefulWidget {
-  final String search, filter; final Set<String> selected; final void Function(Json product) onToggle; /// Create Bill: the whole catalogue, and a card that adds its product once (quantities are changed only in Quantities).
-  final bool selectOnce;
-  const _Catalogue({super.key, required this.search, required this.filter, required this.selected, required this.onToggle, this.selectOnce = false});
+  final String search; final ProductFilters filters; final ValueChanged<ProductFilters> onFilters; final Set<String> selected; final void Function(Json product) onToggle;
+  const _Catalogue({super.key, required this.search, required this.filters, required this.onFilters, required this.selected, required this.onToggle});
   @override ConsumerState<_Catalogue> createState() => _CatalogueState();
 }
 class _CatalogueState extends ConsumerState<_Catalogue> {
   final _scroll = ScrollController();
   @override void dispose() { _scroll.dispose(); super.dispose(); }
   late Future<List<Json>> _f = _go();
-  Future<List<Json>> _go() => widget.selectOnce ? wholeOrderCatalogue(ref.read(apiProvider)) : ref.read(apiProvider).list('/orders/catalogue', query: {'search': widget.search, 'inStockOnly': 'false'});
+  Future<List<Json>> _go() => ref.read(apiProvider).list('/orders/catalogue', query: {'search': widget.search, 'inStockOnly': 'false'});
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _go(); }));
     if (!snap.hasData) return const LoadingPanel();
     if (snap.data!.isEmpty) return const EmptyState(title: 'No products found', icon: Icons.search_off);
-    final items = [for (final p in snap.data!) if (widget.filter.isEmpty || [p['name'], p['productCode'], p['brand']].any((v) => '${v ?? ''}'.toLowerCase().contains(widget.filter))) p];
-    if (items.isEmpty) return const EmptyState(title: 'No products found', icon: Icons.search_off);
+    final items = filterProducts(snap.data!, widget.filters);
+    final bar = QuickFilters(products: snap.data!, value: widget.filters, onChanged: widget.onFilters);
+    if (items.isEmpty) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [bar, const EmptyState(title: 'No products found', icon: Icons.search_off)]);
     // One row that scrolls sideways (touch, trackpad and mouse drag), snapping to cards without blocking free scrolling.
-    return LayoutBuilder(builder: (c, box) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [bar, LayoutBuilder(builder: (c, box) {
       final cardW = box.maxWidth < 600 ? (box.maxWidth * 0.72).clamp(200.0, 250.0) : 240.0, extent = cardW + 12;
       return ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus}),
-        child: SizedBox(height: widget.selectOnce ? 440 : 419, child: Scrollbar(controller: _scroll, child: ListView.separated(
+        child: SizedBox(height: 419, child: Scrollbar(controller: _scroll, child: ListView.separated(
           key: const Key('product-scroller'), controller: _scroll, scrollDirection: Axis.horizontal, physics: _SnapPhysics(extent), padding: const EdgeInsets.only(bottom: 14),
           itemCount: items.length, separatorBuilder: (_, __) => const SizedBox(width: 12),
-          itemBuilder: (c, i) { final p = items[i]; return SizedBox(width: cardW, child: ProductPickCard(key: ValueKey('${p['productId']}'), p: p, selected: widget.selected.contains('${p['productId']}'), onToggle: () => widget.onToggle(p), selectOnce: widget.selectOnce)); }))));
-    });
+          itemBuilder: (c, i) { final p = items[i]; return SizedBox(width: cardW, child: ProductPickCard(key: ValueKey('${p['productId']}'), p: p, selected: widget.selected.contains('${p['productId']}'), onToggle: () => widget.onToggle(p))); }))));
+    })]);
   });
 }
 
@@ -340,7 +345,7 @@ String stockText(int pieces, int? per) {
   String n(int x) => x.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
   if (per == null || per <= 0) return '${n(pieces)} pieces';
   final c = pieces ~/ per, r = pieces % per;
-  return '${n(c)} ${c == 1 ? 'case' : 'cases'}${r > 0 ? ' + ${n(r)} ${r == 1 ? 'piece' : 'pieces'}' : ''} (${n(pieces)} pieces)';
+  return '${n(c)} ${c == 1 ? 'case' : 'cases'}${r > 0 ? ' + ${n(r)} ${r == 1 ? 'piece' : 'pieces'}' : ''}';
 }
 
 /// One product in the catalogue: picture, name, code, approved price per case, pieces per case, availability and a Select toggle. Selecting never asks for a quantity.
@@ -366,7 +371,7 @@ class ProductPickCard extends StatelessWidget {
         const SizedBox(height: 4),
         Text(price != null ? '${selectOnce ? 'Retail price per case' : 'Approved case price'}: ${money(price)}' : 'Price to be confirmed', maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
         if (stock != null) Text('Available to order: $stock', key: Key('card-stock-$id'), maxLines: 2, style: const TextStyle(fontSize: 12)),
-        if (p['godownPhysicalPieces'] != null) Text('In godown: ${stockText((p['godownPhysicalPieces'] as num).toInt(), per)} · Reserved: ${p['godownReservedPieces'] ?? 0} pieces', key: Key('card-godown-$id'), maxLines: 2, style: const TextStyle(fontSize: 11, color: InaivoColors.inkMuted)),
+        if (p['godownPhysicalPieces'] != null) Text('In godown: ${stockText((p['godownPhysicalPieces'] as num).toInt(), per)} · Reserved: ${stockText(((p['godownReservedPieces'] ?? 0) as num).toInt(), per)}', key: Key('card-godown-$id'), maxLines: 2, style: const TextStyle(fontSize: 11, color: InaivoColors.inkMuted)),
         if (p['availability'] != null) ...[const SizedBox(height: 4), Align(alignment: Alignment.centerLeft, child: out ? const StatusChip('Out of stock', tone: Tone.bad) : const StatusChip('Available', tone: Tone.good))],  // staff see the stock line only; the badge is the customer's availability
         const SizedBox(height: 8),
         if (selectOnce) SelectButton(key: Key('select-$id'), selected: selected, onSelect: onToggle, unavailable: out ? 'Out of stock' : p['priced'] == false ? 'No price yet' : null)

@@ -90,7 +90,7 @@ class _QtyFieldsState extends State<QtyFields> {
       ]),
       if (widget.extra.isNotEmpty && !widget.extraInline) ...[const SizedBox(height: 10), ...widget.extra],
       if (!widget.hideSummary) Padding(padding: const EdgeInsets.only(top: 6), child: Text(
-        '${per != null ? '$per ${per == 1 ? 'piece' : 'pieces'} / case' : 'No case size: loose pieces only'}${total > 0 ? ' · Total ${piecesText(total)}${per != null && per > 1 ? ' = ${describeQty(total, per).replaceAll(RegExp(r' \(.*\)$'), '')}' : ''}' : ''}${avail != null && _warn == null ? ' · up to ${describeQty(avail < 0 ? 0 : avail, per)} available' : ''}',
+        '${per != null ? '$per ${per == 1 ? 'piece' : 'pieces'} / case' : 'No case size: loose pieces only'}${total > 0 ? ' · Total ${describeQty(total, per)}' : ''}${avail != null && _warn == null ? ' · up to ${describeQty(avail < 0 ? 0 : avail, per)} available' : ''}',
         key: const Key('qty-summary'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       if (_bad != null) Padding(padding: const EdgeInsets.only(top: 6), child: Semantics(liveRegion: true, child: Text(_bad!, key: const Key('qty-invalid'), style: const TextStyle(color: InaivoColors.brick, fontSize: 12.5, fontWeight: FontWeight.w600)))),
       if (_warn != null) Padding(padding: const EdgeInsets.only(top: 6), child: Semantics(liveRegion: true, child: Text(_warn!, key: const Key('qty-warning'), style: const TextStyle(color: InaivoColors.brick, fontSize: 12.5, fontWeight: FontWeight.w600)))),

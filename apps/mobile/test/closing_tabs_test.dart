@@ -23,7 +23,7 @@ void main() {
   testWidgets('tapping a closing on a phone opens its details with no layout error, and Accept sends the review', (t) async {
     size(t, 360, 740);
     const head = {'id': 'k1', 'closingNumber': 'CLS-1', 'closingDate': '2026-12-21', 'vehicleName': 'Auto', 'registrationNumber': 'TN1', 'salesmanName': 'Sara', 'status': 'SUBMITTED', 'stage': 'AWAITING_REVIEW', 'varianceLines': 1, 'variancePieces': 5, 'submittedAt': '2026-12-21T10:00:00Z', 'reviewNote': null};
-    final server = Server({'/closings': {'items': [head], 'total': 1}, '/closings/k1': {...head, 'items': [
+    final server = Server({'/line-sales': {'sales': <dynamic>[], 'products': <dynamic>[], 'totals': <String, dynamic>{}}, '/closings': {'items': [head], 'total': 1}, '/closings/k1': {...head, 'items': [
       {'productId': 'p1', 'productName': 'Water 1L', 'expectedPieces': 10, 'actualPieces': 15, 'variancePieces': 5, 'adjustmentNumber': null},
       {'productId': 'p2', 'productName': 'Water 2L', 'expectedPieces': 9, 'actualPieces': 9, 'variancePieces': 0, 'adjustmentNumber': null}]},
       'POST /closings/k1/review': {...head, 'status': 'REVIEWED'}});

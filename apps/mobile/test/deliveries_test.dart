@@ -38,7 +38,7 @@ void main() {
     size(t, 420, 3000);
     await t.pumpWidget(host(const DeliveriesScreen(), salesman, srv(dl()))); await t.pumpAndSettle();
     expect(find.text('My deliveries'), findsWidgets); expect(find.textContaining('Needs review'), findsNothing); expect(find.text('Run reminder check'), findsNothing);
-    expect(find.textContaining('Salesman Ravi'), findsNothing); expect(find.textContaining('0 of 24 pcs delivered'), findsOneWidget); expect(find.byType(ChoiceRow), findsOneWidget);
+    expect(find.textContaining('Salesman Ravi'), findsNothing); expect(find.textContaining('0 pieces delivered of 24 pieces'), findsOneWidget); expect(find.byType(ChoiceRow), findsOneWidget);
   });
   testWidgets('empty list explains itself', (t) async {
     size(t, 420, 3000);
@@ -94,7 +94,7 @@ void main() {
       'dispatchNumber': 'DSP-1', 'recordedByName': 'Ravi', 'lines': [{'itemId': 'it1', 'deliveredPieces': 9, 'returnedPieces': 0, 'stockPosted': false}]}]);
     await t.pumpWidget(host(const DeliveryDetailScreen(id: 'd1'), salesman, srv(d))); await t.pumpAndSettle();
     expect(find.byKey(const Key('attempt-1')), findsOneWidget); expect(find.textContaining('Attempt 1 · Partly delivered'), findsOneWidget); expect(find.text('Biscuit: 9 delivered'), findsOneWidget);
-    expect(find.text('15 pcs'), findsOneWidget);
+    expect(find.text('15 pieces'), findsOneWidget);
   });
   testWidgets('after the last attempt a salesman cannot record; the office decides with a note', (t) async {
     size(t, 420, 4000); final d = dl(status: 'FAILED', used: 3, review: true);

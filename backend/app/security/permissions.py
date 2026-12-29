@@ -32,7 +32,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     # only, stock leaves his vehicle once, through sale_post) is a separate permission that no role holds unless the owner switches it on (see permissions_for) and raises customer / location requests that the office reviews. He sees only his own vehicle's stock. "catalogue:read" gives him the price-free product master.
     Role.SALESMAN: frozenset({"agency:read", "route:read", "catalogue:read", "file:upload:evidence", "file:upload:avatar", "stock:mine", "user:read:customer",
                          "order:read", "order:create", "sale:read", "sale:view", "closing:read", "closing:submit",
-                         "request:customer:create", "invoice:read", "invoice:share", "dispatch:read",
+                         "sale:line", "request:customer:create", "invoice:read", "invoice:share", "dispatch:read",
                          "payment:read", "payment:collect", "delivery:read", "delivery:record"}),
     Role.CUSTOMER: frozenset({"agency:read", "catalogue:read", "file:upload:evidence", "file:upload:avatar",
                               "order:read", "order:place", "order:cancel", "return:read", "return:request", "invoice:read", "invoice:share", "payment:read"}),

@@ -1,3 +1,4 @@
+import { mixedText, describe } from "../../lib/qty.ts";
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -8,7 +9,6 @@ import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { money } from "../../lib/format.ts";
 import { Banner, Card, EmptyState, ErrorState, LinkButton, PageHeader, PageLoader } from "../../components/ui.tsx";
-import { NotificationsCard } from "./NotificationsCard.tsx";
 import { ResetCount } from "../auth/PasswordResetRequestsPage.tsx";
 import { OfficeDashboard, SalesmanDashboard } from "./RoleDashboards.tsx";
 import { CustomerDashboard } from "./CustomerDashboard.tsx";
@@ -31,6 +31,7 @@ const share = (part: number, whole: number) => { if (whole <= 0) return ""; cons
 function AdminDashboard() {
   const user = useAuth(s => s.user)!, can = useCan();
   const [route, setRoute] = useState("");
+  const [period, setPeriod] = useState<"today" | "overall">("today");
   const q = useQuery({ queryKey: ["dashboard", route], queryFn: () => api(route ? `/dashboard?routeId=${route}` : "/dashboard", {}, Dashboard), enabled: can("dashboard:read"), refetchInterval: 60_000, placeholderData: keepPreviousData });   // the page (and the route selector) stays put while another route loads
   const routes = useQuery({ queryKey: ["routes", "active"], queryFn: () => api("/routes", {}, z.array(RouteRow)), enabled: can("dashboard:read"), retry: false, staleTime: 60_000 });
   const first = user.fullName.split(" ")[0];
@@ -48,39 +49,41 @@ function AdminDashboard() {
   const c = counts.data, outstanding = route ? undefined : owed.data?.summary.totalOutstanding, sales = d.sales, ap = d.approvals;
   const custWaiting = c?.customerRequestsPending ?? 0;
   const waiting = ap.total + custWaiting;
-  const maxMoney = Math.max(num(sales.invoicedTotal), num(sales.collectedTotal), num(outstanding), 1);
   return (
     <>
       <DashHero kicker="Administrator" title={`${greeting()}, ${first}`} actions={actions}>
-        {`${d.people.customers.toLocaleString("en-IN")} active customers · ${pcs(d.stock.godownPieces)} pieces in the godown · ${waiting === 0 ? "nothing is waiting for you" : `${waiting} ${waiting === 1 ? "item is" : "items are"} waiting`}.`}
+        {`${d.people.customers.toLocaleString("en-IN")} active customers · ${mixedText(d.stock.godownCases, d.stock.godownLoosePieces, d.stock.godownPieces)} in the godown · ${waiting === 0 ? "nothing is waiting for you" : `${waiting} ${waiting === 1 ? "item is" : "items are"} waiting`}.`}
       </DashHero>
       {(resets.data?.pending ?? 0) > 0 && <Banner tone="warn"><b>{resets.data!.pending} password reset {resets.data!.pending === 1 ? "request is" : "requests are"} waiting.</b> <Link to="/password-reset-requests">Review them now</Link></Banner>}
       {ap.total > 0 && can("product:approve") && <Banner tone="warn"><b>{ap.total} {ap.total === 1 ? "item is" : "items are"} waiting for approval.</b> <Link to="/approvals">Review them now</Link></Banner>}
-      <div className="d-gap"><NotificationsCard /></div>
 
       {(routes.data ?? []).length > 0 && <div className="d-gap" data-testid="dashboard-route-filter"><label className="small muted">Route{" "}
         <select aria-label="Dashboard route" value={route} onChange={e => setRoute(e.target.value)}>
           <option value="">All routes</option>{(routes.data ?? []).filter(r => r.active !== false).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select></label>{route && <span className="small muted"> Customers, orders, invoices and payments are for shops on {d.route?.name ?? "this route"}. Stock and approvals are company-wide.</span>}</div>}
-      <div className="d-gap"><DashSection title="Sales and collections" sub={route ? `All time, for shops on ${d.route?.name ?? "this route"}` : "All time, from recorded orders, issued invoices and confirmed payments"} testId="sales-section">
+      <div className="d-gap"><DashSection title="Sales and collections" sub={route ? `Today and all time, for shops on ${d.route?.name ?? "this route"}` : "From recorded orders, issued invoices and confirmed payments"} testId="sales-section">
         {!sales.hasData ? <DashEmpty icon="trend" title="No sales recorded yet">Orders, invoices and payments will be summarised here as soon as they exist. Nothing is estimated.</DashEmpty> : (
-          <div className="d-fin">
-            <div className="d-fin-lead">
-              <div className="d-fin-primary"><span>Invoiced (issued invoices)</span><b>{money(sales.invoicedTotal)}</b></div>
-              <RankBars tone="green" max={maxMoney} rows={[
-                { label: "Issued invoices", value: num(sales.invoicedTotal), display: money(sales.invoicedTotal), tone: "green" },
-                { label: "Payments collected", value: num(sales.collectedTotal), display: money(sales.collectedTotal), tone: "green" },
-                ...(outstanding != null ? [{ label: "Outstanding (all customers)", value: num(outstanding), display: money(outstanding), tone: "red" as const }] : []),
-              ]} />
-              <p className="d-fin-scale">Each total is drawn on the same scale for comparison. Outstanding is the balance customers owe today across all customers; it is not invoiced minus collected.</p>
+          <div>
+            <div className="d-period" role="group" aria-label="Period">
+              {(["today", "overall"] as const).map(p => <button key={p} type="button" aria-pressed={period === p} onClick={() => setPeriod(p)}>{p === "today" ? "Today" : "Overall"}</button>)}
             </div>
-            <div className="d-fin-side">
-              <KpiCard label="Collected" value={money(sales.collectedTotal)} icon="check" tone="green" hint="Confirmed payments received" />
-              {outstanding != null && <KpiCard label="Outstanding balances" value={money(outstanding)} icon="rupee" tone={num(outstanding) > 0 ? "red" : "slate"} to={can("user:read:customer") ? "/customers" : undefined} hint="Owed by customers on issued invoices" />}
-              <KpiCard label="Orders" value={sales.orders.toLocaleString("en-IN")} icon="cart" tone="teal" to={can("order:read") ? "/orders" : undefined} hint="Not cancelled" />
-              <KpiCard label="Payments received" value={sales.payments.toLocaleString("en-IN")} icon="wallet" tone="green" hint="Confirmed payments" />
-            </div>
-            {(sales.draftCount ?? 0) > 0 && <p className="d-fin-note muted small" data-testid="draft-note">Not counted: {sales.draftCount} draft {sales.draftCount === 1 ? "invoice" : "invoices"} worth {money(sales.draftTotal)}.</p>}
+            {period === "today" ? (sales.today ? (
+              <div className="d-period-grid" data-testid="sales-today">
+                <KpiCard label="Sales today" value={money(sales.today.invoicedTotal)} icon="trend" tone="green" hint={`${sales.today.invoices} ${sales.today.invoices === 1 ? "bill" : "bills"} issued today`} />
+                <KpiCard label="Collected today" value={money(sales.today.collectedTotal)} icon="check" tone="green" hint="Confirmed payments today" />
+                <KpiCard label="Payments received today" value={sales.today.payments.toLocaleString("en-IN")} icon="wallet" tone="green" to={can("payment:read") ? "/payments" : undefined} hint="Number of payments" />
+                <KpiCard label="Orders today" value={sales.today.orders.toLocaleString("en-IN")} icon="cart" tone="teal" to={can("order:read") ? "/orders" : undefined} hint="Placed today" />
+              </div>) : <p className="muted" data-testid="sales-today-wait">Today's figures will appear after the server is updated.</p>) : (
+              <div data-testid="sales-overall">
+                <div className="d-period-grid">
+                  {outstanding != null && <KpiCard label="Outstanding balances" value={money(outstanding)} icon="rupee" tone={num(outstanding) > 0 ? "red" : "slate"} to={can("user:read:customer") ? "/customers" : undefined} hint="Owed by customers from the start until now; not invoiced minus collected" />}
+                  <KpiCard label="Pending orders" value={sales.openOrders ? sales.openOrders.total.toLocaleString("en-IN") : "—"} icon="cart" tone="teal" to={can("order:read") ? "/orders" : undefined}
+                    hint={sales.openOrders ? `${sales.openOrders.waitingApproval} not approved · ${sales.openOrders.notDelivered} not delivered` : "Appears after the server is updated"} />
+                  <KpiCard label="Invoiced (issued invoices)" value={money(sales.invoicedTotal)} icon="trend" tone="green" hint="All issued invoices" />
+                  <KpiCard label="Collected" value={money(sales.collectedTotal)} icon="check" tone="green" hint={`${sales.payments.toLocaleString("en-IN")} confirmed payments`} />
+                </div>
+                {(sales.draftCount ?? 0) > 0 && <p className="d-fin-note muted small" data-testid="draft-note">Not counted: {sales.draftCount} draft {sales.draftCount === 1 ? "invoice" : "invoices"} worth {money(sales.draftTotal)}.</p>}
+              </div>)}
           </div>
         )}
       </DashSection></div>
@@ -90,8 +93,8 @@ function AdminDashboard() {
           footer={<SplitBar label="Products by approval status" parts={[{ label: "Approved", value: d.products.approved, tone: "green" }, { label: "Pending", value: d.products.pending, tone: "amber" }, { label: "Inactive", value: d.products.inactive, tone: "slate" }, { label: "Rejected", value: d.products.rejected, tone: "red" }]} />}>
           <KpiCard label="All products" value={d.products.total} icon="package" tone="blue" to="/products" hint={`${d.products.approved} approved · ${d.products.inactive} inactive · ${d.products.pending} pending · ${d.products.rejected} rejected`} />
           <KpiCard label="Approved products" value={d.products.approved} icon="check" tone="teal" to="/products" hint="Approved and on sale; inactive ones are not counted" />
-          <KpiCard label="Godown stock" value={pcs(d.stock.godownPieces)} icon="warehouse" tone="blue" to={can("inventory:read") ? "/inventory/stock" : undefined}
-            hint={<span className="x-godown-split"><span>Pieces on hand</span><small data-testid="godown-cases">{(d.stock.godownCases ?? 0).toLocaleString("en-IN")} Cases <i title="Counted product by product, each in its own pack size">(mixed packs)</i></small><small data-testid="godown-loose">{(d.stock.godownLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small></span>} />
+          <KpiCard label="Godown stock" value={<span data-testid="godown-cases">{pcs(d.stock.godownCases)} Cases</span>} icon="warehouse" tone="blue" to={can("inventory:read") ? "/inventory/stock" : undefined}
+            hint={<span className="x-godown-split"><small data-testid="godown-loose">+ {pcs(d.stock.godownLoosePieces)} Loose Pieces</small><span>{pcs(d.stock.godownPieces)} pieces in all</span></span>} />
           <KpiCard label="Low-stock products" value={d.stock.lowStockCount} icon="alert" tone={d.stock.lowStockCount > 0 ? "amber" : "slate"} hot={d.stock.lowStockCount > 0} hint={`Under ${d.stock.lowStockThresholdCases} cases in the godown`} />
         </MetricGroup>
         <MetricGroup title="Customers and team" icon="users" tone="purple" cols={3}
@@ -116,16 +119,16 @@ function AdminDashboard() {
         <div className="x-stack">
           <DashSection title="Stock by category" sub="Pieces held in the godown, largest categories first">
             {d.stock.godownPieces === 0 ? <DashEmpty icon="warehouse" title="No stock recorded yet">Godown stock appears here once stock inward is approved.</DashEmpty>
-              : <RankBars tone="blue" unit=" pcs" rows={d.stock.byCategory.map(x => ({ label: x.name, value: x.pieces, sub: share(x.pieces, d.stock.godownPieces) }))} />}
+              : <RankBars tone="blue" unit=" pcs" rows={d.stock.byCategory.map(x => ({ label: x.name, value: x.pieces, display: mixedText(x.cases, x.loosePieces, x.pieces), sub: share(x.pieces, d.stock.godownPieces) }))} />}
           </DashSection>
           <DashSection title="Low-stock products" sub={`Below ${d.stock.lowStockThresholdCases} cases in the godown (default rule)`}>
             {d.stock.lowStock.length === 0 ? <DashEmpty icon="check" title="Nothing is running low">Every approved product has at least {d.stock.lowStockThresholdCases} cases.</DashEmpty> : (
-              <WarnList rows={d.stock.lowStock.map(p => ({ key: p.productId, label: p.name, sub: p.productCode, to: `/products/${p.productId}`, value: `${p.pieces.toLocaleString("en-IN")} pcs · ${p.cases ?? "—"} cases`, severity: (p.cases ?? 1) < 1 ? "red" as const : "amber" as const, badge: (p.cases ?? 1) < 1 ? "Under one case" : "Low" }))} />)}
+              <WarnList rows={d.stock.lowStock.map(p => ({ key: p.productId, label: p.name, sub: p.productCode, to: `/products/${p.productId}`, value: describe(p.pieces, p.casePieces), severity: (p.cases ?? 1) < 1 ? "red" as const : "amber" as const, badge: (p.cases ?? 1) < 1 ? "Under one case" : "Low" }))} />)}
           </DashSection>
         </div>
         <div className="x-stack">
           <DashSection title="Top products" sub="Best sellers by pieces ordered">
-            <RankBars ranked tone="green" unit=" pcs" rows={d.bestSellers.map(b => ({ label: b.name, sub: b.productCode, value: b.pieces, to: `/products/${b.productId}` }))}
+            <RankBars ranked tone="green" unit=" pcs" rows={d.bestSellers.map(b => ({ label: b.name, sub: b.productCode, value: b.pieces, display: describe(b.pieces, b.casePieces), to: `/products/${b.productId}` }))}
               empty={<DashEmpty icon="award" title="No sales data yet">The best sellers appear once customers' orders exist.</DashEmpty>} />
           </DashSection>
           {can("audit:read") && <DashSection title="Recent activity" sub="The latest actions by your team">

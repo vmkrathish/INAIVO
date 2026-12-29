@@ -29,12 +29,12 @@ void main() {
       expect(checkQty('8', '0', 24, 168), isNotNull);
       expect(checkQty('7', '1', 24, 168), isNotNull);
       expect(checkQty('0', '0', 24, 168), isNotNull);
-      expect(checkQty('8', '', 24, 168), contains('7 cases (168 pieces)'));
+      expect(checkQty('8', '', 24, 168), contains('7 cases'));
     });
     test('threshold and unit text', () {
       expect(thresholdPieces('2', '4', 12), 28);
-      expect(describeQty(28, 12), '2 cases + 4 pieces (28 pieces)');
-      expect(describeQty(1200, 12), '100 cases (1,200 pieces)');
+      expect(describeQty(28, 12), '2 cases + 4 pieces');
+      expect(describeQty(1200, 12), '100 cases');
       expect(describeQty(5, null), '5 pieces');
       expect(piecesText(1), '1 piece');
       expect(piecesText(123456), '1,23,456 pieces');

@@ -39,3 +39,12 @@ def test_no_second_entry_while_money_waits_for_the_office(client, world, mine):
     if float(osql("select v.grand_total from invoices i join invoice_versions v on v.id = i.current_version_id where i.id = :i", i=inv)[0][0]) > 60:
         rest = client.post(f"{API}/invoices/{inv}/payments", headers=H(client, world, "office"), json={"amount": "1", "method": "CASH"})
         assert rest.status_code in (200, 201), rest.text
+
+
+def test_the_day_sheet_lists_each_bill_with_what_is_left_on_it(client, world):
+    sheet = client.get(f"{API}/payments/day-sheet", headers=H(client, world, "office"))
+    assert sheet.status_code == 200, sheet.text
+    for shop in sheet.json()["shops"]:
+        for bill in shop["bills"]:
+            assert set(bill) == {"number", "amount", "paid", "due"}
+            assert float(bill["due"]) == max(float(bill["amount"]) - float(bill["paid"]), 0)

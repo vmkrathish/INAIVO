@@ -92,7 +92,7 @@ describe("Godown Stock card", () => {
   it("a damaged and an incoming line appear only when there is some", async () => {
     serve([row(1, "A", { damagedPieces: 4, pendingInwardPieces: 24 }), row(2, "B")]);
     mount();
-    expect((await card("A")).textContent).toContain("Damaged (kept apart, not sellable): 4 pieces"); expect((await card("A")).textContent).toContain("+24 pieces awaiting approval");
+    expect((await card("A")).textContent).toContain("Damaged (kept apart, not sellable): 4 pieces"); expect((await card("A")).textContent).toContain("+2 cases (24 pieces) awaiting approval");
     expect((await card("B")).textContent).not.toContain("Damaged");
   });
 
@@ -118,7 +118,7 @@ describe("Godown Stock card", () => {
     const urls = serve([row(1, "A")]);
     mount();
     await card("A");
-    expect(screen.getByText("Total products")).toBeTruthy(); expect(screen.getByText("Total pieces")).toBeTruthy();
+    expect(screen.getByText("Total products")).toBeTruthy(); expect(screen.getByText("Stock in hand")).toBeTruthy();
     expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: /^Low/ }));
     await waitFor(() => expect(urls.some(u => u.includes("status=LOW"))).toBe(true));

@@ -141,17 +141,16 @@ describe("Dashboard godown card", () => {
 
   it("keeps the pieces total and adds smaller Cases and Loose Pieces lines", async () => {
     mountDash(dash({}));
-    expect(await screen.findByText("53,695")).toBeTruthy();
-    expect(screen.getByText("Pieces on hand")).toBeTruthy();
+    expect(await screen.findByText("53,695 pieces in all")).toBeTruthy();
     expect(screen.getByTestId("godown-cases").textContent).toContain("4,120 Cases");
-    expect(screen.getByTestId("godown-loose").textContent).toBe("215 Loose Pieces");
+    expect(screen.getByTestId("godown-loose").textContent).toBe("+ 215 Loose Pieces");
   });
 
   it("shows zeros, not blanks, for an empty godown", async () => {
     mountDash(dash({ godownPieces: 0, godownCases: 0, godownLoosePieces: 0 }));
-    await screen.findByText("Pieces on hand");
+    await screen.findByText("0 pieces in all");
     expect(screen.getByTestId("godown-cases").textContent).toContain("0 Cases");
-    expect(screen.getByTestId("godown-loose").textContent).toBe("0 Loose Pieces");
+    expect(screen.getByTestId("godown-loose").textContent).toBe("+ 0 Loose Pieces");
   });
 });
 
@@ -160,8 +159,8 @@ describe("Office dashboard godown tile", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => String(input).includes("/inventory/stock") ? json({ items: [], total: 0, categories: [], summary: { products: 3, outOfStock: 1, low: 2, totalPieces: 53695, totalCases: 4120, totalLoosePieces: 215 } }) : String(input).includes("/notifications") ? json({ unread: 0, items: [] }) : json({}));
     asRole("OFFICE_STAFF", ["product:write", "inventory:read"]);
     wrap(<OfficeDashboard />);
-    expect(await screen.findByText("53,695")).toBeTruthy();
+    expect(await screen.findByText("53,695 pieces in all")).toBeTruthy();
     expect(screen.getByTestId("godown-cases").textContent).toContain("4,120 Cases");
-    expect(screen.getByTestId("godown-loose").textContent).toBe("215 Loose Pieces");
+    expect(screen.getByTestId("godown-loose").textContent).toBe("+ 215 Loose Pieces");
   });
 });

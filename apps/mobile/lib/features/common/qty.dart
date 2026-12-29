@@ -56,12 +56,12 @@ String _group(int n) {
 String caseCountText(int n) => '${_group(n)} ${n == 1 ? 'case' : 'cases'}';
 String piecesText(int n) => '${_group(n)} ${n == 1 ? 'piece' : 'pieces'}';
 
-/// "100 cases (1,200 pieces)", "2 cases + 4 pieces (28 pieces)", "5 pieces" when the product has no case size.
+/// "100 cases", "13 cases + 12 pieces", "5 pieces" when the product has no case size.
 String describeQty(int total, int? perCase) {
   if (perCase == null || perCase < 1) return piecesText(total);
   final s = splitPieces(total, perCase);
   final parts = [if (s.cases > 0 || s.loose == 0) caseCountText(s.cases), if (s.loose > 0) piecesText(s.loose)].join(' + ');
-  return '$parts (${piecesText(total)})';
+  return parts;
 }
 
 /// null when fine; otherwise the message to show (states both numbers in pieces).
@@ -91,7 +91,7 @@ String? stockError(String? cases, String? loose, int? perCase, int? available) {
   final t = totalFor(cases, loose, perCase);
   if (available == null || t == null || t <= (available < 0 ? 0 : available)) return null;
   final av = available < 0 ? 0 : available, per = (perCase != null && perCase >= 1) ? perCase : null;
-  return 'Not enough stock. Requested ${per == null ? '' : '${wholeOf(cases)} cases + ${wholeOf(loose)} loose = '}${piecesText(t)}; available ${describeQty(av, per)}.';
+  return 'Not enough stock. Requested ${describeQty(t, per)}; available ${describeQty(av, per)}.';
 }
 
 String limitMessage(int available, int? perCase, [String where = 'in the godown']) {
@@ -170,4 +170,18 @@ String paiseText(int p) => '${p ~/ 100}.${(p % 100).toString().padLeft(2, '0')}'
 String describeProduct(String name, int? perCase, {bool complementary = false}) {
   final base = name.trim(), full = perCase != null && perCase >= 1 && !RegExp(r'\d+\s*qty$', caseSensitive: false).hasMatch(base) ? '$base ${perCase}qty' : base;
   return complementary ? '$full (Complementary)' : full;
+}
+
+/// A total over mixed pack sizes, cases first: "5 cases + 2 loose (62 pcs)". The case and loose figures are the server's (or [mixedSplit]'s): each product by its own case size.
+String mixedText(Object? cases, Object? loose, Object? total) {
+  final c = cases is num ? cases.toInt() : 0, l = loose is num ? loose.toInt() : 0, t = total is num ? total.toInt() : int.tryParse('${total ?? ''}') ?? 0;
+  if (c == 0) return piecesText(t);
+  return '${caseCountText(c)}${l > 0 ? ' + ${piecesText(l)}' : ''}';
+}
+
+/// Cases and loose pieces over several products, each split by its own case size; one with no case size counts as loose.
+Normalized mixedSplit(Iterable<(int, int?)> rows) {
+  var cases = 0, loose = 0, total = 0;
+  for (final (pieces, per) in rows) { final q = splitPieces(pieces < 0 ? 0 : pieces, per); cases += q.cases; loose += q.loose; total += q.total; }
+  return Normalized(cases, loose, total);
 }

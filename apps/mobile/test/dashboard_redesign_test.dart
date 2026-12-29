@@ -40,6 +40,7 @@ void main() {
       expect(find.text('Create user'), findsOneWidget);
       for (final s in ['Products and inventory', 'Customers and team', 'Waiting for a decision', 'Sales and collections', 'Top products', 'Recent activity']) { expect(find.text(s), findsOneWidget, reason: s); }
       expect(find.text('Quick actions'), findsNothing);
+      await t.ensureVisible(find.text('Overall')); await t.tap(find.text('Overall')); await t.pumpAndSettle();
       expect(find.text('Invoiced (issued invoices)'), findsOneWidget);
       expect(find.textContaining('Not counted: 4 draft invoices'), findsOneWidget);
       expect(find.text('Outstanding balances'), findsOneWidget);      // from the customers summary
@@ -106,7 +107,7 @@ void main() {
     expect(find.text('Create Bill'), findsOneWidget);
     expect(find.text('New bill request'), findsNothing);
     expect(find.text('Sales today'), findsOneWidget);
-    expect(find.text('312'), findsOneWidget);
+    expect(find.text('312 pieces'), findsOneWidget);
     expect(find.text('Loads waiting'), findsOneWidget);
     expect(find.textContaining('₹'), findsNothing);
     for (final s in ['Create invoice', 'Create user', 'Pending approvals', 'Recent activity', 'Outstanding balances']) { expect(find.text(s), findsNothing, reason: s); }
@@ -164,6 +165,7 @@ void main() {
       '/routes': [{'id': 'r1', 'name': 'Salem road', 'active': true}, {'id': 'r2', 'name': 'Old route', 'active': false}],
     });
     await t.pumpWidget(host(const DashboardScreen(), dashAdmin, srv)); await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Overall')); await t.tap(find.text('Overall')); await t.pumpAndSettle();
     expect(find.byKey(const Key('dashboard-route-filter')), findsOneWidget); expect(find.text('Outstanding balances'), findsOneWidget);
     expect(srv.calls.where((c) => c.path == '/dashboard').every((c) => !c.queryParameters.containsKey('routeId')), isTrue);
     await t.tap(find.byKey(const Key('dashboard-route'))); await t.pumpAndSettle();

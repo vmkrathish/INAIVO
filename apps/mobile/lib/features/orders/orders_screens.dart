@@ -55,7 +55,7 @@ class _OrdersState extends ConsumerState<OrdersScreen> {
           PagedList(path: '/orders', query: {if (_status == 'ISSUED') 'invoiceStatus': 'ISSUED' else 'status': _status, 'search': _search, ..._filters}..removeWhere((_, v) => v == null || v == ''), emptyTitle: _filters.isEmpty ? 'No orders yet' : 'No orders match', emptyBody: _filters.isNotEmpty ? 'No order matches these filters. Clear them to see everything.' : !manage && place ? 'Place your first order from the shop.' : null,
             itemBuilder: (c, r) {
               final who = [s(r['shopName']), _typeLabel[r['orderType']]].whereType<String>().where((x) => x.isNotEmpty).join(' · ');
-              final progress = '${plural(n(r['lineCount']), 'line')} · ${whole(_deliveredOf(r))}/${whole(r['pieces'])} pieces delivered${_deliveryState(r) != null ? ' (${_deliveryState(r)})' : ''}${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}';
+              final progress = '${plural(n(r['lineCount']), 'line')} · ${mixedText(r['cases'], r['loosePieces'], r['pieces'])} · ${whole(_deliveredOf(r))} of ${whole(r['pieces'])} pcs delivered${_deliveryState(r) != null ? ' (${_deliveryState(r)})' : ''}${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}';
               void open() => context.go('/orders/${r['id']}');
               // Order Schedule (staff): who to call, the route, what was ordered, the discount and who approved
               final items = [for (final x in (r['itemSummary'] as List?) ?? const []) '$x'];
@@ -89,7 +89,7 @@ class _OrdersState extends ConsumerState<OrdersScreen> {
           ChoiceRow(options: const [('ACTIVE', 'Active'), ('CONSUMED', 'Delivered'), ('RELEASED', 'Released'), (null, 'All')], value: _resStatus, onChanged: (v) => setState(() => _resStatus = v)), const SizedBox(height: 14),
           PagedList(key: ValueKey(_resStatus), path: '/orders/reservations', query: {'status': _resStatus}..removeWhere((_, v) => v == null), emptyTitle: 'No reservations',
             itemBuilder: (c, r) => RecordCard(title: s(r['productName']), subtitle: '${s(r['orderNumber'])} · ${s(r['shopName'])}', trailing: chip(r['status'] as String?),
-              lines: ['Kept ${whole(r['reservedPieces'])} · Delivered ${whole(r['consumedPieces'])} · Released ${whole(r['releasedPieces'])} · Active ${whole(r['activePieces'])} pieces', '${locationLabel(r['location'])} · ${dateText(r['createdAt'])}'], onTap: () => context.go('/orders/${r['orderId']}'))),
+              lines: ['Kept ${describeQty(n(r['reservedPieces']), (r['casePieces'] as num?)?.toInt())} · Delivered ${describeQty(n(r['consumedPieces']), (r['casePieces'] as num?)?.toInt())} · Released ${describeQty(n(r['releasedPieces']), (r['casePieces'] as num?)?.toInt())} · Active ${describeQty(n(r['activePieces']), (r['casePieces'] as num?)?.toInt())}', '${locationLabel(r['location'])} · ${dateText(r['createdAt'])}'], onTap: () => context.go('/orders/${r['orderId']}'))),
         ],
       ]));
   }
@@ -158,7 +158,7 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
         if (manage && o['lockedAt'] != null && st != 'CANCELLED') ...[const SizedBox(height: 16), ApprovedOrderCard(key: ValueKey('approved-${o['id']}-${inv?['id']}'), order: o, onChanged: _refresh)],
         const SizedBox(height: 16),
         SectionCard(title: 'Items', child: SimpleTable(headers: ['Product', 'Unit', 'Pieces', if (prepared) 'Prepared', o['deliveryProgress'] is Map ? 'Released' : 'Delivered', 'Price', 'Total'], numeric: prepared ? const {2, 3, 4, 5, 6} : const {2, 3, 4, 5},
-          data: [for (final i in items) [s(i['productName']), '${i['orderedQuantity']} × ${s(i['unitName'])}${n(i['unitPieces']) > 1 ? ' (${n(i['unitPieces'])} Qty / ${s(i['unitName'])})' : ''}', whole(i['quantityPieces']), if (prepared) whole(i['preparedPieces'] ?? i['quantityPieces']), whole(i['fulfilledPieces']), i['unitPrice'] == null ? 'To be confirmed' : money(i['unitPrice']), i['lineTotal'] == null ? '—' : money(i['lineTotal'])]])),
+          data: [for (final i in items) [s(i['productName']), '${i['orderedQuantity']} × ${s(i['unitName'])}${n(i['unitPieces']) > 1 ? ' (${n(i['unitPieces'])} Qty / ${s(i['unitName'])})' : ''}', describeQty(n(i['quantityPieces']), (i['casePieces'] as num?)?.toInt()), if (prepared) describeQty(n(i['preparedPieces'] ?? i['quantityPieces']), (i['casePieces'] as num?)?.toInt()), describeQty(n(i['fulfilledPieces']), (i['casePieces'] as num?)?.toInt()), i['unitPrice'] == null ? 'To be confirmed' : money(i['unitPrice']), i['lineTotal'] == null ? '—' : money(i['lineTotal'])]])),
         if (!manage && canDo(ref, 'order:create')) RepAmounts(order: o),
         if (prep) PreparationCard(key: ValueKey('${o['id']}:${o['billingRev']}:${o['preparationStatus']}:${o['discountConfirmed']}:${inv?['id']}'), order: o, onChanged: _refresh) else BillSummary(order: o),
         if (manage && rows(o['editHistory']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Edit history', subtitle: 'Changes made before approval. Removed lines are kept here.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -203,7 +203,7 @@ class _FulfilDialogState extends ConsumerState<_FulfilDialog> {
       onChanged: (v) => setState(() { _source = v ?? 'GODOWN'; if (_source == 'VEHICLE') { _vehicles ??= ref.read(apiProvider).list('/inventory/vehicles'); } })),
     if (_source == 'VEHICLE') Padding(padding: const EdgeInsets.only(top: 10), child: FutureBuilder<List<Json>>(future: _vehicles, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _vehicle, isExpanded: true, decoration: deco('Vehicle', help: snap.hasError ? 'Vehicles could not be loaded' : null),
       items: [for (final v in (snap.data ?? const <Json>[]).where((v) => v['active'] == true)) DropdownMenuItem(value: '${v['id']}', child: Text('${s(v['vehicleName'])} · ${s(v['registrationNumber'])} · ${n(v['totalPieces'])} pcs', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _vehicle = v)))),
-    for (final i in _todo) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _qty['${i['id']}'], keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: deco('${s(i['productName'])} (${_target(i) - n(i['fulfilledPieces'])} pieces left)'))),
+    for (final i in _todo) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _qty['${i['id']}'], keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: deco('${s(i['productName'])} (${describeQty(_target(i) - n(i['fulfilledPieces']), (i['casePieces'] as num?)?.toInt())} left)'))),
     if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
   ])), actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(140, 44)), onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Record delivery'))]);
 }

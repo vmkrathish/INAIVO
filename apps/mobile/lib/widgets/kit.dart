@@ -56,7 +56,9 @@ class PageScaffold extends StatelessWidget {
   final bool refreshable;
   /// Replaces the standard title band with a page's own header (the customer profile). Null keeps the band.
   final Widget? header;
-  const PageScaffold({super.key, required this.title, this.subtitle, this.actions = const [], required this.child, this.crumbs = const [], this.refreshable = true, this.header});
+  /// Stays at the top while the page scrolls (a selector and tabs).
+  final Widget? pinned;
+  const PageScaffold({super.key, required this.title, this.subtitle, this.actions = const [], required this.child, this.crumbs = const [], this.refreshable = true, this.header, this.pinned});
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width, pad = Screen.isPhone(w) ? 16.0 : 28.0;
@@ -75,7 +77,7 @@ class PageScaffold extends StatelessWidget {
         if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
       ]),
     );
-    return RefreshIndicator(
+    final scroller = RefreshIndicator(
       notificationPredicate: (n) => refreshable && n.depth == 0,
       onRefresh: () async {                                        // pull down on any page: what is on screen is read again, the old data stays visible meanwhile
         final messenger = ScaffoldMessenger.maybeOf(context);
@@ -85,12 +87,17 @@ class PageScaffold extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(pad, phone ? 16 : 22, pad, 40),
         child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1480), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          header ?? band,
-          SizedBox(height: header == null ? 20 : 16),
+          if (pinned == null) ...[header ?? band, SizedBox(height: header == null ? 20 : 16)],
           child,
         ]))),
       ),
     );
+    if (pinned == null) return scroller;
+    return Column(children: [
+      Material(color: Theme.of(context).scaffoldBackgroundColor, child: Container(width: double.infinity, padding: EdgeInsets.fromLTRB(pad, 12, pad, 10),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: InaivoColors.line))), child: pinned)),
+      Expanded(child: scroller),
+    ]);
   }
 }
 

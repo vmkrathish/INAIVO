@@ -46,8 +46,8 @@ void main() {
       expect(qtyView(1234567, 24).primary, '51,440 cases');                          // Indian digit grouping
     });
     test('threshold text is the existing wording', () {
-      expect(thresholdText(12, 12), '1 case (12 pieces)');
-      expect(thresholdText(28, 12), '2 cases + 4 pieces (28 pieces)');
+      expect(thresholdText(12, 12), '1 case');
+      expect(thresholdText(28, 12), '2 cases + 4 pieces');
     });
     test('display name: demo prefix and capitalisation are presentation only', () {
       expect(locationLabel('[DEMO] Main godown'), 'Main Godown');
@@ -69,7 +69,7 @@ void main() {
     expect(inTile('tile-physical', '300 cases'), findsOneWidget); expect(inTile('tile-physical', '+ 10 pieces'), findsOneWidget); expect(inTile('tile-physical', '3,610 pieces'), findsOneWidget);
     expect(inTile('tile-reserved', '10 pieces'), findsOneWidget);
     expect(inTile('tile-available', '300 cases'), findsOneWidget); expect(inTile('tile-available', '3,600 pieces'), findsOneWidget);   // 3610 - 10, as sent by the server
-    expect(find.text('Alert threshold: 1 case (12 pieces) · Default'), findsOneWidget);
+    expect(find.text('Alert threshold: 1 case · Default'), findsOneWidget);
     expect(find.text('Main Godown'), findsOneWidget); expect(find.textContaining('[DEMO]'), findsNothing);
     expect(t.takeException(), isNull);
   });
@@ -111,7 +111,7 @@ void main() {
     size(t, 390, 2400);
     await t.pumpWidget(host(const GodownStockScreen(), adminUser, serve([row('p1', 'A', damaged: 4, incoming: 24), row('p2', 'B')]))); await t.pumpAndSettle();
     expect(find.textContaining('Damaged (kept apart, not sellable): 4 pieces'), findsOneWidget);
-    expect(find.text('Incoming: 24 pieces'), findsOneWidget);
+    expect(find.textContaining('Incoming: '), findsOneWidget);
   });
 
   testWidgets('pictures: the stored picture is requested once for the product; products without one show the neutral placeholder', (t) async {

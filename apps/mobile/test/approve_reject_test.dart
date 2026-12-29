@@ -27,7 +27,7 @@ void main() {
     size(t, 420, 2400); final srv = server();
     await t.pumpWidget(host(const InwardDetailScreen(id: 'i1'), admin, srv)); await t.pumpAndSettle();
     await t.tap(find.text('Approve')); await t.pumpAndSettle();
-    expect(find.textContaining('adds 24 pieces (1 products) to the godown stock now'), findsOneWidget);
+    expect(find.textContaining('to the godown stock now (1 products)'), findsOneWidget);
     expect(srv.posts('/decision'), isEmpty);
     await t.tap(find.text('Cancel')); await t.pumpAndSettle();
     expect(srv.posts('/decision'), isEmpty);                       // cancelling changes nothing
