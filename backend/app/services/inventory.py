@@ -96,9 +96,12 @@ def _single_godown(db: Session, godown_id: UUID | None) -> UUID:
     return rows[0][0]
 
 
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
 def _next(db: Session, seq: str, prefix: str) -> str:
     n = db.execute(text(f"select nextval('{seq}')")).scalar_one()
-    return f"{prefix}-{datetime.now(timezone.utc):%y%m}-{n:05d}"
+    return f"{prefix}-{datetime.now(_IST):%Y%m%d}-{n:05d}"   # full date, India time
 
 
 def _name(db: Session, user_id) -> str | None:

@@ -12,6 +12,7 @@ import '../common/common.dart';
 import '../common/qty.dart';
 import '../reports/report_pdf.dart';
 import '../shell/app_shell.dart' show agencyProvider;
+import 'my_stock_views.dart';
 import 'line_receipt.dart';
 import 'vehicle_sheets.dart';
 
@@ -509,23 +510,18 @@ class _LineSalesDayState extends ConsumerState<LineSalesDay> {
       if (widget.hideWhenEmpty && sales.isEmpty) return const SizedBox.shrink();
       final cases = mixedSplit([for (final p in products) (n(p['pieces']), _per(p['piecesPerCase']))]);
       return Padding(padding: widget.padding, child: Column(key: const Key('line-sales-day'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(padding: const EdgeInsets.all(14), decoration: _box(), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _row('Line sales${widget.date == null ? ' today' : ''}', _money(t['total']), strong: true),
-          Text('${n(t['bills'])} ${n(t['bills']) == 1 ? 'bill' : 'bills'} · ${mixedText(cases.cases, cases.loose, cases.total)} sold${n(t['cancelled']) > 0 ? ' · ${n(t['cancelled'])} cancelled' : ''}',
-              style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
-          const Divider(height: 18),
-          _row('Cash', _money(t['cash'])),
-          _row('UPI', _money(t['upi'])),
-          _row('Credit (outstanding)', _money(t['credit'])),
-        ])),
+        LineSalesHero(
+          title: 'Line sales${widget.date == null ? ' today' : ''}', total: _money(t['total']),
+          detail: '${n(t['bills'])} ${n(t['bills']) == 1 ? 'bill' : 'bills'} · ${mixedText(cases.cases, cases.loose, cases.total)} sold${n(t['cancelled']) > 0 ? ' · ${n(t['cancelled'])} cancelled' : ''}',
+          cash: _money(t['cash']), upi: _money(t['upi']), credit: _money(t['credit'])),
         if (widget.showBills) ...[
           const SizedBox(height: 10),
-          if (sales.isEmpty) const Text('No line sale on this day.', style: TextStyle(color: InaivoColors.inkMuted)),
-          for (final x in sales) Padding(padding: const EdgeInsets.only(bottom: 8), child: Material(color: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: InaivoColors.line)),
-            child: ListTile(key: ValueKey('line-${x['id']}'), onTap: () => context.push('/line-bill/${x['id']}'),
-              title: Text('${s(x['saleNumber'])} · ${s(x['buyerName'] ?? x['shopName'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text('${s(x['salesmanName'])} · ${x['cancelled'] == true ? 'Cancelled' : _paymentText(x)}'),
-              trailing: Text(_money(x['total']), style: TextStyle(fontWeight: FontWeight.w800, decoration: x['cancelled'] == true ? TextDecoration.lineThrough : null))))),
+          if (sales.isEmpty) const QuietEmpty('No line sale on this day.'),
+          for (final x in sales) Padding(padding: const EdgeInsets.only(bottom: 10), child: LineBillCard(
+              key: ValueKey('line-${x['id']}'), onTap: () => context.push('/line-bill/${x['id']}'),
+              shop: s(x['buyerName'] ?? x['shopName']), number: s(x['saleNumber']), who: s(x['salesmanName']), total: _money(x['total']), cancelled: x['cancelled'] == true,
+              status: x['cancelled'] == true ? 'Cancelled' : _paymentText(x),
+              tone: x['cancelled'] == true || x['paymentStatus'] == 'REJECTED' ? Tone.bad : _d(x['paid']) <= 0 || x['paymentStatus'] != 'CONFIRMED' ? Tone.wait : Tone.good)),
         ],
       ]));
     });

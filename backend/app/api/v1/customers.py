@@ -45,6 +45,14 @@ def list_customers(search: str | None = Query(default=None, max_length=100), rou
     return out(svc.list_customers(db, principal, search=_blank(search), route_id=_blank(route_id), status=_blank(status), balance=_blank(balance), sort=_blank(sort) or "shop", limit=limit, offset=offset))
 
 
+@router.get("/name-check")
+def name_check(shop_name: str | None = Query(default=None, alias="shopName", max_length=200), phone: str | None = Query(default=None, max_length=10),
+               user_id: UUID | None = Query(default=None, alias="userId"), request_id: UUID | None = Query(default=None, alias="requestId"),
+               principal: Principal = Depends(require_any("request:customer:create", "user:create:customer", "user:update:customer")), db: Session = Depends(get_db)):
+    """While typing: is this shop name or phone already used? Names, cities and yes/no only."""
+    return svc.name_check(db, _blank(shop_name), _blank(phone), user_id, request_id)
+
+
 @router.get("/{customer_id}")
 def get_customer(customer_id: UUID, principal: Principal = Depends(require(READ)), db: Session = Depends(get_db)):
     return out(svc.get_customer(db, principal, customer_id))

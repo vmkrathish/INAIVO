@@ -212,3 +212,23 @@ def test_returned_requests_are_filtered_and_counted(client, world):
     ids = lambda q: {x["id"] for x in client.get(f"{API}/customer-requests?search=Quokka&{q}", headers=adm).json()["items"]}   # noqa: E731
     assert ids("status=PENDING") == {a["id"]} and ids("status=RETURNED") == {b["id"]}
     assert client.get(f"{API}/customer-requests", headers=adm).json()["returned"] >= 1
+
+
+def test_name_check_warns_about_used_names_and_phones_and_suggests_the_next_number(client, world):
+    sm = H(client, world, "salesman")
+    name = f"Indian Bakes {uuid.uuid4().hex[:5]} x"
+    look = lambda who=sm, **q: client.get(f"{API}/customers/name-check", headers=who, params=q)   # noqa: E731
+    free = look(shopName=name).json()
+    assert free["nameTaken"] is False and free["suggestion"] is None and free["matches"] == []
+    body = base_shop(shopName=name)
+    made = client.post(f"{API}/customer-requests", headers=sm, json=body)
+    assert made.status_code == 201, made.text
+    got = look(shopName=f"  {name.upper()} ").json()
+    assert got["nameTaken"] is True and got["suggestion"].lower() == f"{name.lower()} 2" and got["matches"][0]["pending"] is True
+    assert client.post(f"{API}/customer-requests", headers=sm, json=base_shop(shopName=f"{name} 2")).status_code == 201
+    assert look(shopName=name).json()["suggestion"].lower() == f"{name.lower()} 3"
+    assert look(phone=body["phone"]).json()["phoneTaken"] is True
+    assert look(phone=body["phone"], requestId=made.json()["id"]).json()["phoneTaken"] is False   # its own request does not count
+    assert look(H(client, world, "office"), phone=body["phone"]).status_code == 200
+    assert look(H(client, world, "cust_user1"), shopName=name).status_code == 403
+

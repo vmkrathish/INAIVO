@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -7,9 +6,11 @@ import '../../data/capabilities.dart';
 import '../../data/password_policy.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/shop_check.dart';
 import '../../widgets/shop_map.dart';
 import '../common/common.dart';
 import 'customer_request_form.dart';
+import 'location_update_screen.dart';
 
 // ---------------------------------------------------------------- Customer requests
 const _custEvents = {'CREATED': 'Request sent', 'SUBMITTED': 'Submitted', 'EDITED': 'Edited', 'RETURNED': 'Returned for correction', 'RESUBMITTED': 'Corrected and sent again', 'APPROVED': 'Approved', 'REJECTED': 'Rejected'};
@@ -28,10 +29,10 @@ class _CustReqState extends ConsumerState<CustomerRequestsScreen> {
     final routes = ref.watch(requestRoutesProvider).valueOrNull ?? const <Json>[];
     final people = reviewer ? (ref.watch(requestSalesmenProvider).valueOrNull ?? const <Json>[]) : const <Json>[];
     final query = {'status': _status, 'requestType': _type, 'search': _search, 'routeId': _route, 'requestedBy': _by, 'dateFrom': _from, 'dateTo': _to}..removeWhere((_, v) => v == null || v == '');
-    return PageScaffold(title: 'Customer requests', subtitle: admin ? 'Salesmen and office staff ask for new shops. Approving registers the customer.' : 'Register a new shop, or correct a shop\'s location. The office approvess.',
+    return PageScaffold(title: 'Customer requests', subtitle: admin ? 'Salesmen and office staff ask for new shops. Approving registers the customer.' : 'Register a new shop, or correct a shop\'s location. The office approves them.',
       actions: [if (maker) ...[
         FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/customer-requests/new'), icon: const Icon(Icons.add), label: const Text('New customer request')),
-        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () async { final ok = await showDialog<bool>(context: context, builder: (_) => const _CustomerRequestForm()); if (ok == true) setState(() => _gen++); }, icon: const Icon(Icons.pin_drop_outlined), label: const Text('Update shop location'))]],
+        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () async { final ok = await Navigator.of(context, rootNavigator: true).push<bool>(MaterialPageRoute(builder: (_) => const LocationUpdateScreen())); if (ok == true) setState(() => _gen++); }, icon: const Icon(Icons.pin_drop_outlined), label: const Text('Update shop location'))]],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SearchField(hint: 'Search shop, owner, phone or number', onChanged: (v) => setState(() => _search = v)), const SizedBox(height: 10),
         ChoiceRow(options: const [('PENDING', 'Pending approval'), ('RETURNED', 'Returned'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected'), (null, 'All')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 8),
@@ -95,6 +96,7 @@ class _CustReqDetailState extends ConsumerState<CustomerRequestDetailScreen> {
               actionButton('Reject', () => setState(() { _mode = 'reject'; _error = null; }), icon: Icons.close, danger: true)]]),
           if (decidable && _mode != null) ...[const Divider(height: 24),
             if (_mode == 'approve') ...[
+              if (isNew) Padding(padding: const EdgeInsets.only(bottom: 10), child: ShopCheckHint(shopName: '${r['shopName'] ?? ''}', requestId: widget.id, action: 'approve')),
               if (isNew) ...[ref.watch(requestRoutesProvider).when(data: (routes) => DropdownButtonFormField<String>(initialValue: routes.any((x) => '${x['id']}' == _route) ? _route : (routes.any((x) => '${x['id']}' == '${r['routeId']}') ? '${r['routeId']}' : null), isExpanded: true, decoration: deco('Route'),
                   items: [for (final x in routes) DropdownMenuItem(value: '${x['id']}', child: Text(s(x['name'])))], onChanged: (v) => setState(() => _route = v)), loading: () => const LinearProgressIndicator(), error: (e, _) => Text(failureText(e))), const SizedBox(height: 8),
                 TextField(controller: _pw, decoration: deco('Temporary password', help: 'Share it with the shop owner; they must change it at first sign-in.'))],
@@ -112,40 +114,3 @@ class _CustReqDetailState extends ConsumerState<CustomerRequestDetailScreen> {
   });
 }
 
-
-class _CustomerRequestForm extends ConsumerStatefulWidget {
-  const _CustomerRequestForm();
-  @override ConsumerState<_CustomerRequestForm> createState() => _CustomerRequestFormState();
-}
-class _CustomerRequestFormState extends ConsumerState<_CustomerRequestForm> {
-  final String _type = 'LOCATION_UPDATE'; String? _customer, _error; bool _busy = false;
-  final _c = {for (final k in ['shopName', 'ownerName', 'phone', 'address', 'city', 'postalCode', 'gstin', 'latitude', 'longitude', 'notes']) k: TextEditingController()};
-  late final Future<List<Json>> _shops = ref.read(apiProvider).list('/sales/customers');
-  @override void dispose() { for (final c in _c.values) { c.dispose(); } super.dispose(); }
-  String _v(String k) => _c[k]!.text.trim();
-  Future<void> _send() async {
-    final isNew = _type == 'NEW_CUSTOMER';
-    if (isNew && (_v('shopName').isEmpty || _v('ownerName').isEmpty || !RegExp(r'^[0-9]{10}$').hasMatch(_v('phone')) || _v('address').isEmpty || _v('city').isEmpty || !RegExp(r'^[0-9]{6}$').hasMatch(_v('postalCode')))) { setState(() => _error = 'Fill the shop, owner, 10-digit phone, address, city and 6-digit PIN.'); return; }
-    if (!isNew && (_customer == null || _v('latitude').isEmpty || _v('longitude').isEmpty)) { setState(() => _error = 'Choose the shop and give its location.'); return; }
-    setState(() { _busy = true; _error = null; });
-    final body = isNew ? {'requestType': _type, 'shopName': _v('shopName'), 'ownerName': _v('ownerName'), 'phone': _v('phone'), 'address': _v('address'), 'city': _v('city'), 'postalCode': _v('postalCode'), if (_v('gstin').isNotEmpty) 'gstin': _v('gstin').toUpperCase(), if (_v('latitude').isNotEmpty && _v('longitude').isNotEmpty) ...{'latitude': _v('latitude'), 'longitude': _v('longitude')}, if (_v('notes').isNotEmpty) 'notes': _v('notes')}
-        : {'requestType': _type, 'customerId': _customer, 'latitude': _v('latitude'), 'longitude': _v('longitude'), if (_v('notes').isNotEmpty) 'notes': _v('notes')};
-    try { final r = await ref.read(apiProvider).post('/customer-requests', body) as Json; if (mounted) { notify(context, '${r['requestNumber']} sent for review'); Navigator.pop(context, true); } }
-    catch (e) { if (mounted) setState(() { _error = failureText(e); _busy = false; }); }
-  }
-  @override
-  Widget build(BuildContext context) {
-    final isNew = _type == 'NEW_CUSTOMER';
-    Widget f(String k, String label, {TextInputType? kb, int? max, List<TextInputFormatter>? fmt, String? help}) => Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _c[k], keyboardType: kb, maxLength: max, inputFormatters: fmt, decoration: deco(label, help: help)));
-    return AlertDialog(title: const Text('Update shop location'), scrollable: true, content: SizedBox(width: 460, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('This only sends a request. The office checks it and the customer record changes only when they approve.', style: TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 10),
-      if (isNew) ...[f('shopName', 'Shop name', max: 200), f('ownerName', 'Owner name', max: 150), f('phone', 'Phone', kb: TextInputType.number, max: 10, fmt: [FilteringTextInputFormatter.digitsOnly], help: '10 digits. Becomes the sign-in number if approved.'),
-        f('address', 'Address', max: 500), f('city', 'City', max: 100), f('postalCode', 'PIN code', kb: TextInputType.number, max: 6, fmt: [FilteringTextInputFormatter.digitsOnly]), f('gstin', 'GSTIN (optional)', max: 15)]
-      else Padding(padding: const EdgeInsets.only(top: 10), child: FutureBuilder<List<Json>>(future: _shops, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _customer, isExpanded: true, decoration: deco('Shop', help: snap.hasError ? 'Shops could not be loaded' : null),
-        items: [for (final x in snap.data ?? const <Json>[]) DropdownMenuItem(value: '${x['id']}', child: Text('${s(x['shopName'])} · ${s(x['city'], '')}', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _customer = v)))),
-      f('latitude', isNew ? 'Latitude (optional)' : 'New latitude', kb: const TextInputType.numberWithOptions(decimal: true, signed: true)), f('longitude', isNew ? 'Longitude (optional)' : 'New longitude', kb: const TextInputType.numberWithOptions(decimal: true, signed: true)),
-      f('notes', 'Note for the office (optional)', max: 500),
-      if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
-    ])), actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')), FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(140, 44)), onPressed: _busy ? null : _send, child: Text(_busy ? 'Sending…' : 'Send for review'))]);
-  }
-}
