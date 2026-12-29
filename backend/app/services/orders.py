@@ -456,6 +456,7 @@ def cancel_order(db: Session, principal: Principal, order_id: UUID, reason: str 
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.order_cancelled(db, principal.user_id, order_id)
     return get_order(db, principal, order_id)
 
 
@@ -493,6 +494,9 @@ def fulfil_order(db: Session, principal: Principal, order_id: UUID, req, key: st
     _call(db, principal, "select order_fulfil(:o, :k, :s, :v, cast(:l as jsonb))",
           {"o": order_id, "k": key, "s": req.source, "v": req.vehicle_id, "l": json.dumps(lines)}, action="order.fulfilled", order_id=order_id,
           detail={"source": req.source, "lines": len(lines)})
+    if not replay:
+        events.order_delivered(db, principal.user_id, order_id, key)
+        events.stock_check(db)
     return get_order(db, principal, order_id), replay
 
 
@@ -532,7 +536,9 @@ def create_sale(db: Session, principal: Principal, req, key: str) -> tuple[dict,
         if again:
             return get_order(db, principal, again), True
         raise translate(e) from e
-    return get_order(db, principal, oid), False
+    done = get_order(db, principal, oid)
+    events.sale_recorded(db, principal.user_id, oid, number=done.get("order_number") or "A sale", customer_id=req.customer_id, buyer=None, ref_type="order", ref_id=oid)
+    return done, False
 
 
 def sales_dashboard(db: Session, principal: Principal) -> dict:

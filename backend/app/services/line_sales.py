@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core.errors import AppError, conflict
 from app.security.principal import Principal
@@ -52,7 +53,10 @@ def create(db: Session, principal: Principal, req, key: str) -> dict:
                 "paid": req.paid, "method": req.method, "ref": req.reference, "expected": req.expected_total})
     audit(db, actor_id=principal.user_id, action="line_sale.recorded", entity_type="invoices", entity_id=None, detail={"line_sale_id": str(sid), "products": len(req.items)})
     db.commit()
-    return get(db, sid)
+    done = get(db, sid)
+    events.sale_recorded(db, principal.user_id, sid, number=done.get("saleNumber") or "A line sale", customer_id=req.customer_id, buyer=req.buyer_name, ref_type=None, ref_id=None)
+    events.stock_check(db)
+    return done
 
 
 def cancel(db: Session, principal: Principal, sale_id: UUID, reason: str) -> dict:

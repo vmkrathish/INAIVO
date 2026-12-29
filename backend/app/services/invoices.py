@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core.errors import AppError, bad_request, conflict, not_found
 from app.domain.invoice_calc import amount_in_words, describe_product, money, piece_rate
@@ -341,6 +342,8 @@ def issue_invoice(db: Session, principal: Principal, storage: SupabaseStorage | 
     if dead:
         raise conflict("ORDER_NOT_BILLABLE", f"The order for this invoice is {dead.lower()}, so the invoice cannot be issued. Cancel the draft instead.")
     _run(db, principal, "select invoice_issue_draft(:i)", {"i": invoice_id}, action="invoice.issued", invoice_id=invoice_id)
+    events.invoice_issued(db, principal.user_id, invoice_id)
+    events.stock_check(db)
     return get_invoice(db, principal, invoice_id)
 
 

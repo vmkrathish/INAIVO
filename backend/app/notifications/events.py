@@ -1,15 +1,18 @@
 """Alerts for order and payment steps. Called AFTER the business change is committed, on a separate session: the person doing the action may not be allowed to
 write notifications for others, and a failed alert must never fail or undo the action."""
 import logging
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.db import session_factory, set_context
+from app.core.low_stock import low_stock_default_cases
 from app.services.notifications import notify
 
 log = logging.getLogger("inaivo.push")
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _send(user_ids, staff: bool, actor: UUID, **note) -> None:
@@ -32,7 +35,7 @@ def _safely(db: Session, work) -> None:
 
 
 def _order(db: Session, order_id: UUID):
-    return db.execute(text("select o.order_number, o.created_by, c.shop_name from orders o left join customers c on c.id = o.customer_id where o.id = :o"), {"o": order_id}).first()
+    return db.execute(text("select o.order_number, o.created_by, o.status, c.shop_name, c.user_id as shop_user from orders o left join customers c on c.id = o.customer_id where o.id = :o"), {"o": order_id}).first()
 
 
 def order_placed(db: Session, actor: UUID, order_id: UUID) -> None:
@@ -47,7 +50,7 @@ def order_decided(db: Session, actor: UUID, order_id: UUID, approved: bool) -> N
     def work():
         o = _order(db, order_id)
         word = "approved" if approved else "rejected"
-        _send([o.created_by], False, actor, title=f"Order {word}", body=f"{o.order_number} for {o.shop_name or 'your shop'} was {word}.", kind=f"ORDER_{word.upper()}",
+        _send([o.created_by, o.shop_user], False, actor, title=f"Order {word}", body=f"{o.order_number} for {o.shop_name or 'your shop'} was {word}.", kind=f"ORDER_{word.upper()}",
               ref_type="order", ref_id=order_id, dedupe=f"order-{word}:{order_id}")
     _safely(db, work)
 
@@ -116,4 +119,87 @@ def return_decided(db: Session, actor: UUID, return_id: UUID) -> None:
             r.status, ("accepted", "Return accepted", "was accepted"))
         _send([r.shop_user], False, actor, title=title, body=f"{r.return_number} {body}.", kind=f"RETURN_{word.upper()}",
               ref_type="return", ref_id=return_id, dedupe=f"return-{word}:{return_id}")
+    _safely(db, work)
+
+
+def order_cancelled(db: Session, actor: UUID, order_id: UUID) -> None:
+    def work():
+        o = _order(db, order_id)
+        _send([o.created_by, o.shop_user], True, actor, title="Order cancelled", body=f"{o.order_number} for {o.shop_name or 'a shop'} was cancelled.", kind="ORDER_CANCELLED",
+              ref_type="order", ref_id=order_id, dedupe=f"order-cancelled:{order_id}")
+    _safely(db, work)
+
+
+def order_delivered(db: Session, actor: UUID, order_id: UUID, key: str) -> None:
+    """A delivery recorded straight on the order (not through a dispatch)."""
+    def work():
+        o = _order(db, order_id)
+        whole = o.status in ("FULFILLED", "INVOICED", "COMPLETED", "DELIVERED")
+        title = "Order delivered" if whole else "Part of the order delivered"
+        _send([o.created_by, o.shop_user], True, actor, title=title, body=f"{o.order_number} for {o.shop_name or 'a shop'}.", kind="ORDER_DELIVERED",
+              ref_type="order", ref_id=order_id, dedupe=f"order-delivered:{key}")
+    _safely(db, work)
+
+
+def out_for_delivery(db: Session, actor: UUID, dispatch_id: UUID) -> None:
+    """Each shop on a dispatch is told its own bill is on the way."""
+    def work():
+        rows = db.execute(text("""select s.id, s.invoice_id, s.invoice_number, c.user_id as shop_user from route_dispatch_invoices s
+                                  join customers c on c.id = s.customer_id where s.dispatch_id = :d and c.user_id is not null"""), {"d": dispatch_id}).all()
+        for r in rows:
+            _send([r.shop_user], False, actor, title="Out for delivery", body=f"Your bill {r.invoice_number} is on the way.", kind="OUT_FOR_DELIVERY",
+                  ref_type="invoice", ref_id=r.invoice_id, dedupe=f"out-for-delivery:{r.id}")
+    _safely(db, work)
+
+
+def invoice_issued(db: Session, actor: UUID, invoice_id: UUID) -> None:
+    def work():
+        i = db.execute(text("""select i.invoice_number, c.user_id as shop_user from invoices i join customers c on c.id = i.customer_id
+                               where i.id = :i and i.status = 'ISSUED'"""), {"i": invoice_id}).first()
+        if i:
+            _send([i.shop_user], False, actor, title="New bill", body=f"Bill {i.invoice_number} is ready.", kind="INVOICE_ISSUED",
+                  ref_type="invoice", ref_id=invoice_id, dedupe=f"invoice-issued:{invoice_id}")
+    _safely(db, work)
+
+
+def sale_recorded(db: Session, actor: UUID, sale_id: UUID, *, number: str, customer_id: UUID | None, buyer: str | None, ref_type: str | None, ref_id: UUID | None) -> None:
+    """A line sale or a van sale: the office and admin hear of it, and a registered shop that bought it."""
+    def work():
+        shop = db.execute(text("select shop_name, user_id from customers where id = :c"), {"c": customer_id}).first() if customer_id else None
+        _send([], True, actor, title="New sale", body=f"{number} to {shop.shop_name if shop else (buyer or 'a buyer')}.", kind="SALE_RECORDED",
+              ref_type=ref_type, ref_id=ref_id, dedupe=f"sale:{sale_id}")
+        if shop and shop.user_id:
+            _send([shop.user_id], False, actor, title="New purchase", body=f"{number} was recorded for your shop.", kind="SALE_RECORDED",
+                  ref_type=ref_type, ref_id=ref_id, dedupe=f"sale-shop:{sale_id}")
+    _safely(db, work)
+
+
+def stock_check(db: Session) -> None:
+    """Admin and office are told when goods that just left the godown leave a product low or finished: once per product, level and day."""
+    def work():
+        with session_factory()() as s:
+            set_context(s, worker=True, auth=True)
+            admin = s.execute(text("select id from users where role = 'ADMIN' and status = 'ACTIVE' limit 1")).scalar()
+            set_context(s, user_id=admin, role="ADMIN")     # stock is readable by staff only, and the person selling may be a salesman
+            default_cases = low_stock_default_cases(s)
+            rows = s.execute(text("""
+                select p.id, p.name, p.low_stock_pieces as own_low,
+                       (select o.piece_quantity from product_packaging_options o where o.product_id = p.id and o.unit_code = 'CASE' and o.active limit 1) as ppc,
+                       coalesce((select sum(b.quantity_pieces) from stock_balances b join stock_locations l on l.id = b.stock_location_id
+                                 where b.product_id = p.id and l.location_type = 'GODOWN'), 0) as pieces
+                from products p where p.status = 'APPROVED' and p.id in (
+                    select m.product_id from stock_movements m join stock_locations l on l.id = m.stock_location_id
+                    where l.location_type = 'GODOWN' and m.quantity_delta_pieces < 0 and m.created_at > now() - interval '2 minutes')
+                order by p.name limit 50""")).all()
+        day = datetime.now(IST).date()
+        for r in rows:
+            level = r.own_low if r.own_low is not None else (default_cases * r.ppc if r.ppc else None)
+            if r.pieces <= 0:
+                title, body, word = "No stock", f"{r.name} is finished in the godown.", "out"
+            elif level is not None and r.pieces <= level:
+                left = f"{r.pieces // r.ppc} case(s)" if r.ppc and r.pieces >= r.ppc else f"{r.pieces} piece(s)"
+                title, body, word = "Low stock", f"{r.name}: only {left} left.", "low"
+            else:
+                continue
+            _send([], True, None, title=title, body=body, kind=f"STOCK_{word.upper()}", ref_type="stock", ref_id=r.id, dedupe=f"stock-{word}:{r.id}:{day}")
     _safely(db, work)

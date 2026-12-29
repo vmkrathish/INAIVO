@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core import quantity as qty
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
@@ -293,6 +294,7 @@ def _decide(db: Session, principal: Principal, fn: str, entity: str, entity_id: 
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.stock_check(db)
     return reader(db, entity_id)
 
 

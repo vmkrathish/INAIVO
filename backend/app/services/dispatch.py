@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core import quantity as qty
 from app.core.config import get_settings
@@ -308,6 +309,8 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
     except AppError:
         db.rollback()
         raise
+    events.out_for_delivery(db, principal.user_id, did)
+    events.stock_check(db)
     return get_dispatch(db, principal, did), True
 
 

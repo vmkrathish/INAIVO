@@ -7,7 +7,7 @@ import { formatDateTime } from "../../lib/format.ts";
 
 const PAGES: Record<string, string> = { order: "orders", invoice: "invoices", route_dispatch: "dispatches", product: "products", payment: "payments", delivery: "deliveries" };
 export const notificationPath = (n: { kind: string; referenceType: string | null; referenceId: string | null }) =>
-  n.kind.endsWith("_REQUESTED") ? "/approvals" : (n.referenceType ?? "").toLowerCase() === "return" ? "/returns" : n.referenceId && PAGES[(n.referenceType ?? "").toLowerCase()] ? `/${PAGES[n.referenceType!.toLowerCase()]}/${n.referenceId}` : null;
+  n.kind.endsWith("_REQUESTED") ? "/approvals" : (n.referenceType ?? "").toLowerCase() === "return" ? "/returns" : (n.referenceType ?? "").toLowerCase() === "stock" ? "/inventory/stock" : n.referenceId && PAGES[(n.referenceType ?? "").toLowerCase()] ? `/${PAGES[n.referenceType!.toLowerCase()]}/${n.referenceId}` : null;
 
 /** The chime for a new notification. A browser may refuse sound until the person has touched the page; that is not an error. */
 export function playChime() {

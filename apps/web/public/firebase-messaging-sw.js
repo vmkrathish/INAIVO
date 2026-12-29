@@ -2,7 +2,8 @@
 const PAGES = { order: "orders", invoice: "invoices", route_dispatch: "dispatches", product: "products", payment: "payments", delivery: "deliveries" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Only known screens with a well-formed id; anything else opens the dashboard. */
-const pathFor = (d) => (PAGES[d.referenceType] && UUID.test(d.referenceId || "") ? `/${PAGES[d.referenceType]}/${d.referenceId}` : "/");
+const LISTS = { return: "/returns", stock: "/inventory/stock" };
+const pathFor = (d) => LISTS[d.referenceType] || (PAGES[d.referenceType] && UUID.test(d.referenceId || "") ? `/${PAGES[d.referenceType]}/${d.referenceId}` : "/");
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));

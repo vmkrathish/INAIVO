@@ -323,6 +323,8 @@ def issue_invoice(db: Session, principal: Principal, order_id: UUID, expected_re
             out["generated_invoice_id"] = again.id
             return out
         raise _error(e) from e
+    events.invoice_issued(db, principal.user_id, inv_id)
+    events.stock_check(db)
     out = _after(db, principal, order_id)
     out["generated_invoice_id"] = inv_id
     return out
