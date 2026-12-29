@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../common/location_name.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -8,8 +7,11 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../deliveries/delivery_screens.dart' show deliveryStatusLabel;
+import '../inventory/vehicle_sheets.dart' show SheetButtons;
+import 'delivery_bill.dart';
 import 'order_filters.dart';
 import 'order_prep.dart';
+import 'record_delivery.dart';
 
 const _typeLabel = {'CUSTOMER_ORDER': 'Customer order', 'FIELD_SALE': 'Field sale'};
 const _staffTabs = <(String?, String)>[(null, 'All'), ('SUBMITTED', 'Pending approval'), ('CONFIRMED', 'Approved'), ('ISSUED', 'Invoiced'), ('PARTIALLY_DELIVERED', 'Part delivered'), ('DELIVERED', 'Delivered'), ('CANCELLED', 'Cancelled'), ('REJECTED', 'Rejected')];
@@ -17,8 +19,8 @@ const _orderTabs = <(String?, String)>[(null, 'All'), ('SUBMITTED', 'Submitted')
 
 final orderProvider = FutureProvider.autoDispose.family<Json, String>((ref, id) => ref.watch(apiProvider).map('/orders/$id'));
 
-const _orderColsRep = [TableCol('Shop', flex: 3), TableCol('Order', flex: 2), TableCol('Date', flex: 2), TableCol('Progress', flex: 3), TableCol('Status', flex: 4)];   // a salesman's own history: no money
-const _orderCols = [TableCol('Order', flex: 2), TableCol('Shop', flex: 3), TableCol('Date', flex: 2), TableCol('Progress', flex: 3), TableCol('Total', flex: 2, right: true), TableCol('Status', flex: 4)];
+const _orderColsRep = [TableCol('Shop', flex: 3), TableCol('Order', flex: 3), TableCol('Date', flex: 2), TableCol('Cases', flex: 2), TableCol('Invoice', flex: 3), TableCol('Status', flex: 2)];   // a salesman's own history: no money
+const _orderCols = [TableCol('Order', flex: 3), TableCol('Shop', flex: 3), TableCol('Date', flex: 2), TableCol('Cases', flex: 2), TableCol('Invoice', flex: 3), TableCol('Total', flex: 2, right: true), TableCol('Status', flex: 2)];
 /// Payment is its own state, derived by the server from the invoice and the ledger's CONFIRMED allocations. It is never part of the order status or the delivery progress.
 const _paymentLabel = {'NOT_INVOICED': 'Not invoiced', 'UNPAID': 'Unpaid', 'PARTIALLY_PAID': 'Partly paid', 'PAID': 'Paid', 'PENDING_VERIFICATION': 'Payment awaiting verification'};
 Widget paymentChip(Object? status, {Key? key}) {
@@ -54,36 +56,19 @@ class _OrdersState extends ConsumerState<OrdersScreen> {
           TableHead(columns: cols),
           PagedList(path: '/orders', query: {if (_status == 'ISSUED') 'invoiceStatus': 'ISSUED' else 'status': _status, 'search': _search, ..._filters}..removeWhere((_, v) => v == null || v == ''), emptyTitle: _filters.isEmpty ? 'No orders yet' : 'No orders match', emptyBody: _filters.isNotEmpty ? 'No order matches these filters. Clear them to see everything.' : !manage && place ? 'Place your first order from the shop.' : null,
             itemBuilder: (c, r) {
-              final who = [s(r['shopName']), _typeLabel[r['orderType']]].whereType<String>().where((x) => x.isNotEmpty).join(' · ');
-              final progress = '${plural(n(r['lineCount']), 'line')} · ${mixedText(r['cases'], r['loosePieces'], r['pieces'])} · ${whole(_deliveredOf(r))} of ${whole(r['pieces'])} pcs delivered${_deliveryState(r) != null ? ' (${_deliveryState(r)})' : ''}${r['invoiceNumber'] != null ? ' · ${r['invoiceNumber']}' : ''}';
               void open() => context.go('/orders/${r['id']}');
-              // Order Schedule (staff): who to call, the route, what was ordered, the discount and who approved
-              final items = [for (final x in (r['itemSummary'] as List?) ?? const []) '$x'];
-              final off = (double.tryParse('${r['discountAmount'] ?? 0}') ?? 0) > 0;
-              final contact = manage ? [s(r['customerPhone'], ''), s(r['routeName'], '')].where((x) => x.isNotEmpty).join(' · ') : '';
-              final schedule = !manage ? <String>[if (off) 'Gross ${money(r['grossAmount'] ?? r['grandTotal'])} · Discount − ${money(r['discountAmount'])}'] : [
-                if (contact.isNotEmpty) contact,
-                if (sourceText(r).isNotEmpty) sourceText(r),
-                if (items.isNotEmpty) '${items.take(3).join(', ')}${items.length > 3 ? ' +${items.length - 3} more' : ''}',
-                if (off) 'Gross ${money(r['grossAmount'] ?? r['grandTotal'])} · Discount − ${money(r['discountAmount'])}',
-                if (r['confirmedByName'] != null) 'Approved by ${r['confirmedByName']}${r['confirmedAt'] != null ? ' · ${dateText(r['confirmedAt'], time: true)}' : ''}',
-              ];
-              final total = money(r['payableAmount'] ?? r['finalAmount'] ?? r['grandTotal']);
-              if (rep) {   // a salesman works shop by shop: the shop leads, then which order it is
-                final shop = s(r['shopName'], 'Unnamed shop'), code = s(r['customerCode'], ''), route = s(r['routeName'], '');
-                const muted = TextStyle(fontSize: 12, color: InaivoColors.inkMuted);
-                final chips = [chip(r['status'] as String?), if (r['orderType'] == 'CUSTOMER_ORDER' && r['paymentStatus'] != null) paymentChip(r['paymentStatus'], key: Key('pay-${r['id']}'))];
-                return AdaptiveRow(columns: cols, onTap: open,
-                  cells: [Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(shop, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)), if (code.isNotEmpty) Text(code, style: muted), if (route.isNotEmpty) Text(route, overflow: TextOverflow.ellipsis, style: muted)]),
-                    Text(s(r['orderNumber'])), Text(dateText(r['orderDate'])), Text(progress, overflow: TextOverflow.ellipsis), Wrap(spacing: 6, runSpacing: 4, children: chips)],
-                  narrow: RecordCard(title: shop, subtitle: [code, route].where((x) => x.isNotEmpty).join(' · '),
-                    lines: [s(r['orderNumber']), '${dateText(r['orderDate'])} · $progress', ...schedule], chips: chips, onTap: open));
-              }
+              // The list stays short: everything else (items, phone, route, who approved, payment, delivery) is inside the order.
+              final shop = s(r['shopName'], 'Unnamed shop'), type = _typeLabel[r['orderType']] ?? titleCase(r['orderType'] as String?), date = dateText(r['orderDate']);
+              final cases = mixedText(r['cases'], r['loosePieces'], r['pieces']), invoice = r['invoiceNumber'] == null ? null : '${r['invoiceNumber']}';
+              final total = rep ? null : money(r['payableAmount'] ?? r['finalAmount'] ?? r['grandTotal']);
+              // Released from stock is not the same as delivered: while a delivery record is still open, the card shows where the delivery is.
+              final progress = r['deliveryProgress'] is Map ? '${(r['deliveryProgress'] as Map)['status']}' : null;
+              final status = progress != null && progress != 'DELIVERED' && const ['DELIVERED', 'PARTIALLY_DELIVERED'].contains(r['status']) ? StatusChip(_deliveryState(r)!, tone: Tone.wait) : chip(r['status'] as String?);
+              final number = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(s(r['orderNumber']), style: const TextStyle(fontWeight: FontWeight.w700)), Text(type, style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted))]);
+              final name = Text(shop, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600));
               return AdaptiveRow(columns: cols, onTap: open,
-                cells: [Text(s(r['orderNumber']), style: const TextStyle(fontWeight: FontWeight.w700)), Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(who, overflow: TextOverflow.ellipsis), for (final x in schedule) Text(x, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted))]), Text(dateText(r['orderDate'])), Text(progress, overflow: TextOverflow.ellipsis),
-                  if (!rep) Text(total, style: const TextStyle(fontWeight: FontWeight.w700)), Wrap(spacing: 6, children: [chip(r['status'] as String?), if (r['orderType'] == 'CUSTOMER_ORDER') paymentChip(r['paymentStatus'], key: Key('pay-${r['id']}'))])],
-                narrow: RecordCard(title: s(r['orderNumber']), subtitle: who, trailing: rep ? null : Text(total, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  lines: ['${dateText(r['orderDate'])} · $progress', ...schedule], chips: [chip(r['status'] as String?), if (r['orderType'] == 'CUSTOMER_ORDER' && r['paymentStatus'] != null) paymentChip(r['paymentStatus'], key: Key('pay-${r['id']}'))], onTap: open));
+                cells: [if (rep) name, number, if (!rep) name, Text(date), Text(cases), Text(invoice ?? '—'), if (total != null) Text(total, style: const TextStyle(fontWeight: FontWeight.w700)), status],
+                narrow: _OrderCard(key: Key('order-card-${r['id']}'), number: s(r['orderNumber']), shop: shop, type: type, date: date, cases: cases, invoice: invoice, total: total, status: status, onTap: open));
             }),
         ] else ...[
           ChoiceRow(options: const [('ACTIVE', 'Active'), ('CONSUMED', 'Delivered'), ('RELEASED', 'Released'), (null, 'All')], value: _resStatus, onChanged: (v) => setState(() => _resStatus = v)), const SizedBox(height: 14),
@@ -147,7 +132,7 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
           ActionRow([
             if (manage && o['editable'] == true) actionButton('Edit order', () => context.go('/orders/${o['id']}/edit'), icon: Icons.edit_outlined),
             if (manage && st == 'SUBMITTED') actionButton('Approve order', () => approveOrder(context, ref, o, _refresh), icon: Icons.check, primary: true),
-            if (manage && open) actionButton('Record delivery', !invoiced ? null : () async { final ok = await showDialog<bool>(context: context, builder: (_) => _FulfilDialog(order: o)); if (ok == true) _refresh(); }, icon: Icons.local_shipping_outlined, primary: true),
+            if (manage && open) actionButton('Record delivery', !invoiced ? null : () async { final ok = await Navigator.of(context, rootNavigator: true).push<bool>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => RecordDeliveryPage(order: o))); if (ok == true && mounted) _refresh(); }, icon: Icons.local_shipping_outlined, primary: true),
             if (flow && manage && st == 'SUBMITTED' && o['orderType'] == 'CUSTOMER_ORDER') actionButton('Reject order', () => rejectOrder(context, ref, o, _refresh), icon: Icons.block, danger: true),
             if (manage && !flow && const ['CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(st) && inv == null && canDo(ref, 'invoice:manage')) actionButton('Create invoice', _invoice, icon: Icons.description_outlined, busy: _busy == 'invoice'),
             if (!manage && delivered && o['orderType'] == 'CUSTOMER_ORDER' && canDo(ref, 'return:request')) actionButton('Request return', () => context.go('/returns?order=${o['id']}'), icon: Icons.undo),
@@ -157,8 +142,8 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
         ])),
         if (manage && o['lockedAt'] != null && st != 'CANCELLED') ...[const SizedBox(height: 16), ApprovedOrderCard(key: ValueKey('approved-${o['id']}-${inv?['id']}'), order: o, onChanged: _refresh)],
         const SizedBox(height: 16),
-        SectionCard(title: 'Items', child: SimpleTable(headers: ['Product', 'Unit', 'Pieces', if (prepared) 'Prepared', o['deliveryProgress'] is Map ? 'Released' : 'Delivered', 'Price', 'Total'], numeric: prepared ? const {2, 3, 4, 5, 6} : const {2, 3, 4, 5},
-          data: [for (final i in items) [s(i['productName']), '${i['orderedQuantity']} × ${s(i['unitName'])}${n(i['unitPieces']) > 1 ? ' (${n(i['unitPieces'])} Qty / ${s(i['unitName'])})' : ''}', describeQty(n(i['quantityPieces']), (i['casePieces'] as num?)?.toInt()), if (prepared) describeQty(n(i['preparedPieces'] ?? i['quantityPieces']), (i['casePieces'] as num?)?.toInt()), describeQty(n(i['fulfilledPieces']), (i['casePieces'] as num?)?.toInt()), i['unitPrice'] == null ? 'To be confirmed' : money(i['unitPrice']), i['lineTotal'] == null ? '—' : money(i['lineTotal'])]])),
+        SectionCard(title: 'Items', icon: Icons.inventory_2_outlined, accent: InaivoColors.forest, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final i in items) _ItemRow(item: i, prepared: prepared, released: o['deliveryProgress'] is Map)])),
+        if (deliveredLines(o).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Delivery bill', subtitle: 'Products handed over, with date and who recorded it.', icon: Icons.receipt_long_outlined, accent: const Color(0xFF3C5A78), child: SheetButtons(fileName: 'Delivery-${o['orderNumber']}.pdf', build: (_) => buildDeliveryBill(o)))],
         if (!manage && canDo(ref, 'order:create')) RepAmounts(order: o),
         if (prep) PreparationCard(key: ValueKey('${o['id']}:${o['billingRev']}:${o['preparationStatus']}:${o['discountConfirmed']}:${inv?['id']}'), order: o, onChanged: _refresh) else BillSummary(order: o),
         if (manage && rows(o['editHistory']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Edit history', subtitle: 'Changes made before approval. Removed lines are kept here.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -167,45 +152,72 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
             for (final e in (h['entries'] as List? ?? const [])) Text('$e', style: const TextStyle(fontSize: 12.5)),
           ])),
         ]))],
-        if (rows(o['fulfilments']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Deliveries', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final f in rows(o['fulfilments'])) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text('${dateText(f['createdAt'], time: true)} · ${whole(f['pieces'])} pieces from ${s(f['sourceLocation'], titleCase(f['sourceType'] as String?))} · ${s(f['createdByName'])}'))]))],
-        if (manage && rows(o['reservationEvents']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Stock kept for this order', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final e in rows(o['reservationEvents'])) Padding(padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Text('${dateText(e['createdAt'], time: true)} · ${e['event'] == 'RESERVED' ? 'Kept' : e['event'] == 'RELEASED' ? 'Released' : 'Delivered'} ${whole(e['pieces'])} × ${s(e['productName'])} · ${s(e['createdByName'])}'))]))],
+        if (rows(o['fulfilments']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Deliveries', icon: Icons.local_shipping_outlined, accent: const Color(0xFF5B4B9A), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (x, f) in rows(o['fulfilments']).indexed) _HistoryRow(first: x == 0, tag: const Tag('Delivered', InaivoColors.forest, icon: Icons.check),
+            title: 'From ${s(f['sourceLocation'], titleCase(f['sourceType'] as String?))}', note: '${dateText(f['createdAt'], time: true)} · ${s(f['createdByName'])}'),
+        ]))],
+        if (manage && rows(o['reservationEvents']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Stock kept for this order', icon: Icons.warehouse_outlined, accent: const Color(0xFFB45309), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (x, e) in rows(o['reservationEvents']).indexed) _HistoryRow(first: x == 0,
+            tag: e['event'] == 'RESERVED' ? const Tag('Kept', Color(0xFFB45309), icon: Icons.lock_outline) : e['event'] == 'RELEASED' ? const Tag('Released', Color(0xFF3C5A78), icon: Icons.lock_open_outlined) : const Tag('Delivered', InaivoColors.forest, icon: Icons.check),
+            title: s(e['productName']), trailing: describeQty(n(e['pieces']), (items.where((i) => i['productName'] == e['productName']).firstOrNull?['casePieces'] as num?)?.toInt()), note: '${dateText(e['createdAt'], time: true)} · ${s(e['createdByName'])}'),
+        ]))],
       ]));
   });
 }
 
-class _FulfilDialog extends ConsumerStatefulWidget {
-  final Json order;
-  const _FulfilDialog({required this.order});
-  @override ConsumerState<_FulfilDialog> createState() => _FulfilDialogState();
-}
-class _FulfilDialogState extends ConsumerState<_FulfilDialog> {
-  String _source = 'GODOWN'; String? _vehicle, _error; bool _busy = false; late final String _key = newKey(); Future<List<Json>>? _vehicles;
-  int _target(Json i) => n(i['preparedPieces'] ?? i['quantityPieces']);   // delivery follows the prepared quantity once the order is prepared
-  late final List<Json> _todo = rows(widget.order['items']).where((i) => _target(i) - n(i['fulfilledPieces']) > 0).toList();
-  late final Map<String, TextEditingController> _qty = {for (final i in _todo) '${i['id']}': TextEditingController(text: '${_target(i) - n(i['fulfilledPieces'])}')};
-  @override void dispose() { for (final c in _qty.values) { c.dispose(); } super.dispose(); }
-  Future<void> _save() async {
-    for (final i in _todo) { final q = int.tryParse(_qty['${i['id']}']!.text.trim()) ?? 0, max = _target(i) - n(i['fulfilledPieces']); if (q > max) { setState(() => _error = '${s(i['productName'])}: at most $max pieces are left to deliver.'); return; } }
-    final lines = [for (final i in _todo) if ((int.tryParse(_qty['${i['id']}']!.text.trim()) ?? 0) > 0) {'orderItemId': i['id'], 'pieces': int.parse(_qty['${i['id']}']!.text.trim())}];
-    if (lines.isEmpty) { setState(() => _error = 'Enter how many pieces were delivered.'); return; }
-    if (_source == 'VEHICLE' && _vehicle == null) { setState(() => _error = 'Choose the vehicle.'); return; }
-    setState(() { _busy = true; _error = null; });
-    try {
-      await ref.read(apiProvider).postWith('/orders/${widget.order['id']}/fulfil', {'source': _source, if (_source == 'VEHICLE') 'vehicleId': _vehicle, 'lines': lines}, headers: {'Idempotency-Key': _key});
-      if (mounted) { notify(context, 'Delivery recorded. Stock deducted once.'); Navigator.pop(context, true); }
-    } catch (e) { if (mounted) setState(() { _error = failureText(e); _busy = false; }); }
-  }
+/// One line of an order's history: what happened (coloured), to what, when and by whom, with the quantity on the right.
+class _HistoryRow extends StatelessWidget {
+  final bool first; final Widget tag; final String title, note; final String? trailing;
+  const _HistoryRow({required this.first, required this.tag, required this.title, required this.note, this.trailing});
   @override
-  Widget build(BuildContext context) => AlertDialog(title: const Text('Record delivery'), scrollable: true, content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-    const Text('Stock leaves exactly once, when you record the delivery. Delivering part of an order is fine.', style: TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 12),
-    DropdownButtonFormField<String>(initialValue: _source, decoration: deco('Deliver from'), items: const [DropdownMenuItem(value: 'GODOWN', child: Text('Godown (reserved stock)')), DropdownMenuItem(value: 'VEHICLE', child: Text('A vehicle'))],
-      onChanged: (v) => setState(() { _source = v ?? 'GODOWN'; if (_source == 'VEHICLE') { _vehicles ??= ref.read(apiProvider).list('/inventory/vehicles'); } })),
-    if (_source == 'VEHICLE') Padding(padding: const EdgeInsets.only(top: 10), child: FutureBuilder<List<Json>>(future: _vehicles, builder: (c, snap) => DropdownButtonFormField<String>(initialValue: _vehicle, isExpanded: true, decoration: deco('Vehicle', help: snap.hasError ? 'Vehicles could not be loaded' : null),
-      items: [for (final v in (snap.data ?? const <Json>[]).where((v) => v['active'] == true)) DropdownMenuItem(value: '${v['id']}', child: Text('${s(v['vehicleName'])} · ${s(v['registrationNumber'])} · ${n(v['totalPieces'])} pcs', overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _vehicle = v)))),
-    for (final i in _todo) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _qty['${i['id']}'], keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: deco('${s(i['productName'])} (${describeQty(_target(i) - n(i['fulfilledPieces']), (i['casePieces'] as num?)?.toInt())} left)'))),
-    if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
-  ])), actions: [TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(140, 44)), onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Record delivery'))]);
+  Widget build(BuildContext context) => Container(padding: const EdgeInsets.symmetric(vertical: 9), decoration: BoxDecoration(border: first ? null : const Border(top: BorderSide(color: InaivoColors.line))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    SizedBox(width: 104, child: Align(alignment: Alignment.topLeft, child: tag)), const SizedBox(width: 8),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)), Text(note, style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted))])),
+    if (trailing != null) Padding(padding: const EdgeInsets.only(left: 8), child: Text(trailing!, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))),
+  ]));
+}
+
+/// One order in a narrow list: number, shop, kind of order, date, cases and invoice. Tap for the rest.
+class _OrderCard extends StatelessWidget {
+  final String number, shop, type, date, cases; final String? invoice, total; final Widget status; final VoidCallback onTap;
+  const _OrderCard({super.key, required this.number, required this.shop, required this.type, required this.date, required this.cases, required this.invoice, required this.total, required this.status, required this.onTap});
+
+  Widget _fact(IconData icon, String text) => Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 15, color: InaivoColors.forest), const SizedBox(width: 5), Flexible(child: Text(text, style: const TextStyle(fontSize: 13)))]);
+
+  @override
+  Widget build(BuildContext context) => Card(margin: EdgeInsets.zero, child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onTap, child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Row(crossAxisAlignment: CrossAxisAlignment.center, children: [Expanded(child: Text(number, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: InaivoColors.forest))), const SizedBox(width: 8), status]),
+    const SizedBox(height: 4),
+    Text(shop, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: InaivoColors.ink)),
+    Text(type, style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)),
+    const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Divider(height: 1, color: InaivoColors.line)),
+    Wrap(spacing: 16, runSpacing: 6, children: [_fact(Icons.event_outlined, date), _fact(Icons.inventory_2_outlined, cases)]),
+    if (invoice != null || total != null) Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+      Expanded(child: invoice == null ? const SizedBox.shrink() : _fact(Icons.description_outlined, invoice!)),
+      if (total != null) Text(total!, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+    ])),
+  ]))));
+}
+
+/// One ordered product on the order page: quantities in cases, then the amount.
+class _ItemRow extends StatelessWidget {
+  final Json item; final bool prepared, released;
+  const _ItemRow({required this.item, required this.prepared, required this.released});
+
+  @override
+  Widget build(BuildContext context) {
+    final i = item, per = (i['casePieces'] as num?)?.toInt();
+    return Container(margin: const EdgeInsets.only(bottom: 8), decoration: BoxDecoration(color: Colors.white, border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 8), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5))), const SizedBox(width: 8),
+          Text(i['lineTotal'] == null ? 'Price to be confirmed' : money(i['lineTotal']), style: const TextStyle(fontWeight: FontWeight.w800, color: InaivoColors.forest))])),
+        Container(color: const Color(0xFFF5F7F1), padding: const EdgeInsets.fromLTRB(12, 8, 12, 8), child: FactGrid(maxColumns: 3, narrowColumns: 3, [
+          ('Ordered', describeQty(n(i['quantityPieces']), per), null),
+          if (prepared) ('Prepared', describeQty(n(i['preparedPieces'] ?? i['quantityPieces']), per), const Color(0xFFB45309)),
+          (released ? 'Released' : 'Delivered', describeQty(n(i['fulfilledPieces']), per), n(i['fulfilledPieces']) > 0 ? InaivoColors.forest : InaivoColors.inkMuted),
+        ])),
+      ]));
+  }
 }
 
 // ---------------------------------------------------------------- Shop (customer)
@@ -215,7 +227,6 @@ String fullProductName(Json p) { final k = packLabel(p); return k.isEmpty ? s(p[
 
 
 /// What reached the door comes from the delivery records (deliveryProgress); fulfilledPieces is only what the office released from stock.
-int _deliveredOf(Map r) => r['deliveryProgress'] is Map ? n((r['deliveryProgress'] as Map)['deliveredPieces']) : n(r['fulfilledPieces']);
 String? _deliveryState(Map r) => r['deliveryProgress'] is Map ? (deliveryStatusLabel[(r['deliveryProgress'] as Map)['status']] ?? '${(r['deliveryProgress'] as Map)['status']}') : null;
 
 Widget _deliveryChip(BuildContext context, WidgetRef ref, Map o) {

@@ -41,7 +41,7 @@ Map<String, dynamic> _customer({String address = '1 Main Road', String? lat, Str
 };
 
 const _full = '12, Salem Main Road, Near the Temple, Kallakurichi';
-final _addressField = find.widgetWithText(TextFormField, 'Address *');
+final _addressField = find.widgetWithText(TextFormField, 'Address');
 String _address(WidgetTester t) => t.widget<TextFormField>(_addressField).controller!.text;
 String _lat(WidgetTester t) => t.widget<TextField>(find.widgetWithText(TextField, 'Latitude')).controller!.text;
 String _lng(WidgetTester t) => t.widget<TextField>(find.widgetWithText(TextField, 'Longitude')).controller!.text;
@@ -59,8 +59,8 @@ Future<(_Server, _Locator)> _open(WidgetTester t, {required bool create, Map<Str
     child: MaterialApp(home: Scaffold(body: SingleChildScrollView(child: SizedBox(height: 3100, child: UserFormScreen(id: create ? null : 'u1', initialRole: create ? 'CUSTOMER' : null, locator: loc)))))));
   await t.pumpAndSettle();
   if (create) {
-    await _type(t, find.widgetWithText(TextFormField, 'Full name *'), 'Shop Person'); await _type(t, find.widgetWithText(TextFormField, 'Phone number *'), '9876543210');
-    await _type(t, find.widgetWithText(TextFormField, 'Shop name *'), 'Corner Store'); await _type(t, find.widgetWithText(TextFormField, 'Owner name *'), 'Owner');
+    await _type(t, find.widgetWithText(TextFormField, 'Contact person name'), 'Shop Person'); await _type(t, find.widgetWithText(TextFormField, 'Phone number *'), '9876543210');
+    await _type(t, find.widgetWithText(TextFormField, 'Shop name *'), 'Corner Store'); await _type(t, find.widgetWithText(TextFormField, 'Owner name'), 'Owner');
     await _type(t, find.widgetWithText(TextFormField, 'City *'), 'Chennai'); await _type(t, find.widgetWithText(TextFormField, 'PIN code *'), '600001');
   }
   return (server, loc);
@@ -116,13 +116,12 @@ void main() {
         expect(body['address'], _full); expect(body['latitude'], closeTo(13.0827, 1e-6)); expect(body['longitude'], closeTo(80.2707, 1e-6));
       });
 
-      testWidgets('7. coordinates with no address: the address stays empty and required; typing it completes the save', (t) async {
+      testWidgets('7. coordinates with no address: the field stays empty and the city is saved as the address', (t) async {
         final (s, loc) = await _open(t, create: create); await _type(t, _addressField, ''); await _gps(t, loc, const LatLng(13.0827, 80.2707));
-        final b = find.text(create ? 'Create customer' : 'Save changes'); await t.ensureVisible(b); await t.tap(b); await t.pumpAndSettle();
-        expect(find.text('Enter address'), findsOneWidget); expect(s.writes, isEmpty); expect(_address(t), ''); expect(_lat(t), '13.082700');
-        await _type(t, _addressField, _full);
+        expect(_address(t), '');
         final body = await _save(t, s, create: create);
-        expect(body['address'], _full); expect(body['latitude'], closeTo(13.0827, 1e-6));
+        expect(body['address'], 'Chennai'); expect(body['latitude'], closeTo(13.0827, 1e-6));
+        expect(body.containsKey('creditLimit'), isFalse);
       });
     });
   }

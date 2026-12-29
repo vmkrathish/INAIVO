@@ -44,7 +44,7 @@ const navGroups = <NavGroup>[
     NavItem('Shop', Icons.storefront_outlined, path: '/shop', perm: 'order:place'),   // the customer's own storefront (customers never see Create Bill); a manual invoice starts from Invoices
     NavItem('Orders', Icons.shopping_cart_outlined, path: '/orders', perm: 'order:read'), NavItem('Invoices', Icons.description_outlined, path: '/invoices', perm: 'invoice:read'),
     NavItem('Routes', Icons.route_outlined, path: '/routes', anyOf: ['route:read', 'route:manage']),
-    NavItem('Deliveries', Icons.local_shipping_outlined, path: '/deliveries', perm: 'delivery:read', soonFor: deliveryRoles), NavItem('Payments', Icons.account_balance_wallet_outlined, path: '/payments', perm: 'payment:read', soonFor: paymentRoles, paused: kPaymentsPaused), NavItem('Returns', Icons.undo, path: '/returns', perm: 'return:read'),
+    NavItem('Deliveries', Icons.local_shipping_outlined, path: '/deliveries', perm: 'delivery:read', soonFor: deliveryRoles), NavItem('Payments', Icons.account_balance_wallet_outlined, path: '/payments', perm: 'payment:read', soonFor: paymentRoles, paused: kPaymentsPaused), NavItem('Returns', Icons.undo, path: '/returns', anyOf: ['return:read', 'return:inspect']),
     NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read'),
     NavItem('Sales Report', Icons.show_chart, path: '/reports/sales', perm: 'payment:verify', hideFor: ['SALESMAN', 'CUSTOMER']),
     NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests)]),

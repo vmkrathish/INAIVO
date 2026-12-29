@@ -21,7 +21,7 @@ const deliveryEventLabel = {
   'REVIEW_RETRY': 'Review: another attempt allowed', 'REVIEW_CLOSED': 'Review: closed', 'DISPATCH_RELEASED': 'Taken off the dispatch', 'CANCELLED': 'Cancelled', 'REMINDER_ACK': 'Reminder acknowledged', 'REDELIVERY_CREATED': 'New delivery after the earlier one was closed',
 };
 const collectionStatusLabel = {'PENDING': 'Awaiting verification', 'CONFIRMED': 'Verified', 'REJECTED': 'Rejected', 'REVERSED': 'Reversed', 'CANCELLED': 'Cancelled', 'FAILED': 'Failed'};
-const payMethodLabel = {'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
+const payMethodLabel = {'RETURN_CREDIT': 'Return credit', 'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
 const paymentStatusLabel = {'UNPAID': 'Unpaid', 'PARTIALLY_PAID': 'Partially paid', 'PAID': 'Paid'};
 /// Rupees as whole paise, so a typed amount is compared exactly. Null when the text is not an amount with at most two decimals.
 int? paise(String? t) {
@@ -51,8 +51,6 @@ class _Note extends StatelessWidget {
   }
 }
 
-const _dlvCols = [TableCol('Delivery', flex: 2), TableCol('Shop', flex: 3), TableCol('Dispatch', flex: 2), TableCol('Salesman', flex: 2), TableCol('Invoice', flex: 2, right: true), TableCol('Payment', flex: 2), TableCol('Delivered', flex: 2, right: true), TableCol('Attempts', flex: 1), TableCol('State', flex: 3)];
-const _dlvColsOwn = [TableCol('Delivery', flex: 2), TableCol('Shop', flex: 3), TableCol('Dispatch', flex: 2), TableCol('Invoice', flex: 2, right: true), TableCol('Payment', flex: 2), TableCol('Delivered', flex: 2, right: true), TableCol('Attempts', flex: 1), TableCol('State', flex: 3)];
 // ---------------------------------------------------------------- list
 /// Payment state of the delivery's invoice, as the ledger reports it. Money the salesman reported but the office has not verified is named as such and is never counted as paid.
 String _payText(Map d) {
@@ -60,7 +58,6 @@ String _payText(Map d) {
   final base = paymentStatusLabel['${d['paymentStatus']}'] ?? '—';
   return pending > 0 ? '$base · ${money(d['collectedPending'])} awaiting verification' : base;
 }
-Widget _payCell(Map d) => Text(_payText(d), style: const TextStyle(fontSize: 12.5));
 
 /// Bumped whenever a delivery changes (recorded, reviewed, reminder acknowledged). The list listens, so it refreshes however the person got back to it (the app bar, the phone's Back button or the browser's Back button)
 /// instead of showing a delivery that was just recorded as still "Out for delivery".
@@ -103,12 +100,13 @@ class _DeliveriesState extends ConsumerState<DeliveriesScreen> {
       actions: [if (staff) actionButton('Run reminder check', _running ? null : _runReminders, icon: Icons.notifications_active_outlined, busy: _running)],
       subtitle: staff ? 'Every invoice stop on a dispatch, its attempts and what still needs the office' : 'The deliveries assigned to you. Record what happened at each shop.',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ChoiceRow(options: [
-          ('active', 'Active${active > 0 ? ' ($active)' : ''}'),
-          if (staff) ('review', 'Needs review${review > 0 ? ' ($review)' : ''}'),
-          ('delivered', 'Delivered'), ('all', 'All'),
-        ], value: _tab, onChanged: (v) => setState(() => _tab = v ?? 'active')),
-        const SizedBox(height: 10),
+        PickBoxes(value: _tab, onChanged: (v) => setState(() => _tab = v), options: [
+          ('all', 'All', Icons.list_alt_outlined, const Color(0xFF4A5548), _counts.containsKey('total') ? n(_counts['total']).toInt() : null),
+          ('active', 'Active', Icons.local_shipping_outlined, const Color(0xFF3C5A78), _counts.containsKey('active') ? active.toInt() : null),
+          ('delivered', 'Delivered', Icons.task_alt, InaivoColors.forest, _counts.containsKey('delivered') ? n(_counts['delivered']).toInt() : null),
+          if (staff) ('review', 'Needs review', Icons.error_outline, InaivoColors.brick, _counts.containsKey('review') ? review.toInt() : null),
+        ]),
+        const SizedBox(height: 12),
         if (staff && review > 0) _Note(Tone.bad, '$review deliver${review == 1 ? 'y has' : 'ies have'} used every attempt. Open ${review == 1 ? 'it' : 'each'} to allow another attempt or close it.'),
         if (staff && n(_counts['remindersOpen']) > 0) _Note(Tone.info, '${_counts['remindersOpen']} pending deliver${n(_counts['remindersOpen']) == 1 ? 'y has' : 'ies have'} a reminder waiting. Acknowledging a reminder does not complete the delivery.'),
         if (staff && _orderRem.isNotEmpty) SectionCard(title: 'Confirmed orders waiting for a dispatch (${_orderRem.length})', subtitle: 'Placed on an earlier day and not on a dispatch yet. They stop here once the order is dispatched, delivered or cancelled.', child: Column(children: [
@@ -126,25 +124,30 @@ class _DeliveriesState extends ConsumerState<DeliveriesScreen> {
         PagedList(key: ValueKey('dl${_tab}_${_search}_$_rev'), path: '/deliveries', query: query,
           emptyTitle: _search.isNotEmpty ? 'No deliveries match your search.' : _moduleEmpty ? 'No deliveries yet.' : 'No deliveries match the selected filters.',
           emptyBody: _search.isNotEmpty ? 'Try a different delivery number, invoice, shop or dispatch.' : _moduleEmpty ? 'Deliveries are created when invoices are put out for delivery on a route dispatch.' : _tab == 'review' ? 'Deliveries that used all their attempts appear here.' : 'Try another tab to see the rest.',
-          header: (_) => TableHead(columns: staff ? _dlvCols : _dlvColsOwn),
           itemBuilder: (c, d) {
             void open() async { await context.push('/deliveries/${d['id']}'); if (mounted) { setState(() => _rev++); _loadCounts(); } }
             final waiting = d['dispatchNumber'] == null;
-            final dispatch = waiting ? const Text('Waiting for a dispatch', style: TextStyle(color: InaivoColors.inkMuted)) : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text('${d['dispatchNumber']}'), if (d['dispatchDate'] != null) Text(dateText(d['dispatchDate']), style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted))]);
-            return AdaptiveRow(columns: staff ? _dlvCols : _dlvColsOwn, onTap: open, cells: [
-              Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(s(d['deliveryNumber']), style: const TextStyle(fontWeight: FontWeight.w700)), Text(s(d['invoiceNumber'], '—'), style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted))]),
-              Text(s(d['shopName']), overflow: TextOverflow.ellipsis), dispatch, if (staff) Text(s(d['salesmanName'], '—'), overflow: TextOverflow.ellipsis),
-              Text(d['invoiceTotal'] == null ? '—' : money(d['invoiceTotal'])), _payCell(d),
-              Text('${mixedText(d['deliveredCases'], d['deliveredLoosePieces'], d['deliveredPieces'])} of ${mixedText(d['totalCases'], d['totalLoosePieces'], d['totalPieces'])}'), Text('${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}'), deliveryState(d),
-            ], narrow: RecordCard(
-              title: '${s(d['deliveryNumber'])} · ${s(d['shopName'])}', subtitle: '${s(d['invoiceNumber'], '—')}${waiting ? ' · Waiting for a dispatch' : ' · ${d['dispatchNumber']}'}',
-              trailing: StatusChip(deliveryStatusLabel['${d['status']}'] ?? titleCase('${d['status']}'), tone: deliveryTone('${d['status']}')),
-              chips: [if (d['reviewRequired'] == true) const StatusChip('Needs review', tone: Tone.bad)],
-              lines: ['${mixedText(d['deliveredCases'], d['deliveredLoosePieces'], d['deliveredPieces'])} delivered of ${mixedText(d['totalCases'], d['totalLoosePieces'], d['totalPieces'])} · attempt ${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}',
-                if (d['invoiceTotal'] != null) 'Invoice ${money(d['invoiceTotal'])} · ${_payText(d)}',
-                if (d['phone'] != null && '${d['phone']}'.isNotEmpty) 'Phone ${d['phone']}',
-                if (staff && d['salesmanName'] != null) 'Salesman ${d['salesmanName']}'],
-              onTap: open));
+            final state = '${d['status']}', flagged = d['reviewRequired'] == true, done = state == 'DELIVERED';
+            final color = flagged || state == 'FAILED' ? InaivoColors.brick : done ? InaivoColors.forest : state == 'PARTIALLY_DELIVERED' ? const Color(0xFFB45309) : const Color(0xFF3C5A78);
+            return StripCard(color: color, onTap: open, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(s(d['shopName']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                  Text([s(d['deliveryNumber']), s(d['invoiceNumber'], '—'), if (d['phone'] != null && '${d['phone']}'.isNotEmpty) 'Phone ${d['phone']}'].join(' · '), style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+                ])),
+                const SizedBox(width: 8),
+                Flexible(child: Align(alignment: Alignment.topRight, child: deliveryState(d))),
+              ]),
+              const SizedBox(height: 8), const Divider(height: 1, color: InaivoColors.line), const SizedBox(height: 8),
+              FactGrid(maxColumns: 6, [
+                ('Dispatch', waiting ? 'Waiting for a dispatch' : '${d['dispatchNumber']}${d['dispatchDate'] != null ? ' · ${dateText(d['dispatchDate'])}' : ''}', waiting ? const Color(0xFFB45309) : null),
+                if (staff) ('Salesman', s(d['salesmanName'], '—'), null),
+                ('Delivered', '${mixedText(d['deliveredCases'], d['deliveredLoosePieces'], d['deliveredPieces'])} of ${mixedText(d['totalCases'], d['totalLoosePieces'], d['totalPieces'])}', done ? InaivoColors.forest : null),
+                ('Attempts', '${n(d['attemptsUsed'])} of ${n(d['attemptLimit'])}', flagged ? InaivoColors.brick : null),
+                ('Invoice amount', d['invoiceTotal'] == null ? '—' : money(d['invoiceTotal']), null),
+                ('Payment', _payText(d), d['paymentStatus'] == 'PAID' ? InaivoColors.forest : d['paymentStatus'] == null ? null : InaivoColors.brick),
+              ]),
+            ]));
           }),
       ]));
   }

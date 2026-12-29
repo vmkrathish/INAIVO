@@ -4,11 +4,10 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { OrderDetail, OrderList, OrderRow, ReservationList } from "@inaivo/contracts";
-import { Vehicle } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
-import { Badge, Banner, LinkButton, Button, Card, CardHead, ConfirmDialog, EmptyState, ErrorState, errorText, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, Tabs, useToast } from "../../components/ui.tsx";
+import { Badge, Banner, LinkButton, Button, Card, CardHead, ConfirmDialog, EmptyState, ErrorState, errorText, Field, Modal, PageHeader, Pager, Segmented, SkeletonRows, Tabs, useToast } from "../../components/ui.tsx";
 import { STATUS_LABEL as DELIVERY_LABEL } from "../deliveries/types.ts";
 import { idem, live, ORD, PaymentBadge, rupees, StateBadge, useActionKey, useOrdersRefresh } from "./shared.tsx";
 import { activeCount, filterParams, NO_FILTERS, OrderFilters, OrderFilterValues } from "./OrderFilters.tsx";
@@ -188,19 +187,17 @@ export function OrderDetailPage() {
 
 function FulfilDialog({ order, onClose }: { order: OrderDetail; onClose: () => void }) {
   const toast = useToast(), refresh = useOrdersRefresh(), key = useActionKey();
-  const [source, setSource] = useState<"GODOWN" | "VEHICLE">("GODOWN"), [vehicle, setVehicle] = useState(""), [err, setErr] = useState("");
+  const [err, setErr] = useState("");
   const target = (i: OrderDetail["items"][number]) => i.preparedPieces ?? i.quantityPieces;   // delivery follows the prepared quantity once the order is prepared
   const todo = order.items.filter(i => target(i) - i.fulfilledPieces > 0);
   const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(todo.map(i => [i.id, String(target(i) - i.fulfilledPieces)])));
-  const vq = useQuery({ queryKey: [ORD, "vehicles"], enabled: source === "VEHICLE", queryFn: () => api("/inventory/vehicles", {}, z.array(Vehicle)), staleTime: 30_000 });
   const save = useMutation({
-    mutationFn: () => api(`/orders/${order.id}/fulfil`, { method: "POST", headers: idem(key.get()), body: JSON.stringify({ source, ...(source === "VEHICLE" ? { vehicleId: vehicle } : {}),
+    mutationFn: () => api(`/orders/${order.id}/fulfil`, { method: "POST", headers: idem(key.get()), body: JSON.stringify({ source: "GODOWN",
       lines: todo.map(i => ({ orderItemId: i.id, pieces: Number(qty[i.id] || 0) })).filter(l => l.pieces > 0) }) }, OrderDetail),
     onSuccess: () => { key.reset(); refresh(); toast.success("Delivery recorded. Stock deducted once."); onClose(); }, onError: e => { refresh(); setErr(errorText(e)); },
   });
   const submit = () => {
     setErr("");
-    if (source === "VEHICLE" && !vehicle) return setErr("Choose the vehicle.");
     for (const i of todo) { const n = Number(qty[i.id] || 0), max = target(i) - i.fulfilledPieces; if (n > max) return setErr(`${i.productName}: at most ${max} pieces are left to deliver.`); }
     if (!todo.some(i => Number(qty[i.id] || 0) > 0)) return setErr("Enter how many pieces were delivered.");
     save.mutate();
@@ -208,9 +205,7 @@ function FulfilDialog({ order, onClose }: { order: OrderDetail; onClose: () => v
   return (
     <Modal title="Record delivery" onClose={onClose} wide footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={submit}>Record delivery</Button></>}>
       <div style={{ display: "grid", gap: 12 }}>
-        <Banner tone="info">Stock leaves exactly once, when you record the delivery. Delivering part of an order is fine.</Banner>
-        <SelectField label="Deliver from" value={source} onChange={e => { setSource(e.target.value as "GODOWN" | "VEHICLE"); key.reset(); }} options={[{ value: "GODOWN", label: "Godown (reserved stock)" }, { value: "VEHICLE", label: "A vehicle" }]} />
-        {source === "VEHICLE" && <SelectField label="Vehicle" required value={vehicle} onChange={e => { setVehicle(e.target.value); key.reset(); }} placeholder="Choose a vehicle" options={(vq.data ?? []).filter(v => v.active).map(v => ({ value: v.id, label: `${v.vehicleName} · ${v.registrationNumber} · ${v.totalPieces} pcs` }))} />}
+        <Banner tone="info">Godown → Shop. The stock leaves the godown exactly once, when you record the delivery. Delivering part of an order is fine.</Banner>
         {todo.map(i => <Field key={i.id} label={`${i.productName} (${describe(target(i) - i.fulfilledPieces, i.casePieces)} left)`} inputMode="numeric" value={qty[i.id] ?? ""} onChange={e => { key.reset(); setQty(s => ({ ...s, [i.id]: e.target.value.replace(/\D/g, "") })); }} />)}
         {err && <small className="x-err" role="alert">{err}</small>}
       </div>

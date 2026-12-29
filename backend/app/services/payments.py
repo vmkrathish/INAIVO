@@ -192,7 +192,7 @@ def daily_report(db: Session, principal: Principal, day) -> dict:
     rows = [dict(r) for r in db.execute(text(f"""select p.id, p.received_by, u.full_name as collected_by_name, c.shop_name, i.invoice_number, p.payment_method::text as method, p.amount,
                    p.transaction_reference as reference, p.status, p.received_at
               from payments p join users u on u.id = p.received_by join customers c on c.id = p.customer_id left join invoices i on i.id = p.context_invoice_id
-             where p.status in ('PENDING', 'CONFIRMED') and (p.received_at at time zone 'Asia/Kolkata')::date = coalesce(cast(:d as date), (now() at time zone 'Asia/Kolkata')::date)
+             where p.status in ('PENDING', 'CONFIRMED') and p.payment_method::text <> 'RETURN_CREDIT' and (p.received_at at time zone 'Asia/Kolkata')::date = coalesce(cast(:d as date), (now() at time zone 'Asia/Kolkata')::date)
                {"and p.received_by = :me" if mine else ""} order by u.full_name, p.received_at, p.id"""), {"d": day, **({"me": principal.user_id} if mine else {})}).mappings()]
     def sums(items):
         t = {k: sum((r["amount"] for r in items if r["method"] == m), 0) for k, m in (("cash", "CASH"), ("upi", "UPI"))}
@@ -213,11 +213,11 @@ with bills as (
     from invoices i join invoice_versions v on v.id = i.current_version_id where i.status in ('ISSUED','REVISION_PENDING','ACKNOWLEDGED')),
 money as (
   select customer_id, amount, payment_method::text as method, status, (received_at at time zone 'Asia/Kolkata')::date as day
-    from payments where status in ('PENDING','CONFIRMED')),
+    from payments where status in ('PENDING','CONFIRMED')),   -- RETURN_CREDIT lowers the balance but is not money received
 b as (select customer_id, coalesce(sum(amount) filter (where day = :d), 0) as today, coalesce(sum(amount), 0) as upto,
              string_agg(invoice_number, ', ' order by invoice_number) filter (where day = :d) as numbers from bills where day <= :d group by customer_id),
 m as (select customer_id, coalesce(sum(amount) filter (where day = :d and method = 'CASH'), 0) as cash, coalesce(sum(amount) filter (where day = :d and method = 'UPI'), 0) as upi,
-             coalesce(sum(amount) filter (where day = :d and method not in ('CASH','UPI')), 0) as other, coalesce(sum(amount) filter (where day = :d), 0) as received,
+             coalesce(sum(amount) filter (where day = :d and method not in ('CASH','UPI','RETURN_CREDIT')), 0) as other, coalesce(sum(amount) filter (where day = :d and method <> 'RETURN_CREDIT'), 0) as received,
              coalesce(sum(amount) filter (where day = :d and status = 'PENDING'), 0) as waiting, coalesce(sum(amount), 0) as upto from money where day <= :d group by customer_id)
 select c.id as customer_id, c.shop_name, b.numbers, coalesce(b.today, 0) as bill, coalesce(m.cash, 0) as cash, coalesce(m.upi, 0) as upi, coalesce(m.other, 0) as other,
        coalesce(m.received, 0) as received, coalesce(m.waiting, 0) as waiting, coalesce(b.upto, 0) - coalesce(m.upto, 0) as balance

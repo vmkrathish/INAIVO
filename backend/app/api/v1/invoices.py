@@ -42,9 +42,10 @@ def _pdf_response(data: bytes, name: str, inline: bool) -> Response:
 def list_invoices(status: str | None = Query(default=None, pattern=STATUSES), customer_id: UUID | None = Query(default=None, alias="customerId"),
                   search: str | None = Query(default=None, max_length=100), date_from: date | None = Query(default=None, alias="dateFrom"),
                   date_to: date | None = Query(default=None, alias="dateTo"), source: str | None = Query(default=None, pattern="^(ORDER|MANUAL)$"),
+                  kind: str | None = Query(default=None, pattern="^(LINE|DIRECT)$"),
                   limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
                   principal: Principal = Depends(require("invoice:read")), db: Session = Depends(get_db)):
-    return out(svc.list_invoices(db, principal, status=status, customer_id=customer_id, search=search, date_from=date_from, date_to=date_to, source=source, limit=limit, offset=offset))
+    return out(svc.list_invoices(db, principal, status=status, customer_id=customer_id, search=search, date_from=date_from, date_to=date_to, source=source, limit=limit, offset=offset, kind=kind))
 
 
 @router.post("/invoices", status_code=201)

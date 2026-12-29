@@ -32,6 +32,12 @@ class Receipt {
 
 const receiptThanks = 'Thank you! Purchase again.';
 
+/// "4 cases + 9 pieces x ₹970.00/case" as its two halves, so a narrow roll breaks between them and never inside the rate.
+List<String> _parts(String detail) {
+  final i = detail.indexOf(' x ');
+  return i < 0 ? [detail] : [detail.substring(0, i), detail.substring(i + 1)];
+}
+
 String receiptMoney(Object? v) {
   final x = double.tryParse('${v ?? ''}');
   return x == null ? '-' : rupees(x);
@@ -81,7 +87,12 @@ Future<Uint8List> buildReceiptPdf(Receipt r, {int widthMm = 80, bool compress = 
       _dashes(),
       for (var k = 0; k < r.items.length; k++) pw.Padding(padding: const pw.EdgeInsets.only(bottom: 2), child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
         pw.Text('${k + 1}. ${r.items[k].$1}', style: pw.TextStyle(fontSize: base, fontWeight: pw.FontWeight.bold)),
-        line('   ${r.items[k].$2}', r.items[k].$3, size: base - .3),
+        pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+          pw.SizedBox(width: 8),
+          pw.Expanded(child: pw.Wrap(spacing: 2.5, children: [for (final t in _parts(r.items[k].$2)) pw.Text(t, style: pw.TextStyle(fontSize: base - .3))])),
+          pw.SizedBox(width: 4),
+          pw.Text(r.items[k].$3, style: pw.TextStyle(fontSize: base - .3)),
+        ]),
       ])),
       _dashes(),
       for (final (a, b) in r.sums) line(a, b),
@@ -103,7 +114,11 @@ class ReceiptPaper extends StatelessWidget {
   static const _ink = Color(0xFF1B1B1B);
   TextStyle _t({double size = 13, bool bold = false}) => TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w800 : FontWeight.w500, color: _ink, height: 1.3);
   Widget _line(String a, String b, {bool bold = false, double size = 13}) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Expanded(child: Text(a, style: _t(size: size, bold: bold))), const SizedBox(width: 8), Flexible(child: Text(b, textAlign: TextAlign.right, style: _t(size: size, bold: bold)))]);
+    Expanded(child: Text(a, style: _t(size: size, bold: bold))), const SizedBox(width: 8), Text(b, textAlign: TextAlign.right, style: _t(size: size, bold: bold))]);
+  /// One product: quantity and rate on the left, the amount in its own column against the right edge.
+  Widget _item(String detail, String amount) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Expanded(child: Padding(padding: const EdgeInsets.only(left: 14), child: Wrap(spacing: 4, children: [for (final t in _parts(detail)) Text(t, style: _t(size: 12))]))),
+    const SizedBox(width: 8), Text(amount, textAlign: TextAlign.right, style: _t(size: 12))]);
   Widget _dash() => Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: LayoutBuilder(builder: (_, c) => Text('-' * (c.maxWidth ~/ 5), maxLines: 1, softWrap: false, overflow: TextOverflow.clip, style: const TextStyle(color: Color(0xFF9A9A9A), height: 1, letterSpacing: 1, fontSize: 10))));
 
   @override
@@ -126,7 +141,7 @@ class ReceiptPaper extends StatelessWidget {
       _dash(),
       for (var k = 0; k < r.items.length; k++) Padding(padding: const EdgeInsets.only(bottom: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('${k + 1}. ${r.items[k].$1}', style: _t(bold: true)),
-        _line('    ${r.items[k].$2}', r.items[k].$3, size: 12),
+        _item(r.items[k].$2, r.items[k].$3),
       ])),
       _dash(),
       for (final (a, b) in r.sums) _line(a, b),

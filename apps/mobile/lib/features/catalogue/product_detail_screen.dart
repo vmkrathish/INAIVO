@@ -87,7 +87,7 @@ class _Hero extends StatelessWidget {
   const _Hero({required this.p, required this.actions});
   @override
   Widget build(BuildContext context) {
-    final status = p['status'] as String, t = DashTone.green, phone = MediaQuery.sizeOf(context).width < 600;
+    final status = p['status'] as String, t = DashTone.brand, phone = MediaQuery.sizeOf(context).width < 600;
     final name = '${p['name']}';
     final head = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [StatusChip.status(status), Text('${p['productCode']}', style: const TextStyle(color: InaivoColors.inkMuted, fontWeight: FontWeight.w600))]),
@@ -95,8 +95,8 @@ class _Hero extends StatelessWidget {
       Text(name, key: const ValueKey('product-name'), style: TextStyle(fontSize: phone ? 21 : 25, fontWeight: FontWeight.w700, color: InaivoColors.forest, height: 1.2)),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 6, children: [
-        if (p['category'] != null && '${p['category']}'.isNotEmpty) KeyedSubtree(key: const ValueKey('chip-category'), child: CategoryTag('${p['category']}')),
-        if (p['brand'] != null && '${p['brand']}'.isNotEmpty) KeyedSubtree(key: const ValueKey('chip-brand'), child: BrandTag('${p['brand']}')),
+        if (p['category'] != null && '${p['category']}'.isNotEmpty) KeyedSubtree(key: const ValueKey('chip-category'), child: CategoryTag('${p['category']}', plain: true)),
+        if (p['brand'] != null && '${p['brand']}'.isNotEmpty) KeyedSubtree(key: const ValueKey('chip-brand'), child: BrandTag('${p['brand']}', plain: true)),
       ]),
       if (p['description'] != null && '${p['description']}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${p['description']}', style: const TextStyle(color: InaivoColors.inkMuted))),
     ]);
@@ -142,12 +142,12 @@ class _Body extends ConsumerWidget {
         ],
       ])),
       const SizedBox(height: 4),
-      ProdSection(tone: DashTone.green, icon: Icons.currency_rupee, title: 'Pricing overview', subtitle: p['priceEffectiveFrom'] == null ? null : 'Current prices in effect since ${dateText(p['priceEffectiveFrom'])}.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ProdSection(tone: DashTone.brand, icon: Icons.currency_rupee, title: 'Pricing overview', subtitle: p['priceEffectiveFrom'] == null ? null : 'Current prices in effect since ${dateText(p['priceEffectiveFrom'])}.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         PTiles(key: const ValueKey('pricing-panel'), [
-          PTile('Pieces per case', '${p['piecesPerCase'] ?? '—'}', tone: DashTone.blue),
-          PTile('Individual piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp']), tone: DashTone.slate),
-          PTile('Total case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp']), hint: 'piece MRP × pieces per case', tone: DashTone.slate),
-          PTile('Retailer selling price / case', p['retailerCasePrice'] == null ? pendingRetailerPrice : money(p['retailerCasePrice']), big: true, tone: p['retailerCasePrice'] == null ? DashTone.amber : DashTone.green, hint: p['priceEffectiveFrom'] == null ? null : 'in effect since ${dateText(p['priceEffectiveFrom'])}'),
+          PTile('Pieces per case', '${p['piecesPerCase'] ?? '—'}', tone: DashTone.cream),
+          PTile('Individual piece MRP', p['pieceMrp'] == null ? '—' : money(p['pieceMrp']), tone: DashTone.cream),
+          PTile('Total case MRP', p['caseMrp'] == null ? '—' : money(p['caseMrp']), hint: 'piece MRP × pieces per case', tone: DashTone.cream),
+          PTile('Retailer selling price / case', p['retailerCasePrice'] == null ? pendingRetailerPrice : money(p['retailerCasePrice']), big: true, tone: p['retailerCasePrice'] == null ? DashTone.amber : DashTone.leafSoft, hint: p['priceEffectiveFrom'] == null ? null : 'in effect since ${dateText(p['priceEffectiveFrom'])}'),
         ]),
         if (p['retailerCasePrice'] == null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('No approved price yet${pending != null ? ' (one is waiting for approval)' : ''}.', style: TextStyle(color: DashTone.amber.fg))),
         if (status == 'INACTIVE') Padding(padding: const EdgeInsets.only(top: 12), child: Container(key: const ValueKey('inactive-pricing-warning'), width: double.infinity, padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: DashTone.red.bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: DashTone.red.border)),
@@ -156,10 +156,10 @@ class _Body extends ConsumerWidget {
       const SizedBox(height: 14),
       LayoutBuilder(builder: (context, c) {
         final groups = <Widget>[
-          InfoGroup(tone: DashTone.blue, icon: Icons.inventory_2_outlined, title: 'Identification', rows: [('Product code', txt(p['productCode'])), ('Product name', txt(p['name'])), ('Barcode', txt(p['barcode']))]),
-          InfoGroup(tone: DashTone.purple, icon: Icons.account_tree_outlined, title: 'Classification, brand and manufacturer', rows: [('Category', _tag(p['category'], category: true)), ('Brand', _tag(p['brand'])), ('Manufacturer', txt(p['manufacturer']))],
+          InfoGroup(tone: DashTone.brand, icon: Icons.inventory_2_outlined, title: 'Identification', rows: [('Product code', txt(p['productCode'])), ('Product name', txt(p['name'])), ('Barcode', txt(p['barcode']))]),
+          InfoGroup(tone: DashTone.brand, icon: Icons.account_tree_outlined, title: 'Classification, brand and manufacturer', rows: [('Category', _tag(p['category'], category: true)), ('Brand', _tag(p['brand'])), ('Manufacturer', txt(p['manufacturer']))],
             note: 'The Category and Manufacturer follow the Brand.'),
-          InfoGroup(tone: DashTone.amber, icon: Icons.receipt_long_outlined, title: 'HSN and tax', rows: [('HSN code', txt(p['hsnCode'])), ('Tax rate', txt(p['taxRate'] == null ? null : '${p['taxRate']}%'))]),
+          InfoGroup(tone: DashTone.brand, icon: Icons.receipt_long_outlined, title: 'HSN and tax', rows: [('HSN code', txt(p['hsnCode'])), ('Tax rate', txt(p['taxRate'] == null ? null : '${p['taxRate']}%'))]),
         ];
         Widget col(List<Widget> w) => Column(children: [for (var i = 0; i < w.length; i++) ...[if (i > 0) const SizedBox(height: 14), w[i]]]);
         if (c.maxWidth < 720) return col(groups);
@@ -167,13 +167,13 @@ class _Body extends ConsumerWidget {
       }),
       if (staff) ...[
         const SizedBox(height: 14),
-        ProdSection(tone: DashTone.slate, icon: Icons.history, title: 'Price history', subtitle: 'Every price change is kept as a dated version.', child: _History(id: p['id'] as String)),
+        ProdSection(tone: DashTone.brand, icon: Icons.history, title: 'Price history', subtitle: 'Every price change is kept as a dated version.', child: _History(id: p['id'] as String)),
       ],
     ]);
   }
 }
 
-Widget _tag(Object? v, {bool category = false}) => v == null || '$v'.isEmpty ? txt(null) : Align(alignment: Alignment.centerLeft, child: category ? CategoryTag('$v') : BrandTag('$v'));
+Widget _tag(Object? v, {bool category = false}) => v == null || '$v'.isEmpty ? txt(null) : Align(alignment: Alignment.centerLeft, child: category ? CategoryTag('$v', plain: true) : BrandTag('$v', plain: true));
 
 class _History extends ConsumerWidget {
   final String id;

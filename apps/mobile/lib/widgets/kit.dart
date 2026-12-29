@@ -103,18 +103,77 @@ class PageScaffold extends StatelessWidget {
 
 class SectionCard extends StatelessWidget {
   final String? title; final String? subtitle; final Widget child; final Widget? trailing; final EdgeInsets padding;
-  const SectionCard({super.key, this.title, this.subtitle, required this.child, this.trailing, this.padding = const EdgeInsets.all(18)});
+  /// Give both to colour the card: a tinted header with an icon, so sections are told apart at a glance.
+  final IconData? icon; final Color? accent;
+  const SectionCard({super.key, this.title, this.subtitle, required this.child, this.trailing, this.padding = const EdgeInsets.all(18), this.icon, this.accent});
   @override
-  Widget build(BuildContext context) => Card(margin: EdgeInsets.zero, child: Padding(padding: padding, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    if (title != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Widget build(BuildContext context) {
+    final head = title == null ? null : Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      if (accent != null) Container(width: 34, height: 34, margin: const EdgeInsets.only(right: 10), decoration: BoxDecoration(color: accent!.withValues(alpha: .14), borderRadius: BorderRadius.circular(9)), child: Icon(icon ?? Icons.circle, size: 19, color: accent)),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title!, style: InaivoType.textHeading.copyWith(fontSize: 16)),
         if (subtitle != null) Text(subtitle!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
       ])),
       if (trailing != null) trailing!,
-    ])),
-    child,
-  ])));
+    ]);
+    if (accent == null) {
+      return Card(margin: EdgeInsets.zero, child: Padding(padding: padding, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (head != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: head), child])));
+    }
+    return Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (head != null) Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10), decoration: BoxDecoration(color: accent!.withValues(alpha: .07), border: Border(bottom: BorderSide(color: accent!.withValues(alpha: .25)))), child: head),
+      Padding(padding: const EdgeInsets.all(14), child: child)]));
+  }
+}
+
+/// A list entry with a coloured edge that says at a glance what kind of record it is.
+class StripCard extends StatelessWidget {
+  final Color color; final Widget child; final VoidCallback? onTap;
+  const StripCard({super.key, required this.color, required this.child, this.onTap});
+  @override
+  Widget build(BuildContext context) => Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: InkWell(onTap: onTap,
+    child: Container(width: double.infinity, decoration: BoxDecoration(border: Border(left: BorderSide(color: color, width: 5))), padding: const EdgeInsets.fromLTRB(14, 12, 14, 12), child: child)));
+}
+
+/// Label over value, laid out in equal columns so figures line up from card to card. A null colour means normal ink.
+class FactGrid extends StatelessWidget {
+  final List<(String, String, Color?)> facts; final int maxColumns, narrowColumns;
+  const FactGrid(this.facts, {super.key, this.maxColumns = 4, this.narrowColumns = 2});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+    final want = c.maxWidth >= 720 ? maxColumns : c.maxWidth >= 420 ? 3 : narrowColumns, cols = facts.length < want ? (c.maxWidth >= 720 ? want : facts.length.clamp(1, want)) : want;
+    final w = (c.maxWidth - 12 * (cols - 1)) / cols;
+    return Wrap(spacing: 12, runSpacing: 10, children: [for (final f in facts) SizedBox(width: w, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(f.$1, style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted)),
+      Text(f.$2, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: f.$3 ?? InaivoColors.ink)),
+    ]))]);
+  });
+}
+
+/// A small coloured label.
+class Tag extends StatelessWidget {
+  final String text; final Color color; final IconData? icon;
+  const Tag(this.text, this.color, {super.key, this.icon});
+  @override
+  Widget build(BuildContext context) => Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4), decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [if (icon != null) ...[Icon(icon, size: 13, color: color), const SizedBox(width: 4)], Flexible(child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)))]));
+}
+
+/// Big filter buttons in a row: icon, name and (optionally) how many. Two per line on a narrow phone.
+class PickBoxes extends StatelessWidget {
+  final List<(String, String, IconData, Color, int?)> options; final String value; final ValueChanged<String> onChanged;
+  const PickBoxes({super.key, required this.options, required this.value, required this.onChanged});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+    final cols = c.maxWidth >= 560 ? options.length : 2, w = (c.maxWidth - 8 * (cols - 1)) / cols;
+    return Wrap(spacing: 8, runSpacing: 8, children: [for (final (key, label, icon, color, count) in options) SizedBox(width: w, child: Material(color: value == key ? color : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: color.withValues(alpha: value == key ? 1 : .35))),
+      child: InkWell(key: Key('pick-$key'), borderRadius: BorderRadius.circular(12), onTap: () => onChanged(key), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), child: Row(children: [
+        Icon(icon, size: 20, color: value == key ? Colors.white : color), const SizedBox(width: 8),
+        Expanded(child: Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: value == key ? Colors.white : InaivoColors.ink))),
+        if (count != null) Text('$count', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: value == key ? Colors.white : color)),
+      ])))))]);
+  });
 }
 
 /// Cards laid out in [columns] equal columns (1 on a phone), without overflowing.
@@ -226,7 +285,8 @@ class AsyncView<T> extends ConsumerWidget {
 }
 
 InputDecoration deco(String label, {String? hint, String? help, String? prefix, bool optional = false}) =>
-    InputDecoration(labelText: label, hintText: hint, helperText: help, prefixText: prefix, helperMaxLines: 3, errorMaxLines: 4);   // errors wrap under the field instead of being cut to one line
+    InputDecoration(labelText: label.endsWith(' *') ? null : label, label: label.endsWith(' *') ? Text.rich(TextSpan(text: label.substring(0, label.length - 1), children: const [TextSpan(text: '*', style: TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w800))])) : null,
+      hintText: hint, helperText: help, prefixText: prefix, helperMaxLines: 3, errorMaxLines: 4);   // errors wrap under the field instead of being cut to one line
 
 /// A confirm dialog; returns true when the person confirms.
 Future<bool> confirmDialog(BuildContext context, {required String title, required String body, String confirm = 'Confirm', bool danger = false}) async =>

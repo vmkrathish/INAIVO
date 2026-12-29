@@ -44,8 +44,9 @@ class BillSummary extends StatelessWidget {
     if (o['preparationStatus'] != 'PREPARED' || o['preparedSubtotal'] == null) return const SizedBox.shrink();
     final confirmed = o['discountAmount'] != null && o['finalAmount'] != null;
     final off = o['discountType'] == 'PERCENT' ? '${double.tryParse('${o['discountValue']}')?.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}% off' : o['discountType'] == 'FIXED' ? 'Fixed amount' : 'No discount';
-    Widget line(String a, String b, {bool bold = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(a), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w600))]));
-    return Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(title: 'Bill', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Widget line(String a, String b, {bool bold = false}) => Container(margin: const EdgeInsets.only(top: 4), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7), decoration: BoxDecoration(color: bold ? const Color(0xFFE9F2E2) : null, borderRadius: BorderRadius.circular(8)),
+      child: Row(children: [Expanded(child: Text(a, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w500))), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w700, fontSize: bold ? 16 : 14, color: bold ? InaivoColors.forest : b.startsWith('−') ? InaivoColors.brick : InaivoColors.ink))]));
+    return Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(title: 'Bill', icon: Icons.currency_rupee, accent: const Color(0xFF8A6D1D), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(confirmed ? 'Prepared quantities and the agreed discount.' : 'Prepared quantities. The discount is being finalised.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 6), line('Prepared goods', money(o['preparedSubtotal'])),
       if (confirmed) line('Discount · $off', '− ${money(o['discountAmount'])}'),
@@ -205,15 +206,34 @@ class OrderProgress extends StatelessWidget {
     final approved = o['confirmedAt'] != null || const ['CONFIRMED', 'INVOICED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(st);
     final invoiced = inv == 'ISSUED' || const ['INVOICED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(st);
     String? who(String? name, dynamic at) => manage && name != null ? 'by $name${at != null ? ' · ${dateText(at, time: true)}' : ''}' : null;
-    final steps = <(String, bool, String?)>[
-      ('Submitted', true, null),
-      if (st == 'REJECTED') ('Rejected', true, who(o['rejectedByName'] as String?, o['rejectedAt']))
-      else if (st == 'CANCELLED') ('Cancelled', true, null)
-      else ...[('Approved', approved, approved ? who(o['confirmedByName'] as String?, o['confirmedAt']) : null), ('Invoice issued', invoiced, null), ('Delivered', st == 'DELIVERED', null)],
+    final done = rows(o['fulfilments']);
+    final progress = o['deliveryProgress'] as Map?, arrived = progress == null ? st == 'DELIVERED' : progress['status'] == 'DELIVERED';
+    final steps = <(String, bool, String?, bool)>[
+      ('Submitted', true, o['orderDate'] != null ? dateText(o['orderDate'], time: true) : null, false),
+      if (st == 'REJECTED') ('Rejected', true, who(o['rejectedByName'] as String?, o['rejectedAt']), true)
+      else if (st == 'CANCELLED') ('Cancelled', true, null, true)
+      else ...[('Approved', approved, approved ? who(o['confirmedByName'] as String?, o['confirmedAt']) : null, false), ('Invoice issued', invoiced, null, false),
+        ('Delivered', arrived, arrived && done.isNotEmpty ? dateText(done.last['createdAt'], time: true) : st == 'PARTIALLY_DELIVERED' ? 'Part delivered' : null, false)],
     ];
-    return Padding(padding: const EdgeInsets.only(top: 10), child: Wrap(key: const Key('order-progress'), spacing: 16, runSpacing: 6, children: [
-      for (final (label, on, by) in steps) Opacity(opacity: on ? 1 : 0.5, child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text('${on ? '✓' : '○'} $label', style: const TextStyle(fontWeight: FontWeight.w700)), if (by != null) Text(by, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12))])),
+    // A vertical timeline: a green ticked box for each step reached, an empty box for the ones still to come.
+    return Padding(key: const Key('order-progress'), padding: const EdgeInsets.only(top: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (var i = 0; i < steps.length; i++) _step(steps[i].$1, steps[i].$2, steps[i].$3, steps[i].$4, last: i == steps.length - 1, nextOn: i + 1 < steps.length && steps[i + 1].$2),
+    ]));
+  }
+
+  Widget _step(String label, bool on, String? detail, bool bad, {required bool last, required bool nextOn}) {
+    final colour = bad ? InaivoColors.brick : InaivoColors.forest;
+    return IntrinsicHeight(key: Key('step-$label-${on ? 'done' : 'todo'}'), child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(width: 28, child: Column(children: [
+        Container(width: 26, height: 26, decoration: BoxDecoration(color: on ? colour : Colors.white, borderRadius: BorderRadius.circular(7), border: Border.all(color: on ? colour : InaivoColors.line, width: 2)),
+          child: on ? Icon(bad ? Icons.close : Icons.check, size: 17, color: Colors.white) : null),
+        if (!last) Expanded(child: Container(width: 3, margin: const EdgeInsets.symmetric(vertical: 2), color: nextOn ? colour : InaivoColors.line)),
+      ])),
+      const SizedBox(width: 12),
+      Expanded(child: Padding(padding: EdgeInsets.only(top: 3, bottom: last ? 0 : 16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(label, style: TextStyle(fontWeight: on ? FontWeight.w700 : FontWeight.w500, fontSize: 14.5, color: on ? InaivoColors.ink : InaivoColors.inkMuted)),
+        if (detail != null) Text(detail, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
+      ]))),
     ]));
   }
 }

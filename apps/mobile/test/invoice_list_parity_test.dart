@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:inaivo/features/common/common.dart' show TableHead;
 import 'package:inaivo/features/invoices/invoice_editor_screen.dart';
 import 'package:inaivo/features/invoices/invoice_screens.dart';
 
@@ -20,7 +20,7 @@ void main() {
     size(t, 1280, 1200);
     await t.pumpWidget(host(const InvoicesScreen(), officeUser, _server())); await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    for (final l in ['All', 'Drafts', 'Unpaid', 'Part paid', 'Paid', 'Cancelled', 'Any source', 'From an order', 'Manual']) { expect(find.text(l), findsWidgets, reason: l); }
+    for (final l in ['All', 'Drafts', 'Unpaid', 'Part paid', 'Paid', 'Cancelled', 'All bills', 'Order bills', 'Line sales', 'Manual bills']) { expect(find.text(l), findsWidgets, reason: l); }
     expect(find.text('Invoices'), findsWidgets);
     expect(find.textContaining('Issued in this view'), findsOneWidget);
     expect(find.textContaining('2 invoices'), findsOneWidget);
@@ -30,8 +30,19 @@ void main() {
     await t.pumpWidget(host(const InvoicesScreen(), customerUser, _server())); await t.pumpAndSettle();
     expect(t.takeException(), isNull);
     expect(find.text('My invoices'), findsWidgets);
-    expect(find.text('Drafts'), findsNothing); expect(find.text('Any source'), findsNothing); expect(find.descendant(of: find.byType(TableHead), matching: find.text('Shop')), findsNothing);
-    expect(find.text('Gross'), findsOneWidget); expect(find.text('Payable'), findsOneWidget);
+    expect(find.text('Drafts'), findsNothing); expect(find.text('All bills'), findsNothing); expect(find.text('Corner Store'), findsNothing);
+    expect(find.textContaining('Gross '), findsNWidgets(2));
+  });
+  testWidgets('line sales are named and filtered apart from manual and order bills', (t) async {
+    size(t, 390, 2400);
+    final s = Server({'/invoices': {'items': [{...invoice(), 'invoiceNumber': 'LS-20261229-00001', 'sourceType': 'MANUAL'}, {...invoice(), 'id': 'i2', 'invoiceNumber': 'SRS/002', 'sourceType': 'MANUAL'}], 'total': 2, 'issuedTotal': '960.00'}});
+    await t.pumpWidget(host(const InvoicesScreen(), officeUser, s)); await t.pumpAndSettle();
+    expect(find.text('Line sale'), findsOneWidget); expect(find.text('Manual bill'), findsOneWidget);
+    await t.tap(find.byKey(const Key('pick-LINE'))); await t.pumpAndSettle();
+    final q = s.calls.where((c) => c.path == '/invoices').last.queryParameters;
+    expect([q['source'], q['kind'], q['search']], ['MANUAL', 'LINE', 'LS-']);
+    expect(find.text('LS-20261229-00001'), findsOneWidget); expect(find.text('SRS/002'), findsNothing);
+    expect(t.takeException(), isNull);
   });
 }
 

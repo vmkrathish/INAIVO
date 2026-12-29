@@ -149,8 +149,9 @@ describe("Returns", () => {
     fireEvent.click(await screen.findByRole("button", { name: /review/i }));
     await screen.findByText(/Leaking/);
     const opts = Array.from(document.querySelectorAll("select option")).map(o => o.textContent);
-    expect(opts.some(t => /Good: back in stock/.test(t ?? ""))).toBe(true);
+    expect(opts.some(t => /Good: back in stock/.test(t ?? ""))).toBe(false);   // accepting gives credit: administrator only
     expect(opts.some(t => /Damaged/.test(t ?? ""))).toBe(false);
+    expect(opts.some(t => /Rejected/.test(t ?? ""))).toBe(true);
   });
 });
 

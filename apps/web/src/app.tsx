@@ -222,7 +222,7 @@ export function App() {
         <Route path="invoices/new" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
         <Route path="invoices/:id" element={<Guard anyOf={["invoice:read"]}><InvoiceDetailPage /></Guard>} />
         <Route path="invoices/:id/edit" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
-        <Route path="returns" element={<Guard anyOf={["return:read"]}><ReturnsPage /></Guard>} />
+        <Route path="returns" element={<Guard anyOf={["return:read", "return:inspect"]}><ReturnsPage /></Guard>} />
         <Route path="closing" element={<Guard anyOf={["closing:read"]}><ClosingPage /></Guard>} />
         <Route path="vehicles/:id/history" element={<Guard anyOf={["inventory:read", "stock:mine"]}><VehicleHistoryPage /></Guard>} />
         <Route path="my-stock" element={<Guard anyOf={["stock:mine"]}><MyStockPage /></Guard>} />

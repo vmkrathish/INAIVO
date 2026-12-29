@@ -162,7 +162,9 @@ void main() {
       for (final (user, canCreate, title) in [(adminUser, true, 'Routes'), (officeUser, false, 'Routes'), (salesUser, false, 'My Route')]) {
         await t.pumpWidget(host(const RoutesScreen(), user, Server({'/routes': [route]})));
         await t.pumpAndSettle();
-        expect(find.text('R001 · Salem North'), findsOneWidget);
+        expect(find.text('Salem North'), findsOneWidget);
+        expect(find.textContaining('Salesman'), findsNothing);
+        expect(find.text('3'), findsOneWidget, reason: 'shop count, or the server count when the shop list cannot be read');
         expect(find.text('New route'), canCreate ? findsOneWidget : findsNothing, reason: user.role);
         expect(find.text(title), findsWidgets);
       }

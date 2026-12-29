@@ -91,6 +91,13 @@ def test_line_sale_is_never_offered_for_dispatch(client, world, agency, flow_on)
     r = client.get(f"{API}/dispatches/eligible-invoices?allRoutes=true", headers=H(client, world, "office"))
     assert r.status_code == 200, r.text
     assert "LS-" not in r.text
+    # the invoice list can show line sales and hand-made bills apart
+    hdr = H(client, world, "office")
+    line = client.get(f"{API}/invoices?kind=LINE", headers=hdr).json()
+    assert line["items"] and all(i["invoiceNumber"].startswith("LS-") for i in line["items"]) and line["total"] == len(line["items"])
+    direct = client.get(f"{API}/invoices?kind=DIRECT&limit=200", headers=hdr).json()
+    assert not any((i["invoiceNumber"] or "").startswith("LS-") or i["sourceType"] != "MANUAL" for i in direct["items"])
+    assert client.get(f"{API}/invoices?kind=OTHER", headers=hdr).status_code == 422
 
 
 def test_numbers_carry_the_full_date(client, world):

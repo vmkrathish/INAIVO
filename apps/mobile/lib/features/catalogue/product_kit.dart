@@ -37,7 +37,7 @@ class RelationStrip extends StatelessWidget {
   const RelationStrip({super.key, this.brand, this.manufacturer, this.category});
   @override
   Widget build(BuildContext context) {
-    const t = DashTone.purple;
+    const t = DashTone.brand;
     Widget pill(String? v) => v == null || v.isEmpty ? const Text('—', style: TextStyle(color: InaivoColors.inkMuted)) : Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3), decoration: BoxDecoration(color: t.iconBg, borderRadius: BorderRadius.circular(99)), child: Text(v, style: TextStyle(color: t.fg, fontWeight: FontWeight.w600, fontSize: 13)));
     const lab = TextStyle(color: InaivoColors.inkMuted, fontSize: 13);
     return Container(key: const ValueKey('relation-strip'), width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

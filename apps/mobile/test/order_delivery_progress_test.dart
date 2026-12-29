@@ -21,15 +21,16 @@ void main() {
     size(t, 900, 2400);
     final s = Server({'/orders/flow': {'enabled': false}, '/orders': {'items': [_row(progress: _progress)], 'total': 1}});
     await t.pumpWidget(host(const OrdersScreen(), officeUser, s)); await t.pumpAndSettle();
-    expect(find.textContaining('0 of 100 pcs delivered (Out for delivery)'), findsOneWidget);
-    expect(find.textContaining('100 of 100 pcs delivered'), findsNothing);
+    expect(find.text('Out for delivery'), findsOneWidget);
+    expect(find.text('Delivered'), findsOneWidget);   // only the filter tab: the card does not claim it arrived
   });
 
-  testWidgets('an order with no delivery records keeps showing the released quantity', (t) async {
+  testWidgets('an order with no delivery records shows its own status', (t) async {
     size(t, 900, 2400);
     final s = Server({'/orders/flow': {'enabled': false}, '/orders': {'items': [_row()], 'total': 1}});
     await t.pumpWidget(host(const OrdersScreen(), officeUser, s)); await t.pumpAndSettle();
-    expect(find.textContaining('100 of 100 pcs delivered'), findsOneWidget);
+    expect(find.text('Out for delivery'), findsNothing);
+    expect(find.text('Delivered'), findsNWidgets(2));
   });
 
   testWidgets('the order screen names the delivery, what was delivered and what was only released, and labels the lines Released', (t) async {
@@ -38,7 +39,7 @@ void main() {
     await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, s)); await t.pumpAndSettle();
     expect(find.byKey(const Key('order-delivery-chip')), findsOneWidget);
     expect(find.textContaining('Delivery DLV-77: Out for delivery · 0/100 pcs delivered · 100 released from stock'), findsOneWidget);
-    expect(find.text('RELEASED', skipOffstage: false), findsOneWidget); expect(find.text('DELIVERED', skipOffstage: false), findsNothing);   // the wide table upper-cases its headers
+    expect(find.text('Released', skipOffstage: false), findsOneWidget); expect(find.byKey(const Key('step-Delivered-todo')), findsOneWidget);
   });
 
   testWidgets('a delivered order shows the full count and no released-from-stock remark', (t) async {

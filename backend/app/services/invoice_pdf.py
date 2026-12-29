@@ -369,8 +369,10 @@ def _bottom(c: canvas.Canvas, ctx: dict) -> None:
     ro = Decimal(t["round_off"])
     prev = Decimal(t.get("balance_payable") or 0)
     got = Decimal(t.get("received") or 0)
+    credit = Decimal(t.get("return_credit") or 0)
     rows += [("Round Off", f"({'-' if ro < 0 else '+'} {abs(ro):.2f})"), ("Current Invoice Amount", money(t["gross"])), ("Previous Outstanding", money(prev)),
-             ("Total Payable", money(t["amount_payable"])), ("Payment Received", "- " + money(got)), ("Remaining Balance", money(Decimal(t["amount_payable"]) - got))]
+             ("Total Payable", money(t["amount_payable"])), ("Payment Received", "- " + money(got))] + ([("Return Credit", "- " + money(credit))] if credit > 0 else []) + [
+             ("Remaining Balance", money(Decimal(t["amount_payable"]) - got - credit))]
     c.setFont("Helvetica-BoldOblique", 9)
     c.drawCentredString(RIGHT - 120, top + 14, "Prices Inclusive of GST")           # centred over the totals block
     y = top

@@ -14,9 +14,12 @@ describe("route guards", () => {
     const unguarded = routes.filter(r => !/<Guard|<Navigate|<ByRole|<NotSalesman/.test(r) && !OPEN.some(o => r.includes(o)));
     expect(unguarded, "unguarded routes: " + unguarded.join(" | ")).toEqual([]);
   });
+  it("returns opens for return:read, or return:inspect for assigned returns", () => {
+    expect(routes.find(r => r.includes('path="returns"'))).toContain('<Guard anyOf={["return:read", "return:inspect"]}>');
+  });
   it.each([
     ["inventory/vehicles", "inventory:read"], ["inventory/inwards", "inventory:read"], ["inventory/movements", "inventory:read"], ["inventory/adjustments", "inventory:read"], ["inventory/reports", "inventory:read"],
-    ["returns", "return:read"], ["closing", "closing:read"], ["my-stock", "stock:mine"], ["approvals", "product:write"], ["orders", "order:read"],
+    ["closing", "closing:read"], ["my-stock", "stock:mine"], ["approvals", "product:write"], ["orders", "order:read"],
   ])("%s needs %s", (path, perm) => {
     const line = routes.find(r => r.includes('path="' + path + '"'))!;
     expect(line, path).toContain('<Guard anyOf={["' + perm + '"]}>');

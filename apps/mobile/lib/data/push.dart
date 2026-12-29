@@ -24,6 +24,7 @@ final pushProvider = Provider<PushDevice?>((_) => null);
 String pushPath(Map<String, dynamic> data) {
   final id = '${data['referenceId'] ?? ''}';
   const screens = {'order': 'orders', 'invoice': 'invoices', 'route_dispatch': 'dispatches', 'product': 'products', 'payment': 'payments', 'delivery': 'deliveries'};
+  if ('${data['referenceType'] ?? ''}'.toLowerCase() == 'return') return '/returns';   // returns open from their list
   final screen = screens['${data['referenceType'] ?? ''}'.toLowerCase()];
   return screen == null || !RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id) ? '/' : '/$screen/$id';
 }

@@ -291,11 +291,11 @@ def test_f_customer_return_restocks_once(client, world):
     assert elig[0]["eligiblePieces"] == 13
     item = ret["items"][0]["id"]
     assert client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "cust_user1"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]}).status_code == 403
-    done = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]})
+    done = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "admin"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]})
     assert done.status_code == 200 and done.json()["status"] == "COMPLETED", done.text
     assert bal(world.godown, world.product) == g + 5
     assert movements(item) == [("RETURN_IN", 5)]
-    again = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]})
+    again = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "admin"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]})
     assert again.status_code == 409 and bal(world.godown, world.product) == g + 5                       # never posted twice
     assert client.get(f"{API}/returns/{ret['id']}", headers=H(client, world, "cust_user2")).status_code == 404
 
@@ -338,10 +338,10 @@ def test_g_pending_inspection_posts_later_and_only_once(client, world):
     pend = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": item, "outcome": "PENDING_INSPECTION"}]})
     assert pend.status_code == 200 and pend.json()["status"] == "APPROVED" and pend.json()["pendingInspection"] == 1
     assert bal(world.godown, world.product) == g and movements(item) == []
-    fin = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK", "approvedPieces": 4}]})
+    fin = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "admin"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK", "approvedPieces": 4}]})
     assert fin.status_code == 200 and fin.json()["status"] == "COMPLETED" and bal(world.godown, world.product) == g + 4
     assert fin.json()["items"][0]["approvedQuantityPieces"] == 4
-    assert client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]}).status_code == 409
+    assert client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "admin"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]}).status_code == 409
 
 
 def test_g_vehicle_to_godown_return_uses_the_load_workflow(client, world):

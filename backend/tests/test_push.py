@@ -113,3 +113,20 @@ def test_money_waiting_alerts_the_office_and_the_decision_alerts_the_collector(c
     assert v.status_code == 200, v.text
     who = osql("select received_by from payments where id = :p", p=pid)[0][0]
     assert kinds(who, pid) == ["PAYMENT_VERIFIED"]
+
+
+def test_a_return_alerts_the_office_and_the_decision_alerts_the_shop(client, world, flow_on):
+    from tests.test_phase2 import delivered_order, request_return, stock_godown
+    stock_godown(client, world, 40)
+    o = delivered_order(client, world)
+    r = request_return(client, world, o["id"], 5)
+    assert r.status_code == 201, r.text
+    ret = r.json()
+    assert kinds(world.office, ret["id"]) == ["RETURN_NEW"] and kinds(world.admin, ret["id"]) == ["RETURN_NEW"]
+    first = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": ret["items"][0]["id"], "outcome": "PENDING_INSPECTION"}]})
+    assert first.status_code == 200, first.text
+    assert kinds(osql("select c.user_id from returns r join customers c on c.id = r.customer_id where r.id = :r", r=ret["id"])[0][0], ret["id"]) == ["RETURN_CHECKING"]
+    done = client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "admin"), json={"decisions": [{"itemId": ret["items"][0]["id"], "outcome": "RESTOCK"}]})
+    assert done.status_code == 200, done.text
+    shop = osql("select c.user_id from returns r join customers c on c.id = r.customer_id where r.id = :r", r=ret["id"])[0][0]
+    assert sorted(kinds(shop, ret["id"])) == ["RETURN_ACCEPTED", "RETURN_CHECKING"]

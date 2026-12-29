@@ -15,9 +15,10 @@ import '../payments/payments_pause.dart';
 
 // Same labels as the web list: the ISSUED filter reads "Unpaid"; drafts are staff-only.
 const _statusOptions = <(String?, String)>[(null, 'All'), ('DRAFT', 'Drafts'), ('ISSUED', 'Unpaid'), ('PARTIALLY_PAID', 'Part paid'), ('PAID', 'Paid'), ('CANCELLED', 'Cancelled')];
-const _methodLabel = {'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
-const _invCols = [TableCol('Invoice', flex: 3), TableCol('Shop', flex: 3), TableCol('Date', flex: 2), TableCol('Order', flex: 2), TableCol('Gross', flex: 2, right: true), TableCol('Payable', flex: 2, right: true), TableCol('Status', flex: 2)];
-const _invColsCustomer = [TableCol('Invoice', flex: 3), TableCol('Date', flex: 2), TableCol('Order', flex: 2), TableCol('Gross', flex: 2, right: true), TableCol('Payable', flex: 2, right: true), TableCol('Status', flex: 2)];
+const _methodLabel = {'RETURN_CREDIT': 'Return credit', 'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
+/// The three kinds of bill, each with its own name, colour and icon.
+(String, Color, IconData) billKind(Object? number, Object? source) => '${number ?? ''}'.startsWith('LS-') ? ('Line sale', const Color(0xFFB45309), Icons.point_of_sale_outlined)
+    : source == 'ORDER' ? ('Order bill', InaivoColors.forest, Icons.assignment_outlined) : ('Manual bill', const Color(0xFF3C5A78), Icons.edit_note_outlined);
 String rs(Object? v) => money(v);   // one rupee presentation (₹) across the app; amounts are untouched
 
 final invoiceProvider = FutureProvider.autoDispose.family<Json, String>((ref, id) => ref.watch(apiProvider).map('/invoices/$id'));
@@ -32,7 +33,7 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
   @override
   Widget build(BuildContext context) {
     final manage = canDo(ref, 'invoice:manage');
-    final customer = !canDo(ref, 'order:manage') && !manage && !canDo(ref, 'sale:read'), cols = customer ? _invColsCustomer : _invCols;
+    final customer = !canDo(ref, 'order:manage') && !manage && !canDo(ref, 'sale:read');
     return PageScaffold(title: customer ? 'My invoices' : 'Invoices',
       subtitle: manage ? 'Create a draft from an order or by hand, check it, then issue it. An issued invoice is never edited: cancel and re-issue instead. Invoices never change stock.' : 'Invoices issued to your shops. Open one to view, print, download or share it.',
       actions: [if (manage && canDo(ref, 'order:create')) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => context.go('/invoices/new'), icon: const Icon(Icons.add), label: const Text('New order'))],
@@ -41,24 +42,38 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
         const SizedBox(height: 10),
         ChoiceRow(options: [for (final o in _statusOptions) if (o.$1 != 'DRAFT' || manage) o], value: _status, onChanged: (v) => setState(() => _status = v)),
         const SizedBox(height: 8),
-        if (!customer) ...[ChoiceRow(options: const [(null, 'Any source'), ('ORDER', 'From an order'), ('MANUAL', 'Manual')], value: _source, onChanged: (v) => setState(() => _source = v)),
-          const SizedBox(height: 8)],
+        if (!customer) ...[PickBoxes(value: _source ?? 'ALL', onChanged: (v) => setState(() => _source = v == 'ALL' ? null : v), options: const [
+            ('ALL', 'All bills', Icons.receipt_long_outlined, Color(0xFF4A5548), null), ('ORDER', 'Order bills', Icons.assignment_outlined, InaivoColors.forest, null),
+            ('LINE', 'Line sales', Icons.point_of_sale_outlined, Color(0xFFB45309), null), ('MANUAL', 'Manual bills', Icons.edit_note_outlined, Color(0xFF3C5A78), null)]),
+          const SizedBox(height: 10)],
         DateRangeRow(from: _from, to: _to, onFrom: (d) => setState(() => _from = d), onTo: (d) => setState(() => _to = d), onClear: () => setState(() { _from = null; _to = null; })),
         const SizedBox(height: 14),
-        PagedList(path: '/invoices', query: {'status': _status, 'source': _source, 'search': _search, 'dateFrom': _from, 'dateTo': _to}..removeWhere((_, v) => v == null || v == ''),
+        // Line sales are numbered LS-…; "kind" tells a newer server to filter them, and the rows are checked here too for an older one.
+        PagedList(path: '/invoices', query: {'status': _status, 'source': _source == 'LINE' ? 'MANUAL' : _source, 'kind': _source == 'LINE' ? 'LINE' : _source == 'MANUAL' ? 'DIRECT' : null,
+            'search': _source == 'LINE' && _search.isEmpty ? 'LS-' : _search, 'dateFrom': _from, 'dateTo': _to}..removeWhere((_, v) => v == null || v == ''),
+          combine: _source == 'LINE' ? (l) => [for (final r in l) if ('${r['invoiceNumber']}'.startsWith('LS-')) r] : _source == 'MANUAL' ? (l) => [for (final r in l) if (!'${r['invoiceNumber']}'.startsWith('LS-')) r] : null,
           emptyTitle: 'No invoices match', emptyBody: manage ? 'Create a draft from an order or start a manual invoice.' : 'Nothing to show for these filters.',
-          header: (raw) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text.rich(TextSpan(children: [const TextSpan(text: 'Issued in this view: '), TextSpan(text: rs(raw['issuedTotal']), style: const TextStyle(fontWeight: FontWeight.w700)), TextSpan(text: ' · ${plural(n(raw['total']), 'invoice')}')]), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)), const SizedBox(height: 10), TableHead(columns: cols)]),
+          header: (raw) => Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10), decoration: BoxDecoration(color: const Color(0xFFE9F2E2), borderRadius: BorderRadius.circular(10)),
+            child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [Text(plural(n(raw['total']), 'invoice'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text.rich(TextSpan(children: [const TextSpan(text: 'Issued in this view: ', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)), TextSpan(text: rs(raw['issuedTotal']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: InaivoColors.forest))]))])),
           itemBuilder: (c, r) {
-            final order = r['orderNumber'] == null ? 'Manual' : s(r['orderNumber']);
+            final (kind, color, icon) = billKind(r['invoiceNumber'], r['sourceType']);
             final payable = r['amountPayable'] == null ? '—' : rs(r['amountPayable']), gross = r['grandTotal'] == null ? '—' : rs(r['grandTotal']);
-            void open() => context.go('/invoices/${r['id']}');
-            final number = s(r['invoiceNumber'], 'Draft (not numbered)');
-            final shop = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(s(r['shopName']), overflow: TextOverflow.ellipsis), if (r['customerCode'] != null) Text('${r['customerCode']}', style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted), overflow: TextOverflow.ellipsis)]);
-            return AdaptiveRow(columns: cols, onTap: open,
-              cells: [Text(number, style: const TextStyle(fontWeight: FontWeight.w700, color: InaivoColors.forest)), if (!customer) shop, Text(dateText(r['invoiceDate'])), Text(order, overflow: TextOverflow.ellipsis, style: r['orderNumber'] == null ? const TextStyle(color: InaivoColors.inkMuted) : null),
-                Text(gross), Text(payable, style: const TextStyle(fontWeight: FontWeight.w700)), chip(r['displayStatus'] as String?)],
-              narrow: RecordCard(title: number, subtitle: customer ? null : s(r['shopName']), trailing: Text(payable, style: const TextStyle(fontWeight: FontWeight.w700)),
-                lines: ['${dateText(r['invoiceDate'])} · $order · Gross $gross'], chips: [chip(r['displayStatus'] as String?)], onTap: open));
+            return StripCard(color: color, onTap: () => context.go('/invoices/${r['id']}'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [Tag(kind, color, icon: icon), const SizedBox(width: 8), Flexible(child: Text(s(r['invoiceNumber'], 'Draft (not numbered)'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5), maxLines: 1, overflow: TextOverflow.ellipsis))]),
+                chip(r['displayStatus'] as String?),
+              ]),
+              const SizedBox(height: 8),
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (!customer) Text(s(r['shopName']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  Text([dateText(r['invoiceDate']), if (r['orderNumber'] != null) 'Order ${r['orderNumber']}', if (!customer && r['customerCode'] != null) '${r['customerCode']}'].join(' · '), style: const TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)),
+                ])),
+                const SizedBox(width: 8),
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text(payable, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: color)), Text('Gross $gross', style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted))]),
+              ]),
+            ]));
           }),
       ]));
   }
@@ -100,7 +115,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
       final manage = canDo(ref, 'invoice:manage'), cancelAny = canDo(ref, 'invoice:cancel'), shareOk = canDo(ref, 'invoice:share');
       final st = inv['displayStatus'] as String, draft = inv['status'] == 'DRAFT', cancelled = st == 'CANCELLED', live = !draft && !cancelled;
       final blockers = (inv['blockers'] as List?)?.cast<String>() ?? const [], canCancel = manage && (draft || (live && cancelAny));
-      return PageScaffold(title: s(inv['invoiceNumber'], 'Draft invoice'), subtitle: '${s(inv['shopName'])} · ${inv['sourceType'] == 'ORDER' ? 'Order ${s(inv['orderNumber'])}' : 'Manual invoice'} · ${dateText(inv['createdAt'], time: true)}',
+      return PageScaffold(title: s(inv['invoiceNumber'], 'Draft invoice'), subtitle: '${s(inv['shopName'])} · ${inv['sourceType'] == 'ORDER' ? 'Order ${s(inv['orderNumber'])}' : billKind(inv['invoiceNumber'], inv['sourceType']).$1} · ${dateText(inv['createdAt'], time: true)}',
         actions: [TextButton.icon(onPressed: () => context.go('/invoices'), icon: const Icon(Icons.arrow_back), label: const Text('Invoices'))],
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -286,6 +301,7 @@ class _Totals extends StatelessWidget {
       row('Previous Outstanding', previous),
       row('Total Payable', payable, bold: true),
       row('Payment Received', received > 0 ? '-${inv['receivedOnInvoice']}' : '0.00'),
+      if (d(inv['returnCredit']) > 0) row('Return Credit', '-${inv['returnCredit']}'),
       row('Remaining Balance', remaining, bold: true),
       if (inv['amountInWords'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Align(alignment: Alignment.centerLeft, child: Text('${inv['amountInWords']}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)))),
     ]);
@@ -310,7 +326,7 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
     TextField(controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(() {}),
       decoration: deco('Amount received', prefix: '₹ ', help: widget.outstanding == null ? null : 'This invoice still due: ${rs(widget.outstanding)}. Anything more settles the shop’s older unpaid invoices, oldest first.').copyWith(errorText: _amount.text.isNotEmpty && !_amountOk ? 'Enter an amount with at most 2 decimals' : null)),
     const SizedBox(height: 12),
-    DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: [for (final e in _methodLabel.entries) DropdownMenuItem(value: e.key, child: Text(e.value))], onChanged: (v) => setState(() => _method = v ?? 'CASH')),
+    DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: [for (final e in _methodLabel.entries.where((e) => e.key != 'RETURN_CREDIT')) DropdownMenuItem(value: e.key, child: Text(e.value))], onChanged: (v) => setState(() => _method = v ?? 'CASH')),
     const SizedBox(height: 12),
     TextField(controller: _ref, maxLength: 150, onChanged: (_) => setState(() {}), decoration: deco(_method == 'UPI' ? 'UPI transaction reference' : 'Reference', help: _method == 'UPI' ? (_needsRef ? 'Required: 6-40 letters or digits.' : 'Optional: 6-40 letters or digits.') : 'Optional: cheque number, and so on.').copyWith(errorText: _method == 'UPI' && _ref.text.isNotEmpty && !validUpiRef(_ref.text) ? '6-40 letters or digits (. _ @ / - allowed)' : null)),
   ]), actions: [

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 import '../catalogue/product_filters.dart';
 import 'package:flutter/physics.dart' show Simulation;
@@ -314,16 +315,29 @@ class _CatalogueState extends ConsumerState<_Catalogue> {
     final bar = QuickFilters(products: snap.data!, value: widget.filters, onChanged: widget.onFilters);
     if (items.isEmpty) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [bar, const EmptyState(title: 'No products found', icon: Icons.search_off)]);
     // One row that scrolls sideways (touch, trackpad and mouse drag), snapping to cards without blocking free scrolling.
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [bar, LayoutBuilder(builder: (c, box) {
-      final cardW = box.maxWidth < 600 ? (box.maxWidth * 0.72).clamp(200.0, 250.0) : 240.0, extent = cardW + 12;
-      return ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus}),
-        child: SizedBox(height: 419, child: Scrollbar(controller: _scroll, child: ListView.separated(
-          key: const Key('product-scroller'), controller: _scroll, scrollDirection: Axis.horizontal, physics: _SnapPhysics(extent), padding: const EdgeInsets.only(bottom: 14),
-          itemCount: items.length, separatorBuilder: (_, __) => const SizedBox(width: 12),
-          itemBuilder: (c, i) { final p = items[i]; return SizedBox(width: cardW, child: ProductPickCard(key: ValueKey('${p['productId']}'), p: p, selected: widget.selected.contains('${p['productId']}'), onToggle: () => widget.onToggle(p))); }))));
-    })]);
+    // Laid out like Create Bill: a count with arrows, then cards that are only as tall as their content.
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [bar,
+      Row(children: [
+        Expanded(child: Text('${items.length} ${items.length == 1 ? 'product' : 'products'} · swipe sideways', key: const Key('product-count'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
+        IconButton(tooltip: 'Scroll products left', onPressed: () => _move(-1), icon: const Icon(Icons.chevron_left)),
+        IconButton(tooltip: 'Scroll products right', onPressed: () => _move(1), icon: const Icon(Icons.chevron_right)),
+      ]),
+      LayoutBuilder(builder: (c, box) {
+        final cardW = math.min(236.0, box.maxWidth * .74), extent = cardW + 12;
+        return ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus}),
+          child: Scrollbar(controller: _scroll, child: SingleChildScrollView(
+            key: const Key('product-scroller'), controller: _scroll, scrollDirection: Axis.horizontal, physics: _SnapPhysics(extent), padding: const EdgeInsets.only(bottom: 14),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final p in items) Padding(padding: const EdgeInsets.only(right: 12), child: SizedBox(width: cardW,
+              child: ProductPickCard(key: ValueKey('${p['productId']}'), p: p, selected: widget.selected.contains('${p['productId']}'), onToggle: () => widget.onToggle(p))))]))));
+      })]);
   });
+
+  void _move(int dir) {
+    if (!_scroll.hasClients) return;
+    final to = (_scroll.offset + dir * _scroll.position.viewportDimension * .8).clamp(0.0, _scroll.position.maxScrollExtent);
+    _scroll.animateTo(to, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
 }
 
 /// Settles on a card edge after a fling, but any position can still be reached by dragging slowly.
@@ -348,36 +362,41 @@ String stockText(int pieces, int? per) {
   return '${n(c)} ${c == 1 ? 'case' : 'cases'}${r > 0 ? ' + ${n(r)} ${r == 1 ? 'piece' : 'pieces'}' : ''}';
 }
 
-/// One product in the catalogue: picture, name, code, approved price per case, pieces per case, availability and a Select toggle. Selecting never asks for a quantity.
+/// One product in the customer's Shop, laid out like the Create Bill card: picture on the left, name on the right, the facts below and Select at the bottom.
 class ProductPickCard extends StatelessWidget {
   final Json p; final bool selected; final VoidCallback onToggle;
-  /// Create Bill: Select adds the product once, then the button reads Selected and is disabled (removing it in Quantities brings Select back).
-  final bool selectOnce;
-  const ProductPickCard({super.key, required this.p, required this.selected, required this.onToggle, this.selectOnce = false});
+  const ProductPickCard({super.key, required this.p, required this.selected, required this.onToggle});
   @override
   Widget build(BuildContext context) {
     final id = '${p['productId']}', units = rows(p['units']), out = p['availability'] == 'OUT_OF_STOCK';
     if (units.isEmpty) return RecordCard(title: fullProductName(p), subtitle: s(p['productCode']), lines: const ['Not available to order yet.']);
     Json? caseU; for (final x in units) { if (x['unitCode'] != 'PIECE') { caseU ??= x; } }
     final price = caseU?['unitPrice'], per = (p['casePieces'] as num?)?.toInt(), pieces = (p['orderablePieces'] as num?)?.toInt(), stock = pieces == null ? null : stockText(pieces, per);
-    return Card(key: Key('product-card-$id'), margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: selected ? InaivoColors.forest : InaivoColors.line, width: selected ? 2 : 1)),
-      child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Center(child: StoredImage(fileId: p['imageFileId'] as String?, name: s(p['name']), size: 96, neutralPlaceholder: true)),
-        const SizedBox(height: 8),
-        Text(s(p['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-        Text('Code: ${s(p['productCode'])}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
-        if (p['brand'] != null || selectOnce) Text('Brand: ${s(p['brand'], 'No brand')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
-        if (per != null) Text('$per pieces per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
-        const SizedBox(height: 4),
-        Text(price != null ? '${selectOnce ? 'Retail price per case' : 'Approved case price'}: ${money(price)}' : 'Price to be confirmed', maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-        if (stock != null) Text('Available to order: $stock', key: Key('card-stock-$id'), maxLines: 2, style: const TextStyle(fontSize: 12)),
+    final scale = MediaQuery.textScalerOf(context);
+    Widget fact(String label, String value, {Key? key, double size = 13.5, Color? color, int lines = 1}) => Padding(padding: const EdgeInsets.only(top: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted)),
+      ConstrainedBox(constraints: BoxConstraints(minHeight: scale.scale(size) * 1.35 * lines), child: Text(value, key: key, maxLines: lines, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: size, height: 1.3, fontWeight: FontWeight.w700, color: color ?? InaivoColors.ink))),
+    ]));
+    return Container(key: Key('product-card-$id'), padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: selected ? InaivoColors.forest : InaivoColors.line, width: selected ? 2 : 1)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          StoredImage(fileId: p['imageFileId'] as String?, name: s(p['name']), size: 56, neutralPlaceholder: true), const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ConstrainedBox(constraints: BoxConstraints(minHeight: scale.scale(14) * 2.7), child: Align(alignment: Alignment.bottomLeft, heightFactor: 1, child: Text(s(p['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, height: 1.3)))),
+            Text(s(p['productCode']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 11.5)),
+          ])),
+        ]),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: fact('Brand', s(p['brand'], 'No brand'))), const SizedBox(width: 8), Expanded(child: fact('Per case', per == null ? 'No case size' : piecesText(per))),
+        ]),
+        if (stock != null) fact('Available to order', stock, key: Key('card-stock-$id'), lines: 2),
         if (p['godownPhysicalPieces'] != null) Text('In godown: ${stockText((p['godownPhysicalPieces'] as num).toInt(), per)} · Reserved: ${stockText(((p['godownReservedPieces'] ?? 0) as num).toInt(), per)}', key: Key('card-godown-$id'), maxLines: 2, style: const TextStyle(fontSize: 11, color: InaivoColors.inkMuted)),
-        if (p['availability'] != null) ...[const SizedBox(height: 4), Align(alignment: Alignment.centerLeft, child: out ? const StatusChip('Out of stock', tone: Tone.bad) : const StatusChip('Available', tone: Tone.good))],  // staff see the stock line only; the badge is the customer's availability
-        const SizedBox(height: 8),
-        if (selectOnce) SelectButton(key: Key('select-$id'), selected: selected, onSelect: onToggle, unavailable: out ? 'Out of stock' : p['priced'] == false ? 'No price yet' : null)
-        else selected
-          ? FilledButton.icon(key: Key('select-$id'), onPressed: onToggle, icon: const Icon(Icons.check, size: 18), label: const Text('Selected'))
-          : OutlinedButton(key: Key('select-$id'), onPressed: out ? null : onToggle, child: const Text('Select')),
-      ])));
+        fact('Case price', price != null ? '${money(price)} / case' : 'Price to be confirmed', size: price != null ? 16 : 13.5, color: InaivoColors.forest),
+        if (p['availability'] != null) ...[const SizedBox(height: 8), Align(alignment: Alignment.centerLeft, child: out ? const StatusChip('Out of stock', tone: Tone.bad) : const StatusChip('Available', tone: Tone.good))],
+        const SizedBox(height: 10),
+        if (selected) FilledButton.icon(key: Key('select-$id'), style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: onToggle, icon: const Icon(Icons.check, size: 18), label: const Text('Selected'))
+        else OutlinedButton(key: Key('select-$id'), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: out ? null : onToggle, child: const Text('Select')),
+      ]));
   }
 }

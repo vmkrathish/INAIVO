@@ -18,6 +18,10 @@ class DashTone {
   static const red = DashTone(Color(0xFF9E2F1F), Color(0xFFFCEDE9), Color(0xFFF6CCC3), Color(0xFFF2C4BA));
   static const slate = DashTone(Color(0xFF475569), Color(0xFFEFF2F5), Color(0xFFD9DFE6), Color(0xFFD2D9E0));
   static const grey = slate;
+  // product pages: the app's own white, warm cream and green only
+  static const brand = DashTone(Color(0xFF0B6812), Color(0xFFFFFFFF), Color(0xFFF4EDDF), Color(0xFFE7E0D0));
+  static const cream = DashTone(Color(0xFF56605A), Color(0xFFFAF6EC), Color(0xFFF4EDDF), Color(0xFFEBE3D1));
+  static const leafSoft = DashTone(Color(0xFF0B6812), Color(0xFFEDF4E8), Color(0xFFE3EDDC), Color(0xFFC9DDBE));
 }
 
 const _dashLine = Color(0xFFE3E8E2);

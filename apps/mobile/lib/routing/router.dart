@@ -173,7 +173,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/invoices/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:manage'], child: InvoiceEditorScreen()))),
           GoRoute(path: '/invoices/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:read'], child: InvoiceDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/invoices/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:manage'], child: InvoiceEditorScreen(id: s.pathParameters['id'])))),
-          GoRoute(path: '/returns', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['return:read'], child: ReturnsScreen(presetOrder: s.uri.queryParameters['order'])))),
+          GoRoute(path: '/returns', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['return:read', 'return:inspect'], child: ReturnsScreen(presetOrder: s.uri.queryParameters['order'])))),
           GoRoute(path: '/closing', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['closing:read'], child: ClosingScreen()))),
           GoRoute(path: '/closing/vehicle-day', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['closing:review'], child: VehicleDayScreen(key: ValueKey(s.uri.toString()), vehicleId: s.uri.queryParameters['vehicle'])))),
         ],

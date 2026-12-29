@@ -27,7 +27,13 @@ class PricingScreen extends ConsumerStatefulWidget {
 }
 
 class _PricingScreenState extends ConsumerState<PricingScreen> {
-  String _search = '';
+  String _search = '', _brand = '', _category = '';
+
+  Widget _chips(String label, List<String> options, String value, ValueChanged<String> pick) => Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+    SizedBox(width: 66, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: InaivoColors.inkMuted))),
+    for (final o in ['', ...options]) ChoiceChip(key: Key('price-$label-$o'), label: Text(o.isEmpty ? 'All' : o, style: TextStyle(fontSize: 12.5, color: value == o ? Colors.white : InaivoColors.ink)), selected: value == o, showCheckmark: false,
+      selectedColor: InaivoColors.forest, backgroundColor: Colors.white, visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap, onSelected: (_) => setState(() => pick(o))),
+  ]));
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(authUserProvider)!;
@@ -37,10 +43,14 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
       title: 'Pricing', subtitle: "Piece MRP, case MRP and the retailer's price per case. Every price change is kept as a dated version and goes through approval.",
       child: SectionCard(padding: EdgeInsets.zero, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(padding: const EdgeInsets.all(14), child: SizedBox(width: 320, child: TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search products', isDense: true), onChanged: (v) => setState(() => _search = v.trim().toLowerCase())))),
+        if (q.valueOrNull != null) ...[
+          for (final (label, field, value, pick) in [('Brand', 'brand', _brand, (String v) => _brand = v), ('Category', 'category', _category, (String v) => _category = v)])
+            if (q.value!.any((p) => '${p[field] ?? ''}'.isNotEmpty)) _chips(label, ({for (final p in q.value!) '${p[field] ?? ''}'}..remove('')).toList()..sort(), value, pick),
+        ],
         const Divider(height: 1),
         AsyncView<List<Map<String, dynamic>>>(value: q, onRetry: () => ref.invalidate(productsProvider), builder: (all) {
-          final rows = all.where((p) => _search.isEmpty || '${p['name']} ${p['productCode']}'.toLowerCase().contains(_search)).toList();
-          if (rows.isEmpty) return const EmptyState(title: 'No products to price', body: 'Add a product first.', icon: Icons.currency_rupee);
+          final rows = all.where((p) => (_search.isEmpty || '${p['name']} ${p['productCode']}'.toLowerCase().contains(_search)) && (_brand.isEmpty || p['brand'] == _brand) && (_category.isEmpty || p['category'] == _category)).toList();
+          if (rows.isEmpty) return const EmptyState(title: 'No products to price', body: 'Add a product, or change the search and filters.', icon: Icons.currency_rupee);
           return Column(children: [const _PriceHead(), for (final p in rows) _PriceRow(p: p, last: p == rows.last)]);
         }),
       ])),

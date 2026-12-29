@@ -25,7 +25,7 @@ const tag = (m: Record<string, ["" | "success" | "warn" | "danger" | "info", str
 /** Audit actions are recorded in database vocabulary ("customers insert"); show them in plain words. */
 const plainAction = (a: string) => human(a.replace(/[._]/g, " ").replace(/\binsert\b/i, "created").replace(/\bupdate\b/i, "updated").replace(/\bdelete\b/i, "removed").replace(/\bauth login\b/i, "signed in").replace(/^(customers|users|invoices|orders|payments)\s+/i, ""));
 const human = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
-const METHOD: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", CHEQUE: "Cheque", CARD: "Card" };
+const METHOD: Record<string, string> = { RETURN_CREDIT: "Return credit", CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", CHEQUE: "Cheque", CARD: "Card" };
 
 /** One section's rows: its own query, filters and page, so sections never reset each other. */
 function useList<T>(id: string, part: string, schema: ZodSchema<T>, params: Record<string, string>, enabled = true) {

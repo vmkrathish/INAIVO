@@ -33,7 +33,7 @@ const NAV: { title: string; items: Item[] }[] = [
     { to: "/shop", label: "Shop", icon: "cart", perm: "order:place" },
     { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] },
     { to: "/deliveries", label: "Deliveries", icon: "truck", perm: "delivery:read" }, PAYMENTS_PAUSED ? { label: "Payments", icon: "wallet", perm: "payment:read", paused: true } : { to: "/payments", label: "Payments", icon: "wallet", perm: "payment:read" },
-    { to: "/returns", label: "Returns", icon: "undo", perm: "return:read" }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" },
+    { to: "/returns", label: "Returns", icon: "undo", anyOf: ["return:read", "return:inspect"] }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" },
     { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }] },
   { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
     { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/dispatches", label: "Route Dispatches", icon: "truck", perm: "dispatch:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },

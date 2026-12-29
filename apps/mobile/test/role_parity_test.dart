@@ -21,7 +21,7 @@ const _office = ['user:read:customer', 'inventory:read', 'inventory:write', 'ord
 const adminUser = AuthUser(id: '1', fullName: 'Admin', role: 'ADMIN', phone: '1', permissions: [..._office, 'user:read', 'user:create:staff', 'inventory:approve', 'invoice:cancel', 'agency:write', 'route:manage']);
 const officeUser = AuthUser(id: '2', fullName: 'Office', role: 'OFFICE_STAFF', phone: '2', permissions: _office);
 const salesUser = AuthUser(id: '3', fullName: 'Salesman', role: 'SALESMAN', phone: '3',
-  permissions: ['stock:mine', 'user:read:customer', 'order:read', 'sale:read', 'closing:read', 'closing:submit', 'request:customer:create', 'order:create', 'invoice:read', 'invoice:share', 'catalogue:read', 'route:read', 'agency:read']);
+  permissions: ['return:inspect', 'stock:mine', 'user:read:customer', 'order:read', 'sale:read', 'closing:read', 'closing:submit', 'request:customer:create', 'order:create', 'invoice:read', 'invoice:share', 'catalogue:read', 'route:read', 'agency:read']);
 const customerUser = AuthUser(id: '4', fullName: 'Shop', role: 'CUSTOMER', phone: '4',
   permissions: ['order:read', 'order:place', 'order:cancel', 'return:read', 'return:request', 'invoice:read', 'invoice:share', 'catalogue:read', 'agency:read']);
 

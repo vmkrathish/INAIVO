@@ -9,7 +9,7 @@ from app.api.deps import require, require_any
 from app.core.db import get_db
 from app.core.errors import AppError, bad_request, forbidden
 from app.schemas.common import to_camel_dict
-from app.schemas.orders import (OrderEditIn, ReplaceIn, CancelIn, ClosingCreate, ClosingReview, ConfirmIn, DiscountDecisionIn, DiscountIn, DiscountRequestIn, FulfilIn, OrderCreate, OrderDraftIn, OrderDraftSubmit, OrderDraftUpdate, OrderForCustomerCreate, PrepareIn, RejectIn, ReturnCreate,
+from app.schemas.orders import (OrderEditIn, ReplaceIn, CancelIn, ClosingCreate, ClosingReview, ConfirmIn, DiscountDecisionIn, DiscountIn, DiscountRequestIn, FulfilIn, OrderCreate, OrderDraftIn, OrderDraftSubmit, OrderDraftUpdate, OrderForCustomerCreate, PrepareIn, RejectIn, ReturnCreate, ReturnAssign, ReturnInspect,
                                 ReturnResolve, RevIn, SaleCreate)
 from app.security.principal import Principal
 from app.services import customer_dashboard as cust_dash
@@ -312,6 +312,31 @@ def list_returns(status: str | None = Query(default=None, pattern="^(REQUESTED|A
 @router.post("/returns", status_code=201)
 def create_return(body: ReturnCreate, principal: Principal = Depends(require("return:request")), db: Session = Depends(get_db)):
     return out(rsvc.create_return(db, principal, body))
+
+
+@router.get("/returns/inspectors")
+def return_inspectors(_: Principal = Depends(require("return:manage")), db: Session = Depends(get_db)):
+    return out(rsvc.inspectors(db))
+
+
+@router.get("/returns/assigned")
+def assigned_returns(_: Principal = Depends(require("return:inspect")), db: Session = Depends(get_db)):
+    return out(rsvc.assigned_returns(db))
+
+
+@router.get("/returns/assigned/{return_id}")
+def assigned_return(return_id: UUID, _: Principal = Depends(require("return:inspect")), db: Session = Depends(get_db)):
+    return out(rsvc.assigned_return(db, return_id))
+
+
+@router.post("/returns/assigned/{return_id}/reply")
+def inspect_return(return_id: UUID, body: ReturnInspect, principal: Principal = Depends(require("return:inspect")), db: Session = Depends(get_db)):
+    return out(rsvc.inspect_return(db, principal, return_id, body))
+
+
+@router.post("/returns/{return_id}/assign")
+def assign_return(return_id: UUID, body: ReturnAssign, principal: Principal = Depends(require("return:manage")), db: Session = Depends(get_db)):
+    return out(rsvc.assign_return(db, principal, return_id, body))
 
 
 @router.get("/returns/{return_id}")

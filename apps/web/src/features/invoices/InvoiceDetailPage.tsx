@@ -15,7 +15,7 @@ import { validUpiRef } from "../payments/types.ts";
 import { PAYMENTS_PAUSED } from "../../lib/features.ts";
 import { PdfPreviewDialog } from "./PdfPreviewDialog.tsx";
 
-const METHOD_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
+const METHOD_LABEL: Record<string, string> = { RETURN_CREDIT: "Return credit", CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
 
 export function InvoiceDetailPage() {
   const [preview, setPreview] = useState<Blob | null>(null);

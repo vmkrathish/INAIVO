@@ -7,6 +7,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit.service import audit
+from app.notifications import events
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
 from app.services.inventory import _next, translate, with_case_size
@@ -19,7 +20,7 @@ select i.product_id, max(i.product_name_snapshot) as product_name, max(i.product
        sum(i.fulfilled_pieces)::bigint as delivered_pieces,
        coalesce((select sum(case when r.status = 'REQUESTED' then ri.quantity_pieces else ri.approved_quantity_pieces end) from returns r join return_items ri on ri.return_id = r.id
                   where r.order_id = :o and r.status <> 'REJECTED' and ri.product_id = i.product_id), 0)::bigint as returned_pieces,
-       (sum(i.line_total) / nullif(sum(i.quantity_pieces), 0))::numeric(14,4) as unit_value
+       coalesce(return_unit_value(:o, i.product_id), sum(i.line_total) / nullif(sum(i.quantity_pieces), 0))::numeric(14,4) as unit_value
 from order_items i where i.order_id = :o group by i.product_id having sum(i.fulfilled_pieces) > 0 order by 2
 """
 
@@ -61,16 +62,17 @@ def create_return(db: Session, principal: Principal, req) -> dict:
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.return_asked(db, principal.user_id, rid)
     return get_return(db, principal, rid)
 
 
 _RET_SQL = """
 select r.id, r.return_number, r.status, r.requested_at, r.reason, r.order_id, o.order_number, r.customer_id, c.shop_name, r.review_note, r.reviewed_at, r.completed_at, ru.full_name as reviewed_by_name,
-       r.evidence_file_id,
+       r.evidence_file_id, r.inspector_id, iu.full_name as inspector_name, r.assigned_at, r.inspection_result, r.inspection_note, r.inspected_at,
        (select count(*) from return_items i where i.return_id = r.id) as line_count,
        (select coalesce(sum(i.quantity_pieces), 0)::bigint from return_items i where i.return_id = r.id) as pieces,
        (select count(*) from return_item_outcomes x join return_items i on i.id = x.return_item_id where i.return_id = r.id and x.outcome = 'PENDING_INSPECTION') as pending_inspection
-from returns r left join orders o on o.id = r.order_id left join customers c on c.id = r.customer_id left join users ru on ru.id = r.reviewed_by
+from returns r left join orders o on o.id = r.order_id left join customers c on c.id = r.customer_id left join users ru on ru.id = r.reviewed_by left join users iu on iu.id = r.inspector_id
 """
 
 
@@ -98,10 +100,13 @@ def get_return(db: Session, principal: Principal, return_id: UUID) -> dict:
         from return_items i join products p on p.id = i.product_id left join return_item_outcomes x on x.return_item_id = i.id left join stock_locations l on l.id = x.stock_location_id
         where i.return_id = :i order by p.name"""), {"i": return_id}).mappings()]
     with_case_size(db, items)
+    head = dict(head)
     if not principal.is_staff:
         for it in items:
             it.pop("location", None)
-    return {**dict(head), "items": items}
+        for k in ("inspector_id", "inspector_name", "assigned_at", "inspection_result", "inspection_note", "inspected_at"):
+            head.pop(k, None)
+    return {**head, "items": items}
 
 
 def resolve_return(db: Session, principal: Principal, return_id: UUID, req) -> dict:
@@ -113,7 +118,55 @@ def resolve_return(db: Session, principal: Principal, return_id: UUID, req) -> d
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.return_decided(db, principal.user_id, return_id)
     return get_return(db, principal, return_id)
+
+
+# ---- inspection: staff assign a return; the assigned person sees only their own and replies on it -------------------------------------------------------------
+
+def _run(db: Session, sql: str, params: dict) -> None:
+    try:
+        db.execute(text(sql), params)
+    except DBAPIError as e:
+        db.rollback()
+        raise translate(e) from e
+
+
+def inspectors(db: Session) -> list[dict]:
+    return db.execute(text("select return_inspectors()")).scalar_one()
+
+
+def assign_return(db: Session, principal: Principal, return_id: UUID, req) -> dict:
+    _run(db, "select return_assign(:r, :u, :n)", {"r": return_id, "u": req.user_id, "n": (req.note or "").strip() or None})
+    audit(db, actor_id=principal.user_id, action="return.assigned", entity_type="return", entity_id=return_id, detail={"user_id": str(req.user_id)})
+    db.commit()
+    events.return_assigned(db, principal.user_id, return_id, req.user_id)
+    events.return_decided(db, principal.user_id, return_id)
+    return get_return(db, principal, return_id)
+
+
+def assigned_returns(db: Session, return_id: UUID | None = None) -> list[dict]:
+    rows = db.execute(text("select return_inspection_list(:r)"), {"r": return_id}).scalar_one()
+    for r in rows:
+        items = [{**i, "product_id": UUID(i["product_id"])} for i in r["items"] or []]
+        with_case_size(db, items)
+        r["items"] = items
+    return rows
+
+
+def assigned_return(db: Session, return_id: UUID) -> dict:
+    rows = assigned_returns(db, return_id)
+    if not rows:
+        raise not_found("Return")
+    return rows[0]
+
+
+def inspect_return(db: Session, principal: Principal, return_id: UUID, req) -> dict:
+    _run(db, "select return_inspect(:r, :x, :n)", {"r": return_id, "x": req.result, "n": req.note.strip()})
+    audit(db, actor_id=principal.user_id, action="return.inspected", entity_type="return", entity_id=return_id, detail={"result": req.result})
+    db.commit()
+    events.return_inspected(db, principal.user_id, return_id)
+    return assigned_return(db, return_id)
 
 
 # ---- daily vehicle closing ------------------------------------------------------------------------------------------------------------------------------------

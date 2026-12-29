@@ -6,7 +6,10 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../common/qty.dart';
 import '../inventory/line_sale.dart';
+import '../inventory/stock_screens.dart' show decide;
+import 'closing_day.dart';
 
 /// Daily closing: the end-of-day count of each vehicle, in plain words with large targets. The server owns every figure.
 ///
@@ -71,6 +74,14 @@ class _ClosingState extends ConsumerState<ClosingScreen> {
           child: ListTile(key: const Key('open-vehicle-day'), leading: const Icon(Icons.calculate_outlined, color: InaivoColors.forest), trailing: const Icon(Icons.chevron_right),
             title: const Text('Taken vs returned', style: TextStyle(fontWeight: FontWeight.w800)), subtitle: const Text('Value that went out on each vehicle today'),
             onTap: () => context.go('/closing/vehicle-day')))),
+        Padding(padding: const EdgeInsets.only(bottom: 14), child: Material(color: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: InaivoColors.line)),
+          child: ListTile(key: const Key('closing-history'), leading: const Icon(Icons.history, color: InaivoColors.forest), trailing: const Icon(Icons.chevron_right),
+            title: const Text('Past days and day sheets', style: TextStyle(fontWeight: FontWeight.w800)), subtitle: const Text('See an earlier day, view or download its sheet'),
+            onTap: () async {
+              await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => ClosingHistoryScreen(
+                  open: (c, id) async => await showDialog<bool>(context: c, builder: (_) => _ClosingDialog(id: id)) == true)));
+              if (mounted) setState(() => _gen++);
+            }))),
         if (canDo(ref, 'sale:line') || review) const LineSalesDay(hideWhenEmpty: true, padding: EdgeInsets.only(bottom: 14)),
         ChoiceRow(
             options: review ? const [('ALL', 'All'), ('OPEN', 'To check'), ('REVIEWED', 'Accepted'), ('REJECTED', 'Sent back')] : const [('ALL', 'All'), ('REJECTED', 'Sent back')],
@@ -172,8 +183,44 @@ class _ClosingDialog extends ConsumerStatefulWidget {
 }
 
 class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
-  late final Future<Json> _f = ref.read(apiProvider).map('/closings/${widget.id}');
+  late Future<Json> _f = ref.read(apiProvider).map('/closings/${widget.id}');
   bool _busy = false;
+
+  /// The administrator's step: approve or reject the stock correction the office's acceptance raised.
+  Future<void> _correction(Json i, bool approve, bool last) async {
+    setState(() => _busy = true);
+    try {
+      final pending = await ref.read(apiProvider).map('/inventory/adjustments', query: {'status': 'PENDING', 'limit': 200});
+      final found = rows(pending['items']).where((a) => a['adjustmentNumber'] == i['adjustmentNumber']);
+      if (!mounted) return;
+      if (found.isEmpty) {
+        notify(context, 'That correction is not waiting any more.', error: true);
+      } else if (await decide(context, ref, '/inventory/adjustments/${found.first['id']}/decision', noun: 'correction', approve: approve,
+          effect: approve ? 'Approving changes the stock record now. It cannot be undone.' : '')) {
+        if (!mounted) return;
+        if (last) {
+          Navigator.pop(context, true);
+          return;
+        }
+        _f = ref.read(apiProvider).map('/closings/${widget.id}');
+      }
+    } catch (e) {
+      if (mounted) notify(context, failureText(e), error: true);
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Widget _steps(Object? stage) {
+    final at = stage == 'CLOSED' ? 3 : stage == 'AWAITING_ADMIN' ? 2 : 1;
+    const names = ['Counted', 'Office check', 'Admin approval'];
+    return Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(children: [
+      for (var k = 0; k < 3; k++) Expanded(child: Column(children: [
+        Container(height: 5, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(color: k < at ? InaivoColors.forest : InaivoColors.line, borderRadius: BorderRadius.circular(3))),
+        const SizedBox(height: 4),
+        Text(names[k], textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: k < at ? InaivoColors.forest : InaivoColors.inkMuted)),
+      ])),
+    ]));
+  }
 
   Future<void> _decide(bool approve) async {
     String? note;
@@ -193,14 +240,17 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
     }
   }
 
-  Widget _figure(String label, String value) => Expanded(child: Column(children: [
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 20)),
-        Text(label, textAlign: TextAlign.center, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+  Widget _figure(String label, String value) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [
+        Expanded(child: Text(label, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13.5))),
+        const SizedBox(width: 8),
+        Flexible(flex: 2, child: Text(value, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
       ]));
 
   Widget _product(Map<String, dynamic> i) {
     final diff = n(i['variancePieces']);
-    final (tag, ink, fill) = diff == 0 ? ('Correct', InaivoColors.forest, _greenBg) : diff > 0 ? ('${whole(diff)} extra', _amberInk, _amberBg) : ('${whole(-diff)} missing', InaivoColors.brick, _redBg);
+    final per = casePer(i);
+    final gap = per == null ? whole(diff.abs()) : describeQty(diff.abs(), per);
+    final (tag, ink, fill) = diff == 0 ? ('Correct', InaivoColors.forest, _greenBg) : diff > 0 ? ('$gap extra', _amberInk, _amberBg) : ('$gap missing', InaivoColors.brick, _redBg);
     return Container(
       key: ValueKey('closing-line-${i['productId'] ?? i['productName']}'),
       margin: const EdgeInsets.only(top: 10),
@@ -209,12 +259,10 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
         const SizedBox(height: 8),
-        Row(children: [
-          _figure('Should be', describeQty(n(i['expectedPieces']), (i['casePieces'] as num?)?.toInt())),
-          _figure('Counted', describeQty(n(i['actualPieces']), (i['casePieces'] as num?)?.toInt())),
-          Expanded(child: Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8), decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(10)),
-              child: Text(tag, textAlign: TextAlign.center, style: TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 14.5)))),
-        ]),
+        _figure('Should be', describeQty(n(i['expectedPieces']), per)),
+        _figure('Counted', describeQty(n(i['actualPieces']), per)),
+        Container(margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(10)),
+            child: Text(tag, textAlign: TextAlign.center, style: TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 14.5))),
         if (s(i['adjustmentNumber'], '').isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Correction ${i['adjustmentNumber']}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12))),
       ]),
     );
@@ -238,11 +286,21 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
           subtitle: '${s(d['salesmanName'])} · ${dateText(d['submittedAt'], time: true)} · ${s(d['closingNumber'])}',
           body: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (review) ...[
+              if (d['status'] != 'REJECTED') _steps(d['stage']),
               _Banner(icon: icon, text: text, ink: ink, fill: fill,
                   more: !open ? null : wrong == 0 ? 'You can accept this count.' : 'If the numbers are wrong, ask to count again. If they are right, accept: an administrator then approves the correction.'),
               if (d['reviewNote'] != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text('Note: ${d['reviewNote']}')),
               // products that do not match come first
-              for (final i in [...items.where((i) => n(i['variancePieces']) != 0), ...items.where((i) => n(i['variancePieces']) == 0)]) _product(i),
+              for (final i in [...items.where((i) => n(i['variancePieces']) != 0), ...items.where((i) => n(i['variancePieces']) == 0)]) ...[
+                _product(i),
+                if (i['adjustmentStatus'] == 'PENDING' && canDo(ref, 'inventory:approve'))
+                  Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+                    Expanded(child: FilledButton.icon(key: ValueKey('approve-${i['adjustmentNumber']}'), style: FilledButton.styleFrom(minimumSize: const Size(0, 46)), icon: const Icon(Icons.check), label: const Text('Approve correction'),
+                        onPressed: _busy ? null : () => _correction(i, true, items.where((x) => x['adjustmentStatus'] == 'PENDING').length == 1))),
+                    const SizedBox(width: 8),
+                    OutlinedButton(key: ValueKey('reject-${i['adjustmentNumber']}'), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46), foregroundColor: InaivoColors.brick), onPressed: _busy ? null : () => _correction(i, false, items.where((x) => x['adjustmentStatus'] == 'PENDING').length == 1), child: const Text('Reject')),
+                  ])),
+              ],
             ] else
               _Banner(
                   icon: Icons.check_circle, ink: InaivoColors.forest, fill: _greenBg, text: 'Your count was sent',
@@ -267,9 +325,13 @@ class _CountDialog extends ConsumerStatefulWidget {
 }
 
 class _CountDialogState extends ConsumerState<_CountDialog> {
-  late Future<Json> _f = ref.read(apiProvider).map('/closings/preview');
+  late Future<Json> _f = _load();
   late final Future<List<Json>> _mine = ref.read(apiProvider).list('/inventory/my-vehicles').catchError((_) => <Json>[]);
-  final Map<String, TextEditingController> _qty = {};
+  final Map<String, TextEditingController> _qty = {}, _cases = {}, _loose = {};
+  /// Products ticked as "the count matches the record".
+  final Set<String> _ticked = {};
+  /// Products where the salesman chose to type a different count.
+  final Set<String> _typing = {};
   final _notes = TextEditingController();
   String? _error;
   bool _busy = false;
@@ -277,13 +339,88 @@ class _CountDialogState extends ConsumerState<_CountDialog> {
   @override
   void dispose() {
     _notes.dispose();
-    for (final c in _qty.values) { c.dispose(); }
+    for (final c in [..._qty.values, ..._cases.values, ..._loose.values]) { c.dispose(); }
     super.dispose();
   }
 
+  /// What to count, plus what the records say each product should be (from the vehicle's stock). Without the second, he just types.
+  Future<Json> _load([String? vehicleId]) async {
+    final api = ref.read(apiProvider);
+    final pv = await api.map('/closings/preview', query: {if (vehicleId != null) 'vehicleId': vehicleId});
+    final vehicle = pv['vehicle'] as Map?;
+    final expected = <String, int>{};
+    if (vehicle != null) {
+      try {
+        final stock = await api.map('/inventory/my-stock', query: {'vehicleId': vehicle['id']});
+        for (final r in rows(stock['flow'])) {
+          if (r['currentPieces'] is num) expected['${r['productId']}'] = (r['currentPieces'] as num).toInt();
+        }
+      } catch (_) {/* counting still works without the recorded figure */}
+    }
+    return {...pv, 'expected': expected};
+  }
+
+  int? _actual(Json p, Map<String, int> expected) {
+    final id = '${p['productId']}', per = casePer(p);
+    if (_ticked.contains(id)) return expected[id];
+    if (per == null) return int.tryParse(_qty[id]?.text.trim() ?? '');
+    final c = _cases[id]?.text.trim() ?? '', l = _loose[id]?.text.trim() ?? '';
+    return c.isEmpty && l.isEmpty ? null : (int.tryParse(c) ?? 0) * per + (int.tryParse(l) ?? 0);
+  }
+
+  Widget _box(Key key, Map<String, TextEditingController> into, String id, String label) => Expanded(child: TextField(
+      key: key, controller: into.putIfAbsent(id, TextEditingController.new), keyboardType: TextInputType.number, textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800), inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
+      onChanged: (_) => setState(() => _error = null),
+      decoration: InputDecoration(labelText: label, hintText: '0', floatingLabelBehavior: FloatingLabelBehavior.always, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true)));
+
+  Widget _countCard(Json p, Map<String, int> expected) {
+    final id = '${p['productId']}', per = casePer(p), known = expected[id], actual = _actual(p, expected);
+    final ticked = _ticked.contains(id), typing = _typing.contains(id) || known == null || known < 0;
+    final diff = actual != null && known != null ? actual - known : null;
+    return Container(
+        key: ValueKey('count-card-$id'), margin: const EdgeInsets.only(top: 12), padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
+            border: Border.all(width: 1.5, color: actual == null ? InaivoColors.line : (diff ?? 0) == 0 ? InaivoColors.forest : diff! < 0 ? InaivoColors.brick : _amberInk)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text(s(p['productName']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5))),
+            if (per != null) Text('$per pieces per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5, fontWeight: FontWeight.w700)),
+          ]),
+          if (known != null) Container(
+              margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(12)),
+              child: Row(children: [
+                const Expanded(child: Text('Available in records', style: TextStyle(fontSize: 13))),
+                const SizedBox(width: 8),
+                Flexible(flex: 2, child: Text(describeQty(known, per), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: InaivoColors.forest))),
+              ])),
+          if (known != null && known >= 0) Padding(padding: const EdgeInsets.only(top: 10), child: Row(children: [
+            Expanded(child: OutlinedButton.icon(key: Key('match-$id'),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(0, 46), backgroundColor: ticked ? InaivoColors.forest : null, foregroundColor: ticked ? Colors.white : InaivoColors.forest),
+                icon: Icon(ticked ? Icons.check_box : Icons.check_box_outline_blank), label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Matches')),
+                onPressed: () => setState(() { _error = null; _typing.remove(id); if (!_ticked.remove(id)) _ticked.add(id); }))),
+            const SizedBox(width: 8),
+            Expanded(child: OutlinedButton.icon(key: Key('differs-$id'),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(0, 46), backgroundColor: !ticked && typing ? _amberBg : null, foregroundColor: _amberInk),
+                icon: const Icon(Icons.edit_outlined), label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Different')),
+                onPressed: () => setState(() { _error = null; _ticked.remove(id); _typing.add(id); }))),
+          ])),
+          if (!ticked && typing) Padding(padding: const EdgeInsets.only(top: 14), child: per == null
+              ? Row(children: [_box(Key('count-$id'), _qty, id, 'Pieces counted')])
+              : Row(children: [_box(Key('cases-$id'), _cases, id, 'Cases'), const SizedBox(width: 10), _box(Key('loose-$id'), _loose, id, 'Pieces')])),
+          if (actual != null) Padding(padding: const EdgeInsets.only(top: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (per != null && !ticked) Text('${int.tryParse(_cases[id]?.text ?? '') ?? 0} × $per + ${int.tryParse(_loose[id]?.text ?? '') ?? 0} = ${whole(actual)} pieces', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
+            if (diff != null) Text(diff == 0 ? 'Matches the records' : differenceWords(diff, per),
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: diff == 0 ? InaivoColors.forest : diff < 0 ? InaivoColors.brick : _amberInk)),
+          ])),
+        ]));
+  }
+
   Future<void> _submit(Json pv, List<Json> products) async {
-    if (products.any((p) => (_qty['${p['productId']}']?.text.trim() ?? '').isEmpty)) {
-      setState(() => _error = 'Type a number for every product. Type 0 if none are left.');
+    final expected = (pv['expected'] as Map).cast<String, int>();
+    if (products.any((p) => _actual(p, expected) == null)) {
+      setState(() => _error = 'Type a number for every product, or tick that it matches. Type 0 if none are left.');
       return;
     }
     setState(() { _busy = true; _error = null; });
@@ -291,7 +428,7 @@ class _CountDialogState extends ConsumerState<_CountDialog> {
       final r = await ref.read(apiProvider).post('/closings', {
         'vehicleId': (pv['vehicle'] as Map)['id'],
         if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
-        'lines': [for (final p in products) {'productId': p['productId'], 'actualPieces': int.parse(_qty['${p['productId']}']!.text.trim())}],
+        'lines': [for (final p in products) {'productId': p['productId'], 'actualPieces': _actual(p, expected)}],
       }) as Json;
       if (mounted) { notify(context, 'Count sent to the office (${r['closingNumber']})'); Navigator.pop(context, true); }
     } catch (e) {
@@ -308,7 +445,9 @@ class _CountDialogState extends ConsumerState<_CountDialog> {
           if (!snap.hasData) return const _Popup(title: title, body: _loading);
           final pv = snap.data!, products = rows(pv['products']), today = (pv['today'] as Map?)?.cast<String, dynamic>();
           final vehicle = pv['vehicle'] as Map?, ready = vehicle != null && today == null;
-          final done = products.where((p) => (_qty['${p['productId']}']?.text ?? '').isNotEmpty).length;
+          final expected = (pv['expected'] as Map).cast<String, int>();
+          final done = products.where((p) => _actual(p, expected) != null).length;
+          final differ = products.where((p) { final a = _actual(p, expected), k = expected['${p['productId']}']; return a != null && k != null && a != k; }).length;
           return _Popup(
             title: title,
             subtitle: vehicle == null ? null : s(vehicle['vehicleName']),
@@ -321,33 +460,16 @@ class _CountDialogState extends ConsumerState<_CountDialog> {
                     return Padding(padding: const EdgeInsets.only(bottom: 10), child: ChoiceRow(
                         options: [for (final x in mine) ('${x['id']}', s(x['vehicleName']))],
                         value: '${vehicle['id']}',
-                        onChanged: (id) => setState(() { _qty.clear(); _error = null; _f = ref.read(apiProvider).map('/closings/preview', query: {'vehicleId': id}); })));
+                        onChanged: (id) => setState(() { _qty.clear(); _cases.clear(); _loose.clear(); _ticked.clear(); _typing.clear(); _error = null; _f = _load(id); })));
                   }),
               if (vehicle == null)
                 const _Banner(icon: Icons.info, text: 'No vehicle is assigned to you', more: 'Ask the office to assign one.', ink: _amberInk, fill: _amberBg)
               else if (today != null)
                 _Banner(icon: Icons.check_circle, text: "Today's count is already sent", more: '${today['closingNumber']}', ink: InaivoColors.forest, fill: _greenBg)
               else ...[
-                const Text('Count what is inside the vehicle now and type the number of pieces.', style: TextStyle(fontSize: 14.5)),
-                for (final p in products)
-                  Container(
-                    margin: const EdgeInsets.only(top: 10),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(border: Border.all(color: InaivoColors.line), borderRadius: BorderRadius.circular(12)),
-                    child: Row(children: [
-                      Expanded(child: Text(s(p['productName']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))),
-                      const SizedBox(width: 10),
-                      SizedBox(width: 110, child: TextField(
-                          key: Key('count-${p['productId']}'),
-                          controller: _qty.putIfAbsent('${p['productId']}', TextEditingController.new),
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
-                          onChanged: (_) => setState(() => _error = null),
-                          decoration: const InputDecoration(hintText: '0', border: OutlineInputBorder(), isDense: true))),
-                    ]),
-                  ),
+                Text(expected.isEmpty ? 'Count what is inside the vehicle now and type it below.' : 'Count what is inside the vehicle now. Tick "Matches", or choose "Different" and type your count.', style: const TextStyle(fontSize: 14.5)),
+                if (differ > 0) Padding(padding: const EdgeInsets.only(top: 8), child: _Banner(icon: Icons.error, text: _products(differ), ink: _amberInk, fill: _amberBg)),
+                for (final p in products) _countCard(p, expected),
                 const SizedBox(height: 12),
                 TextField(controller: _notes, maxLength: 500, maxLines: 2, decoration: deco('Note (only if needed)')),
                 if (_error != null) Text(_error!, style: const TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600)),

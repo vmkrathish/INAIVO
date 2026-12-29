@@ -12,7 +12,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 
-const methodLabel = {'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
+const methodLabel = {'RETURN_CREDIT': 'Return credit', 'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'OTHER': 'Other'};
 /// What every screen shows for a payment: the stage when there is one, else the status.
 const stateLabel = {
   'NOT_SUBMITTED': 'Pending · not submitted', 'AWAITING_VERIFICATION': 'Pending verification', 'FLAGGED': 'Flagged', 'PENDING': 'Pending',

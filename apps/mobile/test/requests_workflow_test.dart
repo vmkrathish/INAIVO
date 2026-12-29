@@ -139,7 +139,7 @@ void main() {
         await t.enterText(find.widgetWithText(TextField, label), v);
       }
       await t.pump(const Duration(milliseconds: 500)); await t.pumpAndSettle();
-      expect(find.text('This shop name already exists.'), findsOneWidget); expect(find.textContaining('Indian Bakes · Salem'), findsOneWidget);
+      expect(find.text('This shop name already exists.'), findsOneWidget); expect(find.text('SIMILAR SHOPS'), findsOneWidget); expect(find.text('Salem'), findsWidgets);
       await t.ensureVisible(find.byKey(const Key('send-request'))); await t.tap(find.byKey(const Key('send-request'))); await t.pumpAndSettle();
       expect(server.posts('/customer-requests'), isEmpty);
       await t.ensureVisible(find.byKey(const ValueKey('use-suggestion'))); await t.tap(find.byKey(const ValueKey('use-suggestion'))); await t.pump();

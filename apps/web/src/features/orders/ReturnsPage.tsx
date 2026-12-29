@@ -3,11 +3,12 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { EligibleItem, Location, OrderList, ReturnDetail, ReturnList, ReturnOutcome, ReturnRow } from "@inaivo/contracts";
+import { EligibleItem, OrderList, ReturnDetail, ReturnList, ReturnOutcome, ReturnRow } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { Banner, Button, Card, EmptyState, ErrorState, errorText, Field, Modal, PageHeader, Pager, Segmented, SelectField, SkeletonRows, TextareaField, useToast } from "../../components/ui.tsx";
+import { AssignedReturns } from "./AssignedReturns.tsx";
 import { live, ORD, OUTCOME_LABEL, rupees, StateBadge, useOrdersRefresh } from "./shared.tsx";
 import { locationLabel } from "../../lib/locationName.ts";
 
@@ -15,6 +16,11 @@ const LIMIT = 25;
 
 /** Customers request returns for delivered orders. Office staff and the administrator decide what happens to each item. Damaged stock is administrator-only. */
 export function ReturnsPage() {
+  const may = useCan();
+  return !may("return:read") && may("return:inspect") ? <AssignedReturns /> : <AllReturns />;
+}
+
+function AllReturns() {
   const can = useCan(), manage = can("return:manage"), request = can("return:request"), [sp, setSp] = useSearchParams();
   const [tab, setTab] = useState("OPEN"), [offset, setOffset] = useState(0), [open, setOpen] = useState<string | null>(null), [creating, setCreating] = useState(sp.has("order"));
   const status = tab === "OPEN" || tab === "ALL" ? undefined : tab;
@@ -43,10 +49,9 @@ export function ReturnsPage() {
 function ReturnDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const can = useCan(), manage = can("return:manage"), admin = can("user:manage") || can("inventory:approve"), toast = useToast(), refresh = useOrdersRefresh();
   const q = useQuery({ queryKey: [ORD, "return", id], queryFn: () => api(`/returns/${id}`, {}, ReturnDetail), ...live });
-  const locs = useQuery({ queryKey: [ORD, "locations"], enabled: manage, queryFn: () => api("/inventory/locations", {}, z.array(Location)), staleTime: 60_000 });
-  const [out, setOut] = useState<Record<string, ReturnOutcome | "">>({}), [loc, setLoc] = useState(""), [note, setNote] = useState(""), [err, setErr] = useState("");
+  const [out, setOut] = useState<Record<string, ReturnOutcome | "">>({}), [note, setNote] = useState(""), [err, setErr] = useState("");
   const save = useMutation({
-    mutationFn: (decisions: { itemId: string; outcome: string }[]) => api(`/returns/${id}/resolve`, { method: "POST", body: JSON.stringify({ decisions, ...(loc ? { locationId: loc } : {}), note: note.trim() || undefined }) }, ReturnDetail),
+    mutationFn: (decisions: { itemId: string; outcome: string }[]) => api(`/returns/${id}/resolve`, { method: "POST", body: JSON.stringify({ decisions, note: note.trim() || undefined }) }, ReturnDetail),
     onSuccess: () => { refresh(); toast.success("Return updated."); onClose(); }, onError: e => { refresh(); setErr(errorText(e)); },
   });
   const r = q.data;
@@ -55,7 +60,6 @@ function ReturnDialog({ id, onClose }: { id: string; onClose: () => void }) {
     setErr("");
     const decisions = todo.map(i => ({ itemId: i.id, outcome: out[i.id] || "" })).filter(d => d.outcome);
     if (decisions.length === 0) return setErr("Choose what happens to at least one item.");
-    if (decisions.some(d => d.outcome === "RESTOCK" || d.outcome === "DAMAGED") && !loc) return setErr("Choose the godown or vehicle the goods go to.");
     if (decisions.every(d => d.outcome === "REJECTED") && note.trim().length < 3) return setErr("Add a note explaining why the return is rejected.");
     save.mutate(decisions);
   };
@@ -66,17 +70,16 @@ function ReturnDialog({ id, onClose }: { id: string; onClose: () => void }) {
           <div><StateBadge status={r.status} /> <span className="muted small">{r.shopName} · {r.orderNumber ?? "no order"} · {formatDateTime(r.requestedAt)}</span></div>
           {r.reason && <div>Reason: {r.reason}</div>}
           {r.reviewNote && <Banner tone="info">Office note: {r.reviewNote}</Banner>}
-          {manage && todo.length > 0 && <Banner tone="info">Damaged goods are decided by an administrator. Office staff can mark goods as good, rejected or needing inspection.</Banner>}
+          {manage && todo.length > 0 && <Banner tone="info">Only an administrator can accept a return, because it gives the shop credit. Office staff can reject it or mark it for inspection.</Banner>}
           {r.items.map(i => (
             <div key={i.id} className="x-ret-item">
               <div><b>{i.productName}</b> <span className="muted small">{i.productCode}</span><div className="muted small">{describe(i.quantityPieces, i.casePieces)} · {rupees(i.unitValue)} each</div></div>
               {i.outcome && i.outcome !== "PENDING_INSPECTION" ? <span>{OUTCOME_LABEL[i.outcome]}{i.location ? ` · ${locationLabel(i.location)}` : ""}</span> : manage ? (
                 <SelectField label="Decision" value={out[i.id] ?? ""} onChange={e => setOut(s => ({ ...s, [i.id]: e.target.value as ReturnOutcome }))} placeholder={i.outcome === "PENDING_INSPECTION" ? "Needs inspection" : "Choose"}
-                  options={(["RESTOCK", "DAMAGED", "REJECTED", "PENDING_INSPECTION"] as const).filter(o => (o !== "DAMAGED" || admin) && !(o === "PENDING_INSPECTION" && i.outcome === "PENDING_INSPECTION")).map(o => ({ value: o, label: OUTCOME_LABEL[o] }))} />
+                  options={(["RESTOCK", "DAMAGED", "REJECTED", "PENDING_INSPECTION"] as const).filter(o => ((o !== "DAMAGED" && o !== "RESTOCK") || admin) && !(o === "PENDING_INSPECTION" && i.outcome === "PENDING_INSPECTION")).map(o => ({ value: o, label: OUTCOME_LABEL[o] }))} />
               ) : <span className="muted">{i.outcome ? OUTCOME_LABEL[i.outcome] : "Waiting for the agency"}</span>}
             </div>))}
           {manage && todo.length > 0 && <>
-            <SelectField label="Goods go to" value={loc} onChange={e => setLoc(e.target.value)} placeholder="Choose godown or vehicle" options={(locs.data ?? []).filter(l => l.active).map(l => ({ value: l.id, label: locationLabel(l.name) }))} />
             <TextareaField label="Note" value={note} maxLength={500} onChange={e => setNote(e.target.value)} />
           </>}
           {err && <small className="x-err" role="alert">{err}</small>}

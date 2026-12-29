@@ -122,7 +122,7 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
           final addr = [c['address'], [c['city'], c['postalCode']].where((x) => x != null && '$x'.isNotEmpty).join(' ')].where((x) => x != null && '$x'.isNotEmpty).join(', ');
           cards.add(InfoGroup(tone: DashTone.purple, icon: Icons.storefront_outlined, title: 'Shop information', rows: [
             ('Shop name', txt(c['shopName'], empty: 'Not provided')), ('Owner', txt(c['ownerName'], empty: 'Not provided')), ('GSTIN', txt(c['gstin'], empty: 'Not provided')),
-            ('Address', txt(addr, empty: 'Not provided')), ('Route', txt(c['routeName'], empty: 'Not assigned')), ('Credit limit', txt(money(c['creditLimit']))),
+            ('Address', txt(addr, empty: 'Not provided')), ('Route', txt(c['routeName'], empty: 'Not assigned')), 
           ]));
           final lat = (c['latitude'] as num?)?.toDouble(), lng = (c['longitude'] as num?)?.toDouble();
           if (shopMaps || lat != null) { cards.add(SectionCard(title: 'Shop location', subtitle: lat != null ? 'Saved map pin' : null,

@@ -9,6 +9,7 @@ import '../../data/api_failure.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
+import '../requests/request_ui.dart';
 import '../common/qty.dart';
 import '../reports/report_pdf.dart';
 import '../shell/app_shell.dart' show agencyProvider;
@@ -118,29 +119,42 @@ class _LineSaleState extends ConsumerState<LineSaleScreen> {
   }
 
   Widget _stepper(String keyName, String label, int value, ValueChanged<int> onChanged) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted)),
-        Container(decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: InaivoColors.lineStrong)), child: Row(children: [
-          IconButton(key: Key('minus-$keyName'), visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove, size: 18), onPressed: value > 0 ? () => onChanged(value - 1) : null),
+        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: InaivoColors.inkMuted)),
+        const SizedBox(height: 4),
+        Container(decoration: BoxDecoration(color: value > 0 ? InaivoColors.forestTint : const Color(0xFFF6F7F2), borderRadius: BorderRadius.circular(14), border: Border.all(color: value > 0 ? InaivoColors.forest : const Color(0xFFE6E8DE))), child: Row(children: [
+          IconButton(key: Key('minus-$keyName'), icon: const Icon(Icons.remove, size: 20), color: InaivoColors.forest, onPressed: value > 0 ? () => onChanged(value - 1) : null),
           Expanded(child: _NumberBox(key: Key(keyName), value: value, onChanged: onChanged)),
-          IconButton(key: Key('plus-$keyName'), visualDensity: VisualDensity.compact, icon: const Icon(Icons.add, size: 18), onPressed: () => onChanged(value + 1)),
+          IconButton(key: Key('plus-$keyName'), icon: const Icon(Icons.add, size: 20), color: InaivoColors.forest, onPressed: () => onChanged(value + 1)),
         ])),
       ]));
+
+  Widget _tag(String text, {bool strong = false}) => Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(color: strong ? InaivoColors.forestTint : const Color(0xFFF1F2EC), borderRadius: BorderRadius.circular(8)),
+      child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: strong ? InaivoColors.forest : InaivoColors.ink)));
 
   Widget _product(Json p) {
     final id = '${p['productId']}', per = n(p['piecesPerCase']), available = n(p['available']), pieces = _pieces[id] ?? 0;
     final cases = per > 0 ? pieces ~/ per : 0, loose = per > 0 ? pieces % per : pieces;
-    return Container(key: ValueKey('sell-$id'), margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12),
-        decoration: _box(border: pieces > 0 ? InaivoColors.forest : InaivoColors.line),
+    return Container(key: ValueKey('sell-$id'), margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: pieces > 0 ? InaivoColors.forest : Colors.transparent, width: 1.6),
+            boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 12, offset: Offset(0, 4))]),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(s(p['name']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-          const SizedBox(height: 2),
-          Text('Available ${describeQty(available, per)}', style: const TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w700, fontSize: 13)),
-          Text(p['casePrice'] == null ? 'No approved price' : '${_money(p['casePrice'])} per case', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Text(s(p['name']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17))),
+            if (pieces > 0) const Icon(Icons.check_circle, color: InaivoColors.forest, size: 22),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            if (per > 0) _tag('$per pieces per case', strong: true),
+            _tag(p['casePrice'] == null ? 'No approved price' : '${_money(p['casePrice'])} per case', strong: true),
+          ]),
+          const SizedBox(height: 6),
+          Text('Available ${describeQty(available, per)}', style: const TextStyle(color: InaivoColors.inkMuted, fontWeight: FontWeight.w600, fontSize: 13)),
           if (p['casePrice'] != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Row(children: [
               _stepper('cases-$id', 'Cases', cases, (v) => _set(id, v * per + loose, available)),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               _stepper('loose-$id', 'Pieces', loose, (v) => _set(id, cases * per + v, available)),
             ]),
           ],
@@ -153,42 +167,51 @@ class _LineSaleState extends ConsumerState<LineSaleScreen> {
       return const PageScaffold(title: 'New line bill', child: EmptyState(title: 'Not allowed', body: 'Line sales are made by a salesman from My stock.', icon: Icons.lock_outline));
     }
     _setup ??= _load();
-    return PageScaffold(refreshable: false, title: 'New line bill', subtitle: 'Only the extra stock on your vehicle can be sold here',
-        actions: [TextButton.icon(onPressed: () => context.go('/my-stock'), icon: const Icon(Icons.close), label: const Text('Cancel'))],
-        child: FutureBuilder<Json>(future: _setup, builder: (c, snap) {
+    final chosen = _cash || _shop != null;
+    return SoftInputs(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 24), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        RequestHero(icon: Icons.receipt_long_outlined, title: 'New line bill', detail: 'Only the extra stock on your vehicle can be sold here',
+            done: (chosen ? 1 : 0) + (_pieces.isNotEmpty ? 1 : 0), total: 2, onClose: () => context.go('/my-stock')),
+        const SizedBox(height: 14),
+        FutureBuilder<Json>(future: _setup, builder: (c, snap) {
           if (snap.connectionState != ConnectionState.done) return const LoadingPanel();
           if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _setup = null));
           final products = rows(snap.data!['products']), shops = rows(snap.data!['shops']);
           final shown = products.where((p) => '${p['name']}'.toLowerCase().contains(_search.toLowerCase())).toList();
           final picked = mixedSplit([for (final p in products) if ((_pieces['${p['productId']}'] ?? 0) > 0) (_pieces['${p['productId']}']!, _per(p['piecesPerCase']))]);
-          final ready = (_cash || _shop != null) && _pieces.isNotEmpty && !_busy;
+          final ready = chosen && _pieces.isNotEmpty && !_busy;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('1. Customer', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            const SizedBox(height: 8),
-            Material(color: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: InaivoColors.line)), child: ListTile(
-              key: const Key('pick-shop'), leading: Icon(_cash ? Icons.payments_outlined : Icons.storefront_outlined, color: InaivoColors.forest), trailing: const Icon(Icons.chevron_right),
-              title: Text(_cash ? 'Cash customer' : s(_shop?['shopName'], 'Select the shop'), style: const TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: Text(_cash ? 'New buyer, full payment' : _shop == null ? 'All shops, or cash customer' : '${s(_shop!['city'], '')} · Outstanding ${_money(_shop!['outstanding'])}'),
-              onTap: () => _pickShop(shops))),
-            if (_cash) ...[
-              const SizedBox(height: 10),
-              TextField(key: const Key('buyer-name'), controller: _name, maxLength: 120, decoration: deco('Name (optional)')),
-              TextField(key: const Key('buyer-mobile'), controller: _mobile, maxLength: 15, keyboardType: TextInputType.phone, inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+]'))], decoration: deco('Mobile number (optional)')),
-            ],
-            const SizedBox(height: 16),
-            const Text('2. Products', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            const SizedBox(height: 8),
+            StepCard(icon: Icons.person_outline, title: '1. Customer', done: chosen, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const SizedBox(height: 8),
+              Material(color: chosen ? InaivoColors.forestTint : const Color(0xFFF6F7F2), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE6E8DE))), child: ListTile(
+                key: const Key('pick-shop'), leading: Icon(_cash ? Icons.payments_outlined : Icons.storefront_outlined, color: InaivoColors.forest), trailing: const Icon(Icons.chevron_right),
+                title: Text(_cash ? 'Cash customer' : s(_shop?['shopName'], 'Select the shop'), style: const TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(_cash ? 'New buyer, full payment' : _shop == null ? 'All shops, or cash customer' : '${s(_shop!['city'], '')} · Outstanding ${_money(_shop!['outstanding'])}'),
+                onTap: () => _pickShop(shops))),
+              if (_cash) ...[
+                const SizedBox(height: 12),
+                TextField(key: const Key('buyer-name'), controller: _name, maxLength: 120, textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(labelText: 'Name (optional)', prefixIcon: Icon(Icons.badge_outlined), counterText: '')),
+                const SizedBox(height: 10),
+                TextField(key: const Key('buyer-mobile'), controller: _mobile, maxLength: 15, keyboardType: TextInputType.phone, inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+]'))],
+                    decoration: const InputDecoration(labelText: 'Mobile number (optional)', prefixIcon: Icon(Icons.phone_outlined), counterText: '')),
+              ],
+            ])),
+            const SizedBox(height: 18),
+            const Text('2. Products', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+            const SizedBox(height: 10),
             if (products.isEmpty) const EmptyState(title: 'No extra stock', body: 'Extra stock loaded onto your vehicle appears here.', icon: Icons.inventory_2_outlined)
             else ...[
-              if (products.length > 5) Padding(padding: const EdgeInsets.only(bottom: 10), child: SearchField(hint: 'Search products', onChanged: (v) => setState(() => _search = v))),
+              if (products.length > 5) Padding(padding: const EdgeInsets.only(bottom: 12), child: SearchField(hint: 'Search products', onChanged: (v) => setState(() => _search = v))),
               for (final p in shown) _product(p),
             ],
             const SizedBox(height: 6),
-            if (_pieces.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('Selected: ${mixedText(picked.cases, picked.loose, picked.total)}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
-            FilledButton.icon(key: const Key('review-bill'), style: FilledButton.styleFrom(minimumSize: const Size(0, 52)), onPressed: ready ? _review : null,
+            if (_pieces.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('Selected: ${mixedText(picked.cases, picked.loose, picked.total)}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+            FilledButton.icon(key: const Key('review-bill'), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))), onPressed: ready ? _review : null,
                 icon: const Icon(Icons.receipt_long_outlined), label: Text(_busy ? 'Please wait…' : 'Review bill')),
           ]);
-        }));
+        }),
+      ])))));
   }
 }
 

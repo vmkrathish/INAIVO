@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'create_bill_common_test.dart' show BillServer;
@@ -10,17 +9,13 @@ Map<String, dynamic> row(String id, String pay, {String type = 'CUSTOMER_ORDER'}
   'lineCount': 1, 'pieces': 24, 'fulfilledPieces': 0, 'invoiceNumber': 'INV-1', 'grandTotal': '1000.00', 'paymentStatus': pay};
 
 void main() {
-  testWidgets('the Orders list shows each order\'s derived payment status next to, and separate from, its order status', (t) async {
+  testWidgets('the Orders list stays short: order status only, payment is shown inside the order', (t) async {
     final s = BillServer();
-    s.routes['/orders'] = {'items': [row('1', 'NOT_INVOICED'), row('2', 'UNPAID'), row('3', 'PARTIALLY_PAID'), row('4', 'PAID'), row('5', 'PENDING_VERIFICATION'), row('6', 'UNPAID', type: 'FIELD_SALE')], 'total': 6};
+    s.routes['/orders'] = {'items': [row('1', 'NOT_INVOICED'), row('2', 'UNPAID')], 'total': 2};
     size(t, 1000, 2400);
     await t.pumpWidget(routedHost(officeWithCreate, s, start: '/orders')); await t.pumpAndSettle();
-    expect(find.text('Payment: Not invoiced'), findsOneWidget);
-    expect(find.text('Payment: Unpaid'), findsOneWidget);                       // the field sale shows none, so only the customer order counts
-    expect(find.text('Payment: Partly paid'), findsOneWidget);
-    expect(find.text('Payment: Paid'), findsOneWidget);
-    expect(find.text('Payment: Payment awaiting verification'), findsOneWidget);
-    expect(find.byKey(const Key('pay-6')), findsNothing);
+    expect(find.text('ORD-1'), findsOneWidget); expect(find.text('INV-1'), findsNWidgets(2));
+    expect(find.textContaining('Payment:'), findsNothing);
     expect(s.calls.where((c) => c.method != 'GET' && c.path.contains('payment')), isEmpty);   // read-only: no payment request of any kind
   });
 }

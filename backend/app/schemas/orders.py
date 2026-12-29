@@ -138,6 +138,16 @@ class ReturnResolve(CamelModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class ReturnAssign(CamelModel):
+    user_id: UUID
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ReturnInspect(CamelModel):
+    result: str = Field(pattern="^(GOOD|BAD)$")
+    note: str = Field(min_length=3, max_length=500)
+
+
 class ClosingLine(CamelModel):
     product_id: UUID
     actual_pieces: int = Field(ge=0, le=100_000_000, strict=True)

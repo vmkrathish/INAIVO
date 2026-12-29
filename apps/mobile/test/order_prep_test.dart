@@ -106,7 +106,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Final amount'), findsOneWidget);
       expect(find.text('₹180.00'), findsOneWidget);
-      expect(find.text('PREPARED'), findsOneWidget);   // the Items table column header
+      expect(find.text('Prepared'), findsWidgets);   // the Items table column header
       expect(find.text('Order preparation'), findsNothing);
       expect(find.text('Overall bill discount'), findsNothing);
       expect(find.textContaining('Reason'), findsNothing);

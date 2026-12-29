@@ -108,7 +108,7 @@ def test_g2_stock_is_conserved_across_inward_load_unload_sale_order_return_damag
     o = delivered_order(client, world)                                                            # sink: SALE_ORDER_OUT 18 from the godown
     ret = request_return(client, world, o["id"], 5).json()
     item = ret["items"][0]["id"]
-    assert client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]}).status_code == 200   # source: RETURN_IN 5
+    assert client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "admin"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]}).status_code == 200   # source: RETURN_IN 5
     dmg = client.post(f"{INV}/adjustments", headers=H(client, world, "office"), json={"locationId": str(world.godown), "productId": str(p), "kind": "DAMAGE", "cases": 0, "loose": 4, "reason": "Water damage"})
     assert dmg.status_code == 201
     assert client.post(f"{INV}/adjustments/{dmg.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True}).status_code == 200      # sink: DAMAGE_WRITE_OFF 4
