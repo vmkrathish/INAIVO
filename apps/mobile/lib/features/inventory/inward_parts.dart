@@ -24,23 +24,27 @@ String? inwardLineProblem(QtyLine l) {
 }
 
 /// Opens the multi-select product picker: a bottom sheet on a phone, a dialog on a wide screen. Returns the chosen products, or null when it is closed without adding.
-Future<List<Json>?> pickInwardProducts(BuildContext context, {required Set<String> taken}) {
+/// `makerId` limits the list to one manufacturing company (null = every company).
+Future<List<Json>?> pickInwardProducts(BuildContext context, {required Set<String> taken, String? makerId, String? makerName}) {
   if (MediaQuery.sizeOf(context).width >= 720) {
     return showDialog<List<Json>>(context: context, builder: (_) => Dialog(insetPadding: const EdgeInsets.all(24), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640), child: InwardProductPicker(taken: taken, wide: true))));
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640), child: InwardProductPicker(taken: taken, wide: true, makerId: makerId, makerName: makerName))));
   }
-  return showModalBottomSheet<List<Json>>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => InwardProductPicker(taken: taken, wide: false));
+  return showModalBottomSheet<List<Json>>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => InwardProductPicker(taken: taken, wide: false, makerId: makerId, makerName: makerName));
 }
 
 class InwardProductPicker extends ConsumerStatefulWidget {
-  final Set<String> taken; final bool wide;
-  const InwardProductPicker({super.key, required this.taken, required this.wide});
+  final Set<String> taken; final bool wide; final String? makerId, makerName;
+  const InwardProductPicker({super.key, required this.taken, required this.wide, this.makerId, this.makerName});
   @override ConsumerState<InwardProductPicker> createState() => _PickerState();
 }
 class _PickerState extends ConsumerState<InwardProductPicker> {
   final _picked = <String, Json>{};   // kept across searches, in the order they were ticked
   late Future<List<Json>> _f = _go(''); String _q = '';
-  Future<List<Json>> _go(String q) => ref.read(apiProvider).list('/products', query: {'status': 'APPROVED', 'search': q});
+  Future<List<Json>> _go(String q) async {
+    final all = await ref.read(apiProvider).list('/products', query: {'status': 'APPROVED', 'search': q, 'limit': 500});
+    return widget.makerId == null ? all : [for (final p in all) if ('${p['manufacturerId']}' == widget.makerId) p];
+  }
   void _toggle(Json p) => setState(() { final id = '${p['id']}'; if (_picked.remove(id) == null) _picked[id] = p; });
 
   @override
@@ -56,9 +60,21 @@ class _PickerState extends ConsumerState<InwardProductPicker> {
           const Expanded(child: Text('Add products', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
           if (widget.wide) IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
         ]),
+        if (widget.makerName != null) Text(widget.makerName!, key: const Key('picker-company'), style: TextStyle(color: DashTone.blue.fg, fontWeight: FontWeight.w700, fontSize: 13)),
         const SizedBox(height: 8),
         SearchField(hint: 'Search products by name or code', onChanged: (t) => setState(() { _q = t; _f = _go(t); })),
-        Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(count == 0 ? 'No products selected' : '$count selected', key: const Key('picker-count'), style: TextStyle(color: count == 0 ? InaivoColors.inkMuted : DashTone.green.fg, fontWeight: FontWeight.w600, fontSize: 13))),
+        FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
+          // "all" means everything in the list on screen (so a search narrows it), leaving out what is already on the inward
+          final open = [for (final p in snap.data ?? const <Json>[]) if (!widget.taken.contains('${p['id']}')) p];
+          final more = open.any((p) => !_picked.containsKey('${p['id']}'));
+          final style = OutlinedButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12), visualDensity: VisualDensity.compact);
+          return Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            SizedBox(width: double.infinity, child: Text(count == 0 ? 'No products selected' : '$count selected', key: const Key('picker-count'), style: TextStyle(color: count == 0 ? InaivoColors.inkMuted : DashTone.green.fg, fontWeight: FontWeight.w600, fontSize: 13))),
+            OutlinedButton.icon(key: const Key('picker-all'), style: style, icon: const Icon(Icons.done_all, size: 16), label: const Text('Select all'),
+              onPressed: more ? () => setState(() { for (final p in open) { _picked.putIfAbsent('${p['id']}', () => p); } }) : null),
+            OutlinedButton(key: const Key('picker-clear'), style: style, onPressed: count == 0 ? null : () => setState(_picked.clear), child: const Text('Clear all')),
+          ]));
+        }),
         Expanded(child: FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
           if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _go(_q); }));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());

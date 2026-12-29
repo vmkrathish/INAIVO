@@ -77,7 +77,9 @@ class _SearchFieldState extends State<SearchField> {
 class PagedList extends ConsumerStatefulWidget {
   final String path; final Json query; final Widget Function(BuildContext, Json) itemBuilder;
   final Widget Function(Json raw)? header; final String emptyTitle; final String? emptyBody; final int pageSize; final String itemsKey;
-  const PagedList({super.key, required this.path, this.query = const {}, required this.itemBuilder, this.header, this.emptyTitle = 'Nothing here yet', this.emptyBody, this.pageSize = 30, this.itemsKey = 'items'});
+  /// Optionally merges the loaded rows before they are shown (the loading list keeps one row per vehicle trip).
+  final List<Json> Function(List<Json>)? combine;
+  const PagedList({super.key, this.combine, required this.path, this.query = const {}, required this.itemBuilder, this.header, this.emptyTitle = 'Nothing here yet', this.emptyBody, this.pageSize = 30, this.itemsKey = 'items'});
   @override ConsumerState<PagedList> createState() => PagedListState();
 }
 class PagedListState extends ConsumerState<PagedList> with PullRefresh {
@@ -114,7 +116,7 @@ class PagedListState extends ConsumerState<PagedList> with PullRefresh {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.header != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: widget.header!(_raw)),
       if (_items.isEmpty) EmptyState(title: widget.emptyTitle, body: widget.emptyBody)
-      else for (final it in _items) Padding(padding: const EdgeInsets.only(bottom: 10), child: widget.itemBuilder(context, it)),
+      else for (final it in widget.combine?.call(_items) ?? _items) Padding(padding: const EdgeInsets.only(bottom: 10), child: widget.itemBuilder(context, it)),
       if (_error != null) ErrorPanel(_error!, onRetry: () => _load(reset: false)),
       if (_items.length < _total && _error == null) Center(child: OutlinedButton(onPressed: _more ? null : () => _load(reset: false), style: OutlinedButton.styleFrom(minimumSize: const Size(160, 44)),
         child: Text(_more ? 'Loading…' : 'Load more (${_items.length} of $_total)'))),

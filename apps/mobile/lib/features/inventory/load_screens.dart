@@ -7,6 +7,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../common/location_name.dart';
+import 'load_rounds.dart';
 import 'vehicle_day_data.dart';
 import 'vehicle_sheets.dart';
 import '../reports/report_qty.dart';
@@ -64,6 +65,85 @@ class LoadRequestCard extends ConsumerWidget {
   }
 }
 
+/// The quantity of one request in the list.
+String _listQty(WidgetRef ref, Json r) => r['cases'] != null ? reportCasesText(n(r['cases']), n(r['loosePieces'])) : ref.watch(loadCasesProvider('${r['id']}')).valueOrNull ?? '…';
+
+/// One vehicle trip that was loaded more than once: the full quantity on top and every round kept below it, always visible.
+class LoadTripCard extends ConsumerWidget {
+  final Json r;
+  const LoadTripCard(this.r, {super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final rounds = rows(r['rounds']), approved = [for (final x in rounds) if (x['status'] == 'APPROVED') x];
+    final waiting = rounds.where((x) => x['status'] == 'PENDING').length;
+    final known = approved.every((x) => x['cases'] != null);
+    var cases = 0, loose = 0;
+    if (known) { for (final x in approved) { cases += n(x['cases']); loose += n(x['loosePieces']); } }
+    var index = 0;
+    return Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          _badge(r), const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${s(r['vehicleName'])} · ${s(r['salesmanName'])}', style: const TextStyle(fontWeight: FontWeight.w800)),
+            Text('Loading · ${dateText(r['loadDate'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+          ])),
+        ]),
+        const SizedBox(height: 10),
+        if (known) Text(reportCasesText(cases, loose), key: const Key('trip-total'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: InaivoColors.forest)),
+        Text('On this vehicle from ${rounds.length} loadings${waiting > 0 ? ' · $waiting waiting for approval' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5)),
+        const SizedBox(height: 4),
+        for (final x in rounds) InkWell(key: ValueKey('load-${x['id']}'), onTap: () => context.go('/inventory/loads/${x['id']}'),
+          child: Container(padding: const EdgeInsets.symmetric(vertical: 8), decoration: const BoxDecoration(border: Border(top: BorderSide(color: InaivoColors.line))),
+            child: Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${roundName(index++)} · ${_listQty(ref, x)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text('${s(x['loadNumber'])} · ${x['approvedAt'] == null ? dateText(x['loadDate']) : dateText(x['approvedAt'], time: true)} · by ${s(x['createdByName'])}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
+              ])),
+              const SizedBox(width: 8),
+              chip(x['status'] as String?),
+            ]))),
+        if (approved.isNotEmpty && _canUnload(approved.last) && canDo(ref, 'inventory:write')) Align(alignment: Alignment.centerRight, child: TextButton.icon(
+            onPressed: () => context.go(loadPagePath(approved.last['vehicleId'], 'UNLOAD')), icon: const Icon(Icons.download_outlined), label: const Text('Unload this vehicle'))),
+      ]));
+  }
+}
+
+/// On the page of one loading: everything loaded for that trip, when there was more than one loading.
+class _FullLoad extends StatelessWidget {
+  final List<Json> rounds; final String currentId;
+  const _FullLoad(this.rounds, {required this.currentId});
+  @override
+  Widget build(BuildContext context) {
+    final products = tripProducts(rounds), total = tripTotal([for (final p in products) (p.total, p.per)]);
+    return SectionCard(title: 'Full load on this vehicle · ${dateText(rounds.first['loadDate'])}', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(reportCasesText(total.cases, total.loose), key: const Key('full-total'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 22, color: InaivoColors.forest)),
+      Text('${products.length} ${products.length == 1 ? 'product' : 'products'} · ${rounds.length} loadings', style: const TextStyle(color: InaivoColors.inkMuted)),
+      const SizedBox(height: 8),
+      for (var k = 0; k < rounds.length; k++) Builder(builder: (context) {
+        final r = rounds[k], q = tripTotal([for (final i in rows(r['items'])) (n(i['totalPieces']), n(i['piecesPerCase']))]);
+        final here = '${r['id']}' == currentId;
+        return InkWell(onTap: here ? null : () => context.go('/inventory/loads/${r['id']}'), child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
+          Icon(k == 0 ? Icons.local_shipping_outlined : Icons.add_circle_outline, size: 18, color: InaivoColors.forest), const SizedBox(width: 8),
+          Expanded(child: Text('${roundName(k)} · ${s(r['loadNumber'])}${here ? ' (this page)' : ''}${r['approvedAt'] == null ? '' : ' · ${dateText(r['approvedAt'], time: true)}'}', style: const TextStyle(fontSize: 13))),
+          const SizedBox(width: 8),
+          Text(reportCasesText(q.cases, q.loose), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+        ])));
+      }),
+      const Divider(height: 20),
+      for (final p in products) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+          if (p.pieces.skip(1).any((x) => x > 0)) Text([for (var k = 0; k < rounds.length; k++) if (p.pieces[k] > 0) '${roundName(k)}: ${reportQtyText(p.pieces[k], p.per)}'].join(' · '),
+              style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+        ])),
+        const SizedBox(width: 10),
+        Flexible(child: Text(reportQtyText(p.total, p.per), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w800, color: InaivoColors.forest))),
+      ])),
+    ]));
+  }
+}
+
 class LoadDetailScreen extends ConsumerStatefulWidget {
   final String id;
   const LoadDetailScreen({super.key, required this.id});
@@ -72,7 +152,12 @@ class LoadDetailScreen extends ConsumerStatefulWidget {
 
 class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh {
   late Future<Json> _f = _load(); Json? _last;
-  Future<Json> _load() async => _last = await ref.read(apiProvider).map('/inventory/loads/${widget.id}');
+  Future<Json> _load() async {
+    final d = await ref.read(apiProvider).map('/inventory/loads/${widget.id}');
+    try { _rounds = await fetchTrip(ref.read(apiProvider), d); } catch (_) { _rounds = [d]; /* the sheet reads them again and says if it cannot */ }
+    return _last = d;
+  }
+  List<Json> _rounds = const [];
   @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() { _f = Future.value(d); }); }
 
   Widget _fact(IconData icon, String label, String value) => Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -91,6 +176,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
         return PageScaffold(title: '${s(d['loadNumber'], 'Load')} · ${_way(d)}', subtitle: '${s(d['vehicleName'])} · ${dateText(d['loadDate'])}',
           actions: [TextButton.icon(onPressed: () => context.go('/inventory/vehicles'), icon: const Icon(Icons.arrow_back), label: const Text('Vehicles'))],
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_rounds.length > 1) ...[_FullLoad(_rounds, currentId: widget.id), const SizedBox(height: 16)],
             SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
                 _badge(d), const SizedBox(width: 12),
@@ -112,7 +198,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
                   child: decisionButtons(context, ref, '/inventory/loads/${widget.id}/decision', noun: 'load', effect: 'Approving moves this stock ${d['direction'] == 'UNLOAD' ? 'from the vehicle into the godown' : 'from the godown onto the vehicle'} now. It cannot be undone.', onDone: () => setState(() { _f = _load(); }))),
             ])),
             const SizedBox(height: 16),
-            SectionCard(title: 'Products', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SectionCard(title: _rounds.length > 1 ? 'Added in this loading' : 'Products', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (var k = 0; k < items.length; k++) ...[
                 if (k > 0) const Divider(height: 1),
                 Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Row(children: [
@@ -125,7 +211,10 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
               ],
             ])),
             const SizedBox(height: 16),
-            SheetButtons(fileName: '${s(d['loadNumber'], 'load')}.pdf', build: (agency) async => buildLoadSheet(d, await casePrices(ref.read(apiProvider)), agency: agency)),
+            SheetButtons(fileName: '${s(d['loadNumber'], 'load')}.pdf', build: (agency) async {
+              final api = ref.read(apiProvider), trip = await fetchTrip(api, d), prices = await casePrices(api);
+              return trip.length > 1 ? buildTripSheet(trip, prices, agency: agency) : buildLoadSheet(d, prices, agency: agency);
+            }),
             if (d['direction'] == 'UNLOAD' && d['vehicleId'] != null && canDo(ref, 'closing:review')) ...[
               const SizedBox(height: 10),
               FilledButton.tonalIcon(key: const Key('day-summary'), style: FilledButton.styleFrom(minimumSize: const Size(0, 46)), icon: const Icon(Icons.calculate_outlined), label: const Text('Taken vs returned (value)'),

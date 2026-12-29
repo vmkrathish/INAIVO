@@ -11,11 +11,13 @@ import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
 import '../reports/report_pdf.dart';
+import '../shell/app_shell.dart' show agencyProvider;
+import 'line_receipt.dart';
 import 'vehicle_sheets.dart';
 
 /// Line sales: the salesman bills the extra stock on his vehicle on the spot. The server owns every price, discount, total and stock figure; this screen only asks.
 double _d(Object? v) => double.tryParse('${v ?? ''}') ?? 0;
-String _money(Object? v) => rupees(_d(v));
+String _money(Object? v) => receiptMoney(v);
 int? _per(Object? v) => v == null ? null : n(v);
 
 String lineDiscountText(Json d) {
@@ -93,8 +95,11 @@ class _LineSaleState extends ConsumerState<LineSaleScreen> {
     try {
       final quote = (await ref.read(apiProvider).post('/line-sales/quote', _base) as Map).cast<String, dynamic>();
       if (!mounted) return;
+      Map<String, dynamic>? agency;
+      try { agency = await ref.read(agencyProvider.future); } catch (_) {/* the preview still opens */}
+      if (!mounted) return;
       final pay = await showModalBottomSheet<Map<String, dynamic>>(context: context, isScrollControlled: true, showDragHandle: true,
-          builder: (_) => _Review(quote: quote, shopName: _cash ? 'Cash customer' : '${_shop!['shopName']}', cash: _cash));
+          builder: (_) => _Review(quote: quote, shopName: _cash ? 'Cash customer' : '${_shop!['shopName']}', cash: _cash, agency: agency));
       if (pay == null || !mounted) return;
       final body = {..._base, ...pay, 'expectedTotal': quote['total'], if (_cash && _name.text.trim().isNotEmpty) 'buyerName': _name.text.trim(), if (_cash && mobile.isNotEmpty) 'buyerMobile': mobile};
       final bill = (await ref.read(apiProvider).postWith('/line-sales', body, headers: {'Idempotency-Key': _key}) as Map).cast<String, dynamic>();
@@ -249,7 +254,8 @@ class _Review extends StatefulWidget {
   final Json quote;
   final String shopName;
   final bool cash;
-  const _Review({required this.quote, required this.shopName, required this.cash});
+  final Map<String, dynamic>? agency;
+  const _Review({required this.quote, required this.shopName, required this.cash, this.agency});
   @override
   State<_Review> createState() => _ReviewState();
 }
@@ -271,7 +277,14 @@ class _ReviewState extends State<_Review> {
     final q = widget.quote, total = _d(q['total']), discount = _d(q['discount']);
     final paid = _mode == 'CREDIT' ? 0.0 : widget.cash ? total : (double.tryParse(_amount.text.trim()) ?? -1);
     final ok = paid >= 0 && paid <= total && (_mode == 'CREDIT' || paid > 0);
-    final roundOff = total - (_d(q['subtotal']) - discount);
+    final roundOff = q['subtotal'] == null ? 0.0 : total - (_d(q['subtotal']) - discount);
+    Receipt receipt() {
+      final a = receiptAgency(widget.agency), balance = total - (paid < 0 ? 0 : paid);
+      return Receipt(agency: a.name, agencyLines: a.lines, footer: a.footer, date: DateFormat('d MMM y, h:mm a').format(_ist(DateTime.now().toIso8601String())), customer: widget.shopName,
+          items: receiptItems(rows(q['lines'])), total: rupees(total),
+          sums: [('Subtotal', _money(q['subtotal'])), if (discount > 0) (lineDiscountText(q), '- ${rupees(discount)}'), if (roundOff.abs() >= .005) ('Round off', rupees(roundOff))],
+          money: [('Received', rupees(paid < 0 ? 0 : paid)), ('Balance', rupees(balance))], mode: _mode == 'CREDIT' ? 'Credit' : _mode == 'UPI' ? 'UPI' : 'Cash');
+    }
     return Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom), child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .85),
         child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 20), children: [
           Text(widget.shopName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
@@ -305,6 +318,9 @@ class _ReviewState extends State<_Review> {
           ],
           if (_mode == 'UPI') ...[const SizedBox(height: 8), TextField(controller: _ref, maxLength: 40, decoration: deco('UPI transaction ID (optional)'))],
           const SizedBox(height: 14),
+          OutlinedButton.icon(key: const Key('preview-receipt'), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)), icon: const Icon(Icons.receipt_long_outlined), label: const Text('Preview bill receipt'),
+              onPressed: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => ReceiptPreviewScreen(receipt())))),
+          const SizedBox(height: 8),
           FilledButton.icon(key: const Key('confirm-bill'), style: FilledButton.styleFrom(minimumSize: const Size(0, 52)), icon: const Icon(Icons.check),
               label: const Text('Confirm and make bill'),
               onPressed: ok ? () => Navigator.pop(context, <String, dynamic>{'paid': paid, if (paid > 0) 'method': _mode, if (_mode == 'UPI' && _ref.text.trim().isNotEmpty) 'reference': _ref.text.trim()}) : null),
@@ -320,6 +336,17 @@ String _paymentText(Json d) {
 }
 
 DateTime _ist(Object? v) => (DateTime.tryParse('${v ?? ''}') ?? DateTime.now()).toUtc().add(const Duration(hours: 5, minutes: 30));
+
+/// The roll receipt of a bill that has been made.
+Receipt savedReceipt(Json d) {
+  final a = receiptAgency((d['agency'] as Map?)?.cast<String, dynamic>()), discount = _d(d['discount']);
+  return Receipt(agency: a.name, agencyLines: a.lines, footer: a.footer, number: '${d['saleNumber']}', date: DateFormat('d MMM y, h:mm a').format(_ist(d['createdAt'])),
+      customer: [d['shopName'], d['buyerName'], d['buyerMobile']].where((x) => x != null && '$x'.isNotEmpty).join(' · '),
+      who: [if (d['salesmanName'] != null) 'Salesman: ${d['salesmanName']}', if (d['registrationNumber'] != null) 'Vehicle: ${d['registrationNumber']}'],
+      items: receiptItems(rows(d['items'])), total: _money(d['total']), cancelled: d['cancelled'] == true,
+      sums: [('Subtotal', _money(d['subtotal'])), if (discount > 0) (lineDiscountText(d), '- ${rupees(discount)}'), if (_d(d['roundOff']) != 0) ('Round off', _money(d['roundOff']))],
+      money: [('Received', _money(d['paid'])), ('Balance', _money(d['credit']))], mode: _d(d['paid']) <= 0 ? 'Credit' : d['method'] == 'UPI' ? 'UPI' : 'Cash');
+}
 
 Future<Uint8List> buildLineBillSheet(Json d, {required String agency}) {
   final buyer = (d['buyer'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -400,6 +427,9 @@ class _LineBillState extends ConsumerState<LineBillScreen> {
           _row('Balance', _money(d['credit']), color: _d(d['credit']) > 0 ? InaivoColors.brick : null),
           _row('Payment', _paymentText(d)),
         ])),
+        const SizedBox(height: 10),
+        FilledButton.icon(key: const Key('print-receipt'), style: FilledButton.styleFrom(minimumSize: const Size(0, 50)), icon: const Icon(Icons.print), label: const Text('Print receipt'),
+            onPressed: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => ReceiptPreviewScreen(savedReceipt(d))))),
         const SizedBox(height: 10),
         SheetButtons(fileName: '${d['saleNumber']}.pdf', build: (agency) => buildLineBillSheet(d, agency: agency)),
         if (seller) ...[

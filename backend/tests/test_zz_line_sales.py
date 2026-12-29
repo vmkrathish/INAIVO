@@ -38,9 +38,13 @@ def test_cash_customer_bill_takes_vehicle_stock_once_and_records_money(client, w
     q = client.post(f"{API}/line-sales/quote", headers=s, json={"vehicleId": str(world.vehicle), "customerId": None, "items": [{"productId": str(product), "pieces": 14}]})
     assert q.status_code == 200, q.text
     assert Decimal(str(q.json()["total"])) == Decimal("560")
+    # the salesman must see what he is billing: the line amount and subtotal, but still not how a discount is configured
+    assert Decimal(str(q.json()["subtotal"])) == Decimal("560") and Decimal(str(q.json()["lines"][0]["amount"])) == Decimal("560")
+    assert "discountType" not in q.json()
     r = post(client, world, body(world, product, 14, 560, buyerName="New person", buyerMobile="9876543210", expectedTotal=560), "line-sale-key-1")
     assert r.status_code == 201, r.text
     sale = r.json()
+    assert Decimal(str(sale["subtotal"])) == Decimal("560") and Decimal(str(sale["items"][0]["amount"])) == Decimal("560")
     assert sale["saleNumber"].startswith("LS-") and sale["buyerMobile"] == "9876543210" and sale["paymentStatus"] == "PENDING"
     assert bal(vloc, product) == 46
     again = post(client, world, body(world, product, 14, 560, buyerName="New person", buyerMobile="9876543210", expectedTotal=560), "line-sale-key-1")

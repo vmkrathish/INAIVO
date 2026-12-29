@@ -10,6 +10,7 @@ import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'line_sale.dart';
 import 'vehicle_load.dart';
+import 'load_rounds.dart';
 import 'load_screens.dart';
 import '../common/qty_fields.dart';
 import 'qty_lines.dart';
@@ -36,7 +37,7 @@ class _VehiclesState extends ConsumerState<VehiclesScreen> {
         else ...[
           ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 12),
           PagedList(path: '/inventory/loads', query: {'status': _status}..removeWhere((_, v) => v == null), emptyTitle: 'No loads yet',
-            itemBuilder: (c, r) => LoadRequestCard(r)),
+            combine: combineLoadRows, itemBuilder: (c, r) => r['rounds'] == null ? LoadRequestCard(r) : LoadTripCard(r)),
         ],
       ]));
   }
