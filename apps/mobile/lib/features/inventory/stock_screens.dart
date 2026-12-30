@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
 import '../common/location_name.dart';
@@ -168,7 +169,7 @@ class _InwardDetailState extends ConsumerState<InwardDetailScreen> with PullRefr
       if (mounted) setState(() => _companies = {for (final p in products) if (p['manufacturer'] != null) '${p['id']}': '${p['manufacturer']}'});
     } catch (_) {/* headings are optional */}
   }
-  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() { _f = Future.value(d); }); }
+  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() { _f = SynchronousFuture(d); }); }
   @override
   Widget build(BuildContext context) => FutureBuilder<Json>(future: _f, initialData: _last, builder: (c, snap) {
     if (snap.hasError) return PageScaffold(title: 'Stock inward', child: ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _load(); })));

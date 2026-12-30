@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'design/brand.dart';
@@ -14,6 +15,7 @@ class InaivoApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'INAIVO',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const MaterialScrollBehavior().copyWith(dragDevices: PointerDeviceKind.values.toSet()),   // pull down also works with a mouse (web)
       theme: inaivoTheme(),
       routerConfig: router,
       scaffoldMessengerKey: pushMessengerKey,

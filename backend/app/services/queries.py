@@ -11,7 +11,7 @@ from app.security.principal import Principal
 from app.services.inventory import _next
 from app.services.orders import _customer_id
 
-LABELS = {"DAMAGED": "Damaged product", "DELIVERY": "Delivery", "BILL": "Bill or payment", "ORDER": "Order", "OTHER": "Other"}
+LABELS = {"DAMAGED": "Damaged product", "CANCEL": "Cancel order", "DELIVERY": "Delivery", "BILL": "Bill or payment", "ORDER": "Order", "OTHER": "Other"}
 
 # state: CLOSED by the office, else ANSWERED when the office spoke last, else NEW (waiting for the office)
 _SELECT = """

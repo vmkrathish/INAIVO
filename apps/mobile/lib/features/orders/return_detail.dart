@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -85,7 +87,13 @@ class ReturnDetailPage extends ConsumerStatefulWidget {
   @override ConsumerState<ReturnDetailPage> createState() => _ReturnDetailState();
 }
 
-class _ReturnDetailState extends ConsumerState<ReturnDetailPage> {
+class _ReturnDetailState extends ConsumerState<ReturnDetailPage> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await ref.read(apiProvider).map('/returns/${widget.id}');
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   late Future<Json> _f = ref.read(apiProvider).map('/returns/${widget.id}');
   Future<List<Json>>? _vehicles, _people; String? _person;
   String? _action, _kind, _vehicle, _error; final _note = TextEditingController(); bool _busy = false, _changed = false;
@@ -159,7 +167,7 @@ class _ReturnDetailState extends ConsumerState<ReturnDetailPage> {
           title: Text(r == null ? 'Return' : s(r['returnNumber']), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1, color: InaivoColors.line))),
         body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 620), child: snap.hasError ? ErrorPanel(snap.error!) : r == null ? const LoadingPanel() : Column(children: [
-          Expanded(child: SingleChildScrollView(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: PullToRefresh(child: SingleChildScrollView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _section('Details', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Padding(padding: const EdgeInsets.only(bottom: 6), child: chip(r['status'] as String?)),
               _fact('Shop', s(r['shopName'])), _fact('Order', s(r['orderNumber'], '-')), _fact('Requested', dateText(r['requestedAt'], time: true)), _fact('Reason', s(r['reason'], '-')),
@@ -195,7 +203,7 @@ class _ReturnDetailState extends ConsumerState<ReturnDetailPage> {
               if (_action == 'ACCEPT' && needsAdmin) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Only an administrator can accept a return, because it gives the shop credit.', style: TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600))),
             ])),
             _section('Return note for signature', SheetButtons(fileName: 'Return-${s(r['returnNumber'])}.pdf', buildWith: (agency) => buildReturnNote(r, agency))),
-          ]))),
+          ])))),
           if (decide) Container(padding: const EdgeInsets.fromLTRB(16, 10, 16, 12), decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: InaivoColors.line))),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick, fontWeight: FontWeight.w600))),

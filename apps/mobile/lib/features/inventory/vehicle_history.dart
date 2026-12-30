@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -38,7 +40,13 @@ class VehicleHistoryScreen extends ConsumerStatefulWidget {
   @override ConsumerState<VehicleHistoryScreen> createState() => _VehicleHistoryState();
 }
 
-class _VehicleHistoryState extends ConsumerState<VehicleHistoryScreen> {
+class _VehicleHistoryState extends ConsumerState<VehicleHistoryScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _fetch();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   DateTime? _day;
   late Future<Json> _f = _fetch();
   Future<Json> _fetch() => ref.read(apiProvider).map('/inventory/vehicles/${widget.id}/history', query: _day == null ? null : {'from': _iso(_day!), 'to': _iso(_day!)});

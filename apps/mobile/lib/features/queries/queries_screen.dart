@@ -16,7 +16,16 @@ import '../catalogue/catalogue_api.dart';
 final queriesProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/queries'));
 final queryProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/queries/$id'));
 
-const kQueryTopics = {'DAMAGED': 'Damaged product', 'DELIVERY': 'Delivery', 'BILL': 'Bill or payment', 'ORDER': 'Order', 'OTHER': 'Other'};
+const kQueryTopics = {'DAMAGED': 'Damaged product', 'CANCEL': 'Cancel order', 'DELIVERY': 'Delivery', 'BILL': 'Bill or payment', 'ORDER': 'Order', 'OTHER': 'Other'};
+/// The picture and the question shown for each subject.
+const _topicLooks = <String, (IconData, String)>{
+  'DAMAGED': (Icons.broken_image_outlined, 'What is damaged, and how many?'),
+  'CANCEL': (Icons.cancel_outlined, 'Which order should be cancelled, and why?'),
+  'DELIVERY': (Icons.local_shipping_outlined, 'What went wrong with the delivery?'),
+  'BILL': (Icons.receipt_long_outlined, 'Which bill or payment, and what is wrong?'),
+  'ORDER': (Icons.shopping_bag_outlined, 'What is the problem with your order?'),
+  'OTHER': (Icons.chat_bubble_outline, 'How can we help you?'),
+};
 const kQueryMaxPhotos = 3;
 const kQueryPhotoMaxBytes = 5 * 1024 * 1024;
 
@@ -58,7 +67,6 @@ class _QueriesState extends ConsumerState<QueriesScreen> {
         subtitle: office ? 'Questions and problems sent by shops. Reply here, and close each one when it is solved.' : 'Tell us about a problem. Add a photo, and our office will reply here.',
         actions: [
           if (!office) FilledButton.icon(key: const Key('query-new'), style: heroButton(context, _tone), onPressed: () => context.go('/queries/new'), icon: const Icon(Icons.add, size: 18), label: const Text('New query')),
-          FilledButton.icon(style: heroButton(context, _tone), onPressed: () => ref.invalidate(queriesProvider), icon: const Icon(Icons.refresh, size: 18), label: const Text('Refresh')),
         ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         FilterPills<String>(options: [('ALL', 'All'), ('NEW', office ? 'New' : 'Waiting'), ('ANSWERED', 'Answered'), ('CLOSED', 'Closed')], value: _filter, tone: _tone, onChanged: (v) => setState(() => _filter = v)),
@@ -94,7 +102,9 @@ class _Composer extends ConsumerStatefulWidget {
   final String hint, action; final bool needsWords;
   /// Sends and returns true on success; the box is then cleared.
   final Future<void> Function(String message, List<String> photoIds) onSend;
-  const _Composer({required this.hint, required this.action, required this.onSend, this.needsWords = false});
+  /// The new-query page: a numbered heading above the words and above the photos, and larger photo buttons.
+  final bool guided;
+  const _Composer({required this.hint, required this.action, required this.onSend, this.needsWords = false, this.guided = false});
   @override ConsumerState<_Composer> createState() => _ComposerState();
 }
 class _ComposerState extends ConsumerState<_Composer> {
@@ -128,19 +138,21 @@ class _ComposerState extends ConsumerState<_Composer> {
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    TextField(key: const Key('query-text'), controller: _text, enabled: !_busy, minLines: 2, maxLines: 6, maxLength: 1000, textCapitalization: TextCapitalization.sentences, decoration: InputDecoration(hintText: widget.hint)),
+    if (widget.guided) const _Step('2', 'Tell us what happened'),
+    TextField(key: const Key('query-text'), controller: _text, enabled: !_busy, minLines: widget.guided ? 4 : 2, maxLines: 8, maxLength: 1000, textCapitalization: TextCapitalization.sentences, decoration: InputDecoration(hintText: widget.hint)),
+    if (widget.guided) const _Step('3', 'Add photos', note: 'optional, up to $kQueryMaxPhotos'),
     Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
       for (final p in _photos) Stack(children: [
         ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(p.bytes, width: 64, height: 64, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(width: 64, height: 64, child: Icon(Icons.image_outlined)))),
         Positioned(right: 0, top: 0, child: InkWell(onTap: _busy ? null : () => setState(() => _photos.remove(p)), child: const CircleAvatar(radius: 11, backgroundColor: Colors.black54, child: Icon(Icons.close, size: 14, color: Colors.white)))),
       ]),
       if (_photos.length < kQueryMaxPhotos) ...[
-        OutlinedButton.icon(key: const Key('query-camera'), onPressed: _busy ? null : () => _pick(true), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Camera')),
-        OutlinedButton.icon(key: const Key('query-gallery'), onPressed: _busy ? null : () => _pick(false), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), icon: const Icon(Icons.photo_library_outlined, size: 18), label: const Text('Gallery')),
+        OutlinedButton.icon(key: const Key('query-camera'), onPressed: _busy ? null : () => _pick(true), style: OutlinedButton.styleFrom(minimumSize: Size(widget.guided ? 132 : 0, widget.guided ? 52 : 44)), icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Camera')),
+        OutlinedButton.icon(key: const Key('query-gallery'), onPressed: _busy ? null : () => _pick(false), style: OutlinedButton.styleFrom(minimumSize: Size(widget.guided ? 132 : 0, widget.guided ? 52 : 44)), icon: const Icon(Icons.photo_library_outlined, size: 18), label: const Text('Gallery')),
       ],
     ]),
-    const SizedBox(height: 12),
-    FilledButton.icon(key: const Key('query-send'), onPressed: _busy ? null : _send, icon: const Icon(Icons.send_outlined, size: 18), label: Text(_busy ? 'Sending…' : widget.action)),
+    SizedBox(height: widget.guided ? 22 : 12),
+    FilledButton.icon(key: const Key('query-send'), style: widget.guided ? FilledButton.styleFrom(minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))) : null, onPressed: _busy ? null : _send, icon: const Icon(Icons.send_outlined, size: 18), label: Text(_busy ? 'Sending…' : widget.action)),
   ]);
 }
 
@@ -150,31 +162,52 @@ class NewQueryScreen extends ConsumerStatefulWidget {
 }
 class _NewQueryState extends ConsumerState<NewQueryScreen> {
   String _topic = 'DAMAGED';
-  String? _product;
+
+  /// One subject to tap: its picture and name, clearly marked when chosen.
+  Widget _subject(String key, String label, double width) {
+    final on = _topic == key;
+    return SizedBox(width: width, child: Semantics(button: true, selected: on, child: Material(
+      color: on ? InaivoColors.forestTint : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: on ? InaivoColors.forest : InaivoColors.line, width: on ? 2 : 1)),
+      child: InkWell(key: ValueKey('topic-$key'), borderRadius: BorderRadius.circular(14), onTap: () => setState(() => _topic = key),
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12), child: Row(children: [
+          Icon(_topicLooks[key]!.$1, size: 22, color: on ? InaivoColors.forest : InaivoColors.inkMuted),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, maxLines: 2, style: TextStyle(fontSize: 13.5, height: 1.2, fontWeight: on ? FontWeight.w800 : FontWeight.w600, color: on ? InaivoColors.forest : InaivoColors.ink))),
+        ]))))));
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final products = ref.watch(productsProvider(const ('', '', ''))).valueOrNull ?? const <Map<String, dynamic>>[];
-    return PageScaffold(
-      title: 'New query',
-      header: const HeroBand(title: 'New query', icon: Icons.support_agent, tone: _tone, subtitle: 'Choose what it is about, write the problem and add photos if it helps.'),
-      child: SectionCard(title: 'Your query', icon: Icons.edit_note, accent: InaivoColors.forest, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Wrap(spacing: 8, runSpacing: 8, children: [for (final e in kQueryTopics.entries) ChoiceChip(label: Text(e.value), selected: _topic == e.key, onSelected: (_) => setState(() => _topic = e.key),
-          showCheckmark: false, backgroundColor: Colors.white, selectedColor: InaivoColors.forest, labelStyle: TextStyle(fontWeight: FontWeight.w600, color: _topic == e.key ? Colors.white : InaivoColors.ink))]),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String?>(key: const Key('query-product'), value: _product, isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Product (optional)', prefixIcon: Icon(Icons.inventory_2_outlined)),
-          items: [const DropdownMenuItem<String?>(value: null, child: Text('No product')), for (final p in products) DropdownMenuItem<String?>(value: '${p['id']}', child: Text('${p['name']}', overflow: TextOverflow.ellipsis))],
-          onChanged: (v) => setState(() => _product = v)),
-        const SizedBox(height: 12),
-        _Composer(hint: 'What happened?', action: 'Send query', needsWords: true, onSend: (message, photos) async {
-          final made = await ref.read(apiProvider).post('/queries', {'category': _topic, 'productId': _product, 'message': message, 'photoIds': photos}) as Map<String, dynamic>;
-          ref.invalidate(queriesProvider);
-          if (context.mounted) { notify(context, 'Your query was sent to the office.'); context.go('/queries/${made['id']}'); }
-        }),
-      ])),
-    );
-  }
+  Widget build(BuildContext context) => PageScaffold(
+    title: 'New query',
+    refreshable: false,   // a form: nothing to reload, and typing is never lost
+    header: const HeroBand(title: 'New query', icon: Icons.support_agent, tone: _tone, subtitle: 'Our office will read it and reply to you.'),
+    child: AccentCard(accent: _tone.bright, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const _Step('1', 'What is it about?', first: true),
+      LayoutBuilder(builder: (context, box) {
+        final columns = box.maxWidth >= 560 ? 3 : 2, width = (box.maxWidth - 10 * (columns - 1)) / columns;
+        return Wrap(spacing: 10, runSpacing: 10, children: [for (final e in kQueryTopics.entries) _subject(e.key, e.value, width)]);
+      }),
+      _Composer(hint: _topicLooks[_topic]!.$2, action: 'Send query', needsWords: true, guided: true, onSend: (message, photos) async {
+        final made = await ref.read(apiProvider).post('/queries', {'category': _topic, 'message': message, 'photoIds': photos}) as Map<String, dynamic>;
+        ref.invalidate(queriesProvider);
+        if (context.mounted) { notify(context, 'Your query was sent to the office.'); context.go('/queries/${made['id']}'); }
+      }),
+    ])),
+  );
+}
+
+/// A numbered heading on the new-query page.
+class _Step extends StatelessWidget {
+  final String number, title; final String? note; final bool first;
+  const _Step(this.number, this.title, {this.note, this.first = false});
+  @override
+  Widget build(BuildContext context) => Padding(padding: EdgeInsets.only(top: first ? 0 : 20, bottom: 10), child: Row(children: [
+    CircleAvatar(radius: 11, backgroundColor: InaivoColors.forest, child: Text(number, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800))),
+    const SizedBox(width: 8),
+    Flexible(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+    if (note != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(note!, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
+  ]));
 }
 
 class QueryDetailScreen extends ConsumerStatefulWidget {

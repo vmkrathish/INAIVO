@@ -73,8 +73,7 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
     return PageScaffold(
       title: 'Approvals',
       header: HeroBand(title: 'Approvals', icon: Icons.fact_check_outlined, tone: HeroTone.green,
-        subtitle: admin ? 'Review what office staff have proposed. Nothing goes live until you approve it.' : 'What you have proposed and is waiting for an administrator.',
-        actions: [FilledButton.icon(style: heroButton(context, HeroTone.green), onPressed: () => ref.invalidate(approvalsProvider), icon: const Icon(Icons.refresh, size: 18), label: const Text('Refresh'))]),
+        subtitle: admin ? 'Review what office staff have proposed. Nothing goes live until you approve it.' : 'What you have proposed and is waiting for an administrator.'),
       child: AsyncView<Map<String, dynamic>>(value: q, onRetry: () => ref.invalidate(approvalsProvider), builder: (d) {
         final products = (d['products'] as List).cast<Map<String, dynamic>>(), prices = (d['prices'] as List).cast<Map<String, dynamic>>(), changes = (d['changeRequests'] as List).cast<Map<String, dynamic>>();
         final stock = (d['stockInwards'] as num?)?.toInt() ?? 0;

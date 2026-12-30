@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -163,7 +164,7 @@ class _LoadDetailState extends ConsumerState<LoadDetailScreen> with PullRefresh 
     return _last = d;
   }
   List<Json> _rounds = const [];
-  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() { _f = Future.value(d); }); }
+  @override Future<void> onPullRefresh() async { final d = await _load(); if (mounted) setState(() { _f = SynchronousFuture(d); }); }
 
   Widget _fact(IconData icon, String label, String value) => Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(icon, size: 18, color: InaivoColors.forest), const SizedBox(width: 10),

@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://localhost:5174"  # web app (Vite) and Flutter web (flutter run --web-port 5174)
     # Per-IP request limits (login, refresh, password reset, scheduler token...). ON unless explicitly set to false; it is read once at start-up (create_app).
     rate_limit_enabled: bool = True
+    # A ceiling for everything under /api from one address (a whole office shares one address, so it is generous). Sign-in and reset keep their own much lower limits.
+    api_rate_limit_per_minute: int = 1200
+    busy_wait_seconds: int = 25       # how long a request may queue in a burst before being told to try again
+    max_request_bytes: int = 2_000_000   # no endpoint takes files: pictures go straight to storage through signed links
     # Direct Route Sales (a salesman posts a sale straight from his vehicle, bypassing order approval). OFF by default: the salesman's normal Create Bill submits an ORDER.
     # Switching it on grants the separate permission `sale:direct` to salesmen; it is a deliberate, owner-approved decision, never a default.
     direct_route_sales_enabled: bool = False

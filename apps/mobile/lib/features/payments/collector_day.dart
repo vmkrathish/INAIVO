@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'pay_rules.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -26,7 +28,13 @@ class CollectorDay extends ConsumerStatefulWidget {
   ConsumerState<CollectorDay> createState() => _CollectorDayState();
 }
 
-class _CollectorDayState extends ConsumerState<CollectorDay> {
+class _CollectorDayState extends ConsumerState<CollectorDay> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final money = await _fetchMoney(), pending = await _fetchPending();
+    if (mounted) setState(() { _money = SynchronousFuture(money); _pending = SynchronousFuture(pending); });
+  }
+
   late Future<Json> _money = _fetchMoney();
   late Future<List<Json>> _pending = _fetchPending();
 

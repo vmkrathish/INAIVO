@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'pay_rules.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -18,7 +20,13 @@ class DaySheet extends ConsumerStatefulWidget {
   ConsumerState<DaySheet> createState() => _DaySheetState();
 }
 
-class _DaySheetState extends ConsumerState<DaySheet> {
+class _DaySheetState extends ConsumerState<DaySheet> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _fetch();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   DateTime _day = DateTime.now();
   late Future<Json> _f = _fetch();
   String get _iso => '${_day.year}-${_day.month.toString().padLeft(2, '0')}-${_day.day.toString().padLeft(2, '0')}';
@@ -66,11 +74,11 @@ class _DaySheetState extends ConsumerState<DaySheet> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text('Day sheet · ${dateText(_iso)}'), actions: [IconButton(tooltip: 'Choose date', onPressed: _pick, icon: const Icon(Icons.calendar_today_outlined))]),
-        body: FutureBuilder<Json>(future: _f, builder: (c, snap) {
+        body: PullToRefresh(child: FutureBuilder<Json>(future: _f, builder: (c, snap) {
           if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _fetch(); }));
           if (!snap.hasData) return const LoadingPanel();
           final r = snap.data!, t = (r['totals'] as Map?) ?? const {}, shops = rows(r['shops']), notSent = rows(r['notSent']);
-          return ListView(padding: const EdgeInsets.all(12), children: [
+          return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(12), children: [
             Padding(padding: const EdgeInsets.only(bottom: 8), child: FilledButton.icon(key: const Key('sheet-report'), style: FilledButton.styleFrom(minimumSize: const Size(0, 46)),
               onPressed: _making ? null : () => _report(r), icon: const Icon(Icons.picture_as_pdf_outlined), label: Text(_making ? 'Preparing report…' : 'View report (PDF)'))),
             _box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -95,6 +103,6 @@ class _DaySheetState extends ConsumerState<DaySheet> {
                   ]))])),
             ],
           ]);
-        }),
+        })),
       );
 }

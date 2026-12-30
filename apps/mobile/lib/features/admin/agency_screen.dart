@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../data/auth_repository.dart';
@@ -22,12 +23,17 @@ class AgencyScreen extends ConsumerStatefulWidget {
   @override ConsumerState<AgencyScreen> createState() => _AgencyScreenState();
 }
 
-class _AgencyScreenState extends ConsumerState<AgencyScreen> {
+class _AgencyScreenState extends ConsumerState<AgencyScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    if (!_dirty) _filled = false;   // unsaved typing is never thrown away by a reload
+    await _reload();
+  }
   final _form = GlobalKey<FormState>();
   static const _keys = ['displayName', 'ownerName', 'legalName', 'gstin', 'phone', 'email', 'addressLine1', 'addressLine2', 'district', 'state', 'postalCode', 'invoicePrefix', 'invoiceFooter', 'invoiceDeclaration', 'upiId', 'upiPayeeName', 'fssaiNumber', 'bankName', 'bankAccountNumber', 'bankIfsc'];
   final _c = {for (final k in _keys) k: TextEditingController()};
   String _country = 'IN';
-  bool _filled = false, _busy = false, _logoBusy = false, _dirty = false, _refreshing = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
+  bool _filled = false, _busy = false, _logoBusy = false, _dirty = false; String? _error; PickedFile? _logo; Map<String, dynamic>? _profile;
 
   @override void dispose() { for (final c in _c.values) { c.dispose(); } super.dispose(); }
 
@@ -76,16 +82,6 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
     await ref.read(agencyProvider.future);
   }
 
-  Future<void> _refresh() async {
-    setState(() => _refreshing = true);
-    try {
-      if (!_dirty) _filled = false;   // unsaved typing is never thrown away by a refresh
-      await _reload();
-      if (mounted) notify(context, _dirty ? 'Refreshed. Your unsaved changes were kept.' : 'Agency profile refreshed.');
-    } catch (e) { if (mounted) notify(context, 'Could not refresh: ${failureText(e)}', error: true); }
-    if (mounted) setState(() => _refreshing = false);
-  }
-
   Future<void> _uploadLogo() async {
     setState(() => _logoBusy = true);
     try {
@@ -98,7 +94,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
     }
     // The new logo is saved. Fetch the profile again before saying so, so the old picture is never shown after a success.
     try { await _reload(); _logo = null; if (mounted) notify(context, 'Agency logo updated.'); }
-    catch (e) { if (mounted) { _logo = null; notify(context, 'Logo saved, but the screen could not refresh: ${failureText(e)} Tap Refresh.', error: true); } }
+    catch (e) { if (mounted) { _logo = null; notify(context, 'Logo saved, but the screen could not refresh: ${failureText(e)} Pull down to refresh.', error: true); } }
     if (mounted) setState(() => _logoBusy = false);
   }
 
@@ -118,8 +114,8 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
     final display = _c['displayName']!.text.isEmpty ? (_profile?['displayName'] as String? ?? 'Agency') : _c['displayName']!.text;
     final w = MediaQuery.sizeOf(context).width;
     return PageScaffold(
-      title: 'Agency profile', actions: [TextButton.icon(onPressed: (_refreshing || _logoBusy || q.isLoading) ? null : _refresh, icon: _refreshing ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 18), label: Text(_refreshing ? 'Refreshing…' : 'Refresh'))], subtitle: "Your agency's identity on invoices and in the app. Anything you have not supplied yet stays empty; nothing is filled in for you.",
-      child: q.isLoading ? LoadingPanel(label: 'Loading agency profile', onRetry: () => ref.invalidate(agencyProvider)) : (q.hasError && !notSet) ? ErrorPanel(q.error!, onRetry: () => ref.invalidate(agencyProvider)) : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      title: 'Agency profile',
+      child: q.isLoading ? LoadingPanel(label: 'Loading agency profile', onRetry: () => ref.invalidate(agencyProvider)) : (q.hasError && !q.hasValue && !notSet) ? ErrorPanel(q.error!, onRetry: () => ref.invalidate(agencyProvider)) : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!admin) const InfoBanner(margin: EdgeInsets.only(bottom: 14), text: 'Only an administrator can change the agency profile.'),
         if (!admin && '${_profile?['addressBlock'] ?? ''}'.isNotEmpty) Container(width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.white, border: Border.all(color: _line), borderRadius: BorderRadius.circular(8)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Address', style: TextStyle(color: _muted, fontSize: 12.5)), const SizedBox(height: 2), Text('${_profile!['addressBlock']}', style: const TextStyle(color: _ink, fontSize: 14.5))])),

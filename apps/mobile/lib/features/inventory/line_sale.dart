@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import '../share/document_share.dart';
 import '../payments/pay_rules.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../design/tokens.g.dart';
@@ -409,7 +411,13 @@ class LineBillScreen extends ConsumerStatefulWidget {
   ConsumerState<LineBillScreen> createState() => _LineBillState();
 }
 
-class _LineBillState extends ConsumerState<LineBillScreen> {
+class _LineBillState extends ConsumerState<LineBillScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await ref.read(apiProvider).map('/line-sales/${widget.id}');
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   Future<Json>? _f;
 
   bool _checking = false;
@@ -460,7 +468,7 @@ class _LineBillState extends ConsumerState<LineBillScreen> {
   Widget build(BuildContext context) {
     _f ??= ref.read(apiProvider).map('/line-sales/${widget.id}');
     final seller = canDo(ref, 'sale:line');
-    return PageScaffold(refreshable: false, title: 'Line sale bill', actions: [
+    return PageScaffold(title: 'Line sale bill', actions: [
       TextButton.icon(onPressed: () => context.go(seller ? '/my-stock' : '/closing'), icon: const Icon(Icons.arrow_back), label: Text(seller ? 'My stock' : 'Daily closing')),
     ], child: FutureBuilder<Json>(future: _f, builder: (c, snap) {
       if (snap.connectionState != ConnectionState.done) return const LoadingPanel();
@@ -556,7 +564,13 @@ class LineSalesDay extends ConsumerStatefulWidget {
   ConsumerState<LineSalesDay> createState() => _LineSalesDayState();
 }
 
-class _LineSalesDayState extends ConsumerState<LineSalesDay> {
+class _LineSalesDayState extends ConsumerState<LineSalesDay> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await ref.read(apiProvider).map('/line-sales', query: {if (widget.date != null) 'date': widget.date, if (widget.vehicleId != null) 'vehicleId': widget.vehicleId});
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   Future<Json>? _f;
   @override
   void didUpdateWidget(LineSalesDay old) {

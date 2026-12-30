@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'payment_rules.dart';
 import 'pay_rules.dart';
@@ -47,7 +48,10 @@ class PaymentsScreen extends ConsumerStatefulWidget {
   const PaymentsScreen({super.key});
   @override ConsumerState<PaymentsScreen> createState() => _PaymentsState();
 }
-class _PaymentsState extends ConsumerState<PaymentsScreen> {
+class _PaymentsState extends ConsumerState<PaymentsScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async => _loadCounts();
+
   String? _tab; String _search = ''; int _rev = 0; Json _counts = const {};
   String _when = 'today'; DateTime? _picked; // a salesman sees one day at a time; 'all' is the full history
   bool get _staff => canDo(ref, 'payment:verify');
@@ -306,7 +310,13 @@ class DailyMoneyReport extends ConsumerStatefulWidget {
   const DailyMoneyReport({super.key});
   @override ConsumerState<DailyMoneyReport> createState() => _DailyMoneyState();
 }
-class _DailyMoneyState extends ConsumerState<DailyMoneyReport> {
+class _DailyMoneyState extends ConsumerState<DailyMoneyReport> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _fetch();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   DateTime _day = DateTime.now();
   late Future<Json> _f = _fetch();
   String get _iso => '${_day.year}-${_day.month.toString().padLeft(2, '0')}-${_day.day.toString().padLeft(2, '0')}';
@@ -319,11 +329,11 @@ class _DailyMoneyState extends ConsumerState<DailyMoneyReport> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text('Money report · $_iso'), actions: [IconButton(tooltip: 'Choose date', onPressed: _pick, icon: const Icon(Icons.calendar_today_outlined))]),
-    body: FutureBuilder<Json>(future: _f, builder: (c, snap) {
+    body: PullToRefresh(child: FutureBuilder<Json>(future: _f, builder: (c, snap) {
       if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _fetch(); }));
       if (!snap.hasData) return const LoadingPanel();
       final r = snap.data!, t = r['totals'] as Map;
-      return ListView(padding: const EdgeInsets.all(16), children: [
+      return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
         SectionCard(title: 'Total ${money(t['total'])}', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_sum(t), style: const TextStyle(fontWeight: FontWeight.w700)), Text('Waiting for office check: ${money(t['waiting'])}')])),
         for (final person in rows(r['collectors'])) Padding(padding: const EdgeInsets.only(top: 12), child: SectionCard(title: '${s(person['name'])} · ${money((person['totals'] as Map)['total'])}', subtitle: _sum(person['totals'] as Map),
@@ -332,5 +342,5 @@ class _DailyMoneyState extends ConsumerState<DailyMoneyReport> {
             subtitle: Text('${methodLabel['${x['method']}'] ?? x['method']}${x['reference'] == null ? '' : ' · ID ${x['reference']}'} · ${s(x['invoiceNumber'], '')} · ${x['status'] == 'PENDING' ? 'Not checked yet' : 'Confirmed'}${extraOf(x).isEmpty ? '' : '\n${extraOf(x)}'}'))]))),
         if (rows(r['collectors']).isEmpty) const Padding(padding: EdgeInsets.only(top: 24), child: Center(child: Text('No money recorded on this day.'))),
       ]);
-    }));
+    })));
 }

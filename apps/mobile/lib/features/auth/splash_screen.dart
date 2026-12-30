@@ -38,9 +38,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     return SplashView(
       onSkip: skip,
       message: kNetworkMessage,
-      action: FilledButton.icon(
+      action: FilledButton(
         onPressed: () => ref.read(sessionProvider.notifier).restore(),
-        icon: const Icon(Icons.refresh, size: 18), label: const Text('Retry'),
+        child: const Text('Retry'),
         style: FilledButton.styleFrom(minimumSize: const Size(140, 44)),
       ),
     );

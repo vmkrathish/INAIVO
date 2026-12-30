@@ -50,6 +50,21 @@ void notify(BuildContext context, String message, {bool error = false}) {
 String failureText(Object e) => ApiFailure.from(e).message;
 
 /// A page: title, optional subtitle and actions, then content. Scrolls, and keeps wide content readable on a big screen.
+/// Pull down to reload (the only way to reload: there are no refresh buttons). What is on screen is read again and the old data stays visible meanwhile.
+class PullToRefresh extends StatelessWidget {
+  final Widget child; final bool enabled;
+  const PullToRefresh({super.key, required this.child, this.enabled = true});
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+    notificationPredicate: (n) => enabled && n.depth == 0,
+    onRefresh: () async {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      try { await refreshScreen(context); } on Object { messenger?.showSnackBar(const SnackBar(content: Text('Could not refresh. Showing the saved data.'))); }
+    },
+    child: child,
+  );
+}
+
 class PageScaffold extends StatelessWidget {
   final String title; final String? subtitle; final List<Widget> actions; final Widget child; final List<(String, String?)> crumbs;
   /// Pull down to reload. Off on forms, where reloading could discard what the person has typed.
@@ -77,12 +92,8 @@ class PageScaffold extends StatelessWidget {
         if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
       ]),
     );
-    final scroller = RefreshIndicator(
-      notificationPredicate: (n) => refreshable && n.depth == 0,
-      onRefresh: () async {                                        // pull down on any page: what is on screen is read again, the old data stays visible meanwhile
-        final messenger = ScaffoldMessenger.maybeOf(context);
-        try { await refreshScreen(context); } on Object { messenger?.showSnackBar(const SnackBar(content: Text('Could not refresh. Showing the saved data.'))); }
-      },
+    final scroller = PullToRefresh(
+      enabled: refreshable,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(pad, phone ? 16 : 22, pad, 40),
@@ -267,7 +278,7 @@ class ErrorPanel extends ConsumerWidget {
     return Padding(padding: const EdgeInsets.all(28), child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
       Icon(f.isNetwork ? Icons.cloud_off_outlined : Icons.error_outline, size: 38, color: InaivoColors.brick), const SizedBox(height: 10),
       Text(f.kind == FailureKind.unauthorized ? 'This screen could not be loaded just now. Please try again.' : f.message, textAlign: TextAlign.center), const SizedBox(height: 14),
-      if (onRetry != null) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: onRetry, icon: const Icon(Icons.refresh), label: const Text('Try again')),
+      if (onRetry != null) OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: onRetry, child: const Text('Try again')),
     ])));
   }
 }
@@ -320,7 +331,7 @@ class _LoadingPanelState extends State<LoadingPanel> {
     final text = _stuck ? 'Still waiting for the server. It may be waking up after being idle.' : _slow ? 'This is taking longer than usual. The server may be waking up…' : '${widget.label}…';
     return Padding(padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24), child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
       BrandLoader(key: const ValueKey('loading-text'), size: 52, label: text),
-      if (_stuck && widget.onRetry != null) Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton.icon(onPressed: widget.onRetry, icon: const Icon(Icons.refresh), label: const Text('Try again'))),
+      if (_stuck && widget.onRetry != null) Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton(onPressed: widget.onRetry, child: const Text('Try again'))),
     ])));
   }
 }

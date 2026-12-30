@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../data/api_failure.dart';
 import '../../data/validators.dart';
@@ -16,7 +17,14 @@ class MyShopCard extends ConsumerStatefulWidget {
   @override ConsumerState<MyShopCard> createState() => _MyShopCardState();
 }
 
-class _MyShopCardState extends ConsumerState<MyShopCard> {
+class _MyShopCardState extends ConsumerState<MyShopCard> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    if (_dirty) return;   // typing that is not saved yet is never thrown away
+    final j = await ref.read(apiProvider).map('/customers/me');
+    if (mounted && !_dirty) setState(() { _fill(j); _loading = false; _loadError = null; });
+  }
+
   final _form = GlobalKey<FormState>();
   static const _fields = ['shopName', 'ownerName', 'address', 'city', 'postalCode', 'state', 'gstin', 'latitude', 'longitude'];
   final Map<String, TextEditingController> _c = {for (final f in _fields) f: TextEditingController()};

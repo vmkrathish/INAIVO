@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Category = Literal["DAMAGED", "DELIVERY", "BILL", "ORDER", "OTHER"]
+Category = Literal["DAMAGED", "CANCEL", "DELIVERY", "BILL", "ORDER", "OTHER"]
 
 
 class _Message(BaseModel):

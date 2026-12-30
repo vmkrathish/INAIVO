@@ -92,18 +92,21 @@ void main() {
     expect(s.calls.contains('PUT /agency/logo'), isFalse);                                 // the profile was never pointed at a file that was not stored
   });
 
-  testWidgets('Refresh fetches the latest saved profile and logo from the server', (t) async {
+  Future<void> pull(WidgetTester t) async { await t.fling(find.byType(SingleChildScrollView).first, const Offset(0, 500), 1200); await t.pumpAndSettle(); }
+
+  testWidgets('pulling down fetches the latest saved profile and logo from the server', (t) async {
     final s = await open(t);
     expect(stored(idA), findsOneWidget);
     s.logo = idB;                                              // changed on another device
-    await tapText(t, 'Refresh');
+    await pull(t);
     expect(stored(idB), findsOneWidget); expect(stored(idA), findsNothing);
-    expect(find.text('Agency profile refreshed.'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsNothing);
   });
 
-  testWidgets('a failed Refresh says so and keeps what is on screen', (t) async {
+  testWidgets('a failed pull says so and keeps what is on screen', (t) async {
     final s = await open(t); s.profileDown = true;
-    await tapText(t, 'Refresh');
+    await pull(t);
     expect(find.textContaining('Could not refresh'), findsOneWidget);
+    expect(stored(idA), findsOneWidget);
   });
 }

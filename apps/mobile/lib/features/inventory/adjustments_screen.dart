@@ -76,7 +76,7 @@ class _AdjustmentsState extends ConsumerState<AdjustmentsScreen> {
   @override
   Widget build(BuildContext context) {
     final write = canDo(ref, 'inventory:write'), approve = canDo(ref, 'inventory:approve');
-    return PageScaffold(refreshable: false, title: 'Damage, Shortage & Adjustments', subtitle: 'Stock changes only after an administrator checks and approves the request.',
+    return PageScaffold(title: 'Damage, Shortage & Adjustments', subtitle: 'Stock changes only after an administrator checks and approves the request.',
       actions: [if (write) FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: _new, icon: const Icon(Icons.add), label: const Text('New adjustment'))],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ChoiceRow(options: const [(null, 'All'), ('PENDING', 'Pending'), ('APPROVED', 'Approved'), ('REJECTED', 'Rejected')], value: _status, onChanged: (v) => setState(() => _status = v)), const SizedBox(height: 14),

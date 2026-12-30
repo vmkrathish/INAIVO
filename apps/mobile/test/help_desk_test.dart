@@ -30,7 +30,27 @@ void main() {
     await t.tap(find.byKey(const Key('query-send')));
     await t.pump();
     await t.pump(const Duration(milliseconds: 300));
-    expect(server.posts('/queries').single.data, {'category': 'DAMAGED', 'productId': null, 'message': 'Two bottles leaking', 'photoIds': <String>[]});
+    expect(server.posts('/queries').single.data, {'category': 'DAMAGED', 'message': 'Two bottles leaking', 'photoIds': <String>[]});
+  });
+
+  testWidgets('no product box; the chosen subject is what gets sent', (t) async {
+    size(t, 390, 1800);
+    final server = Server({'POST /queries': {'id': 'q1'}, '/queries/q1': thread(), '/queries': {'waiting': 0, 'items': []}});
+    await t.pumpWidget(host(const NewQueryScreen(), shop, server));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Product (optional)'), findsNothing);
+    await t.tap(find.byKey(const ValueKey('topic-CANCEL')));
+    await t.pumpAndSettle();
+    expect(find.text('Which order should be cancelled, and why?'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('query-text')), 'Please cancel my order');
+    await t.ensureVisible(find.byKey(const Key('query-send')));
+    await t.tap(find.byKey(const Key('query-send')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    expect(server.posts('/queries').single.data, {'category': 'CANCEL', 'message': 'Please cancel my order', 'photoIds': <String>[]});
+    expect(server.calls.where((c) => c.path.endsWith('/products')), isEmpty);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(minutes: 2));
   });
 
   testWidgets('the shop list has New query and no office words', (t) async {

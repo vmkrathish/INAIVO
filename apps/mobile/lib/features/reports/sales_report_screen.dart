@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -28,7 +30,14 @@ class SalesReportScreen extends ConsumerStatefulWidget {
   @override ConsumerState<SalesReportScreen> createState() => _SalesReportState();
 }
 
-class _SalesReportState extends ConsumerState<SalesReportScreen> {
+class _SalesReportState extends ConsumerState<SalesReportScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    _cache.clear();
+    final data = await _go();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   Period _period = Period.day; DateTime _anchor = DateTime.now(); String? _brand, _product; bool _cases = false, _acrossProducts = false, _printing = false;
   final _cache = <String, Map<String, dynamic>>{};
   late Future<SalesData> _f = _go();
@@ -51,7 +60,7 @@ class _SalesReportState extends ConsumerState<SalesReportScreen> {
   String get _range => '${DateFormat('d MMM y').format(_buckets.first.start)} - ${DateFormat('d MMM y').format(_latest ? DateTime.now() : _buckets.last.end)}';
 
   @override
-  Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'Sales Report', subtitle: 'What was billed, by day, week or month and by product.',
+  Widget build(BuildContext context) => PageScaffold(title: 'Sales Report', subtitle: 'What was billed, by day, week or month and by product.',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SegmentedButton<Period>(key: const Key('sales-grain'), showSelectedIcon: false,
           segments: const [ButtonSegment(value: Period.day, label: Text('Daily')), ButtonSegment(value: Period.week, label: Text('Weekly')), ButtonSegment(value: Period.month, label: Text('Monthly'))],

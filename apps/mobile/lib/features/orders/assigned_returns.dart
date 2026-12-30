@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -12,7 +14,13 @@ class AssignedReturnsScreen extends ConsumerStatefulWidget {
   @override ConsumerState<AssignedReturnsScreen> createState() => _AssignedState();
 }
 
-class _AssignedState extends ConsumerState<AssignedReturnsScreen> {
+class _AssignedState extends ConsumerState<AssignedReturnsScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _load();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   late Future<List<Json>> _f = _load();
   Future<List<Json>> _load() => ref.read(apiProvider).list('/returns/assigned');
 

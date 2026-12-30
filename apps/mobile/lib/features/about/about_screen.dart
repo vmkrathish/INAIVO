@@ -6,8 +6,8 @@ import '../../widgets/kit.dart';
 import '../customers/phone_dial.dart';
 
 /// Shown at the bottom of the About page. A test keeps these equal to `version:` in pubspec.yaml.
-const kAppVersion = '0.2.1';
-const kAppBuild = '2';
+const kAppVersion = '0.3.0';
+const kAppBuild = '3';
 
 const kDeveloperName = '@vmk_rathish';
 const kDeveloperPhone = '8778175453';

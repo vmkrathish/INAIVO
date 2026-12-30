@@ -167,7 +167,7 @@ class _UserFormScreenState extends ConsumerState<UserFormScreen> {
           ]),
           _field('email', 'Email', help: 'Optional.', type: TextInputType.emailAddress, check: Rules.optionalEmail),
           if (!_editing) _field('password', 'Temporary password', required: true, help: 'The standard temporary password. They must change it at first sign-in; you can type another.', check: validateNewPassword),
-          if (!_editing) _Full(Align(alignment: Alignment.centerLeft, child: Wrap(children: [TextButton.icon(onPressed: () => setState(() => _c['password']!.text = defaultTemporaryPassword), icon: const Icon(Icons.refresh), label: const Text('Use standard password')), TextButton.icon(onPressed: () => setState(() => _c['password']!.text = generatePassword()), icon: const Icon(Icons.casino_outlined), label: const Text('Generate a random one'))]))),
+          if (!_editing) _Full(Align(alignment: Alignment.centerLeft, child: Wrap(children: [TextButton.icon(onPressed: () => setState(() => _c['password']!.text = defaultTemporaryPassword), icon: const Icon(Icons.password), label: const Text('Use standard password')), TextButton.icon(onPressed: () => setState(() => _c['password']!.text = generatePassword()), icon: const Icon(Icons.casino_outlined), label: const Text('Generate a random one'))]))),
         ]),
         if (_role == 'CUSTOMER') ...[
           _section('Shop', 'Where the agency delivers.', [

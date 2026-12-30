@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -50,7 +52,13 @@ class ReportsScreen extends ConsumerStatefulWidget {
   @override ConsumerState<ReportsScreen> createState() => _ReportsState();
 }
 
-class _ReportsState extends ConsumerState<ReportsScreen> {
+class _ReportsState extends ConsumerState<ReportsScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _go();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   String _tab = 'products'; String? _from, _to, _brand; int _top = 0; bool _printing = false;
   late Future<(List<Json>, List<Json>)> _f = _go();
 
@@ -76,7 +84,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
   @override
   Widget build(BuildContext context) {
     final approve = canDo(ref, 'inventory:approve');
-    return PageScaffold(refreshable: false, title: 'Stock Reports', subtitle: 'Where the stock is now, and what moved in the dates you choose.',
+    return PageScaffold(title: 'Stock Reports', subtitle: 'Where the stock is now, and what moved in the dates you choose.',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (approve) const StockIntegrity(),
         ChoiceRow(options: const [('products', 'By product'), ('salesmen', 'By salesman / vehicle')], value: _tab, onChanged: (v) { _tab = v ?? 'products'; _reload(); }), const SizedBox(height: 10),

@@ -52,6 +52,7 @@ def test_query_round_trip_notifications_and_privacy(client, world):
 
 def test_query_input_is_checked(client, world):
     shop = H(client, world, "cust_user1")
+    assert client.post(f"{API}/queries", headers=shop, json={"category": "CANCEL", "message": "Please cancel my order"}).status_code in (200, 201)
     for body in ({"category": "DAMAGED", "message": "   "}, {"category": "NOPE", "message": "x"}, {"category": "OTHER", "message": "x", "photo_ids": [str(uuid.uuid4())] * 4},
                  {"category": "OTHER", "message": "x", "from_office": True}):
         assert client.post(f"{API}/queries", headers=shop, json=body).status_code == 422, body

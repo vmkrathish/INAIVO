@@ -26,7 +26,7 @@ String _products(int n) => n == 1 ? '1 product does not match' : '$n products do
 
 /// The one sentence a person needs about a closing.
 (String, IconData, Color, Color) _result(Map<String, dynamic> d, int wrong) => d['status'] == 'REJECTED'
-    ? ('Sent back to count again', Icons.replay, InaivoColors.brick, _redBg)
+    ? ('Sent back to count again', Icons.undo, InaivoColors.brick, _redBg)
     : wrong == 0
         ? ('All stock matches', Icons.check_circle, InaivoColors.forest, _greenBg)
         : (_products(wrong), Icons.error, _amberInk, _amberBg);
@@ -348,7 +348,7 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
           buttons: [
             if (review && open) ...[
               FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 52)), onPressed: _busy ? null : () => _decide(true), icon: const Icon(Icons.check), label: const Text('Accept count')),
-              OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52), foregroundColor: InaivoColors.brick), onPressed: _busy ? null : () => _decide(false), icon: const Icon(Icons.replay), label: const Text('Ask to count again')),
+              OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52), foregroundColor: InaivoColors.brick), onPressed: _busy ? null : () => _decide(false), icon: const Icon(Icons.undo), label: const Text('Ask to count again')),
             ],
           ],
         );

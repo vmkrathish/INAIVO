@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'dart:typed_data';
 import '../payments/pay_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -123,7 +125,13 @@ class ClosingHistoryScreen extends ConsumerStatefulWidget {
   ConsumerState<ClosingHistoryScreen> createState() => _ClosingHistoryState();
 }
 
-class _ClosingHistoryState extends ConsumerState<ClosingHistoryScreen> {
+class _ClosingHistoryState extends ConsumerState<ClosingHistoryScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await ref.read(apiProvider).map('/closings', query: {'limit': 200});
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   Future<Json>? _f;
   String? _date;
 
@@ -164,7 +172,7 @@ class _ClosingHistoryState extends ConsumerState<ClosingHistoryScreen> {
     _f ??= ref.read(apiProvider).map('/closings', query: {'limit': 200});
     return Scaffold(
       appBar: AppBar(title: const Text('Past daily closings'), actions: [IconButton(key: const Key('history-date'), tooltip: 'Pick a date', icon: const Icon(Icons.calendar_month_outlined), onPressed: _pick)]),
-      body: SafeArea(child: FutureBuilder<Json>(future: _f, builder: (c, snap) {
+      body: SafeArea(child: PullToRefresh(child: FutureBuilder<Json>(future: _f, builder: (c, snap) {
         if (snap.connectionState != ConnectionState.done) return const LoadingPanel();
         if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = null));
         final days = <String, List<Map<String, dynamic>>>{};
@@ -172,14 +180,14 @@ class _ClosingHistoryState extends ConsumerState<ClosingHistoryScreen> {
           days.putIfAbsent('${r['closingDate']}'.split('T').first, () => []).add(r);
         }
         final shown = days.entries.where((e) => _date == null || e.key == _date).toList();
-        return ListView(padding: const EdgeInsets.all(14), children: [
+        return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(14), children: [
           Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (_date != null) Align(alignment: Alignment.centerLeft, child: InputChip(label: Text(_date!), onDeleted: () => setState(() => _date = null))),
             if (shown.isEmpty) const QuietEmpty('No daily closing for this day.'),
             for (final e in shown) _dayCard(e.key, e.value),
           ]))),
         ]);
-      })),
+      }))),
     );
   }
 }

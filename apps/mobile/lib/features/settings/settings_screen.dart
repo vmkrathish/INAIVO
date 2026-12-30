@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/hero.dart';
@@ -27,7 +28,13 @@ class SettingsScreen extends ConsumerStatefulWidget {
   @override ConsumerState<SettingsScreen> createState() => _SettingsState();
 }
 
-class _SettingsState extends ConsumerState<SettingsScreen> {
+class _SettingsState extends ConsumerState<SettingsScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final d = await ref.read(apiProvider).map('/settings');   // changes not yet saved stay as they are
+    if (mounted) setState(() { _data = d; _loading = false; _error = null; });
+  }
+
   Json? _data; Object? _error; bool _loading = true, _saving = false;
   final Map<String, dynamic> _draft = {};
   final _reason = TextEditingController();

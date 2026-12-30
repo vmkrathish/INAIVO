@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -301,7 +303,13 @@ class DispatchDetailScreen extends ConsumerStatefulWidget {
   const DispatchDetailScreen({super.key, required this.id});
   @override ConsumerState<DispatchDetailScreen> createState() => _DispatchDetailState();
 }
-class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
+class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _fetch();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   late Future<Json> _f = _fetch(); String? _busy;
   Future<Json> _fetch() => ref.read(apiProvider).map('/dispatches/${widget.id}');
   void _refresh() => setState(() { _f = _fetch(); });

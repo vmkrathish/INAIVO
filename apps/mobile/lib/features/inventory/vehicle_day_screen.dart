@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -18,7 +20,15 @@ class VehicleDayScreen extends ConsumerStatefulWidget {
   @override ConsumerState<VehicleDayScreen> createState() => _VehicleDayState();
 }
 
-class _VehicleDayState extends ConsumerState<VehicleDayScreen> {
+class _VehicleDayState extends ConsumerState<VehicleDayScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final list = await ref.read(apiProvider).list('/inventory/vehicles');
+    final live = list.where((v) => v['active'] == true).toList();
+    final day = live.isEmpty ? null : await _load(live.firstWhere((x) => '${x['id']}' == _vehicle, orElse: () => live.first));
+    if (mounted) setState(() { _vehicles = SynchronousFuture(list); _f = day == null ? null : SynchronousFuture(day); });
+  }
+
   late DateTime _day = widget.date ?? indiaToday();
   late String? _vehicle = widget.vehicleId;
   late Future<List<Json>> _vehicles = ref.read(apiProvider).list('/inventory/vehicles');
@@ -99,7 +109,7 @@ class _VehicleDayState extends ConsumerState<VehicleDayScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => PageScaffold(refreshable: false, title: 'Taken vs returned', subtitle: 'What went out on the vehicle and what came back',
+  Widget build(BuildContext context) => PageScaffold(title: 'Taken vs returned', subtitle: 'What went out on the vehicle and what came back',
         actions: [
           OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(130, 44)), onPressed: _pick, icon: const Icon(Icons.event, size: 18), label: Text(dateText(isoDay(_day)))),
           TextButton.icon(onPressed: () => context.go('/closing'), icon: const Icon(Icons.arrow_back), label: const Text('Daily closing')),

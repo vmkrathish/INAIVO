@@ -1,6 +1,7 @@
 """In-process sliding-window limiter. Per instance only: with more than one API instance,
 move this to Redis (the interface stays the same)."""
 import ipaddress
+import os
 import time
 from collections import defaultdict, deque
 from threading import Lock
@@ -40,6 +41,14 @@ def _is_trusted(addr: str) -> bool:
 def client_ip(request: Request) -> str:
     """The caller's address. X-Forwarded-For is read ONLY when the TCP peer is a configured trusted proxy, and then right to left: the first address that is not itself
     a trusted proxy is the client (entries further left are whatever the client chose to send and are ignored). Otherwise the peer address is used."""
+    if os.environ.get("RENDER"):
+        # Render serves every request through Cloudflare, which always overwrites CF-Connecting-IP with the real caller. The other forwarded headers start with whatever
+        # the caller typed (the web server believes them), so a limit keyed on them could be skipped by sending a different fake address each time.
+        edge = request.headers.get("cf-connecting-ip", "").strip()
+        try:
+            return str(ipaddress.ip_address(edge))
+        except ValueError:
+            pass
     peer = request.client.host if request.client else None
     if not peer:
         return "unknown"
@@ -61,6 +70,18 @@ class RateLimiter:
         self.enabled = True
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = Lock()
+        self._swept = time.monotonic()
+
+    def __len__(self) -> int:
+        return len(self._hits)
+
+    def _sweep(self, now: float) -> None:
+        """Forgets callers that have been quiet, so memory does not grow with every new address. 900 s is the longest window in use."""
+        if now - self._swept < 300:
+            return
+        self._swept = now
+        for key in [k for k, q in self._hits.items() if not q or now - q[-1] > 900]:
+            del self._hits[key]
 
     def reset(self) -> None:
         with self._lock:
@@ -71,6 +92,7 @@ class RateLimiter:
             return
         now = time.monotonic()
         with self._lock:
+            self._sweep(now)
             q = self._hits[key]
             while q and now - q[0] > window_s:
                 q.popleft()

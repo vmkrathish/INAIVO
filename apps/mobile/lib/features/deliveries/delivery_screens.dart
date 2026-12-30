@@ -72,7 +72,10 @@ class DeliveriesScreen extends ConsumerStatefulWidget {
   const DeliveriesScreen({super.key});
   @override ConsumerState<DeliveriesScreen> createState() => _DeliveriesState();
 }
-class _DeliveriesState extends ConsumerState<DeliveriesScreen> {
+class _DeliveriesState extends ConsumerState<DeliveriesScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async => _loadCounts();
+
   String _tab = 'active'; String _search = ''; int _rev = 0; Json _counts = const {}; bool _running = false; List<Json> _orderRem = const []; String? _ackingOrder;
   bool get _staff => canDo(ref, 'delivery:review');
   @override
@@ -215,7 +218,7 @@ class _DeliveryDetailState extends ConsumerState<DeliveryDetailScreen> with Pull
         if (d['nextDeliveryId'] != null) Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(bottom: 12), child: actionButton('Open the new delivery', () => context.push('/deliveries/${d['nextDeliveryId']}'), icon: Icons.arrow_forward))),
         ActionRow([
           if (canRecord) actionButton('Record outcome', () => _record(d), icon: Icons.check, primary: true),
-          if (staff && review) actionButton('Allow another attempt', _busy ? null : () => _review('RETRY', 'Allow another attempt?', 'Note for the record', 'Allow another attempt', 'The salesman can try once more. Put the invoice on a dispatch to continue.'), icon: Icons.replay, primary: true),
+          if (staff && review) actionButton('Allow another attempt', _busy ? null : () => _review('RETRY', 'Allow another attempt?', 'Note for the record', 'Allow another attempt', 'The salesman can try once more. Put the invoice on a dispatch to continue.'), icon: Icons.undo, primary: true),
           if (staff && review) actionButton('Close delivery', _busy ? null : () => _review('CLOSE', 'Close this delivery?', 'Why is it being closed?', 'Close delivery', 'Whatever was not delivered is recorded as closed, not delivered. It is not counted as returned and no stock moves. The invoice and its history are kept.', danger: true), icon: Icons.close, danger: true),
           if (staff && openReminder) actionButton('Acknowledge reminder', _busy ? null : _ack, icon: Icons.notifications_none, busy: _busy),
         ]),

@@ -85,8 +85,7 @@ class _PasswordResetsScreenState extends ConsumerState<PasswordResetsScreen> {
     return PageScaffold(
       title: 'Password Reset Requests',
       header: HeroBand(title: 'Password Reset Requests', icon: Icons.lock_reset, tone: HeroTone.blue,
-        subtitle: 'People who could not sign in. Confirm who they are (for example, call them back on the registered number) before you approve. Approving does not change their password.',
-        actions: [FilledButton.icon(style: heroButton(context, HeroTone.blue), onPressed: _refresh, icon: const Icon(Icons.refresh, size: 18), label: const Text('Refresh'))]),
+        subtitle: 'People who could not sign in. Confirm who they are (for example, call them back on the registered number) before you approve. Approving does not change their password.'),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         FilterPills<String>(options: _filters, value: _status, tone: HeroTone.blue, onChanged: (v) => setState(() => _status = v)),
         const SizedBox(height: 14),

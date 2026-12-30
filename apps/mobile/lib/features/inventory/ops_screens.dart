@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import '../../data/live_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,7 +73,7 @@ class _VehicleList extends ConsumerStatefulWidget {
 class _VehicleListState extends ConsumerState<_VehicleList> with PullRefresh {
   late Future<List<Json>> _f = _fetch(); List<Json>? _last;
   Future<List<Json>> _fetch() async => _last = await ref.read(apiProvider).list('/inventory/vehicles');
-  @override Future<void> onPullRefresh() async { final d = await _fetch(); if (mounted) setState(() { _f = Future.value(d); }); }
+  @override Future<void> onPullRefresh() async { final d = await _fetch(); if (mounted) setState(() { _f = SynchronousFuture(d); }); }
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Json>>(future: _f, initialData: _last, builder: (c, snap) {
     if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _fetch(); }));

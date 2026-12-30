@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
@@ -11,7 +13,13 @@ class RoutesScreen extends ConsumerStatefulWidget {
   const RoutesScreen({super.key});
   @override ConsumerState<RoutesScreen> createState() => _RoutesState();
 }
-class _RoutesState extends ConsumerState<RoutesScreen> {
+class _RoutesState extends ConsumerState<RoutesScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _load();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   late Future<List<Json>> _f = _load();
   List<Json> _shops = const []; bool _shopsRead = false;
   Future<List<Json>> _load() async {
