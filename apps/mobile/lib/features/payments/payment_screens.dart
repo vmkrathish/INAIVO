@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'confirm_money.dart';
 import 'day_sheet.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
@@ -132,7 +133,8 @@ class PaymentDetailScreen extends ConsumerStatefulWidget {
   const PaymentDetailScreen({super.key, required this.id});
   @override ConsumerState<PaymentDetailScreen> createState() => _PaymentDetailState();
 }
-class _PaymentDetailState extends ConsumerState<PaymentDetailScreen> {
+class _PaymentDetailState extends ConsumerState<PaymentDetailScreen> with PullRefresh {
+  @override Future<void> onPullRefresh() => _load();
   Json? _p; Object? _error; bool _loading = true, _busy = false;
   @override void initState() { super.initState(); _load(); }
   Future<void> _load() async {

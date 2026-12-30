@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
+import '../queries/queries_screen.dart' show queriesProvider;
 import '../../design/brand.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
@@ -16,7 +17,7 @@ import '../catalogue/catalogue_api.dart' show StoredImage;
 import '../common/coming_soon.dart';
 import 'back_handler.dart';
 
-enum NavBadge { approvals, customerRequests, passwordResets }
+enum NavBadge { approvals, customerRequests, passwordResets, queries }
 
 class NavItem {
   final String label; final IconData icon; final String? path, perm; final List<String> anyOf, hideFor, soonFor; final NavBadge? badge; final bool paused;
@@ -47,13 +48,14 @@ const navGroups = <NavGroup>[
     NavItem('Deliveries', Icons.local_shipping_outlined, path: '/deliveries', perm: 'delivery:read', soonFor: deliveryRoles), NavItem('Payments', Icons.account_balance_wallet_outlined, path: '/payments', perm: 'payment:read', soonFor: paymentRoles, paused: kPaymentsPaused), NavItem('Returns', Icons.undo, path: '/returns', anyOf: ['return:read', 'return:inspect']),
     NavItem('Daily Closing', Icons.event_available_outlined, path: '/closing', perm: 'closing:read'),
     NavItem('Sales Report', Icons.show_chart, path: '/reports/sales', perm: 'payment:verify', hideFor: ['SALESMAN', 'CUSTOMER']),
-    NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests)]),
+    NavItem('Customer Requests', Icons.person_add_alt_outlined, path: '/customer-requests', anyOf: ['request:customer:create', 'request:review'], badge: NavBadge.customerRequests),
+    NavItem('Help Desk', Icons.support_agent, path: '/queries', perm: 'query:raise'), NavItem('Query Inbox', Icons.inbox_outlined, path: '/queries', perm: 'query:manage', badge: NavBadge.queries)]),
   NavGroup('Inventory', [NavItem('Godown Stock', Icons.warehouse_outlined, path: '/inventory/stock', perm: 'inventory:read'), NavItem('Stock Inward', Icons.move_to_inbox_outlined, path: '/inventory/inwards', perm: 'inventory:read'),
     NavItem('Vehicles & Loading', Icons.local_shipping_outlined, path: '/inventory/vehicles', perm: 'inventory:read'), NavItem('Route Dispatches', Icons.alt_route, path: '/dispatches', perm: 'dispatch:read'), NavItem('Stock Movements', Icons.swap_horiz, path: '/inventory/movements', perm: 'inventory:read'),
     NavItem('Damage & Adjustments', Icons.report_problem_outlined, path: '/inventory/adjustments', perm: 'inventory:read'), NavItem('Stock Reports', Icons.trending_up, path: '/inventory/reports', perm: 'inventory:read'),
     NavItem('My Stock', Icons.warehouse_outlined, path: '/my-stock', perm: 'stock:mine')]),
   NavGroup('Administration', [NavItem('Approvals', Icons.check_circle_outline, path: '/approvals', perm: 'product:write', badge: NavBadge.approvals), NavItem('Discount Requests', Icons.sell_outlined, path: '/discount-requests', perm: 'discount:approve'), NavItem('Password Reset Requests', Icons.lock_reset, path: '/password-reset-requests', perm: 'user:reset-password', badge: NavBadge.passwordResets), NavItem('Agency Profile', Icons.apartment_outlined, path: '/agency', perm: 'agency:write'), NavItem('My Profile', Icons.person_outline, path: '/my-profile'),
-    NavItem('Settings', Icons.tune, path: '/settings', perm: 'settings:read', soonFor: settingsRoles)]),
+    NavItem('Settings', Icons.tune, path: '/settings', perm: 'settings:read', soonFor: settingsRoles), NavItem('About', Icons.info_outline, path: '/about')]),
 ];
 
 final agencyProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiProvider).map('/agency/profile'));
@@ -63,7 +65,7 @@ final requestCountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
 
 const _titles = <String, String>{'/': 'Dashboard', '/products': 'Products', '/categories': 'Categories', '/brands': 'Brands', '/manufacturers': 'Manufacturers', '/pricing': 'Pricing',
   '/users': 'Users', '/office-staff': 'Office staff', '/salesmen': 'Salesmen', '/customers': 'Customers', '/approvals': 'Approvals', '/discount-requests': 'Discount Requests', '/password-reset-requests': 'Password reset requests', '/agency': 'Agency profile', '/routes': 'Routes', '/my-profile': 'My profile', '/change-password': 'Change password',
-  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/deliveries': 'Deliveries', '/settings': 'Settings', '/payments': 'Payments', '/dispatches/new': 'Merge bills & dispatch', '/inventory/vehicles/list': 'Vehicles', '/inventory/loads/new': 'Load / unload', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
+  '/inventory/stock': 'Godown stock', '/inventory/inwards': 'Stock inward', '/inventory/vehicles': 'Vehicles & loading', '/dispatches': 'Route dispatches', '/deliveries': 'Deliveries', '/settings': 'Settings', '/about': 'About', '/queries': 'Queries', '/queries/new': 'New query', '/payments': 'Payments', '/dispatches/new': 'Merge bills & dispatch', '/inventory/vehicles/list': 'Vehicles', '/inventory/loads/new': 'Load / unload', '/inventory/movements': 'Stock movements', '/inventory/adjustments': 'Damage & adjustments',
   '/inventory/reports': 'Stock reports', '/reports/sales': 'Sales report', '/my-stock': 'My stock', '/line-sale': 'New line bill', '/line-bill': 'Line sale bill', '/create-bill': 'Create Bill', '/shop': 'Shop', '/sales/new': 'Direct sale', '/customer-requests': 'Customer requests', '/orders': 'Orders', '/invoices': 'Invoices', '/invoices/new': 'New order', '/returns': 'Returns', '/closing': 'Daily closing'};
 
 /// What "exit the app" does. Replaced in tests so they can observe it.
@@ -173,10 +175,11 @@ class _SidebarState extends ConsumerState<_Sidebar> {
     final user = ref.watch(authUserProvider);
     final pending = user?.can('product:write') == true ? (ref.watch(approvalsProvider).valueOrNull?['total'] as int? ?? 0) : 0;
     final resets = user?.can('user:reset-password') == true ? (ref.watch(passwordResetCountProvider).valueOrNull ?? 0) : 0;
+    final queries = user?.can('query:manage') == true ? (ref.watch(queriesProvider).valueOrNull?['waiting'] as int? ?? 0) : 0;
     final reviewer = user?.can('request:review') == true, requester = user?.can('request:customer:create') == true;
     final counts = (reviewer || requester) ? (ref.watch(requestCountsProvider).valueOrNull ?? const <String, dynamic>{}) : const <String, dynamic>{};
     int c(String k) => (counts[k] as num?)?.toInt() ?? 0;
-    int badge(NavBadge? b) => switch (b) { NavBadge.approvals => pending, NavBadge.customerRequests => c('customerRequestsPending'), NavBadge.passwordResets => resets, null => 0 };
+    int badge(NavBadge? b) => switch (b) { NavBadge.approvals => pending, NavBadge.customerRequests => c('customerRequestsPending'), NavBadge.passwordResets => resets, NavBadge.queries => queries, null => 0 };
     return Container(color: Brand.forest950, child: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(18, 18, 18, 14), child: Row(children: [
         ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset(Brand.logoAsset, width: 44, height: 44)),

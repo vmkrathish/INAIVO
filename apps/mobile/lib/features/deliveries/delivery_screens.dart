@@ -9,6 +9,7 @@ import '../payments/payment_screens.dart' show validUpiRef;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
@@ -163,7 +164,8 @@ class DeliveryDetailScreen extends ConsumerStatefulWidget {
   const DeliveryDetailScreen({super.key, required this.id});
   @override ConsumerState<DeliveryDetailScreen> createState() => _DeliveryDetailState();
 }
-class _DeliveryDetailState extends ConsumerState<DeliveryDetailScreen> {
+class _DeliveryDetailState extends ConsumerState<DeliveryDetailScreen> with PullRefresh {
+  @override Future<void> onPullRefresh() => _load();
   Json? _d; Object? _error; bool _loading = true, _busy = false;
   @override void initState() { super.initState(); _load(); }
   Future<void> _load() async {

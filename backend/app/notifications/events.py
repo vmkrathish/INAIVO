@@ -174,6 +174,22 @@ def sale_recorded(db: Session, actor: UUID, sale_id: UUID, *, number: str, custo
     _safely(db, work)
 
 
+def query_message(db: Session, actor: UUID, query_id: UUID, message_id: UUID, *, from_office: bool, first: bool) -> None:
+    """Help Desk: the office and admin hear of a shop's query or reply; the shop hears of the office's answer."""
+    def work():
+        q = db.execute(text("""select c.complaint_number as number, c.subject, s.shop_name, s.user_id as shop_user from complaints c
+                               left join customers s on s.id = c.customer_id where c.id = :i"""), {"i": query_id}).first()
+        if not q:
+            return
+        if from_office:
+            _send([q.shop_user], False, actor, title="Reply to your query", body=f"The office replied on {q.number} ({q.subject}).", kind="QUERY_ANSWERED",
+                  ref_type="query", ref_id=query_id, dedupe=f"query:{message_id}")
+        else:
+            _send([], True, actor, title="New query" if first else "Query reply", body=f"{q.shop_name or 'A shop'}: {q.subject} ({q.number}).", kind="QUERY_NEW",
+                  ref_type="query", ref_id=query_id, dedupe=f"query:{message_id}")
+    _safely(db, work)
+
+
 def stock_check(db: Session) -> None:
     """Admin and office are told when goods that just left the godown leave a product low or finished: once per product, level and day."""
     def work():

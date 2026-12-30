@@ -20,7 +20,7 @@ class AgencyCardScreen extends ConsumerWidget {
     final q = ref.watch(agencyProvider);
     return PageScaffold(
       title: 'Agency', actions: [IconButton(icon: const Icon(Icons.refresh), tooltip: 'Refresh', onPressed: () => ref.invalidate(agencyProvider))],
-      child: q.isLoading ? const LoadingPanel() : q.hasError ? ErrorPanel(q.error!, onRetry: () => ref.invalidate(agencyProvider)) : _body(context, q.requireValue),
+      child: q.isLoading && !q.hasValue ? const LoadingPanel() : q.hasError ? ErrorPanel(q.error!, onRetry: () => ref.invalidate(agencyProvider)) : _body(context, q.requireValue),
     );
   }
 

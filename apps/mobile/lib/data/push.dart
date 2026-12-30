@@ -23,7 +23,7 @@ final pushProvider = Provider<PushDevice?>((_) => null);
 /// The screen a notification is about; the dashboard when it is about nothing in particular. The router still applies the role rules.
 String pushPath(Map<String, dynamic> data) {
   final id = '${data['referenceId'] ?? ''}';
-  const screens = {'order': 'orders', 'invoice': 'invoices', 'route_dispatch': 'dispatches', 'product': 'products', 'payment': 'payments', 'delivery': 'deliveries'};
+  const screens = {'order': 'orders', 'invoice': 'invoices', 'route_dispatch': 'dispatches', 'product': 'products', 'payment': 'payments', 'delivery': 'deliveries', 'query': 'queries'};
   if ('${data['referenceType'] ?? ''}'.toLowerCase() == 'return') return '/returns';   // returns open from their list
   if ('${data['referenceType'] ?? ''}'.toLowerCase() == 'stock') return '/inventory/stock';
   final screen = screens['${data['referenceType'] ?? ''}'.toLowerCase()];

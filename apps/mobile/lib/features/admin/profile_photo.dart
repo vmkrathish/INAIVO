@@ -64,16 +64,18 @@ class _ProfilePhotoState extends ConsumerState<ProfilePhotoCard> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider), id = user?.avatarFileId;
-    return SectionCard(title: 'Profile photo', subtitle: 'Shown next to your name in the header. Only you and agency staff can see it.', child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-      Container(key: const ValueKey('profile-photo'), width: 72, height: 72, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(shape: BoxShape.circle, color: InaivoColors.forestTint),
-        child: id != null ? StoredImage(viewable: true, fileId: id, name: user?.fullName ?? 'Profile photo', size: 72, round: true) : Center(child: Text(initialsOf(user?.fullName ?? ''), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: InaivoColors.forest)))),
-      const SizedBox(width: 16),
-      Expanded(child: Wrap(spacing: 8, runSpacing: 8, children: [
+    return SectionCard(title: 'Profile photo', subtitle: 'Shown next to your name in the header. Only you and agency staff can see it.', icon: Icons.account_circle_outlined, accent: InaivoColors.forest,
+      child: SizedBox(width: double.infinity, child: Column(children: [
+      Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: InaivoColors.line)),
+        child: Container(key: const ValueKey('profile-photo'), width: 92, height: 92, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(shape: BoxShape.circle, color: InaivoColors.forestTint),
+          child: id != null ? StoredImage(viewable: true, fileId: id, name: user?.fullName ?? 'Profile photo', size: 92, round: true) : Center(child: Text(initialsOf(user?.fullName ?? ''), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: InaivoColors.forest))))),
+      const SizedBox(height: 14),
+      Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 8, children: [
         OutlinedButton.icon(key: const Key('photo-camera'), onPressed: _busy ? null : () => _change(true), icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Take photo')),
         OutlinedButton.icon(key: const Key('photo-gallery'), onPressed: _busy ? null : () => _change(false), icon: const Icon(Icons.photo_library_outlined, size: 18), label: const Text('Choose photo')),
         if (id != null) TextButton(key: const Key('photo-remove'), onPressed: _busy ? null : _remove, child: const Text('Remove')),
         if (_busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-      ])),
-    ]));
+      ]),
+    ])));
   }
 }

@@ -74,7 +74,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> with Single
 
 IconData _icon(String kind) => kind.startsWith('ORDER') ? Icons.shopping_cart_outlined : kind.startsWith('PAYMENT') ? Icons.currency_rupee
     : kind.startsWith('DISPATCH') || kind.startsWith('DELIVERY') ? Icons.local_shipping_outlined : kind.startsWith('DISCOUNT') || kind.startsWith('PRICE') ? Icons.sell_outlined
-    : kind.startsWith('PRODUCT') ? Icons.inventory_2_outlined : Icons.notifications_none;
+    : kind.startsWith('QUERY') ? Icons.support_agent : kind.startsWith('PRODUCT') ? Icons.inventory_2_outlined : Icons.notifications_none;
 
 class NotificationsSheet extends ConsumerWidget {
   const NotificationsSheet({super.key});

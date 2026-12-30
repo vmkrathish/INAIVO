@@ -3,12 +3,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/hero.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import '../../data/auth_repository.dart';
 import 'data_reset_card.dart';
 
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/// An icon and colour for each settings group, chosen from its name.
+(IconData, HeroTone) _look(String group) {
+  final g = group.toLowerCase();
+  if (g.contains('remind')) return (Icons.notifications_active_outlined, HeroTone.amber);
+  if (g.contains('deliver') || g.contains('dispatch')) return (Icons.local_shipping_outlined, HeroTone.green);
+  if (g.contains('pay') || g.contains('money') || g.contains('credit')) return (Icons.payments_outlined, HeroTone.blue);
+  if (g.contains('stock') || g.contains('invent')) return (Icons.inventory_2_outlined, HeroTone.teal);
+  return (Icons.tune, HeroTone.teal);
+}
 
 /// Operational settings: the administrator edits, office staff read. Saving steers what happens next; it never rewrites past records.
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -57,18 +68,27 @@ class _SettingsState extends ConsumerState<SettingsScreen> {
         actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep editing')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Discard'))]));
       if (leave == true && mounted) { setState(_draft.clear); if (context.mounted) Navigator.of(context).maybePop(); }
     }, child: PageScaffold(title: 'Settings',
-      subtitle: edit ? 'How deliveries, reminders and notifications behave. Changes apply from now on; past records are never rewritten.' : 'How deliveries, reminders and notifications behave.',
-      actions: [if (edit) actionButton(_draft.isEmpty ? 'Save changes' : 'Save changes (${_draft.length})', _draft.isEmpty || _saving ? null : _save, busy: _saving)],
+      header: HeroBand(title: 'Settings', icon: Icons.settings_outlined, tone: HeroTone.teal,
+        subtitle: edit ? 'How deliveries, reminders and notifications behave. Changes apply from now on; past records are never rewritten.' : 'How deliveries, reminders and notifications behave.',
+        actions: [if (edit) FilledButton.icon(style: heroButton(context, HeroTone.teal), onPressed: _draft.isEmpty || _saving ? null : _save, icon: _saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.save_outlined, size: 18), label: Text(_draft.isEmpty ? 'Save changes' : 'Save changes (${_draft.length})'))]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (edit && _draft.isNotEmpty) Container(key: const Key('unsaved'), margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(border: Border.all(color: InaivoColors.inkMuted), borderRadius: BorderRadius.circular(10)),
           child: Row(children: [Expanded(child: Text('You have ${_draft.length} unsaved change${_draft.length == 1 ? '' : 's'}.', style: const TextStyle(fontWeight: FontWeight.w600))),
             TextButton(onPressed: () => setState(() { _draft.clear(); _reason.clear(); for (final c in _text.values) { c.dispose(); } _text.clear(); }), child: const Text('Discard changes'))])),
         if (!edit) Container(margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(border: Border.all(color: InaivoColors.forest), borderRadius: BorderRadius.circular(10)),
           child: const Text('You can see the settings but only the administrator can change them.', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600))),
-        for (final g in groups) Card(margin: const EdgeInsets.only(bottom: 12), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(g, style: Theme.of(context).textTheme.titleMedium),
-          for (final it in items.where((i) => i['group'] == g)) _row(it, edit),
-        ]))),
+        for (final g in groups) Padding(padding: const EdgeInsets.only(bottom: 14), child: Container(
+          width: double.infinity, clipBehavior: Clip.antiAlias, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: InaivoColors.line)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(color: _look(g).$2.tint, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12), child: Row(children: [
+              Container(width: 36, height: 36, decoration: BoxDecoration(color: _look(g).$2.deep, borderRadius: BorderRadius.circular(11)), child: Icon(_look(g).$1, size: 20, color: Colors.white)),
+              const SizedBox(width: 10),
+              Expanded(child: Text(g, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: _look(g).$2.deep))),
+            ])),
+            Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final it in items.where((i) => i['group'] == g)) _row(it, edit),
+            ])),
+          ]))),
         if (edit && _draft.isNotEmpty) Card(child: Padding(padding: const EdgeInsets.all(14), child: TextField(key: const Key('reason'), controller: _reason, maxLength: 300,
           decoration: const InputDecoration(labelText: 'Reason for the change (optional, kept in the audit record)')))),
         if (ref.watch(authUserProvider)?.role == 'ADMIN') const DataResetCard(),
@@ -80,10 +100,12 @@ class _SettingsState extends ConsumerState<SettingsScreen> {
     Widget control;
     switch (kind) {
       case 'bool':
-        control = SwitchListTile(key: Key('set-$key'), contentPadding: EdgeInsets.zero, value: v == true, onChanged: edit ? (x) => _set(it, x) : null, title: Text(v == true ? 'On' : 'Off'));
+        control = SwitchListTile(key: Key('set-$key'), contentPadding: EdgeInsets.zero, activeThumbColor: Colors.white, activeTrackColor: InaivoColors.forest, value: v == true, onChanged: edit ? (x) => _set(it, x) : null, title: Text(v == true ? 'On' : 'Off'));
       case 'days':
         final cur = (v as List).map((e) => (e as num).toInt()).toList();
-        control = Wrap(spacing: 6, children: [for (var i = 0; i < 7; i++) FilterChip(key: Key('$key-${_days[i]}'), label: Text(_days[i]), selected: cur.contains(i + 1),
+        control = Wrap(spacing: 6, runSpacing: 6, children: [for (var i = 0; i < 7; i++) FilterChip(key: Key('$key-${_days[i]}'), label: Text(_days[i]), selected: cur.contains(i + 1), showCheckmark: false,
+          selectedColor: InaivoColors.forest, backgroundColor: Colors.white, side: BorderSide(color: cur.contains(i + 1) ? InaivoColors.forest : InaivoColors.line), shape: const StadiumBorder(),
+          labelStyle: TextStyle(fontWeight: FontWeight.w700, color: cur.contains(i + 1) ? Colors.white : InaivoColors.inkMuted),
           onSelected: edit ? (on) => _set(it, (on ? [...cur, i + 1] : cur.where((x) => x != i + 1).toList())..sort()) : null)]);
       case 'time':
         void step(int by) {
@@ -116,12 +138,15 @@ class _SettingsState extends ConsumerState<SettingsScreen> {
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (x) { if (x.trim().isEmpty) { _set(it, null); return; } final p = num.tryParse(x); if (p != null) { _set(it, kind == 'int' ? p.toInt() : p); } }));   // an emptied box is sent as null, which the server rejects with its own message, as on the web
     }
     final range = it['min'] != null && it['max'] != null ? ' (${it['min']}–${it['max']})' : '';
-    return Padding(padding: const EdgeInsets.only(top: 14), child: Container(
-      decoration: BoxDecoration(border: Border(left: BorderSide(color: dirty ? InaivoColors.forest : Colors.transparent, width: 3))), padding: const EdgeInsets.only(left: 10),
+    return Padding(padding: const EdgeInsets.only(top: 10), child: Container(
+      width: double.infinity, padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: dirty ? InaivoColors.forestTint : const Color(0xFFFAF9F5), borderRadius: BorderRadius.circular(14), border: Border.all(color: dirty ? InaivoColors.forest : InaivoColors.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Flexible(child: Text('${it['label']}', style: const TextStyle(fontWeight: FontWeight.w600))), if (it['applied'] == false) const Padding(padding: EdgeInsets.only(left: 8), child: StatusChip('Not applied yet', tone: Tone.neutral)), if (it['proposed'] == true) const Padding(padding: EdgeInsets.only(left: 8), child: StatusChip('Proposed - not confirmed', tone: Tone.wait))]),
-        control,
-        Text('${it['help']}$range', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
+        Row(children: [Flexible(child: Text('${it['label']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5))), if (it['applied'] == false) const Padding(padding: EdgeInsets.only(left: 8), child: StatusChip('Not applied yet', tone: Tone.neutral)), if (it['proposed'] == true) const Padding(padding: EdgeInsets.only(left: 8), child: StatusChip('Proposed - not confirmed', tone: Tone.wait))]),
+        const SizedBox(height: 2),
+        Text('${it['help']}$range', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5, height: 1.35)),
+        const SizedBox(height: 8),
+        Material(type: MaterialType.transparency, child: control),
       ])));
   }
 }

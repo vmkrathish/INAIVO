@@ -125,9 +125,8 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Address', style: TextStyle(color: _muted, fontSize: 12.5)), const SizedBox(height: 2), Text('${_profile!['addressBlock']}', style: const TextStyle(color: _ink, fontSize: 14.5))])),
         if (notSet) const InfoBanner(tone: Tone.wait, margin: EdgeInsets.only(bottom: 14), text: 'The agency profile has not been set up yet. Enter the agency name to begin.'),
         Builder(builder: (context) {
-          final logoCard = _Card(children: [
-            const _CardHead('Agency logo', 'Shown in the header. Not the INAIVO app logo.'),
-            Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          final logoCard = SectionCard(title: 'Agency logo', subtitle: 'Shown in the header. Not the INAIVO app logo.', icon: Icons.image_outlined, accent: InaivoColors.forest,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
                 Container(width: 112, height: 112, clipBehavior: Clip.antiAlias, decoration: BoxDecoration(color: Colors.white, border: Border.all(color: _line), borderRadius: BorderRadius.circular(12)), child: StoredImage(fileId: _profile?['logoFileId'] as String?, name: display, size: 112)),
                 const SizedBox(width: 16), Expanded(child: Text(_profile?['logoFileId'] != null ? 'This is the logo shown to your team.' : 'No logo uploaded yet. Initials are shown instead.', style: const TextStyle(color: _muted, fontSize: 12.5))),
@@ -135,7 +134,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               if (admin) ...[
                 const SizedBox(height: 16),
                 CustomPaint(painter: _Dashed(radius: 12), child: Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: _surface2, borderRadius: BorderRadius.circular(12)), child: Row(children: [
-                  Container(width: 112, height: 112, clipBehavior: Clip.antiAlias, decoration: BoxDecoration(color: const Color(0xFFEAF4E8), borderRadius: BorderRadius.circular(12)),
+                  Container(width: 72, height: 72, clipBehavior: Clip.antiAlias, decoration: BoxDecoration(color: const Color(0xFFEAF4E8), borderRadius: BorderRadius.circular(12)),
                     child: _logo != null ? Image.memory(_logo!.bytes, fit: BoxFit.cover) : const Icon(Icons.image_outlined, size: 36, color: InaivoColors.forest)),
                   const SizedBox(width: 16),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -150,27 +149,26 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
                 FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 40)), onPressed: (_logo == null || _profile == null || _logoBusy) ? null : _uploadLogo, icon: const Icon(Icons.upload, size: 18), label: Text(_logoBusy ? 'Uploading…' : 'Upload and use this logo')),
                 if (_profile == null) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Save the profile first, then upload the logo.', style: TextStyle(color: _muted, fontSize: 12.5))),
               ],
-            ])),
-          ]);
-          final form = Form(key: _form, onChanged: () { if (!_dirty) setState(() => _dirty = true); }, child: _Card(children: [
-            _Section('Business', _Grid([
+            ]));
+          final form = Form(key: _form, onChanged: () { if (!_dirty) setState(() => _dirty = true); }, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _Section('Business', 'Names and registration numbers', Icons.storefront_outlined, _Grid([
               (f('displayName', 'Agency name', required: true, onChanged: (_) => setState(() {})), false), (f('ownerName', 'Proprietor name', required: true), false),
               (f('legalName', 'Legal name', help: 'As registered. Optional; leave empty until confirmed.'), false),
               (f('gstin', 'GSTIN / GST number', hint: 'Enter GSTIN', help: '15 characters.', required: true, formatters: [UpperCaseFormatter(), LengthLimitingTextInputFormatter(15)], v: Rules.gstin), false),
               (f('fssaiNumber', 'FSSAI License / Registration Number', hint: '14 digits', type: TextInputType.number, help: 'Optional. 14 digits, numbers only. Printed on invoices and documents when set.', formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(14)], v: Rules.optionalFssai), false),
             ])),
-            _Section('Contact', _Grid([
+            _Section('Contact', 'How people reach the agency', Icons.call_outlined, _Grid([
               (f('phone', 'Phone number', type: TextInputType.phone, help: 'Exactly 10 digits.', required: true, formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)], v: Rules.phone), false),
               (f('email', 'Email address', type: TextInputType.emailAddress, required: true, v: Rules.email), false),
             ])),
-            _Section('Address', _Grid([
+            _Section('Address', 'Printed on invoices', Icons.location_on_outlined, _Grid([
               (f('addressLine1', 'Address line 1', required: true, requiredMsg: 'Enter address line 1'), true), (f('addressLine2', 'Address line 2', help: 'Optional.'), true),
               (f('district', 'District', enabled: detail, required: true), false),
               (f('state', 'State', required: true), false),
               (f('postalCode', 'PIN code', type: TextInputType.number, help: india ? 'Exactly 6 digits.' : null, formatters: india ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)] : null, required: true, v: india ? Rules.pin : null), false),
               (_Lab('Country', true, TextFormField(key: ValueKey('af:country|$_country'), initialValue: _country, enabled: false, style: const TextStyle(fontSize: 14.5, color: _muted), decoration: _dec(help: 'India'))), false),
             ])),
-            _Section('Bank details', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _Section('Bank details', 'For payments to the agency', Icons.account_balance_outlined, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Padding(padding: EdgeInsets.only(bottom: 12), child: Text('Optional. Printed under the signature on every invoice when set. Copy them from a cheque or the passbook; nothing is filled in for you, and only an administrator can change them.', style: TextStyle(fontSize: 12.5, color: _muted))),
               _Grid([
                 (_BankNameField(controller: _c['bankName']!, enabled: admin, decoration: _dec(help: 'Choose from the list or type your own.', hint: 'Search or type a bank name'), onChanged: () => setState(() => _dirty = true)), false),
@@ -180,7 +178,7 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               if (ifscBankHint(_c['bankName']!.text, _c['bankIfsc']!.text) != null) Container(key: const ValueKey('bank-hint'), margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFFFFF7E0), border: Border.all(color: const Color(0xFFECD9A0)), borderRadius: BorderRadius.circular(8)),
                 child: Text(ifscBankHint(_c['bankName']!.text, _c['bankIfsc']!.text)!, style: const TextStyle(fontSize: 13, color: Color(0xFF5E4A0F)))),
             ])),
-            _Section('Invoice settings', Padding(padding: const EdgeInsets.only(top: 0), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _Section('Invoice settings', 'Number, notes and UPI QR', Icons.receipt_long_outlined, Padding(padding: const EdgeInsets.only(top: 0), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               _InvBlock(key: const ValueKey('inv-prefix'), child: f('invoicePrefix', 'Invoice number prefix', required: true, help: '1 to 10 letters, digits, - or /. Changes only the invoices you create from now on.', formatters: [UpperCaseFormatter(), LengthLimitingTextInputFormatter(10)], onChanged: (_) => setState(() {}), v: Rules.invoicePrefix)),
               _InvoicePreview(prefix: _c['invoicePrefix']!.text),
               _InvBlock(key: const ValueKey('inv-currency'), child: _Lab('Currency', false, TextFormField(key: const ValueKey('af:currency'), initialValue: '${_profile?['currencyCode'] ?? 'INR'}', enabled: false, style: const TextStyle(fontSize: 14.5, color: _muted), decoration: _dec(help: 'Indian rupee (₹)')))),
@@ -194,14 +192,12 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               ])),
               _InvBlock(key: const ValueKey('inv-upi-payee'), child: f('upiPayeeName', 'UPI payee name', hint: 'Name shown in the UPI app', help: 'Optional. The name a customer\'s UPI app shows when they scan the invoice QR code. If empty, the agency name is used.', v: Rules.optionalPayee)),
             ])))),
-            if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 14), child: Text(_error!, style: const TextStyle(color: _danger))),
-            if (admin) Container(
-              width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16), alignment: Alignment.centerRight,
-              decoration: const BoxDecoration(color: _surface2, border: Border(top: BorderSide(color: _line)), borderRadius: BorderRadius.vertical(bottom: Radius.circular(13))),
-              child: FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 18)), onPressed: (_busy || (!_dirty && !notSet)) ? null : _save, child: Text(_busy ? 'Saving…' : 'Save profile'))),
+            if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(_error!, style: const TextStyle(color: _danger))),
+            if (admin) Align(alignment: Alignment.centerRight, child: SizedBox(width: w <= 760 ? double.infinity : null,
+              child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 22)), onPressed: (_busy || (!_dirty && !notSet)) ? null : _save, icon: const Icon(Icons.check, size: 18), label: Text(_busy ? 'Saving…' : 'Save profile')))),
           ]));
           if (w > 1180) return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 2, child: form), const SizedBox(width: 20), Expanded(flex: 1, child: logoCard)]);
-          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [form, const SizedBox(height: 20), logoCard]);
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [logoCard, const SizedBox(height: 14), form]);
         }),
       ]),
     );
@@ -231,31 +227,13 @@ class _Lab extends StatelessWidget {
   ]);
 }
 
-class _Card extends StatelessWidget {
-  final List<Widget> children;
-  const _Card({required this.children});
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity, decoration: BoxDecoration(color: Colors.white, border: Border.all(color: _line), borderRadius: BorderRadius.circular(14), boxShadow: const [BoxShadow(color: Color(0x0D142018), blurRadius: 2, offset: Offset(0, 1))]),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children));
-}
-
-class _CardHead extends StatelessWidget {
-  final String title, sub;
-  const _CardHead(this.title, this.sub);
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16), decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: _line))),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: _ink)), const SizedBox(height: 2), Text(sub, style: const TextStyle(fontSize: 12.5, color: _muted))]));
-}
-
+/// One part of the form as its own calm card: a light green header with an icon, then the fields.
 class _Section extends StatelessWidget {
-  final String title; final Widget child;
-  const _Section(this.title, this.child);
+  final String title, sub; final IconData icon; final Widget child;
+  const _Section(this.title, this.sub, this.icon, this.child);
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(20), decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: _line))),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: _ink)), const SizedBox(height: 14), child]));
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(bottom: 14),
+    child: SectionCard(title: title, subtitle: sub, icon: icon, accent: InaivoColors.forest, child: child));
 }
 
 /// Two columns above 760px wide, one below, with 16px between rows and 18px between columns; an item marked full spans the row (as .x-form-grid / .full).
@@ -275,8 +253,7 @@ class _InvBlock extends StatelessWidget {
   const _InvBlock({super.key, required this.child});
   @override
   Widget build(BuildContext context) => Container(
-    width: double.infinity, margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(color: Colors.white, border: Border.all(color: _line), borderRadius: BorderRadius.circular(10)), child: child);
+    width: double.infinity, margin: const EdgeInsets.only(bottom: 16), child: child);
 }
 
 /// A live example of how invoice numbers will look. It follows the prefix field as it is typed and is never an issued invoice number.

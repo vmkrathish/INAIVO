@@ -25,6 +25,7 @@ IMAGES = frozenset({"image/png", "image/jpeg", "image/webp"})
 PURPOSES: dict[str, BucketRule] = {
     "agency_logo": BucketRule("agency-assets", "logo", "file:upload:agency", 2 * 1024 * 1024, IMAGES),
     "product_image": BucketRule("product-images", "product", "file:upload:product", 3 * 1024 * 1024, IMAGES),
+    "query_photo": BucketRule("return-evidence", "query", "file:upload:evidence", 5 * 1024 * 1024, IMAGES),
     "return_evidence": BucketRule("return-evidence", "return", "file:upload:evidence", 5 * 1024 * 1024, IMAGES),
     "user_avatar": BucketRule("user-avatars", "avatar", "file:upload:avatar", 1 * 1024 * 1024, IMAGES),
     "announcement_asset": BucketRule("announcement-assets", "announcement", "file:upload:announcement", 5 * 1024 * 1024, IMAGES | {"application/pdf"}),

@@ -1,3 +1,5 @@
+import '../features/about/about_screen.dart';
+import '../features/queries/queries_screen.dart';
 import '../features/inventory/vehicle_day_screen.dart';
 import '../features/inventory/line_sale.dart';
 import '../features/inventory/load_screens.dart';
@@ -125,6 +127,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['agency:read'], child: _AgencyByRole()))),
           GoRoute(path: '/routes', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['route:read', 'route:manage'], child: RoutesScreen()))),
           GoRoute(path: '/my-profile', pageBuilder: (_, s) => _page(s, const MyProfileScreen())),
+          GoRoute(path: '/about', pageBuilder: (_, s) => _page(s, const AboutScreen())),
+          GoRoute(path: '/queries', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['query:read'], child: QueriesScreen()))),
+          GoRoute(path: '/queries/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['query:raise'], child: NewQueryScreen()))),
+          GoRoute(path: '/queries/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['query:read'], child: QueryDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/change-password', pageBuilder: (_, s) => _page(s, const ChangePasswordScreen())),
           GoRoute(path: '/users', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:create:staff'], child: UsersScreen()))),
           GoRoute(path: '/office-staff', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:create:staff'], child: UsersScreen(role: 'OFFICE_STAFF')))),
