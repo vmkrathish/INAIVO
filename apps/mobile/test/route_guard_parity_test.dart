@@ -43,6 +43,8 @@ void main() {
     test('every page the web app guards is guarded identically in Flutter', () {
       final web = _web(webFile.readAsStringSync()), app = _flutter(routerFile.readAsStringSync());
       expect(web, isNotEmpty);
+      // Agency is the one agreed difference: the app lets every role read it (the administrator alone edits); the web page is still admin only.
+      expect(app.remove('/agency'), equals({'agency:read'})); web.remove('/agency');
       for (final e in web.entries) {
         if (e.key.contains('/:') && !app.containsKey(e.key)) fail('Flutter route ${e.key} has no Gate; web requires ${e.value}');
         expect(app[e.key], equals(e.value), reason: 'route ${e.key}: Flutter Gate permissions differ from the web Guard');
@@ -52,6 +54,7 @@ void main() {
     test('for ADMIN, OFFICE_STAFF, SALESMAN and CUSTOMER, Flutter opens a page only when the web does', () {
       final web = _web(webFile.readAsStringSync()), app = _flutter(routerFile.readAsStringSync());
       final roles = _rolePermissions(permsFile.readAsStringSync());
+      app.remove('/agency'); web.remove('/agency');
       for (final role in roles.keys) {
         for (final path in web.keys) {
           bool open(Set<String> any) => any.isEmpty || any.any(roles[role]!.contains);

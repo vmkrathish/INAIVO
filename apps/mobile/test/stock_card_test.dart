@@ -66,9 +66,9 @@ void main() {
     expect(find.text('Sparkle Cola 1.25L'), findsOneWidget); expect(find.text('C-p1'), findsOneWidget);
     expect(find.text('Sparkle'), findsOneWidget); expect(find.text('12 pieces per case'), findsOneWidget);
     expect(find.descendant(of: find.byType(StockProductCard), matching: find.text('Drinks')), findsOneWidget);
-    expect(inTile('tile-physical', '300 cases'), findsOneWidget); expect(inTile('tile-physical', '+ 10 pieces'), findsOneWidget); expect(inTile('tile-physical', '3,610 pieces'), findsOneWidget);
+    expect(inTile('tile-physical', '300 cases'), findsOneWidget); expect(inTile('tile-physical', '+ 10 pieces'), findsOneWidget); expect(inTile('tile-physical', '3,610 pieces'), findsNothing);
     expect(inTile('tile-reserved', '10 pieces'), findsOneWidget);
-    expect(inTile('tile-available', '300 cases'), findsOneWidget); expect(inTile('tile-available', '3,600 pieces'), findsOneWidget);   // 3610 - 10, as sent by the server
+    expect(inTile('tile-available', '300 cases'), findsOneWidget); expect(inTile('tile-available', '3,600 pieces'), findsNothing);   // 3610 - 10, as sent by the server
     expect(find.text('Alert threshold: 1 case · Default'), findsOneWidget);
     expect(find.text('Main Godown'), findsOneWidget); expect(find.textContaining('[DEMO]'), findsNothing);
     expect(t.takeException(), isNull);

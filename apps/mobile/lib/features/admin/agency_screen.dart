@@ -13,6 +13,7 @@ import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../shell/app_shell.dart' show agencyProvider;
 import '../users/user_form_screen.dart' show UpperCaseFormatter;
+import 'upi_qr.dart';
 
 /// The agency's own identity (name, address, invoice settings) and its logo. GET/PUT /agency/profile, PUT /agency/logo.
 /// The logo here is the SRS Agency logo shown in the header. It is not the INAIVO application logo, which is part of the app itself.
@@ -185,7 +186,12 @@ class _AgencyScreenState extends ConsumerState<AgencyScreen> {
               _InvBlock(key: const ValueKey('inv-currency'), child: _Lab('Currency', false, TextFormField(key: const ValueKey('af:currency'), initialValue: '${_profile?['currencyCode'] ?? 'INR'}', enabled: false, style: const TextStyle(fontSize: 14.5, color: _muted), decoration: _dec(help: 'Indian rupee (₹)')))),
               _InvBlock(child: f('invoiceFooter', 'Invoice footer', help: 'Optional. Printed at the bottom of every invoice, e.g. payment terms.', lines: 3)),
               _InvBlock(key: const ValueKey('inv-declaration'), child: f('invoiceDeclaration', 'Invoice declaration', help: 'Optional. Printed on invoices exactly as you write it. Nothing is added for you.', lines: 4)),
-              _InvBlock(key: const ValueKey('inv-upi'), child: f('upiId', 'UPI ID', hint: 'name@bank', help: 'Optional. When set, invoices print a UPI QR code. Leave empty to print none.', formatters: [FilteringTextInputFormatter.deny(RegExp(r'\s'))], v: Rules.optionalUpi)),
+              _InvBlock(key: const ValueKey('inv-upi'), child: f('upiId', 'UPI ID', hint: 'name@bank', help: 'Optional. When set, invoices print a UPI QR code. Leave empty to print none.', formatters: [FilteringTextInputFormatter.deny(RegExp(r'\s'))], v: Rules.optionalUpi, onChanged: (_) => setState(() {}))),
+              if (_c['upiId']!.text.trim().isNotEmpty && Rules.optionalUpi(_c['upiId']!.text.trim()) == null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final (key, icon, label, check) in const [('admin-view-qr', Icons.qr_code_2, 'View QR', false), ('check-upi', Icons.fact_check_outlined, 'Check UPI ID', true)])
+                  OutlinedButton.icon(key: Key(key), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 14)), icon: Icon(icon, size: 18), label: Text(label),
+                    onPressed: () => showUpiQr(context, upiId: _c['upiId']!.text.trim(), name: _c['upiPayeeName']!.text.trim().isEmpty ? display : _c['upiPayeeName']!.text.trim(), check: check)),
+              ])),
               _InvBlock(key: const ValueKey('inv-upi-payee'), child: f('upiPayeeName', 'UPI payee name', hint: 'Name shown in the UPI app', help: 'Optional. The name a customer\'s UPI app shows when they scan the invoice QR code. If empty, the agency name is used.', v: Rules.optionalPayee)),
             ])))),
             if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 14), child: Text(_error!, style: const TextStyle(color: _danger))),

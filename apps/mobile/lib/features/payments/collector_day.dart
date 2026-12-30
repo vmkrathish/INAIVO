@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'pay_rules.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
@@ -53,11 +54,13 @@ class _CollectorDayState extends ConsumerState<CollectorDay> {
         const SizedBox(height: 14),
         const _Heading('Collections'),
         if (pays.isEmpty) QuietEmpty(widget.isToday ? 'No money collected today yet.' : 'No money collected on this day.'),
-        for (final p in pays) Padding(padding: const EdgeInsets.only(bottom: 10), child: LineBillCard(
+        for (final p in pays) Padding(padding: const EdgeInsets.only(bottom: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [LineBillCard(
           shop: s(p['shopName']), number: s(p['invoiceNumber'], ''), who: p['method'] == 'CASH' ? 'Cash' : p['method'] == 'UPI' ? 'UPI' : 'Bank/other',
           icon: p['method'] == 'UPI' ? Icons.qr_code_2 : Icons.payments_outlined, total: money(p['amount']),
           status: p['status'] == 'PENDING' ? 'Not checked yet' : p['status'] == 'CONFIRMED' ? 'Verified' : titleCase('${p['status']}'),
-          tone: p['status'] == 'PENDING' ? Tone.wait : p['status'] == 'CONFIRMED' ? Tone.good : Tone.bad)),
+          tone: p['status'] == 'PENDING' ? Tone.wait : p['status'] == 'CONFIRMED' ? Tone.good : Tone.bad),
+          if (extraOf(p).isNotEmpty) PayNote(extraOf(p)),
+        ])),
       ]);
     }),
     if (widget.isToday) ...[

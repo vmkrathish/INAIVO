@@ -28,6 +28,7 @@ dependencies:
   printing: ^5.15.1
   pdf: ^3.13.1
   image_picker: ^1.2.4
+  barcode: ^2.2.9                # draws the UPI QR on screen (already used by the pdf package)
   url_launcher: ^6.3.1          # opens the phone dialler for a customer's number (tel: link); no permission needed
 
 dev_dependencies:

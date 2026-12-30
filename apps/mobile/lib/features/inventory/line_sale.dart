@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../share/document_share.dart';
+import '../payments/pay_rules.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -290,6 +292,8 @@ class _ReviewState extends State<_Review> {
   late final _amount = TextEditingController(text: _plain(_d(widget.quote['total'])));
   final _ref = TextEditingController();
   static String _plain(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+  String? _capped;
+  void _cap(double total) => _capped = _mode == 'CREDIT' ? null : capNonCash(_amount, _mode, Payable(thisDue: (total * 100).round()));
   @override
   void dispose() {
     _amount.dispose();
@@ -301,14 +305,15 @@ class _ReviewState extends State<_Review> {
   Widget build(BuildContext context) {
     final q = widget.quote, total = _d(q['total']), discount = _d(q['discount']);
     final paid = _mode == 'CREDIT' ? 0.0 : widget.cash ? total : (double.tryParse(_amount.text.trim()) ?? -1);
-    final ok = paid >= 0 && paid <= total && (_mode == 'CREDIT' || paid > 0);
+    final mayExtra = _mode == 'CASH' && !widget.cash;   // a shop with an account: no change, so the extra stays with the shop
+    final ok = paid >= 0 && (paid <= total || mayExtra) && (_mode == 'CREDIT' || paid > 0);
     final roundOff = q['subtotal'] == null ? 0.0 : total - (_d(q['subtotal']) - discount);
     Receipt receipt() {
-      final a = receiptAgency(widget.agency), balance = total - (paid < 0 ? 0 : paid);
+      final a = receiptAgency(widget.agency), got = paid < 0 ? 0.0 : paid, balance = got > total ? 0.0 : total - got;
       return Receipt(agency: a.name, agencyLines: a.lines, phone: widget.phone.isEmpty ? null : widget.phone, date: DateFormat('d MMM y, h:mm a').format(_ist(DateTime.now().toIso8601String())), customer: widget.shopName,
           items: receiptItems(rows(q['lines'])), total: rupees(total),
           sums: [('Subtotal', _money(q['subtotal'])), if (discount > 0) (lineDiscountText(q), '- ${rupees(discount)}'), if (roundOff.abs() >= .005) ('Round off', rupees(roundOff))],
-          money: [('Received', rupees(paid < 0 ? 0 : paid)), ('Balance', rupees(balance))], mode: _mode == 'CREDIT' ? 'Credit' : _mode == 'UPI' ? 'UPI' : 'Cash');
+          money: [('Received', rupees(got)), ('Balance', rupees(balance)), if (got > total) ('Extra paid', rupees(got - total))], mode: _mode == 'CREDIT' ? 'Credit' : _mode == 'UPI' ? 'UPI' : 'Cash');
     }
     return Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom), child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .85),
         child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 20), children: [
@@ -329,17 +334,18 @@ class _ReviewState extends State<_Review> {
           const SizedBox(height: 12),
           Wrap(spacing: 8, children: [
             for (final m in [('CASH', 'Cash'), ('UPI', 'UPI'), if (!widget.cash) ('CREDIT', 'Credit')])
-              ChoiceChip(key: Key('pay-${m.$1}'), label: Text(m.$2), selected: _mode == m.$1, onSelected: (_) => setState(() => _mode = m.$1)),
+              ChoiceChip(key: Key('pay-${m.$1}'), label: Text(m.$2), selected: _mode == m.$1, onSelected: (_) => setState(() { _mode = m.$1; _cap(total); })),
           ]),
           const SizedBox(height: 10),
           if (_mode == 'CREDIT') Text('No money now. ${rupees(total)} goes to this shop\'s outstanding.', style: const TextStyle(fontWeight: FontWeight.w600))
           else if (widget.cash) Text('Full amount ${rupees(total)} to be received now.', style: const TextStyle(fontWeight: FontWeight.w600))
           else ...[
             TextField(key: const Key('pay-amount'), controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
-                decoration: deco('Amount received now'), onChanged: (_) => setState(() {})),
+                decoration: deco('Amount received now'), onChanged: (_) => setState(() => _cap(total))),
             const SizedBox(height: 6),
-            Text(paid > total ? 'This is more than the bill total.' : paid >= 0 && paid < total ? 'Balance ${rupees(total - paid)} goes to outstanding.' : 'Paid in full.',
-                style: TextStyle(color: paid > total ? InaivoColors.brick : InaivoColors.inkMuted, fontSize: 13)),
+            Text(_capped ?? (paid > total ? '${rupees(paid - total)} extra: clears old bills first, the rest stays in the shop wallet.'
+                    : paid >= 0 && paid < total ? 'Balance ${rupees(total - paid)} goes to outstanding.' : 'Paid in full.'), key: const Key('pay-note'),
+                style: TextStyle(color: _capped != null ? InaivoColors.brick : paid > total ? InaivoColors.forest : InaivoColors.inkMuted, fontSize: 13, fontWeight: paid > total || _capped != null ? FontWeight.w700 : null)),
           ],
           if (_mode == 'UPI') ...[const SizedBox(height: 8), TextField(controller: _ref, maxLength: 40, decoration: deco('UPI transaction ID (optional)'))],
           const SizedBox(height: 14),
@@ -374,7 +380,7 @@ Receipt savedReceipt(Json d) {
       who: [if (d['salesmanName'] != null) 'Salesman: ${d['salesmanName']}', if (d['registrationNumber'] != null) 'Vehicle: ${d['registrationNumber']}'],
       items: receiptItems(rows(d['items'])), total: _money(d['total']), cancelled: d['cancelled'] == true,
       sums: [('Subtotal', _money(d['subtotal'])), if (discount > 0) (lineDiscountText(d), '- ${rupees(discount)}'), if (_d(d['roundOff']) != 0) ('Round off', _money(d['roundOff']))],
-      money: [('Received', _money(d['paid'])), ('Balance', _money(d['credit']))], mode: _d(d['paid']) <= 0 ? 'Credit' : d['method'] == 'UPI' ? 'UPI' : 'Cash');
+      money: [('Received', _money(d['paid'])), ('Balance', _money(d['credit'])), if (_d(d['extra']) > 0) ('Extra paid', _money(d['extra']))], mode: _d(d['paid']) <= 0 ? 'Credit' : d['method'] == 'UPI' ? 'UPI' : 'Cash');
 }
 
 Future<Uint8List> buildLineBillSheet(Json d, {required String agency}) {
@@ -391,7 +397,7 @@ Future<Uint8List> buildLineBillSheet(Json d, {required String agency}) {
         pw.SizedBox(height: 8),
         reportBoxes([
           reportBox('Total', [('Subtotal', _money(d['subtotal']), false), (lineDiscountText(d), discount > 0 ? '- ${rupees(discount)}' : rupees(0), false), if (_d(d['roundOff']) != 0) ('Round off', _money(d['roundOff']), false), ('Bill total', _money(d['total']), true)]),
-          reportBox('Payment', [('Received', _money(d['paid']), false), ('Balance', _money(d['credit']), true), ('Mode', _paymentText(d), false)]),
+          reportBox('Payment', [('Received', _money(d['paid']), false), ('Balance', _money(d['credit']), true), if (_d(d['extra']) > 0) ('Extra paid', _money(d['extra']), false), ('Mode', _paymentText(d), false)]),
         ]),
       ]);
 }
@@ -486,6 +492,7 @@ class _LineBillState extends ConsumerState<LineBillScreen> {
           _row('Total', _money(d['total']), strong: true),
           _row('Received', _money(d['paid'])),
           _row('Balance', _money(d['credit']), color: _d(d['credit']) > 0 ? InaivoColors.brick : null),
+          if (_d(d['extra']) > 0) _row('Extra paid (old bills / shop wallet)', _money(d['extra']), color: InaivoColors.forest),
           _row('Payment', _paymentText(d)),
         ])),
         if (upiToCheck(d) && canDo(ref, 'payment:verify') && d['paymentId'] != null) ...[const SizedBox(height: 10), _upiCheck(d)],
@@ -493,7 +500,8 @@ class _LineBillState extends ConsumerState<LineBillScreen> {
         FilledButton.icon(key: const Key('print-receipt'), style: FilledButton.styleFrom(minimumSize: const Size(0, 50)), icon: const Icon(Icons.print), label: const Text('Print receipt'),
             onPressed: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => ReceiptPreviewScreen(savedReceipt(d))))),
         const SizedBox(height: 10),
-        SheetButtons(fileName: '${d['saleNumber']}.pdf', build: (agency) => buildLineBillSheet(d, agency: agency)),
+        SheetButtons(fileName: '${d['saleNumber']}.pdf', build: (agency) => buildLineBillSheet(d, agency: agency),
+            customer: cancelled ? null : (company) => ShareTarget(phone: savedReceipt(d).phone, kind: 'bill', company: company)),
         if (seller) ...[
           const SizedBox(height: 10),
           FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 48)), icon: const Icon(Icons.add), label: const Text('New line bill'), onPressed: () => context.go('/line-sale?vehicle=${d['vehicleId']}')),

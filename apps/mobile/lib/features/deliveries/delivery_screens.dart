@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import '../shell/app_shell.dart' show agencyProvider;
+import '../invoices/pdf_actions.dart';
+import '../share/document_share.dart';
 import '../payments/confirm_money.dart';
 import '../payments/payment_rules.dart';
+import '../payments/pay_rules.dart';
 import '../payments/payment_screens.dart' show validUpiRef;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -216,6 +220,15 @@ class _DeliveryDetailState extends ConsumerState<DeliveryDetailScreen> {
         const SizedBox(height: 12),
         SectionCard(title: 'Delivery', child: Column(children: [
           _kv('Shop', s(d['shopName'])), _kv('Address', s(d['address'])), _kv('Phone', s(d['phone'])),
+          if (d['invoiceId'] != null && canDo(ref, 'invoice:read') && ref.read(authUserProvider)?.role != 'CUSTOMER') Padding(padding: const EdgeInsets.symmetric(vertical: 6),
+            child: SizedBox(width: double.infinity, child: FilledButton.icon(key: const Key('delivery-whatsapp'), style: FilledButton.styleFrom(minimumSize: const Size(0, 46)), icon: const Icon(Icons.send_outlined), label: const Text('Share invoice on WhatsApp'),
+              onPressed: () async {
+                var company = 'Agency';
+                try { final p = await ref.read(agencyProvider.future); company = '${p['displayName'] ?? p['legalName'] ?? company}'; } catch (_) {/* the file still goes */}
+                if (!mounted) return;
+                await shareToCustomer(context, ref.read(documentShareProvider), () => ref.read(pdfActionsProvider).fetch(ref.read(apiProvider), '${d['invoiceId']}'),
+                    invoiceFileName(d['invoiceNumber'] as String?), ShareTarget(phone: d['phone'] as String?, kind: 'invoice', company: company));
+              }))),
           _kv('Invoice', s(d['invoiceNumber'])), if (d['invoiceDate'] != null) _kv('Invoice date', dateText(d['invoiceDate'])),
           _kv('Dispatch', s(d['dispatchNumber'], 'Waiting for a dispatch'), onTap: d['dispatchId'] != null && canDo(ref, 'dispatch:read') ? () => context.push('/dispatches/${d['dispatchId']}') : null),
           _kv('Vehicle', s(d['registrationNumber'])), _kv('Salesman', s(d['salesmanName'])),
@@ -290,6 +303,14 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
   int get _owed => paise('${_col['customerOutstanding']}') ?? 0;
   String? get _amountError => !_collects || _paid >= 0 ? null : 'Enter the amount as rupees with at most 2 decimals, or 0';
   String _rs(int v) => money('${v ~/ 100}.${(v % 100).toString().padLeft(2, '0')}');
+  Payable get _take {
+    final pos = _col['position'] as Map?;
+    if (pos != null) return Payable(thisDue: paise('${pos['thisBillDue']}') ?? 0, older: paise('${pos['olderDue']}') ?? 0, waiting: paise('${pos['awaitingOffice']}') ?? 0);
+    final bill = paise('${_col['invoiceRemaining'] ?? _col['invoiceTotal']}') ?? 0, due = _owed < bill ? _owed : bill;
+    return Payable(thisDue: due, older: _owed - due);
+  }
+  String? _capped;
+  void _check() => _capped = capNonCash(_amount, _method, _take);
   /// How the money will be used once the office confirms: this bill, then old bills, then credit for the next bill.
   String get _split {
     final pos = _col['position'] as Map?;
@@ -336,12 +357,13 @@ class _RecordOutcomeState extends ConsumerState<RecordOutcomeDialog> {
       if (_position.isNotEmpty) Text(_position, key: const Key('position'), style: const TextStyle(color: InaivoColors.brick, fontSize: 13, fontWeight: FontWeight.w600)),
       const SizedBox(height: 8),
       TextField(key: const Key('amount'), controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), LengthLimitingTextInputFormatter(11)],
-        onChanged: (_) => setState(() {}), decoration: deco('Amount Collected (₹)', hint: '0', prefix: '₹').copyWith(errorText: _amountError)),
-      if (_paid > 0) ...[
+        onChanged: (_) => setState(_check), decoration: deco('Amount Collected (₹)', hint: '0', prefix: '₹').copyWith(errorText: _amountError)),
+      if (_capped != null) PayNote(_capped!, warn: true),
+      if (_paid > 0 || _capped != null) ...[
         const SizedBox(height: 6), Text(_split, key: const Key('split'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         const SizedBox(height: 10),
         SegmentedButton<String>(key: const Key('method'), showSelectedIcon: false, segments: const [ButtonSegment(value: 'CASH', label: Text('Cash')), ButtonSegment(value: 'UPI', label: Text('UPI'))],
-          selected: {_method}, onSelectionChanged: (v) => setState(() => _method = v.first)),
+          selected: {_method}, onSelectionChanged: (v) => setState(() { _method = v.first; _check(); })),
         if (_method == 'BANK_TRANSFER') ...[const SizedBox(height: 10), TextField(key: const Key('payref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),
           decoration: deco('Bank reference (optional)'))],
         if (_method == 'UPI' && _rules.upiReference) ...[const SizedBox(height: 10), TextField(key: const Key('upiref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}),

@@ -98,9 +98,9 @@ void main() {
       await t.pumpWidget(host(const GodownStockScreen(), adminUser, server));
       await t.pumpAndSettle();
       Finder inTile(String key, String text) => find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
-      expect(inTile('tile-physical', '100 cases'), findsOneWidget); expect(inTile('tile-physical', '1,200 pieces'), findsOneWidget);
+      expect(inTile('tile-physical', '100 cases'), findsOneWidget); expect(inTile('tile-physical', '1,200 pieces'), findsNothing);
       expect(inTile('tile-reserved', '0 pieces'), findsOneWidget); expect(find.textContaining('Damaged ('), findsNothing);       // damaged shows only when there is some
-      expect(inTile('tile-available', '100 cases'), findsOneWidget); expect(inTile('tile-available', '1,200 pieces'), findsOneWidget);
+      expect(inTile('tile-available', '100 cases'), findsOneWidget); expect(inTile('tile-available', '1,200 pieces'), findsNothing);
       expect(find.text('Alert threshold: 1 case · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextField, 'Low-stock threshold (Cases)'), '2');

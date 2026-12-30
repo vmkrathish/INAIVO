@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../share/document_share.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -93,7 +94,8 @@ Future<Uint8List> buildVehicleDaySheet(VehicleDay day, Json vehicle, DateTime da
 /// View and download buttons for a sheet.
 class SheetButtons extends ConsumerStatefulWidget {
   final String fileName; final Future<Uint8List> Function(String agency)? build; final Future<Uint8List> Function(Map<String, dynamic> agency)? buildWith;
-  const SheetButtons({super.key, required this.fileName, this.build, this.buildWith});
+  final ShareTarget? Function(String company)? customer;   // only for a customer's own document
+  const SheetButtons({super.key, required this.fileName, this.build, this.buildWith, this.customer});
   @override ConsumerState<SheetButtons> createState() => _SheetButtonsState();
 }
 
@@ -120,8 +122,25 @@ class _SheetButtonsState extends ConsumerState<SheetButtons> {
     }
   }
 
+  Future<void> _share() async {
+    setState(() => _busy = true);
+    var company = 'Agency';
+    var profile = <String, dynamic>{};
+    try { profile = await ref.read(agencyProvider.future); company = '${profile['displayName'] ?? profile['legalName'] ?? company}'; } catch (_) {/* the file still goes */}
+    final to = widget.customer!(company);
+    if (to != null && mounted) {
+      await shareToCustomer(context, ref.read(documentShareProvider), () => widget.buildWith != null ? widget.buildWith!(profile) : widget.build!(company), widget.fileName, to);
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
   @override
-  Widget build(BuildContext context) => Row(children: [
+  Widget build(BuildContext context) => widget.customer == null ? _buttons() : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _buttons(), const SizedBox(height: 8),
+        FilledButton.icon(key: const Key('sheet-whatsapp'), style: FilledButton.styleFrom(minimumSize: const Size(0, 46)), onPressed: _busy ? null : _share, icon: const Icon(Icons.send_outlined), label: const Text('Share on WhatsApp')),
+      ]);
+
+  Widget _buttons() => Row(children: [
         Expanded(child: OutlinedButton.icon(key: const Key('sheet-view'), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)), onPressed: _busy ? null : () => _go(false), icon: const Icon(Icons.visibility_outlined), label: const Text('View sheet'))),
         const SizedBox(width: 10),
         Expanded(child: OutlinedButton.icon(key: const Key('sheet-download'), style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)), onPressed: _busy ? null : () => _go(true), icon: const Icon(Icons.download_outlined), label: const Text('Download'))),

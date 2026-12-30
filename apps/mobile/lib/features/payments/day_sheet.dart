@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'pay_rules.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
@@ -76,6 +77,7 @@ class _DaySheetState extends ConsumerState<DaySheet> {
               Text('All shops (${shops.length})', style: const TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 8), _figures(t, big: true),
               if (_modes(t).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_modes(t), style: const TextStyle(fontWeight: FontWeight.w700))),
+              if (extraOf(t).isNotEmpty) PayNote(extraOf(t)),
             ]), key: const Key('sheet-total')),
             if (shops.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No bills or money on this day.'))),
             for (final x in shops) _box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -83,6 +85,7 @@ class _DaySheetState extends ConsumerState<DaySheet> {
               if (x['invoiceNumbers'] != null) Text('${x['invoiceNumbers']}', style: const TextStyle(fontSize: 11.5, color: InaivoColors.inkMuted)),
               const SizedBox(height: 6), _figures(x),
               if (_modes(x).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_modes(x), style: const TextStyle(fontSize: 12.5))),
+              if (extraOf(x).isNotEmpty) PayNote(extraOf(x)),
             ])),
             if (notSent.isNotEmpty) ...[
               Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 8), child: Text('Bills not sent on a vehicle (${notSent.length})', style: const TextStyle(fontWeight: FontWeight.w800, color: InaivoColors.brick))),

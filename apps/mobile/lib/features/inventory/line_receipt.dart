@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../share/document_share.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -169,7 +171,8 @@ class _ReceiptPreviewState extends State<ReceiptPreviewScreen> {
     try {
       final r = widget.receipt, bytes = await buildReceiptPdf(r, widthMm: _width), name = '${r.number}.pdf';
       if (share) {
-        await Printing.sharePdf(bytes: bytes, filename: name);
+        if (!mounted) return;
+        await shareToCustomer(context, ProviderScope.containerOf(context).read(documentShareProvider), () async => bytes, name, ShareTarget(phone: r.phone, kind: 'bill', company: r.agency));
       } else {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: name, format: PdfPageFormat(_width * PdfPageFormat.mm, 297 * PdfPageFormat.mm, marginAll: 0), usePrinterSettings: false);
       }

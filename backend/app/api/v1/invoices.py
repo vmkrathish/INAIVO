@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import require
+from app.api.deps import require, require_any
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.ratelimit import rate_limit
@@ -12,6 +12,7 @@ from app.schemas.common import to_camel_dict
 from app.schemas.invoices import InvoiceCancelIn, InvoiceDraftCreate, InvoiceDraftSave, InvoicePaymentIn, InvoiceShareIn
 from app.security.principal import Principal
 from app.services import invoices as svc
+from app.services import payments as payment_svc
 from app.storage.supabase import SupabaseStorage, get_storage
 
 router = APIRouter(tags=["invoices"])
@@ -98,6 +99,11 @@ def reissue(invoice_id: UUID, key: str | None = _KEY, principal: Principal = Dep
 @router.post("/invoices/{invoice_id}/payments", status_code=201)
 def record_payment(invoice_id: UUID, body: InvoicePaymentIn, key: str | None = _KEY, principal: Principal = Depends(require("invoice:manage")), db: Session = Depends(get_db)):
     return out(svc.record_payment(db, principal, invoice_id, body, key))
+
+
+@router.get("/invoices/{invoice_id}/payable")
+def payable(invoice_id: UUID, principal: Principal = Depends(require_any("invoice:manage", "payment:collect")), db: Session = Depends(get_db)):
+    return out(payment_svc.payable(db, principal, invoice_id))
 
 
 @router.get("/invoices/{invoice_id}/pdf")

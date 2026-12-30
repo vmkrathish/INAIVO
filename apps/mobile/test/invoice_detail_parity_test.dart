@@ -33,7 +33,19 @@ void main() {
     size(t, 1280, 1400);
     await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': live()}))); await t.pumpAndSettle();
     await t.tap(find.text('Record payment').first); await t.pumpAndSettle();
-    expect(find.textContaining('This invoice still due: ₹900.00. Anything more settles the shop'), findsOneWidget);
+    expect(find.textContaining('This invoice still due: ₹900.00.'), findsOneWidget);
+  });
+  testWidgets('Record payment: UPI is changed to everything owed; cash may be more and says where it goes', (t) async {
+    size(t, 1280, 1400);
+    final server = Server({'/invoices/i1': live(), '/invoices/i1/payable': {'thisDue': '900.00', 'olderDue': '100.00', 'awaitingOffice': '0.00', 'payable': '1000.00'}});
+    await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, server)); await t.pumpAndSettle();
+    await t.tap(find.text('Record payment').first); await t.pumpAndSettle();
+    final amount = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first;
+    await t.enterText(amount, '1200'); await t.pumpAndSettle();
+    expect(find.text('₹300.00 extra: old bills ₹100.00 · shop wallet ₹200.00'), findsOneWidget);
+    await t.tap(find.byKey(const Key('pay-UPI'))); await t.pumpAndSettle();
+    expect(t.widget<TextField>(amount).controller!.text, '1000.00');
+    expect(find.textContaining('UPI cannot be more than ₹1,000.00'), findsOneWidget);
   });
   testWidgets('Record payment: a UPI payment needs a trimmed 6-40 character reference; cash keeps it optional', (t) async {
     size(t, 1280, 1400);

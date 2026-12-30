@@ -107,7 +107,7 @@ class _ProductStockSheetState extends ConsumerState<_ProductStockSheet> {
       if (snap.hasError) return ErrorPanel(snap.error!);
       if (!snap.hasData) return const LoadingPanel();
       final all = [...rows(snap.data!['godown']), ...rows(snap.data!['vehicles'])];
-      return SimpleTable(headers: const ['Location', 'Physical stock', 'Reserved', 'Damaged', 'Available'], numeric: const {1, 2, 3, 4}, data: [for (final r in all) [locationLabel(r['location']), describeQty(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), piecesText(n(r['reservedPieces'])), piecesText(n(r['damagedPieces'])), describeQty(n(r['availablePieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))]]);
+      return SimpleTable(headers: const ['Location', 'Physical stock', 'Reserved', 'Damaged', 'Available'], numeric: const {1, 2, 3, 4}, data: [for (final r in all) [locationLabel(r['location']), describeQty(n(r['totalPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), describeQty(n(r['reservedPieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase'])), piecesText(n(r['damagedPieces'])), describeQty(n(r['availablePieces']), r['piecesPerCase'] == null ? null : n(r['piecesPerCase']))]]);
     }),
     if (widget.canEdit) ...[
       const SizedBox(height: 14),

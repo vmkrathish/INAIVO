@@ -15,15 +15,20 @@ Future<void> open(WidgetTester t, Server server) async {
 }
 
 void main() {
-  testWidgets('payment must be chosen; an amount above the bill becomes the balance; delivery then payment are sent', (t) async {
+  testWidgets('payment must be chosen; UPI above the bill becomes the balance, cash may be more; delivery then payment are sent', (t) async {
     final server = Server(deliveryRoutes());
     await open(t, server);
     await t.tap(find.byKey(const Key('delivery-save'))); await t.pumpAndSettle();
     expect(find.text('Choose how the shop is paying.'), findsOneWidget);
     expect(server.posts('/fulfil'), isEmpty);
+    await t.tap(find.byKey(const Key('pay-UPI'))); await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('pay-amount')), '550.01'); await t.pumpAndSettle();
+    expect(t.widget<TextField>(find.byKey(const Key('pay-amount'))).controller!.text, '550.00');
+    expect(find.textContaining('UPI cannot be more than ₹550.00'), findsOneWidget);
     await t.tap(find.byKey(const Key('pay-CASH'))); await t.pumpAndSettle();
     await t.enterText(find.byKey(const Key('pay-amount')), '900'); await t.pumpAndSettle();
-    expect(t.widget<TextField>(find.byKey(const Key('pay-amount'))).controller!.text, '550');
+    expect(t.widget<TextField>(find.byKey(const Key('pay-amount'))).controller!.text, '900');
+    expect(find.text('₹350.00 extra: shop wallet ₹350.00'), findsOneWidget);
     await t.enterText(find.byKey(const Key('pay-amount')), '200'); await t.pumpAndSettle();
     expect(find.textContaining('stays on credit'), findsOneWidget);
     await t.tap(find.byKey(const Key('delivery-save'))); await t.pumpAndSettle();

@@ -82,7 +82,7 @@ def test_partial_and_multiple_payments_settle_an_invoice(client, world, agency, 
         assert pay(client, world, i, amt).status_code == 201
     assert paid(i) == D("400.50") and get(client, world, i).json()["displayStatus"] == "PARTIALLY_PAID"
     assert pay(client, world, i, "509.50").status_code == 201 and get(client, world, i).json()["displayStatus"] == "PAID"
-    assert pay(client, world, i, "1").status_code == 409                 # nothing left to pay
+    assert pay(client, world, i, "1", "UPI").status_code == 409          # nothing left to pay: UPI cannot go over, cash may (wallet)
 
 
 # ------------------------------------------------------------- pending never reduces what is owed ----------------------------------------------------------------
@@ -222,7 +222,7 @@ def test_concurrent_payments_cannot_overpay(client, world, agency, drinks):
 
     def go():
         with app_conn(user_id=world.office, role="OFFICE_STAFF", commit=True) as c:
-            return run(c, "select payment_record(:i, 600, 'CASH', null, null, false)", i=i)[0][0]
+            return run(c, "select payment_record(:i, 600, 'UPI', null, null, false)", i=i)[0][0]
     out, errs = _threads([go, go])
     assert sum(e is None for e in errs) == 1 and sum(e is not None for e in errs) == 1, (out, errs)
     assert paid(i) == D("600") and owed(world.cust1) == D("310")

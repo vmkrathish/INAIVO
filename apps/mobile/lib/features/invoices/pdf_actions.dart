@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../share/document_share.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import '../../widgets/app_zoom.dart';
 /// What the app does with an invoice PDF. Every route starts from the same server-rendered file (GET /invoices/{id}/pdf), so preview, download and print
 /// are always the same A4 document. Nothing is stored: the bytes live in memory only. Tests replace this with a recording fake.
 abstract class PdfActions {
+  ShareTarget? customer;   // set by a screen showing a customer's own document, used by the next [view]
   Future<Uint8List> fetch(Api api, String invoiceId, {bool download = false}) async => Uint8List.fromList(await api.bytes('/invoices/$invoiceId/pdf', query: {'download': download ? 'true' : null}));
   Future<void> view(BuildContext context, Uint8List bytes, String fileName);
   Future<void> print(Uint8List bytes, String fileName);
@@ -18,7 +20,11 @@ abstract class PdfActions {
 
 class PrintingPdfActions extends PdfActions {
   @override
-  Future<void> view(BuildContext context, Uint8List bytes, String fileName) => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => PdfViewerPage(bytes: bytes, fileName: fileName)));
+  Future<void> view(BuildContext context, Uint8List bytes, String fileName) {
+    final to = customer;
+    customer = null;
+    return Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => PdfViewerPage(bytes: bytes, fileName: fileName, customer: to)));
+  }
   /// The server's A4 page is handed to the system print service untouched: no margins are added and the page is not re-laid out.
   @override
   Future<void> print(Uint8List bytes, String fileName) async { await Printing.layoutPdf(onLayout: (_) async => bytes, name: fileName, format: PdfPageFormat.a4, usePrinterSettings: false); }
@@ -34,7 +40,8 @@ String invoiceFileName(String? number) => 'Invoice-${(number ?? 'draft').replace
 /// pinch or double-tap to zoom, drag to move, and the toolbar has zoom in / out / fit. The page keeps its A4 proportions at every zoom; print and share use the original PDF bytes.
 class PdfViewerPage extends StatefulWidget {
   final Uint8List bytes; final String fileName;
-  const PdfViewerPage({super.key, required this.bytes, required this.fileName});
+  final ShareTarget? customer;
+  const PdfViewerPage({super.key, required this.bytes, required this.fileName, this.customer});
   @override
   State<PdfViewerPage> createState() => _PdfViewerPageState();
 }
@@ -75,7 +82,9 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
       IconButton(key: const Key('pdf-zoom-in'), tooltip: 'Zoom in', icon: const Icon(Icons.zoom_in), onPressed: () => _zoomTo(_scale * 1.4)),
       IconButton(key: const Key('pdf-fit'), tooltip: 'Fit to page', icon: const Icon(Icons.fit_screen), onPressed: () => _zoomTo(1)),
       IconButton(key: const Key('pdf-print'), tooltip: 'Print', icon: const Icon(Icons.print), onPressed: () => Printing.layoutPdf(onLayout: (_) async => widget.bytes, name: widget.fileName, format: PdfPageFormat.a4, usePrinterSettings: false)),
-      IconButton(key: const Key('pdf-share'), tooltip: 'Share or save', icon: const Icon(Icons.ios_share), onPressed: () => Printing.sharePdf(bytes: widget.bytes, filename: widget.fileName)),
+      IconButton(key: const Key('pdf-share'), tooltip: 'Share or save', icon: const Icon(Icons.ios_share), onPressed: () => widget.customer == null
+          ? Printing.sharePdf(bytes: widget.bytes, filename: widget.fileName)
+          : shareToCustomer(context, ProviderScope.containerOf(context).read(documentShareProvider), () async => widget.bytes, widget.fileName, widget.customer!)),
     ]),
     body: FutureBuilder<List<Uint8List>>(future: _pages, builder: (context, snap) {
       if (snap.hasError) return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('The PDF could not be shown: ${snap.error}')));

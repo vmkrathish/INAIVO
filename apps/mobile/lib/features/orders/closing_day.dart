@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../payments/pay_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -102,6 +103,8 @@ List<pw.Widget> _vehicleSection(VehicleClosing v) {
       ], [.5, 2.4, 1.6, 1.2, .8, 1.4], textColumns: 3, size: 8.5),
       pw.SizedBox(height: 4),
       pw.Text('CASH TO COUNT: ${money(money_['cash'])}      UPI: ${money(money_['upi'])}', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+      if (taken.any((x) => extraOf(x).isNotEmpty))
+        pw.Text('Paid over the bill - ${[for (final x in taken) if (extraOf(x).isNotEmpty) '${s(x['shopName'])}: ${extraOf(x)}'].join(';  ')}', style: const pw.TextStyle(fontSize: 8)),
     ],
     pw.SizedBox(height: 6),
     reportBoxes([
