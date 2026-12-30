@@ -26,11 +26,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .x-brand-name { font-weight: 600; font-size: 18px; letter-spacing: .08em; color: #fff; line-height: 1.1; }
 .x-brand-sub { font-size: 11px; color: #9dbb9f; margin-top: 3px; }
 .x-nav { flex: 1; overflow-y: auto; padding: 0 0 16px; scrollbar-width: thin; scrollbar-color: #2c5a3a transparent; }
-.x-nav-title { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; color: #78a07e; padding: 16px 22px 6px; }
-.x-nav-item { display: flex; align-items: center; gap: 11px; padding: 8px 12px; margin: 1px 10px; border-radius: 8px; color: #d3e3d3; font-size: 14px; position: relative; }
+.x-nav-title { display: flex; align-items: center; gap: 10px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--nav, #78a07e); padding: 18px 22px 8px; }
+.x-nav-title::after { content: ""; flex: 1; height: 1px; background: var(--nav, #78a07e); opacity: .22; }
+.x-nav-ic { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--nav); background: color-mix(in srgb, var(--nav) 15%, transparent); }
+.x-nav-item.active .x-nav-ic { background: var(--nav); color: #12291a; }
+.x-nav-item { display: flex; align-items: center; gap: 12px; padding: 7px 10px; margin: 1px 10px; border-radius: 10px; color: #d3e3d3; font-size: 14px; position: relative; }
 .x-nav-item:hover { background: rgba(255,255,255,.07); text-decoration: none; color: #fff; }
-.x-nav-item.active { background: rgba(140,198,63,.17); color: #fff; font-weight: 500; }
-.x-nav-item.active::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--lime); }
+.x-nav-item.active { background: color-mix(in srgb, var(--nav) 20%, transparent); color: #fff; font-weight: 700; }
+.x-nav-item.active::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--nav, var(--lime)); }
 .x-nav-item svg { flex: none; width: 18px; height: 18px; opacity: .9; }
 .x-nav-item.soon { opacity: .5; cursor: default; } .x-nav-item.soon:hover { background: none; color: #d3e3d3; }
 .x-pill { margin-left: auto; font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 7px; border-radius: 99px; background: rgba(255,255,255,.1); color: #b5cdb7; }

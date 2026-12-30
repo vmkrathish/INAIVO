@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,27 +19,31 @@ import { forgetDevice } from "../../lib/web-push.ts";
 import { NotificationBell } from "./NotificationBell.tsx";
 
 interface Item { to?: string; paused?: boolean; label: string; icon: string; perm?: string; anyOf?: string[]; hideFor?: string[]; badge?: "approvals" | "custreq" | "pwreset" }
-const NAV: { title: string; items: Item[] }[] = [
-  { title: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
-  { title: "Catalogue", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "tag", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN", "CUSTOMER"] },
-    { to: "/manufacturers", label: "Manufacturers", icon: "factory", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
-  { title: "People", items: [{ to: "/users", label: "Users", icon: "users", perm: "user:create:staff" },
-    // Administrators reach every account type through Users. Office staff and salesmen cannot open Users (it needs user:create:staff), so they keep the Customers page they already had.
-    { to: "/customers", label: "Customers", icon: "store", perm: "user:read:customer" }] },
-  { title: "Business Operations", items: [
+// Grouped by the job being done; each group has its own soft colour and every entry its own icon. Keep in step with the mobile menu (app_shell.dart).
+const NAV: { title: string; color: string; items: Item[] }[] = [
+  { title: "Home", color: "#b7e07a", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }] },
+  { title: "Orders & Bills", color: "#86d9a6", items: [
     // Create Bill is ONE screen for every role that can order: it submits an ORDER (POST /orders). Staff can also start an order for a shop from Invoices > New order (/invoices/new) instead.
-    { to: "/create-bill", label: "Create Bill", icon: "plus", perm: "order:create" },
+    { to: "/create-bill", label: "Create Bill", icon: "billplus", perm: "order:create" },
     // The customer's own storefront: a separate screen and nav entry (customers never see Create Bill). It submits the same kind of order, for the signed-in customer only.
-    { to: "/shop", label: "Shop", icon: "cart", perm: "order:place" },
-    { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" }, { to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] },
-    { to: "/deliveries", label: "Deliveries", icon: "truck", perm: "delivery:read" }, PAYMENTS_PAUSED ? { label: "Payments", icon: "wallet", perm: "payment:read", paused: true } : { to: "/payments", label: "Payments", icon: "wallet", perm: "payment:read" },
-    { to: "/returns", label: "Returns", icon: "undo", anyOf: ["return:read", "return:inspect"] }, { to: "/closing", label: "Daily Closing", icon: "warehouse", perm: "closing:read" },
-    { to: "/customer-requests", label: "Customer Requests", icon: "users", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }] },
-  { title: "Inventory", items: [{ to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
-    { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "truck", perm: "inventory:read" }, { to: "/dispatches", label: "Route Dispatches", icon: "truck", perm: "dispatch:read" }, { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" },
-    { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "trend", perm: "inventory:read" },
-    { to: "/my-stock", label: "My Stock", icon: "warehouse", perm: "stock:mine" }] },
-  { title: "Administration", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/discount-requests", label: "Discount Requests", icon: "tag", perm: "discount:approve" }, { to: "/password-reset-requests", label: "Password Reset Requests", icon: "shield", perm: "user:reset-password", badge: "pwreset" }, { to: "/agency", label: "Agency Profile", icon: "building", perm: "agency:write" }, { to: "/my-profile", label: "My Profile", icon: "user" }, { to: "/settings", label: "Settings", icon: "sliders", perm: "settings:read" }] },
+    { to: "/shop", label: "Shop", icon: "store", perm: "order:place" },
+    { to: "/orders", label: "Orders", icon: "cart", perm: "order:read" }, { to: "/invoices", label: "Invoices", icon: "file", perm: "invoice:read" },
+    { to: "/returns", label: "Returns", icon: "undo", anyOf: ["return:read", "return:inspect"] }] },
+  { title: "Money", color: "#f4cf77", items: [
+    PAYMENTS_PAUSED ? { label: "Payments", icon: "wallet", perm: "payment:read", paused: true } : { to: "/payments", label: "Payments", icon: "wallet", perm: "payment:read" },
+    { to: "/closing", label: "Daily Closing", icon: "calendar", perm: "closing:read" }] },
+  { title: "Delivery", color: "#8ec7f4", items: [{ to: "/routes", label: "Routes", icon: "map", anyOf: ["route:read", "route:manage"] }, { to: "/dispatches", label: "Route Dispatches", icon: "send", perm: "dispatch:read" },
+    { to: "/inventory/vehicles", label: "Vehicles & Loading", icon: "van", perm: "inventory:read" }, { to: "/deliveries", label: "Deliveries", icon: "truck", perm: "delivery:read" }] },
+  { title: "Stock", color: "#f0ac85", items: [{ to: "/my-stock", label: "My Stock", icon: "bag", perm: "stock:mine" }, { to: "/inventory/stock", label: "Godown Stock", icon: "warehouse", perm: "inventory:read" }, { to: "/inventory/inwards", label: "Stock Inward", icon: "inbox", perm: "inventory:read" },
+    { to: "/inventory/movements", label: "Stock Movements", icon: "repeat", perm: "inventory:read" }, { to: "/inventory/adjustments", label: "Damage & Adjustments", icon: "alert", perm: "inventory:read" }, { to: "/inventory/reports", label: "Stock Reports", icon: "pie", perm: "inventory:read" }] },
+  { title: "Products", color: "#c5b3f5", items: [{ to: "/products", label: "Products", icon: "package" }, { to: "/categories", label: "Categories", icon: "shapes", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/brands", label: "Brands", icon: "award", hideFor: ["SALESMAN", "CUSTOMER"] },
+    { to: "/manufacturers", label: "Manufacturers", icon: "factory", hideFor: ["SALESMAN", "CUSTOMER"] }, { to: "/pricing", label: "Pricing", icon: "rupee", perm: "product:write" }] },
+  { title: "People", color: "#f3afc8", items: [
+    // Administrators reach every account type through Users. Office staff and salesmen cannot open Users (it needs user:create:staff), so they keep the Customers page they already had.
+    { to: "/customers", label: "Customers", icon: "contact", perm: "user:read:customer" }, { to: "/users", label: "Users", icon: "users", perm: "user:create:staff" },
+    { to: "/customer-requests", label: "Customer Requests", icon: "userplus", anyOf: ["request:customer:create", "request:review"], badge: "custreq" }] },
+  { title: "Action Needed", color: "#f59e94", items: [{ to: "/approvals", label: "Approvals", icon: "check", perm: "product:write", badge: "approvals" }, { to: "/discount-requests", label: "Discount Requests", icon: "percent", perm: "discount:approve" }, { to: "/password-reset-requests", label: "Password Reset Requests", icon: "shield", perm: "user:reset-password", badge: "pwreset" }] },
+  { title: "Help & Account", color: "#c3d3c7", items: [{ to: "/agency", label: "Agency Profile", icon: "building", perm: "agency:write" }, { to: "/my-profile", label: "My Profile", icon: "user" }, { to: "/settings", label: "Settings", icon: "sliders", perm: "settings:read" }] },
 ];
 const TITLES: [string, string][] = [["/shop", "Shop"], ["/discount-requests", "Discount Requests"], ["/settings", "Settings"], ["/deliveries", "Deliveries"], ["/dispatches/new", "Route dispatch"], ["/dispatches", "Route dispatches"], ["/invoices/new", "New order"], ["/create-bill", "Create Bill"], ["/sales/new", "Create bill"], ["/routes", "Routes"], ["/invoices", "Invoices"], ["/customer-requests", "Customer requests"], ["/master-products", "Product master"], ["/shop", "Shop"], ["/orders", "Orders"], ["/returns", "Returns"], ["/closing", "Daily closing"], ["/products/new", "Add product"], ["/products", "Products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/manufacturers", "Manufacturers"], ["/pricing", "Pricing"],
   ["/users/new", "Create user"], ["/users", "Users"], ["/office-staff", "Office staff"], ["/salesmen", "Salesmen"], ["/customers", "Customers"], ["/inventory/stock", "Godown stock"], ["/inventory/inwards", "Stock inward"], ["/inventory/vehicles", "Vehicles & loading"], ["/inventory/movements", "Stock movements"], ["/inventory/adjustments", "Damage & adjustments"], ["/inventory/reports", "Stock reports"], ["/my-stock", "My stock"], ["/approvals", "Approvals"], ["/password-reset-requests", "Password reset requests"], ["/agency", "Agency profile"], ["/my-profile", "My profile"], ["/change-password", "Change password"]];
@@ -95,11 +99,11 @@ export function Layout() {
             const items = g.items.filter(i => (!i.perm || user.permissions.includes(i.perm)) && (!i.anyOf || i.anyOf.some(p => user.permissions.includes(p))) && !i.hideFor?.includes(user.role));
             if (!items.length) return null;
             return (
-              <div key={g.title}>
+              <div key={g.title} style={{ "--nav": g.color } as CSSProperties}>
                 <div className="x-nav-title">{g.title}</div>
                 {items.map(i => i.to
-                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive && !(i.to === "/invoices" && loc.pathname === "/invoices/new") ? " active" : ""}`}><Icon name={i.icon} />{i.to === "/orders" && user.role === "CUSTOMER" ? "My Orders" : i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
-                  : <div key={i.label} className="x-nav-item soon" title={i.paused ? `${i.label} is paused` : "Under development"} aria-disabled="true"><Icon name={i.icon} />{i.label}<span className="x-pill">{i.paused ? "Paused" : "Soon"}</span></div>)}
+                  ? <NavLink key={i.label} to={i.to} end={i.to === "/"} className={({ isActive }) => `x-nav-item${isActive && !(i.to === "/invoices" && loc.pathname === "/invoices/new") ? " active" : ""}`}><span className="x-nav-ic"><Icon name={i.icon} /></span>{i.to === "/orders" && user.role === "CUSTOMER" ? "My Orders" : i.label}{i.badge && badge(i.badge) > 0 && <span className="x-count">{badge(i.badge)}</span>}</NavLink>
+                  : <div key={i.label} className="x-nav-item soon" title={i.paused ? `${i.label} is paused` : "Under development"} aria-disabled="true"><span className="x-nav-ic"><Icon name={i.icon} /></span>{i.label}<span className="x-pill">{i.paused ? "Paused" : "Soon"}</span></div>)}
               </div>
             );
           })}

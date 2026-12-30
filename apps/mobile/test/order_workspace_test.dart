@@ -94,8 +94,8 @@ void main() {
     expect(find.text('My Orders'), findsWidgets);
   });
 
-  test('navigation: Create Bill is the first Business Operations entry for staff and salesmen; customers get Shop and My Orders and never Create Bill', () {
-    final ops = navGroups.firstWhere((g) => g.title == 'Business Operations').items;
+  test('navigation: Create Bill is the first Orders & Bills entry for staff and salesmen; customers get Shop and My Orders and never Create Bill', () {
+    final ops = navGroups.firstWhere((g) => g.title == 'Orders & Bills').items;
     expect(ops.first.label, 'Create Bill');
     expect(ops[1].label, 'Shop');
     expect(ops.first.visibleTo(customerUser), isFalse);

@@ -29,7 +29,7 @@ void main() {
   });
 
   test('the nav entry follows the same rule and is hidden without the permission', () {
-    List<String> items(AuthUser u) => [for (final i in navGroups.firstWhere((g) => g.title == 'Business Operations').items) if (i.visibleTo(u)) i.label];
+    List<String> items(AuthUser u) => [for (final i in navGroups.firstWhere((g) => g.title == 'Orders & Bills').items) if (i.visibleTo(u)) i.label];
     for (final u in [adminUser, officeUser, salesUser]) {
       expect(items(u), contains('Create Bill'), reason: u.role);
       expect(items(_without(u, 'order:create')), isNot(contains('Create Bill')), reason: '${u.role} without order:create');

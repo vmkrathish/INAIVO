@@ -257,7 +257,7 @@ describe("navigation and the Orders screen", () => {
       expect(names.some(n => /^Shop/.test(n)), role).toBe(false);   // staff have Create Bill, not Shop
       if (role !== "ADMIN") expect(names.some(n => /Customer Requests/.test(n)), role).toBe(true);
     }
-    // Create Bill is the FIRST entry of Business Operations for the staff roles; a customer never sees it and gets a Shop and My Orders instead.
+    // Create Bill is the FIRST entry of Orders & Bills for the staff roles; a customer never sees it and gets a Shop and My Orders instead.
     for (const role of ["ADMIN", "OFFICE_STAFF", "SALESMAN"] as const) { const names = side(role, PERMS[role]); expect(names[names.findIndex(n => n.startsWith("Create Bill")) - 1], role).not.toMatch(/Orders/); expect(names.indexOf("Create Bill"), role).toBeGreaterThan(names.findIndex(n => /Customers|Dashboard|Products/.test(n))); }
     const c = side("CUSTOMER", CUSTOMER);
     expect(c.some(n => n.startsWith("Create Bill"))).toBe(false);
