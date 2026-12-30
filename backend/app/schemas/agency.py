@@ -231,6 +231,12 @@ class AgencyCardOut(CamelModel):
     locality: str | None = None
     city: str | None = None
     postal_code: str | None = None
+    district: str | None = None
+    state: str | None = None
+    fssai_number: str | None = None
+    bank_name: str | None = None
+    bank_account_number: str | None = None
+    bank_ifsc: str | None = None
     logo_file_id: UUID | None = None
 
 

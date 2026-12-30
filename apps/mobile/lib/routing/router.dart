@@ -17,6 +17,7 @@ import '../features/admin/password_resets_screen.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/admin/agency_screen.dart';
+import '../features/admin/agency_card_screen.dart';
 import '../features/routes/routes_screen.dart';
 import '../features/admin/my_profile_screen.dart';
 import '../features/admin/approvals_screen.dart';
@@ -121,7 +122,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/discount-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['discount:approve'], child: DiscountRequestsScreen()))),
           GoRoute(path: '/approvals', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['product:write'], child: ApprovalsScreen()))),
           GoRoute(path: '/password-reset-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:reset-password'], child: PasswordResetsScreen()))),
-          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['agency:write'], child: AgencyScreen()))),
+          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['agency:read'], child: _AgencyByRole()))),
           GoRoute(path: '/routes', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['route:read', 'route:manage'], child: RoutesScreen()))),
           GoRoute(path: '/my-profile', pageBuilder: (_, s) => _page(s, const MyProfileScreen())),
           GoRoute(path: '/change-password', pageBuilder: (_, s) => _page(s, const ChangePasswordScreen())),
@@ -195,4 +196,11 @@ class _SessionListenable extends ChangeNotifier {
   _SessionListenable(Ref ref) { _sub = ref.listen(sessionProvider, (_, __) => notifyListeners()); }
   late final ProviderSubscription<SessionState> _sub;
   @override void dispose() { _sub.close(); super.dispose(); }
+}
+
+/// The administrator edits the agency profile; everyone else sees the read-only agency card.
+class _AgencyByRole extends ConsumerWidget {
+  const _AgencyByRole();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(authUserProvider)?.can('agency:write') ?? false ? const AgencyScreen() : const AgencyCardScreen();
 }

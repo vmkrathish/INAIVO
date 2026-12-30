@@ -55,12 +55,12 @@ void main() {
     });
   }
 
-  testWidgets('staff can still open the Agency Profile from the name; salesman and customer cannot', (t) async {
+  testWidgets('every role can open the agency screen from the name', (t) async {
     size(t, 900, 900);
     await t.pumpWidget(shellHost(adminUser, withLogo)); await t.pumpAndSettle();
     await t.tap(find.text('SRS Agency').first); await t.pumpAndSettle(); expect(find.text('AGENCY PAGE'), findsOneWidget);
     await t.pumpWidget(const SizedBox()); await t.pumpWidget(shellHost(salesUser, withLogo)); await t.pumpAndSettle();
-    await t.tap(find.text('SRS Agency').first); await t.pumpAndSettle(); expect(find.text('AGENCY PAGE'), findsNothing);
+    await t.tap(find.text('SRS Agency').first); await t.pumpAndSettle(); expect(find.text('AGENCY PAGE'), findsOneWidget);
   });
 
   for (final e in roles.entries) {

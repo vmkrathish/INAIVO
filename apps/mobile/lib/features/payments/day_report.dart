@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'pay_rules.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../../data/api_client.dart';
@@ -95,6 +96,9 @@ Future<Uint8List> buildDayReport(Json sheet, {required String agency, DateTime? 
     else reportTable(heads, body, widths, textColumns: 3, size: 6.8, total: [
       '', 'TOTAL (${shops.length} ${shops.length == 1 ? 'shop' : 'shops'})', '', amount(t.bill), amount(paidOnBills), amount(t.billDue),
       amount(t.previous), '', amount(t.cash), amount(t.upi), if (bank) amount(t.other), amount(t.received), balanceText(t.net)]),
+    if (shops.any((x) => extraOf(x).isNotEmpty)) pw.Padding(padding: const pw.EdgeInsets.only(top: 3),
+      child: pw.Text('Paid over the bill - ${[for (var n = 0; n < shops.length; n++) if (extraOf(shops[n]).isNotEmpty) '${n + 1}. ${shops[n]['shopName']}: ${extraOf(shops[n])}'].join(';  ')}',
+          style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold))),
     pw.SizedBox(height: 8),
     reportBoxes([
       reportBox('COLLECTION TODAY', [('Cash', rupees(t.cash), false), ('UPI', rupees(t.upi), false), if (bank) ('Bank', rupees(t.other), false), ('Total collection', rupees(t.received), true),

@@ -97,7 +97,7 @@ def test_invoice_create_issue_and_office_payment_still_work_and_balances_are_rig
     assert get(client, world, a).json()["displayStatus"] == "PARTIALLY_PAID"
     assert owed(world.cust2) == base2                                                # no effect on the other customer
     assert pay(client, world, a, "510").status_code == 201 and owed(world.cust1) == D("0")
-    assert pay(client, world, a, "1").status_code == 409                             # nothing left to pay
+    assert pay(client, world, a, "1", method="UPI").status_code == 409                             # nothing left to pay
     assert get(client, world, b).status_code == 200
 
 

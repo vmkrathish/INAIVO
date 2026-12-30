@@ -28,10 +28,10 @@ def test_everyone_can_still_read_the_agency_identity_but_only_the_administrator_
         assert not (CONFIG_KEYS & set(r.json())), (who, CONFIG_KEYS & set(r.json()))                    # no invoice / tax configuration leaves the server
 
 
-def test_a_salesman_gets_the_address_and_phone_for_the_printed_receipt_a_customer_does_not(client, world):
+def test_every_role_gets_the_agency_contact_details_shown_on_the_agency_card(client, world):
     assert client.put(f"{API}/agency/profile", headers=H(client, world, "admin"), json=PROFILE).status_code == 200
     admin = client.get(f"{API}/agency/profile", headers=H(client, world, "admin")).json()
     seller = client.get(f"{API}/agency/profile", headers=H(client, world, "salesman")).json()
     assert seller["phone"] == admin["phone"] and seller["addressLine1"] == admin["addressLine1"]
     shop = client.get(f"{API}/agency/profile", headers=H(client, world, "cust_user1")).json()
-    assert not shop.get("phone") and not shop.get("addressLine1")
+    assert shop["phone"] == admin["phone"] and shop["addressBlock"] and shop["gstin"] == admin["gstin"] and "bankAccountNumber" in shop

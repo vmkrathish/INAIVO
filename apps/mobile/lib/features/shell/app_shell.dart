@@ -233,7 +233,6 @@ class _Header extends ConsumerWidget {
     final name = (agency?['displayName'] as String?)?.trim().isNotEmpty == true ? agency!['displayName'] as String : 'Your agency';
     final insets = EdgeInsets.only(top: mq.padding.top, left: showMenu ? mq.padding.left : 0, right: mq.padding.right);
 
-    final canOpenProfile = !(user?.role == 'SALESMAN' || user?.role == 'CUSTOMER');   // only staff can open the Agency Profile; others just see the branding
     final logoId = agency?['logoFileId'] != null ? '${agency!['logoFileId']}' : null;
     final agencyChip = Container(
       constraints: BoxConstraints(maxWidth: phone ? (w < 360 ? 92 : w < 400 ? 124 : 160) : 280), decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(99)),
@@ -245,7 +244,7 @@ class _Header extends ConsumerWidget {
               ? Container(key: const ValueKey('header-logo'), width: 30, height: 30, clipBehavior: Clip.antiAlias, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: StoredImage(viewable: false, fileId: logoId, name: name, size: 30, round: true))
               : CircleAvatar(radius: 15, backgroundColor: InaivoColors.forest, child: Text(initialsOf(name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)))))),
         Flexible(child: InkWell(
-          borderRadius: BorderRadius.circular(99), onTap: canOpenProfile ? () => context.go('/agency') : null,
+          borderRadius: BorderRadius.circular(99), onTap: () => context.go('/agency'),   // the administrator edits it, everyone else reads it
           child: Padding(padding: const EdgeInsets.fromLTRB(0, 4, 12, 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: InaivoColors.forest)),
             if (!phone) Text((agency?['ownerName'] as String?)?.trim().isNotEmpty == true ? 'Owner: ${agency!['ownerName']}' : 'Agency', key: const ValueKey('header-agency-sub'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: InaivoColors.inkMuted)),   // hidden on a phone, as on the web

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../data/auth_repository.dart';
+import '../share/document_share.dart';
 import '../payments/payment_rules.dart';
+import '../payments/pay_rules.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -94,6 +97,11 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
     try {
       final actions = ref.read(pdfActionsProvider), bytes = await actions.fetch(ref.read(apiProvider), widget.id, download: mode == 'download'), name = invoiceFileName(inv['invoiceNumber'] as String?);
       if (!mounted) return;
+      final buyer = (inv['buyer'] as Map?) ?? const {}, agency = (inv['agency'] as Map?) ?? const {};
+      final to = ref.read(authUserProvider)?.role == 'CUSTOMER' || inv['status'] == 'DRAFT' || inv['displayStatus'] == 'CANCELLED' ? null
+          : ShareTarget(phone: '${buyer['phone'] ?? ''}', kind: 'invoice', company: '${agency['displayName'] ?? agency['display_name'] ?? agency['legalName'] ?? agency['legal_name'] ?? 'Agency'}');
+      if (mode == 'whatsapp') { if (to != null) await shareToCustomer(context, ref.read(documentShareProvider), () async => bytes, name, to); return; }
+      actions.customer = to;
       if (mode == 'download') { final where = await actions.save(bytes, name); if (mounted && where != null) notify(context, 'Saved $name'); }
       else if (mode == 'print') { await actions.print(bytes, name); }
       else { await actions.view(context, bytes, name); }
@@ -145,7 +153,8 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               actionButton('Print', () => _pdf(inv, 'print'), icon: Icons.print_outlined, busy: _busy == 'print'),
               actionButton('Download PDF', () => _pdf(inv, 'download'), icon: Icons.download_outlined, busy: _busy == 'download'),
               actionButton(draft ? 'Preview PDF' : 'Open PDF', () => _pdf(inv, 'view'), icon: Icons.visibility_outlined, busy: _busy == 'view'),
-              if (shareOk && live) actionButton('Share', () => showDialog<void>(context: context, builder: (_) => _ShareDialog(id: widget.id, number: s(inv['invoiceNumber'], ''), manage: manage)), icon: Icons.share_outlined),
+              if (live && ref.read(authUserProvider)?.role != 'CUSTOMER') actionButton('Share on WhatsApp', () => _pdf(inv, 'whatsapp'), icon: Icons.send_outlined, primary: true, busy: _busy == 'whatsapp'),
+              if (shareOk && live) actionButton(ref.read(authUserProvider)?.role == 'CUSTOMER' ? 'Share' : 'Share link', () => showDialog<void>(context: context, builder: (_) => _ShareDialog(id: widget.id, number: s(inv['invoiceNumber'], ''), manage: manage)), icon: Icons.share_outlined),
               if (manage && cancelled) actionButton('Re-issue as new draft', () => _reissue(), icon: Icons.undo, busy: _busy == 'reissue'),
               if (canCancel) actionButton(draft ? 'Discard draft' : 'Cancel invoice', () => _cancel(draft), icon: Icons.block, danger: true, busy: _busy == 'cancel'),
             ]),
@@ -316,6 +325,13 @@ class _PaymentDialog extends ConsumerStatefulWidget {
 }
 class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
   late final _amount = TextEditingController(text: widget.outstanding ?? ''), _ref = TextEditingController(); String _method = 'CASH'; bool _busy = false;
+  Payable? _payable; String? _capped;
+  @override void initState() {
+    super.initState();
+    _payable = widget.outstanding == null ? null : Payable(thisDue: toPaise(widget.outstanding));
+    fetchPayable(ref.read(apiProvider), widget.id).then((p) { if (mounted && p != null) setState(() { _payable = p; _capped = capNonCash(_amount, _method, p); }); });
+  }
+  void _check() => _capped = capNonCash(_amount, _method, _payable);
   @override void dispose() { _amount.dispose(); _ref.dispose(); super.dispose(); }
   bool get _amountOk => RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(_amount.text.trim()) && (double.tryParse(_amount.text.trim()) ?? 0) > 0;
   bool get _needsRef => _method == 'UPI' && (ref.watch(paymentRulesProvider).value ?? defaultPaymentRules).upiReference;
@@ -323,13 +339,15 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
   final _key = newKey();   // one key per dialog: a retry never records the payment twice
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Record payment'), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, children: [
-    TextField(controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(() {}),
-      decoration: deco('Amount received', prefix: '₹ ', help: widget.outstanding == null ? null : 'This invoice still due: ${rs(widget.outstanding)}. Anything more settles the shop’s older unpaid invoices, oldest first.').copyWith(errorText: _amount.text.isNotEmpty && !_amountOk ? 'Enter an amount with at most 2 decimals' : null)),
+    TextField(controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(_check),
+      decoration: deco('Amount received', prefix: '₹ ', help: widget.outstanding == null ? null : 'This invoice still due: ${rs(widget.outstanding)}.${(_payable?.older ?? 0) > 0 ? ' Older bills: ${rs(plainAmount(_payable!.older))}.' : ''}').copyWith(errorText: _amount.text.isNotEmpty && !_amountOk ? 'Enter an amount with at most 2 decimals' : null)),
+    if (_capped != null) PayNote(_capped!, warn: true)
+    else if (extraNote(toPaise(_amount.text), _payable) != null) PayNote(extraNote(toPaise(_amount.text), _payable)!),
     const SizedBox(height: 12),
     const Align(alignment: Alignment.centerLeft, child: Text('Paid by', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: InaivoColors.inkMuted))),
     const SizedBox(height: 6),
     Row(children: [for (final (value, label, icon) in const [('CASH', 'Cash', Icons.payments_outlined), ('UPI', 'UPI', Icons.qr_code_2), ('OTHER', 'Other', Icons.more_horiz)]) Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3),
-      child: InkWell(key: Key('pay-$value'), borderRadius: BorderRadius.circular(12), onTap: () => setState(() => _method = value),
+      child: InkWell(key: Key('pay-$value'), borderRadius: BorderRadius.circular(12), onTap: () => setState(() { _method = value; _check(); }),
         child: Container(padding: const EdgeInsets.symmetric(vertical: 12), decoration: BoxDecoration(color: _method == value ? const Color(0xFFEDF4E8) : Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: _method == value ? InaivoColors.forest : InaivoColors.line, width: _method == value ? 2 : 1)),
           child: Column(children: [Icon(icon, color: _method == value ? InaivoColors.forest : InaivoColors.inkMuted), const SizedBox(height: 4), Text(label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: _method == value ? InaivoColors.forest : InaivoColors.ink))]))))),
     ]),

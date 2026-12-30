@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/step_run.dart';
 import '../common/common.dart';
 import '../inventory/vehicle_sheets.dart';
 import '../common/qty.dart';
@@ -12,6 +13,7 @@ import '../inventory/line_sale.dart';
 import '../inventory/stock_screens.dart' show decide;
 import 'closing_day.dart';
 import '../payments/confirm_money.dart';
+import '../payments/pay_rules.dart';
 
 /// Daily closing: the end-of-day count of each vehicle, in plain words with large targets. The server owns every figure.
 ///
@@ -197,6 +199,8 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
         const Text('Cash to count', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
         Text(rs(money_['cash']), key: const Key('cash-total'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 28, color: InaivoColors.forest)),
         if (open) const Text('Count it by hand. Accepting the count marks this cash as received.', style: TextStyle(fontSize: 12.5, color: InaivoColors.inkMuted)),
+        for (final x in rows(money_['payments']).where((x) => x['method'] != 'UPI' && extraOf(x).isNotEmpty))
+          Text('${s(x['shopName'])}: ${extraOf(x)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: InaivoColors.forest)),
         if (upi.isNotEmpty) ...[
           const Divider(),
           Text('UPI · ${rs(money_['upi'])}', style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -204,6 +208,7 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${s(x['shopName'])} · ${rs(x['amount'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
               Text([s(x['invoiceNumber'], 'Line sale'), if (x['reference'] != null) 'ID ${x['reference']}'].join(' · '), style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+              if (extraOf(x).isNotEmpty) Text(extraOf(x), style: const TextStyle(fontSize: 12, color: InaivoColors.forest)),
             ])),
             const SizedBox(width: 8),
             if (x['status'] == 'CONFIRMED') const Text('Acknowledged ✓', style: TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w700, fontSize: 12.5))
@@ -242,13 +247,14 @@ class _ClosingDialogState extends ConsumerState<_ClosingDialog> {
   Widget _steps(Object? stage) {
     final at = stage == 'CLOSED' ? 3 : stage == 'AWAITING_ADMIN' ? 2 : 1;
     const names = ['Counted', 'Office check', 'Admin approval'];
-    return Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(children: [
+    return Padding(padding: const EdgeInsets.only(bottom: 12), child: StepRun(reached: at, builder: (run) => Row(children: [
       for (var k = 0; k < 3; k++) Expanded(child: Column(children: [
-        Container(height: 5, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(color: k < at ? InaivoColors.forest : InaivoColors.line, borderRadius: BorderRadius.circular(3))),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: ClipRRect(borderRadius: BorderRadius.circular(3), child: SizedBox(height: 5, width: double.infinity, child: ColoredBox(color: InaivoColors.line,
+          child: Align(alignment: Alignment.centerLeft, child: FractionallySizedBox(widthFactor: (run - k).clamp(0.0, 1.0), heightFactor: 1, child: const ColoredBox(color: InaivoColors.forest))))))),
         const SizedBox(height: 4),
         Text(names[k], textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: k < at ? InaivoColors.forest : InaivoColors.inkMuted)),
       ])),
-    ]));
+    ])));
   }
 
   Future<void> _decide(bool approve) async {

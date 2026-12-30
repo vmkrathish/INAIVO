@@ -8,6 +8,7 @@ import '../common/common.dart';
 import '../inventory/stock_card.dart' show StockProductImage;
 import '../invoices/pdf_actions.dart';
 import '../payments/payment_rules.dart';
+import '../payments/pay_rules.dart';
 import '../payments/payment_screens.dart' show validUpiRef;
 
 /// How the shop pays for this delivery. CREDIT records no money: the bill stays due.
@@ -30,12 +31,15 @@ class _RecordDeliveryState extends ConsumerState<RecordDeliveryPage> {
   String? get _invoiceId => (widget.order['invoice'] as Map?)?['id'] as String?;
   late Future<Json>? _invoice = _loadInvoice();
   int _due = 0;
+  Payable? _payable;
+  Payable get _take => _payable ?? Payable(thisDue: _due);
 
   int _left(Json i) => n(i['preparedPieces'] ?? i['quantityPieces']) - n(i['fulfilledPieces']);   // delivery follows the prepared quantity once the order is prepared
   late final List<Json> _todo = rows(widget.order['items']).where((i) => _left(i) > 0).toList();
 
   Future<Json>? _loadInvoice() => _invoiceId == null ? null : ref.read(apiProvider).map('/invoices/$_invoiceId').then((inv) {
     if (mounted) setState(() => _due = _paise(inv['outstanding']));
+    fetchPayable(ref.read(apiProvider), _invoiceId!).then((p) { if (mounted && p != null) setState(() { _payable = p; _capped = capNonCash(_amount, _method, p); }); });
     return inv;
   });
 
@@ -47,17 +51,15 @@ class _RecordDeliveryState extends ConsumerState<RecordDeliveryPage> {
 
   void _pick(String m) => setState(() {
     _method = m; _error = null; _capped = null;
-    if (m != 'CREDIT' && _amount.text.isEmpty) _amount.text = _amountText(_due);
+    if (m != 'CREDIT') {
+      if (_amount.text.isEmpty) _amount.text = _amountText(_due);
+      _capped = capNonCash(_amount, m, _take);
+    }
   });
 
-  /// More than the balance is replaced by the balance.
+  /// UPI never takes more than is owed; cash may (no change), and the extra is explained under the box.
   void _typed(String v) => setState(() {
-    _error = null; _capped = null;
-    if (_paise(v) > _due) {
-      final t = _amountText(_due);
-      _amount.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
-      _capped = 'Changed to the bill balance, ${money(t)}.';
-    }
+    _error = null; _capped = capNonCash(_amount, _method, _take);
   });
 
   Future<void> _preview(Json inv) async {
@@ -119,7 +121,9 @@ class _RecordDeliveryState extends ConsumerState<RecordDeliveryPage> {
       if (_paying) ...[
         const SizedBox(height: 12),
         TextField(key: const Key('pay-amount'), controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: _typed,
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))], style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17), decoration: deco('Amount received', prefix: '₹ ', help: _capped)),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))], style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17), decoration: deco('Amount received', prefix: '₹ ')),
+        if (_capped != null) PayNote(_capped!, warn: true)
+        else if (extraNote(_paise(_amount.text), _take) != null) PayNote(extraNote(_paise(_amount.text), _take)!),
         if (_method != 'CASH') ...[const SizedBox(height: 10), TextField(key: const Key('pay-ref'), controller: _ref, maxLength: 40, decoration: deco(_method == 'UPI' ? 'UPI reference' : 'Reference (optional)').copyWith(counterText: ''))],
       ],
       if (_method != null) Container(margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: rest > 0 ? const Color(0xFFFFF4E0) : const Color(0xFFEDF4E8), borderRadius: BorderRadius.circular(10)),

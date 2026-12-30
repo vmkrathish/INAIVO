@@ -257,6 +257,7 @@ def get_closing(db: Session, closing_id: UUID) -> dict:
     cash, upi = total("CASH"), total("UPI")
     for r in paid:
         r["amount"] = f"{r['amount']:.2f}"
+        r["extra_older"], r["extra_wallet"] = f"{r['extra_older'] or 0:.2f}", f"{r['extra_wallet'] or 0:.2f}"
     return {**_state(dict(head)), "items": items, "money": {"cash": cash, "upi": upi, "payments": paid}}
 
 
@@ -279,11 +280,12 @@ def _day_money(db: Session, closing_id: UUID) -> list[dict]:
     if db.execute(text("select to_regclass('public.line_sales') is not null")).scalar_one():
         line = """ or p.id in (select s.payment_id from line_sales s where s.vehicle_id = c.vehicle_id and (s.created_at at time zone 'Asia/Kolkata')::date = c.closing_date and s.cancelled_at is null)"""
     return [dict(r) for r in db.execute(text(f"""
-        select p.id, cu.shop_name, i.invoice_number, p.payment_method::text as method, p.amount, p.status, p.transaction_reference as reference, p.submitted_at is not null as submitted
+        select p.id, cu.shop_name, i.invoice_number, p.payment_method::text as method, p.amount, p.status, p.transaction_reference as reference, p.submitted_at is not null as submitted,
+               x.older as extra_older, x.wallet as extra_wallet
         from vehicle_closings c
         join payments p on p.status in ('PENDING', 'CONFIRMED') and p.payment_method::text <> 'RETURN_CREDIT' and (p.received_at at time zone 'Asia/Kolkata')::date = c.closing_date
                        and (p.received_by = c.salesman_id{line})
-        join customers cu on cu.id = p.customer_id left join invoices i on i.id = p.context_invoice_id
+        join customers cu on cu.id = p.customer_id left join invoices i on i.id = p.context_invoice_id left join lateral payment_extra(p.id) x on true
         where c.id = :i order by p.received_at, p.id"""), {"i": closing_id}).mappings()]
 
 

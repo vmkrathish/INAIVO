@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'payment_rules.dart';
+import 'pay_rules.dart';
 import 'collector_day.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -253,16 +254,32 @@ class _CollectionDialogState extends ConsumerState<CollectionDialog> {
   PaymentRules get _rules => ref.watch(paymentRulesProvider).value ?? defaultPaymentRules;
   bool get _upiOk => !(_rules.upiReference && _method == 'UPI') || validUpiRef(_ref.text);
   final _key = newKey(); String _method = 'CASH'; bool _busy = false;   // one key per dialog: a retry never records a second collection
+  Payable? _payable; String? _capped;
+  @override void initState() {
+    super.initState();
+    _payable = widget.outstanding == null ? null : Payable(thisDue: toPaise(widget.outstanding));
+    fetchPayable(ref.read(apiProvider), widget.invoiceId).then((p) {
+      if (!mounted || p == null) return;
+      setState(() {
+        _payable = p;
+        if (_amount.text.isEmpty && p.total > 0) _amount.text = plainAmount(p.thisDue < p.total ? p.thisDue : p.total);
+        _check();
+      });
+    });
+  }
+  void _check() => _capped = capNonCash(_amount, _method, _payable);
   @override void dispose() { _amount.dispose(); _ref.dispose(); super.dispose(); }
   bool get _amountOk => RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(_amount.text.trim()) && (double.tryParse(_amount.text.trim()) ?? 0) > 0;
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Record collection'), scrollable: true, content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
     Text(_rules.officeVerifies ? 'This stays pending and does not change the balance until the office verifies it.' : 'This reduces the balance at once.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
     const SizedBox(height: 12),
-    TextField(key: const Key('collect-amount'), controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(() {}),
+    TextField(key: const Key('collect-amount'), controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => setState(_check),
       decoration: deco('Amount collected', prefix: '₹ ').copyWith(errorText: _amount.text.isNotEmpty && !_amountOk ? 'Enter an amount with at most 2 decimals' : null)),
+    if (_capped != null) PayNote(_capped!, warn: true)
+    else if (extraNote(toPaise(_amount.text), _payable) != null) PayNote(extraNote(toPaise(_amount.text), _payable)!),
     const SizedBox(height: 12),
-    DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: const [DropdownMenuItem(value: 'CASH', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI'))], onChanged: (v) => setState(() => _method = v ?? 'CASH')),
+    DropdownButtonFormField<String>(initialValue: _method, decoration: deco('Method'), items: const [DropdownMenuItem(value: 'CASH', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI'))], onChanged: (v) => setState(() { _method = v ?? 'CASH'; _check(); })),
     if (_method == 'UPI' && _rules.upiReference) ...[const SizedBox(height: 12), TextField(key: const Key('upiref'), controller: _ref, maxLength: 40, onChanged: (_) => setState(() {}), decoration: deco('UPI transaction ID', help: '6 to 40 letters or digits'))],
   ]), actions: [
     TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Close')),
@@ -310,7 +327,7 @@ class _DailyMoneyState extends ConsumerState<DailyMoneyReport> {
         for (final person in rows(r['collectors'])) Padding(padding: const EdgeInsets.only(top: 12), child: SectionCard(title: '${s(person['name'])} · ${money((person['totals'] as Map)['total'])}', subtitle: _sum(person['totals'] as Map),
           child: Column(children: [for (final x in rows(person['payments'])) ListTile(contentPadding: EdgeInsets.zero, dense: true,
             title: Text('${s(x['shopName'])} · ${money(x['amount'])}'),
-            subtitle: Text('${methodLabel['${x['method']}'] ?? x['method']}${x['reference'] == null ? '' : ' · ID ${x['reference']}'} · ${s(x['invoiceNumber'], '')} · ${x['status'] == 'PENDING' ? 'Not checked yet' : 'Confirmed'}'))]))),
+            subtitle: Text('${methodLabel['${x['method']}'] ?? x['method']}${x['reference'] == null ? '' : ' · ID ${x['reference']}'} · ${s(x['invoiceNumber'], '')} · ${x['status'] == 'PENDING' ? 'Not checked yet' : 'Confirmed'}${extraOf(x).isEmpty ? '' : '\n${extraOf(x)}'}'))]))),
         if (rows(r['collectors']).isEmpty) const Padding(padding: EdgeInsets.only(top: 24), child: Center(child: Text('No money recorded on this day.'))),
       ]);
     }));

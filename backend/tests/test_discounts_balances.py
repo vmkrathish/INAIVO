@@ -158,8 +158,8 @@ def issued(client, world, lines, **kw):
     return d["id"]
 
 
-def pay(client, world, iid, amount, who="office"):
-    return client.post(f"{API}/invoices/{iid}/payments", headers=H(client, world, who), json={"amount": str(amount), "method": "CASH"})
+def pay(client, world, iid, amount, who="office", method="CASH"):
+    return client.post(f"{API}/invoices/{iid}/payments", headers=H(client, world, who), json={"amount": str(amount), "method": method})
 
 
 def test_previous_balance_is_carried_forward_separately_and_never_double_counted(client, world, agency, drinks):
@@ -185,10 +185,10 @@ def test_partial_payments_reduce_what_is_owed_and_settle_in_full(client, world, 
     assert pay(client, world, a, "200").status_code == 201                        # several payments settle one invoice
     j = get(client, world, a).json()
     assert j["displayStatus"] == "PARTIALLY_PAID" and D(str(j["outstanding"])) == D("410") and len(j["payments"]) == 2
-    assert pay(client, world, a, "410.01").status_code == 409                     # more than owed is refused
+    assert pay(client, world, a, "410.01", method="UPI").status_code == 409                     # more than owed is refused
     assert pay(client, world, a, "410").status_code == 201
     assert get(client, world, a).json()["displayStatus"] == "PAID"
-    assert pay(client, world, a, "1").status_code == 409                          # nothing left to pay: no duplicate settlement
+    assert pay(client, world, a, "1", method="UPI").status_code == 409                          # nothing left to pay: no duplicate settlement
 
 
 def test_payment_example_from_the_brief(client, world, agency, drinks):
@@ -214,7 +214,7 @@ def test_a_payment_beyond_this_invoice_settles_older_invoices_oldest_first(clien
     assert D(str(get(client, world, a).json()["outstanding"])) == D("820") and get(client, world, a).json()["displayStatus"] == "PARTIALLY_PAID"
     rows = osql("select count(*), sum(allocated_amount) from payment_allocations where invoice_id in (:a, :b)", a=a, b=b)[0]
     assert rows[0] == 2 and rows[1] == D("1000.00")
-    assert pay(client, world, b, "820.01").status_code == 409                       # cannot pay more than the customer owes in total
+    assert pay(client, world, b, "820.01", method="UPI").status_code == 409                       # cannot pay more than the customer owes in total
     assert pay(client, world, b, "820").status_code == 201
     assert get(client, world, a).json()["displayStatus"] == "PAID"
 

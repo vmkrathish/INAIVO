@@ -34,7 +34,7 @@ def test_extra_money_pays_older_bills_first_and_the_rest_becomes_credit(client, 
 
 def test_credit_is_taken_from_the_next_bill(client, world, mine, agency):
     cust = mine["cust_a"]; total = total_of(mine["A"]["id"])
-    d = complete(client, world, "salesman", mine["dA"], str(total + 5), "UPI", "UPI1234567890").json()
+    d = complete(client, world, "salesman", mine["dA"], str(total + 5), "CASH").json()
     verify(client, world, d["collection"]["payments"][0]["id"])
     product = osql("select product_id from invoice_items it join invoices i on i.current_version_id = it.invoice_version_id where i.id = :i limit 1", i=mine["A"]["id"])[0][0]
     nxt = bill(client, world, cust, [L(str(product), cases=1)])

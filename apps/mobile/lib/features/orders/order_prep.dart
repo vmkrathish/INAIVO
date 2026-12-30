@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/step_run.dart';
 import '../common/common.dart';
 import 'discount_input.dart';
 
@@ -216,18 +217,25 @@ class OrderProgress extends StatelessWidget {
         ('Delivered', arrived, arrived && done.isNotEmpty ? dateText(done.last['createdAt'], time: true) : st == 'PARTIALLY_DELIVERED' ? 'Part delivered' : null, false)],
     ];
     // A vertical timeline: a green ticked box for each step reached, an empty box for the ones still to come.
-    return Padding(key: const Key('order-progress'), padding: const EdgeInsets.only(top: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (var i = 0; i < steps.length; i++) _step(steps[i].$1, steps[i].$2, steps[i].$3, steps[i].$4, last: i == steps.length - 1, nextOn: i + 1 < steps.length && steps[i + 1].$2),
-    ]));
+    // the ticks travel from "Submitted" to where the order is now
+    final reached = steps.lastIndexWhere((x) => x.$2) + 1;
+    return Padding(key: const Key('order-progress'), padding: const EdgeInsets.only(top: 14), child: StepRun(reached: reached, builder: (at) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (var i = 0; i < steps.length; i++) _step(steps[i].$1, steps[i].$2, steps[i].$3, steps[i].$4, last: i == steps.length - 1,
+          lit: steps[i].$2 && StepRun.stepLit(i, at), fill: i + 1 < steps.length && steps[i + 1].$2 ? StepRun.linkFill(i, at) : 0),
+    ])));
   }
 
-  Widget _step(String label, bool on, String? detail, bool bad, {required bool last, required bool nextOn}) {
+  Widget _step(String label, bool on, String? detail, bool bad, {required bool last, required bool lit, required double fill}) {
     final colour = bad ? InaivoColors.brick : InaivoColors.forest;
     return IntrinsicHeight(key: Key('step-$label-${on ? 'done' : 'todo'}'), child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SizedBox(width: 28, child: Column(children: [
-        Container(width: 26, height: 26, decoration: BoxDecoration(color: on ? colour : Colors.white, borderRadius: BorderRadius.circular(7), border: Border.all(color: on ? colour : InaivoColors.line, width: 2)),
-          child: on ? Icon(bad ? Icons.close : Icons.check, size: 17, color: Colors.white) : null),
-        if (!last) Expanded(child: Container(width: 3, margin: const EdgeInsets.symmetric(vertical: 2), color: nextOn ? colour : InaivoColors.line)),
+        AnimatedContainer(duration: const Duration(milliseconds: 160), width: 26, height: 26,
+          decoration: BoxDecoration(color: lit ? colour : Colors.white, borderRadius: BorderRadius.circular(7), border: Border.all(color: lit ? colour : InaivoColors.line, width: 2)),
+          child: AnimatedScale(scale: lit ? 1 : 0, duration: const Duration(milliseconds: 260), curve: Curves.easeOutBack,
+            child: on ? Icon(bad ? Icons.close : Icons.check, size: 17, color: Colors.white) : null)),
+        if (!last) Expanded(child: Container(width: 3, margin: const EdgeInsets.symmetric(vertical: 2), color: InaivoColors.line,
+          child: Stack(children: [Positioned(top: 0, left: 0, right: 0, bottom: 0, child: Align(alignment: Alignment.topCenter,
+            child: FractionallySizedBox(heightFactor: fill, widthFactor: 1, child: ColoredBox(color: colour))))]))),
       ])),
       const SizedBox(width: 12),
       Expanded(child: Padding(padding: EdgeInsets.only(top: 3, bottom: last ? 0 : 16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../data/auth_repository.dart';
+import '../share/document_share.dart';
 import '../common/location_name.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -142,8 +144,12 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
         ])),
         if (manage && o['lockedAt'] != null && st != 'CANCELLED') ...[const SizedBox(height: 16), ApprovedOrderCard(key: ValueKey('approved-${o['id']}-${inv?['id']}'), order: o, onChanged: _refresh)],
         const SizedBox(height: 16),
-        SectionCard(title: 'Items', icon: Icons.inventory_2_outlined, accent: InaivoColors.forest, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final i in items) _ItemRow(item: i, prepared: prepared, released: o['deliveryProgress'] is Map)])),
-        if (deliveredLines(o).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Delivery bill', subtitle: 'Products handed over, with date and who recorded it.', icon: Icons.receipt_long_outlined, accent: const Color(0xFF3C5A78), child: SheetButtons(fileName: 'Delivery-${o['orderNumber']}.pdf', buildWith: (agency) => buildDeliveryBill(o, agency: agency)))],
+        SectionCard(title: 'Items', icon: Icons.inventory_2_outlined, accent: InaivoColors.forest, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final i in items) _ItemRow(item: i, prepared: prepared, released: o['deliveryProgress'] is Map,
+            events: manage ? [for (final e in rows(o['reservationEvents'])) if (e['productName'] == i['productName']) e] : const [])])),
+        if (deliveredLines(o).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Delivery bill', subtitle: 'Products handed over, with date and who recorded it.', icon: Icons.receipt_long_outlined, accent: const Color(0xFF3C5A78), child: SheetButtons(fileName: 'Delivery-${o['orderNumber']}.pdf',
+            customer: !const {'ADMIN', 'OFFICE_STAFF'}.contains(ref.read(authUserProvider)?.role) ? null :   // the order view gives the shop's number to the office only
+            (company) => ShareTarget(phone: o['customerPhone'] as String?, kind: 'delivery bill', company: company), buildWith: (agency) async => buildDeliveryBill(o, agency: agency,
+            bill: inv != null && canDo(ref, 'invoice:read') ? await ref.read(apiProvider).map('/invoices/${inv['id']}') : null)))],
         if (!manage && canDo(ref, 'order:create')) RepAmounts(order: o),
         if (prep) PreparationCard(key: ValueKey('${o['id']}:${o['billingRev']}:${o['preparationStatus']}:${o['discountConfirmed']}:${inv?['id']}'), order: o, onChanged: _refresh) else BillSummary(order: o),
         if (manage && rows(o['editHistory']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Edit history', subtitle: 'Changes made before approval. Removed lines are kept here.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -156,24 +162,18 @@ class _OrderDetailState extends ConsumerState<OrderDetailScreen> {
           for (final (x, f) in rows(o['fulfilments']).indexed) _HistoryRow(first: x == 0, tag: const Tag('Delivered', InaivoColors.forest, icon: Icons.check),
             title: 'From ${s(f['sourceLocation'], titleCase(f['sourceType'] as String?))}', note: '${dateText(f['createdAt'], time: true)} · ${s(f['createdByName'])}'),
         ]))],
-        if (manage && rows(o['reservationEvents']).isNotEmpty) ...[const SizedBox(height: 16), SectionCard(title: 'Stock kept for this order', icon: Icons.warehouse_outlined, accent: const Color(0xFFB45309), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (final (x, e) in rows(o['reservationEvents']).indexed) _HistoryRow(first: x == 0,
-            tag: e['event'] == 'RESERVED' ? const Tag('Kept', Color(0xFFB45309), icon: Icons.lock_outline) : e['event'] == 'RELEASED' ? const Tag('Released', Color(0xFF3C5A78), icon: Icons.lock_open_outlined) : const Tag('Delivered', InaivoColors.forest, icon: Icons.check),
-            title: s(e['productName']), trailing: describeQty(n(e['pieces']), (items.where((i) => i['productName'] == e['productName']).firstOrNull?['casePieces'] as num?)?.toInt()), note: '${dateText(e['createdAt'], time: true)} · ${s(e['createdByName'])}'),
-        ]))],
       ]));
   });
 }
 
 /// One line of an order's history: what happened (coloured), to what, when and by whom, with the quantity on the right.
 class _HistoryRow extends StatelessWidget {
-  final bool first; final Widget tag; final String title, note; final String? trailing;
-  const _HistoryRow({required this.first, required this.tag, required this.title, required this.note, this.trailing});
+  final bool first; final Widget tag; final String title, note;
+  const _HistoryRow({required this.first, required this.tag, required this.title, required this.note});
   @override
   Widget build(BuildContext context) => Container(padding: const EdgeInsets.symmetric(vertical: 9), decoration: BoxDecoration(border: first ? null : const Border(top: BorderSide(color: InaivoColors.line))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
     SizedBox(width: 104, child: Align(alignment: Alignment.topLeft, child: tag)), const SizedBox(width: 8),
     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)), Text(note, style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted))])),
-    if (trailing != null) Padding(padding: const EdgeInsets.only(left: 8), child: Text(trailing!, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))),
   ]));
 }
 
@@ -202,7 +202,17 @@ class _OrderCard extends StatelessWidget {
 /// One ordered product on the order page: quantities in cases, then the amount.
 class _ItemRow extends StatelessWidget {
   final Json item; final bool prepared, released;
-  const _ItemRow({required this.item, required this.prepared, required this.released});
+  /// When stock was kept, released or delivered for this line (staff only), oldest first.
+  final List<Json> events;
+  const _ItemRow({required this.item, required this.prepared, required this.released, this.events = const []});
+
+  Widget _event(Json e, int? per) {
+    final (label, icon, color) = switch (e['event']) { 'RESERVED' => ('Kept', Icons.lock_outline, const Color(0xFFB45309)), 'RELEASED' => ('Released', Icons.lock_open_outlined, const Color(0xFF3C5A78)), _ => ('Delivered', Icons.check, InaivoColors.forest) };
+    return Padding(key: ValueKey('event-${e['id']}'), padding: const EdgeInsets.only(top: 3), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Icon(icon, size: 14, color: color), const SizedBox(width: 6),
+      Expanded(child: Text('$label ${describeQty(n(e['pieces']), per)} · ${dateText(e['createdAt'], time: true)} · ${s(e['createdByName'])}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color))),
+    ]));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -216,6 +226,7 @@ class _ItemRow extends StatelessWidget {
           if (prepared) ('Prepared', describeQty(n(i['preparedPieces'] ?? i['quantityPieces']), per), const Color(0xFFB45309)),
           (released ? 'Released' : 'Delivered', describeQty(n(i['fulfilledPieces']), per), n(i['fulfilledPieces']) > 0 ? InaivoColors.forest : InaivoColors.inkMuted),
         ])),
+        if (events.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(12, 5, 12, 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final e in events) _event(e, per)])),
       ]));
   }
 }
