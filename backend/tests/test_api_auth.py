@@ -46,10 +46,29 @@ def test_refresh_tokens_rotate_and_reuse_ends_the_whole_session(client, world):
     s2 = r.json()
     assert s2["refreshToken"] != s1["refreshToken"]
     assert client.get("/api/v1/auth/me", headers=hdr(s1["accessToken"])).status_code == 200  # still valid until it expires
+    s2 = client.post("/api/v1/auth/refresh", json={"refreshToken": s2["refreshToken"]}).json()   # the replacement is used: the old one can never come back
     assert client.post("/api/v1/auth/refresh", json={"refreshToken": s1["refreshToken"]}).status_code == 401  # old token replayed: theft assumed
     assert client.get("/api/v1/auth/me", headers=hdr(s2["accessToken"])).status_code == 401  # the whole family is revoked at once
     assert client.post("/api/v1/auth/refresh", json={"refreshToken": s2["refreshToken"]}).status_code == 401
     assert osql("select count(*) from audit_logs where action = 'auth.refresh_reuse_detected' and entity_id = :u", u=world.admin)[0][0] == 1
+
+
+def test_a_lost_refresh_answer_does_not_sign_anyone_out(client, world):
+    s1 = login(client, world.users["admin"])
+    refresh = lambda t: client.post("/api/v1/auth/refresh", json={"refreshToken": t})
+    lost = refresh(s1["refreshToken"]).json()          # the server rotated, the phone never got this
+    again = refresh(s1["refreshToken"])                # so it asks again with what it has
+    assert again.status_code == 200
+    assert client.get("/api/v1/auth/me", headers=hdr(again.json()["accessToken"])).status_code == 200
+    assert refresh(lost["refreshToken"]).status_code == 401      # the unused replacement was retired
+    assert refresh(again.json()["refreshToken"]).status_code == 200
+
+
+def test_a_lost_answer_is_only_honoured_for_a_week(client, world):
+    s1 = login(client, world.users["admin"])
+    client.post("/api/v1/auth/refresh", json={"refreshToken": s1["refreshToken"]})
+    osql("update refresh_tokens set revoked_at = now() - interval '8 days' where user_id = :u and replaced_by is not null", u=world.admin)
+    assert client.post("/api/v1/auth/refresh", json={"refreshToken": s1["refreshToken"]}).status_code == 401
 
 
 def test_logout_revokes_access_immediately(client, world):

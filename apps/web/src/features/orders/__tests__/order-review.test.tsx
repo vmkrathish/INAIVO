@@ -29,7 +29,7 @@ beforeEach(() => { vi.setConfig({ testTimeout: 20_000 }); order = base(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); useAuth.getState().clear(); });
 
 describe("order review by role", () => {
-  it("staff see Approve and Reject on a submitted order; approving asks for an optional note and posts to confirm", async () => {
+  it("staff see Approve and Reject on a submitted order; approving takes a note and posts to confirm", async () => {
     login("OFFICE_STAFF", STAFF); stub(); page();
     expect(await screen.findByText("ORD-2612-00050")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reject order" })).toBeTruthy();
@@ -39,7 +39,7 @@ describe("order review by role", () => {
     order = base({ status: "CONFIRMED" });
     fireEvent.change(screen.getByLabelText(/Note/), { target: { value: "checked" } });
     await waitFor(() => expect((screen.getAllByRole("button", { name: "Approve order" }).pop() as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByLabelText("Stock check").textContent).toContain("24 pieces ordered, 100 available");
+    expect(screen.getByLabelText("Stock check").textContent).toContain("24 pieces ordered, 100 pieces available");
     fireEvent.click(screen.getAllByRole("button", { name: "Approve order" }).pop()!);
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === `/orders/${U(50)}/confirm`)).toBe(true));
     expect(calls.find(c => c.method === "POST")!.body).toEqual({ note: "checked", discount: { mode: "NONE" } });
@@ -89,9 +89,9 @@ describe("approval with a discount", () => {
     login("OFFICE_STAFF", STAFF); stub(); page();
     fireEvent.click(await screen.findByRole("button", { name: "Approve order" }));
     fireEvent.click(screen.getByRole("button", { name: "Percent (%)" }));
-    fireEvent.change(screen.getByLabelText("Discount percent"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText(/^Discount percentage/), { target: { value: "5" } });
     expect(screen.getByText(/needs the administrator's approval/)).toBeTruthy();
-    expect((await screen.findByTestId("approval-amounts")).textContent).toContain("Payable if approved");
+    expect((await screen.findByTestId("approval-amounts")).textContent).toContain("Final payable if approved");
     await waitFor(() => expect((screen.getAllByRole("button", { name: "Approve order" }).pop() as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getAllByRole("button", { name: "Approve order" }).pop()!);
     await waitFor(() => expect(calls.some(c => c.method === "POST")).toBe(true));
@@ -131,6 +131,15 @@ describe("edit before approval, locked after it", () => {
     expect(screen.getByRole("button", { name: "Cancel and replace" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Edit order/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Change quantities|Start preparation|Confirm discount/ })).toBeNull();
+  });
+
+  it("Record delivery stays disabled until the invoice is issued, with the approved box above the items", async () => {
+    order = base({ status: "CONFIRMED", editable: false, lockedAt: "2026-12-16T06:30:00Z", invoice: null });
+    login("ADMIN", [...STAFF, "invoice:manage"]); stub(); page();
+    const box = await screen.findByText("Approved order");
+    expect((screen.getByRole("button", { name: /Record delivery/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Issue the invoice first to record delivery.")).toBeTruthy();
+    expect(box.compareDocumentPosition(screen.getByText("Items")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("a customer never sees the edit or approved-order controls", async () => {

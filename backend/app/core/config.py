@@ -38,6 +38,7 @@ class Settings(BaseSettings):
 
     # Server-side only. The service-role key is used for Storage signed URLs and never leaves the backend.
     supabase_url: str | None = None
+    fcm_credentials_path: str = "/etc/secrets/firebase-service-account.json"   # push is off while this file is missing
     supabase_service_role_key: SecretStr | None = None
     # Customer dispatch notifications: no SMS / WhatsApp provider is integrated yet. While this is empty, messages are stored as NOT_CONFIGURED and never reported as sent.
     notify_provider: str | None = None
@@ -54,12 +55,16 @@ class Settings(BaseSettings):
     jwt_issuer: str = "inaivo"
     jwt_audience: str = "inaivo-clients"
     access_ttl_minutes: int = 15
-    refresh_ttl_days: int = 30
+    refresh_ttl_days: int = 365
 
 
     cors_origins: str = "http://localhost:5173,http://localhost:5174"  # web app (Vite) and Flutter web (flutter run --web-port 5174)
     # Per-IP request limits (login, refresh, password reset, scheduler token...). ON unless explicitly set to false; it is read once at start-up (create_app).
     rate_limit_enabled: bool = True
+    # A ceiling for everything under /api from one address (a whole office shares one address, so it is generous). Sign-in and reset keep their own much lower limits.
+    api_rate_limit_per_minute: int = 1200
+    busy_wait_seconds: int = 25       # how long a request may queue in a burst before being told to try again
+    max_request_bytes: int = 2_000_000   # no endpoint takes files: pictures go straight to storage through signed links
     # Direct Route Sales (a salesman posts a sale straight from his vehicle, bypassing order approval). OFF by default: the salesman's normal Create Bill submits an ORDER.
     # Switching it on grants the separate permission `sale:direct` to salesmen; it is a deliberate, owner-approved decision, never a default.
     direct_route_sales_enabled: bool = False

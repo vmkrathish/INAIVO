@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import '../design/tag_colors.dart';
 
+const _plain = Tint(Color(0xFFFAF6EC), Color(0xFF3F4A43), Color(0xFF6F9A63));
+
 /// Brand = filled tile with a tag icon; category = outlined pill with a dot. Mirrors the web `BrandTag` / `CategoryTag`
 /// (colours from design/tag_colors.dart, so every screen agrees). Wraps long names instead of overflowing.
 class BrandTag extends StatelessWidget {
   final String name;
-  const BrandTag(this.name, {super.key});
+  /// Product pages keep to the app's cream and green instead of a colour per name.
+  final bool plain;
+  const BrandTag(this.name, {super.key, this.plain = false});
   @override
   Widget build(BuildContext context) {
-    final t = brandTint(name);
+    final t = plain ? _plain : brandTint(name);
     return Semantics(label: 'Brand $name', excludeSemantics: true, child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: t.bg, borderRadius: BorderRadius.circular(6), border: Border.all(color: t.accent.withValues(alpha: .45))),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -20,10 +24,11 @@ class BrandTag extends StatelessWidget {
 
 class CategoryTag extends StatelessWidget {
   final String name;
-  const CategoryTag(this.name, {super.key});
+  final bool plain;
+  const CategoryTag(this.name, {super.key, this.plain = false});
   @override
   Widget build(BuildContext context) {
-    final t = categoryTint(name);
+    final t = plain ? _plain : categoryTint(name);
     return Semantics(label: 'Category $name', excludeSemantics: true, child: Container(
       padding: const EdgeInsets.fromLTRB(7, 2, 9, 2), decoration: BoxDecoration(borderRadius: BorderRadius.circular(99), border: Border.all(color: t.accent, width: 1.5)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [

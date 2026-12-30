@@ -1,3 +1,4 @@
+import { mixedText, mixedSplit, describe } from "../../lib/qty.ts";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CustomerPage, CustomerRequestList, InwardList, MyStock, RequestCounts, SaleList, SalesDashboard, StockList } from "@inaivo/contracts";
@@ -6,7 +7,6 @@ import { useAuth } from "../../lib/auth-store.ts";
 import { useCan } from "../../lib/permissions.ts";
 import { formatDateTime, money } from "../../lib/format.ts";
 import { ErrorState, SkeletonRows } from "../../components/ui.tsx";
-import { NotificationsCard } from "./NotificationsCard.tsx";
 import { RequestBadge } from "../requests/shared.tsx";
 import { DashEmpty, DashHero, DashSection, KpiCard, MetricGroup, RankBars, SplitBar, greeting, type DashAction } from "./dash-kit.tsx";
 
@@ -36,7 +36,6 @@ export function OfficeDashboard() {
       <DashHero kicker="Office desk" title={`${greeting()}, ${first}`} actions={actions}>
         {counts.isLoading ? "Checking what is waiting…" : todo === 0 ? "Nothing is waiting for you right now." : `${todo} ${todo === 1 ? "item is" : "items are"} waiting for the office.`}
       </DashHero>
-      <div className="d-gap"><NotificationsCard /></div>
       <div className="d-groups d-gap">
         <MetricGroup title="Waiting for the office" icon="clock" tone="amber" cols={2}
           footer={c && waitCust + waitInw > 0 ? <SplitBar label="Waiting work by kind" parts={[{ label: "Customer requests", value: waitCust, tone: "purple" }, { label: "Stock inwards", value: waitInw, tone: "teal" }]} /> : undefined}>
@@ -44,8 +43,8 @@ export function OfficeDashboard() {
           <KpiCard label="Stock inwards pending" value={inwards.data?.total ?? "–"} icon="inbox" tone="amber" hot={(inwards.data?.total ?? 0) > 0} to="/inventory/inwards" hint="Waiting to be received" />
         </MetricGroup>
         <MetricGroup title="Inventory" icon="warehouse" tone="blue" cols={3}>
-          <KpiCard label="Godown stock (pieces)" value={s ? s.totalPieces.toLocaleString("en-IN") : "–"} icon="warehouse" tone="blue" to="/inventory/stock"
-            hint={s ? <span className="x-godown-split"><span>Pieces on hand</span><small data-testid="godown-cases">{(s.totalCases ?? 0).toLocaleString("en-IN")} Cases <i title="Counted product by product, each in its own pack size">(mixed packs)</i></small><small data-testid="godown-loose">{(s.totalLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small></span> : undefined} />
+          <KpiCard label="Godown stock" value={s ? <span data-testid="godown-cases">{(s.totalCases ?? 0).toLocaleString("en-IN")} Cases</span> : "–"} icon="warehouse" tone="blue" to="/inventory/stock"
+            hint={s ? <span className="x-godown-split"><small data-testid="godown-loose">+ {(s.totalLoosePieces ?? 0).toLocaleString("en-IN")} Loose Pieces</small><span>{s.totalPieces.toLocaleString("en-IN")} pieces in all</span></span> : undefined} />
           <KpiCard label="Low stock" value={s ? s.low : "–"} icon="alert" tone={(s?.low ?? 0) > 0 ? "amber" : "slate"} hot={(s?.low ?? 0) > 0} to="/inventory/stock" hint="Products running low" />
           <KpiCard label="Finished" value={s ? s.outOfStock : "–"} icon="minus" tone="red" to="/inventory/stock" hint="Products out of stock" />
         </MetricGroup>
@@ -84,22 +83,23 @@ export function SalesmanDashboard() {
   const custs = useQuery({ queryKey: ["requests", "customer", "dash-mine"], queryFn: () => api("/customer-requests?limit=5", {}, CustomerRequestList), ...live });
   const flow = stock.data?.flow ?? [], v = stock.data?.vehicle, d = day.data, k = counts.data;
   const free = flow.reduce((t, f) => t + f.availablePieces, 0), sold = flow.reduce((t, f) => t + f.sold, 0);
+  const freeSplit = mixedSplit(flow.map(f => [f.availablePieces, f.piecesPerCase] as const)), soldSplit = mixedSplit(flow.map(f => [f.sold, f.piecesPerCase] as const));
   const onVehicle = flow.filter(f => f.availablePieces > 0).sort((a, b) => b.availablePieces - a.availablePieces).slice(0, 8);
   const closingDone = !!d?.closing;
   return (
     <>
       <DashHero kicker={v ? `${v.vehicleName} · ${v.registrationNumber}` : "My day"} title={`${greeting()}, ${first}`} actions={[{ to: "/create-bill", icon: "plus", label: "Create bill", primary: true }, { to: "/customer-requests", icon: "store", label: "Customer requests" }]}>
-        {v ? `${free.toLocaleString("en-IN")} pieces are free on your vehicle.` : "No vehicle is assigned to you yet. Ask the office."}
+        {v ? `${mixedText(freeSplit.cases, freeSplit.loose, free)} free on your vehicle.` : "No vehicle is assigned to you yet. Ask the office."}
       </DashHero>
       <div className="d-groups d-gap">
         <MetricGroup title="Today" icon="calendar" tone="green" cols={3}>
           <KpiCard label="Sales today" value={d ? n(d.today.sales) : "–"} icon="cart" tone="green" to="/orders" hint="Field sales you recorded" />
-          <KpiCard label="Pieces sold today" value={d ? n(d.today.pieces) : "–"} icon="package" tone="green" to="/orders" hint="Across today's sales" />
+          <KpiCard label="Sold today" value={d ? mixedText(d.today.cases, d.today.loosePieces, d.today.pieces) : "–"} icon="package" tone="green" to="/orders" hint="Across today's sales" />
           <KpiCard label="Daily closing" value={d ? (closingDone ? "Done" : "Not done") : "–"} icon="check" tone={closingDone ? "green" : "amber"} hot={!!d && !closingDone} to="/closing" hint={d?.closing?.closingNumber ?? "Submit it at the end of the day"} />
         </MetricGroup>
         <MetricGroup title="My vehicle" icon="truck" tone="blue" cols={3}>
-          <KpiCard label="Free on my vehicle (pieces)" value={stock.isLoading ? "–" : free.toLocaleString("en-IN")} icon="truck" tone="blue" to="/my-stock" hint="Available to sell" />
-          <KpiCard label="Sold so far (pieces)" value={stock.isLoading ? "–" : sold.toLocaleString("en-IN")} icon="cart" tone="teal" to="/my-stock" hint="From the stock you loaded" />
+          <KpiCard label="Free on my vehicle" value={stock.isLoading ? "–" : mixedText(freeSplit.cases, freeSplit.loose, free)} icon="truck" tone="blue" to="/my-stock" hint="Available to sell" />
+          <KpiCard label="Sold so far" value={stock.isLoading ? "–" : mixedText(soldSplit.cases, soldSplit.loose, sold)} icon="cart" tone="teal" to="/my-stock" hint="From the stock you loaded" />
           {d && d.pendingLoads > 0 && <KpiCard label="Loads waiting" value={d.pendingLoads} icon="inbox" tone="amber" hot to="/my-stock" hint="Stock the office is sending" />}
         </MetricGroup>
         <MetricGroup title="Pending work" icon="clock" tone="amber" cols={3}>
@@ -108,12 +108,12 @@ export function SalesmanDashboard() {
       </div>
       <div className="x-grid cols-2 d-gap">
         <DashSection title="Stock on my vehicle" sub="Pieces still free to sell, by product">
-          <RankBars tone="blue" unit=" pcs" rows={onVehicle.map(f => ({ label: f.productName, sub: `Loaded ${f.loaded.toLocaleString("en-IN")} · sold ${f.sold.toLocaleString("en-IN")}`, value: f.availablePieces }))}
+          <RankBars tone="blue" unit=" pcs" rows={onVehicle.map(f => ({ label: f.productName, sub: `Loaded ${describe(f.loaded, f.piecesPerCase)} · sold ${describe(f.sold, f.piecesPerCase)}`, value: f.availablePieces, display: describe(f.availablePieces, f.piecesPerCase) }))}
             empty={<DashEmpty icon="truck" title={v ? "Nothing free on your vehicle" : "No vehicle assigned"}>{v ? "Ask the office for a load." : "Ask the office to assign you a vehicle."}</DashEmpty>} />
         </DashSection>
         <DashSection title="My recent sales" sub="Your latest direct route sales" action={<Link to="/orders">See all</Link>}>
           {sales.isLoading ? <SkeletonRows /> : sales.isError ? <ErrorState error={sales.error} onRetry={() => sales.refetch()} /> : (sales.data?.items.length ?? 0) === 0 ? <DashEmpty icon="file" title="No sales yet">Create a bill when a shop wants to buy.</DashEmpty> : (
-            <ul className="d-list">{sales.data!.items.map(b => <li key={b.id}><Link to={`/orders/${b.id}`}><b>{b.orderNumber}</b> · {b.shopName ?? "Shop"}<small>{b.pieces} pieces · {formatDateTime(b.orderDate)}</small></Link></li>)}</ul>)}
+            <ul className="d-list">{sales.data!.items.map(b => <li key={b.id}><Link to={`/orders/${b.id}`}><b>{b.orderNumber}</b> · {b.shopName ?? "Shop"}<small>{mixedText(b.cases, b.loosePieces, b.pieces)} · {formatDateTime(b.orderDate)}</small></Link></li>)}</ul>)}
         </DashSection>
       </div>
       <div className="d-gap"><DashSection title="My customer requests" sub="New shops and corrected locations you asked for" action={<Link to="/customer-requests">See all</Link>}>

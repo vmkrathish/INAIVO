@@ -92,39 +92,22 @@ class StockProductImage extends ConsumerWidget {
   }
 }
 
+/// One of the three boxes of a product card: the count in cases, with any loose pieces under it.
 class _QtyTile extends StatelessWidget {
-  final StockTone tone; final String label; final String primary; final String? loose, total; final Key? tileKey; final bool compact;
-  const _QtyTile({required this.tone, required this.label, required this.primary, this.loose, this.total, this.tileKey, this.compact = false});
-  Widget _fit(String t, TextStyle st) => Align(alignment: Alignment.centerLeft, child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(t, style: st, maxLines: 1)));
-  /// Narrow phones: one full-width row per kind (label on the left, the quantity on the right), so nothing is ever squeezed or clipped.
-  Widget _row() => Container(
-    key: tileKey, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(color: tone.tint, borderRadius: BorderRadius.circular(10), border: Border.all(color: tone.edge)),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-      Icon(tone.icon, size: 16, color: tone.fg), const SizedBox(width: 6),
-      Expanded(flex: 5, child: Text(label, style: TextStyle(color: tone.fg, fontSize: 13, fontWeight: FontWeight.w700))),
-      const SizedBox(width: 8),
-      Expanded(flex: 6, child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Wrap(alignment: WrapAlignment.end, spacing: 6, children: [
-          Text(primary, style: TextStyle(color: tone.fg, fontSize: 17, fontWeight: FontWeight.w800, height: 1.15)),
-          if (loose != null) Text(loose!, style: TextStyle(color: tone.fg, fontSize: 14, fontWeight: FontWeight.w700, height: 1.25)),
-        ]),
-        if (total != null) Text(total!, style: TextStyle(color: tone.fg.withValues(alpha: .75), fontSize: 12, height: 1.2)),
-      ])),
-    ]),
-  );
+  final StockTone tone; final String label; final String primary; final String? loose; final Key? tileKey;
+  const _QtyTile({required this.tone, required this.label, required this.primary, this.loose, this.tileKey});
+  Widget _fit(String t, TextStyle st) => FittedBox(fit: BoxFit.scaleDown, child: Text(t, style: st, maxLines: 1));
   @override
   Widget build(BuildContext context) => Semantics(
-    container: true, label: '$label: $primary${loose != null ? ' $loose' : ''}${total != null ? ', $total' : ''}',
-    child: ExcludeSemantics(child: compact ? _row() : Container(
-      key: tileKey, padding: const EdgeInsets.fromLTRB(9, 8, 8, 8),
+    container: true, label: '$label stock: $primary${loose != null ? ' $loose' : ''}',
+    child: ExcludeSemantics(child: Container(
+      key: tileKey, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
       decoration: BoxDecoration(color: tone.tint, borderRadius: BorderRadius.circular(10), border: Border.all(color: tone.edge)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Icon(tone.icon, size: 14, color: tone.fg), const SizedBox(width: 4), Expanded(child: _fit(label, TextStyle(color: tone.fg, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: .1)))]),
-        const SizedBox(height: 6),
+      child: Column(children: [
+        _fit(label, TextStyle(color: tone.fg, fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
         _fit(primary, TextStyle(color: tone.fg, fontSize: 17, fontWeight: FontWeight.w800, height: 1.15)),
-        if (loose != null) _fit(loose!, TextStyle(color: tone.fg, fontSize: 13, fontWeight: FontWeight.w700, height: 1.25)),
-        if (total != null) Padding(padding: const EdgeInsets.only(top: 2), child: _fit(total!, TextStyle(color: tone.fg.withValues(alpha: .75), fontSize: 11.5, height: 1.2))),
+        if (loose != null) _fit(loose!, TextStyle(color: tone.fg, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.3)),
       ]),
     )),
   );
@@ -137,7 +120,7 @@ class StockProductCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final per = r['piecesPerCase'] == null || n(r['piecesPerCase']) < 1 ? null : n(r['piecesPerCase']);
-    final phys = qtyView(n(r['totalPieces']), per), avail = qtyView(n(r['availablePieces']), per), res = qtyView(n(r['reservedPieces']), null);
+    final phys = qtyView(n(r['totalPieces']), per), avail = qtyView(n(r['availablePieces']), per), res = qtyView(n(r['reservedPieces']), per);
     final brand = r['brand'] == null || '${r['brand']}'.isEmpty ? null : '${r['brand']}', category = r['category'] == null || '${r['category']}'.isEmpty ? null : '${r['category']}';
     final damaged = n(r['damagedPieces']), incoming = n(r['pendingInwardPieces']);
     final name = s(r['productName']);
@@ -161,18 +144,17 @@ class StockProductCard extends StatelessWidget {
         ])),
       ]),
       const SizedBox(height: 12),
-      LayoutBuilder(builder: (context, c) {
-        final compact = c.maxWidth < 400;                                                                    // three side-by-side tiles need about 400 logical pixels; below that they stack
-        final physical = _QtyTile(tileKey: const Key('tile-physical'), tone: kPhysicalTone, label: 'Physical Stock', primary: phys.primary, loose: phys.loose, total: phys.total, compact: compact);
-        final reserved = _QtyTile(tileKey: const Key('tile-reserved'), tone: kReservedTone, label: 'Reserved Stock', primary: res.primary, compact: compact);
-        final available = _QtyTile(tileKey: const Key('tile-available'), tone: kAvailableTone, label: 'Available Stock', primary: avail.primary, loose: avail.loose, total: avail.total, compact: compact);
-        return compact
-          ? Column(children: [physical, const SizedBox(height: 6), reserved, const SizedBox(height: 6), available])
-          : IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: physical), const SizedBox(width: 8), Expanded(child: reserved), const SizedBox(width: 8), Expanded(child: available)]));
-      }),
+      // left, centre, right: what is in the godown, what is kept for orders, what can still be sold
+      IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: _QtyTile(tileKey: const Key('tile-physical'), tone: kPhysicalTone, label: 'Physical', primary: phys.primary, loose: phys.loose)),
+        const SizedBox(width: 6),
+        Expanded(child: _QtyTile(tileKey: const Key('tile-reserved'), tone: kReservedTone, label: 'Reserved', primary: res.primary, loose: res.loose)),
+        const SizedBox(width: 6),
+        Expanded(child: _QtyTile(tileKey: const Key('tile-available'), tone: kAvailableTone, label: 'Available', primary: avail.primary, loose: avail.loose)),
+      ])),
       if (damaged > 0 || incoming > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 12, runSpacing: 4, children: [
-        if (damaged > 0) _Note(Icons.report_gmailerrorred_outlined, 'Damaged (kept apart, not sellable): ${piecesText(damaged)}', InaivoColors.brick),
-        if (incoming > 0) _Note(Icons.move_to_inbox_outlined, 'Incoming: ${piecesText(incoming)}', InaivoColors.slate),
+        if (damaged > 0) _Note(Icons.report_gmailerrorred_outlined, 'Damaged (kept apart, not sellable): ${describeQty(damaged, per)}', InaivoColors.brick),
+        if (incoming > 0) _Note(Icons.move_to_inbox_outlined, 'Incoming: ${describeQty(incoming, per)}', InaivoColors.slate),
       ])),
       const SizedBox(height: 8),
       Container(padding: const EdgeInsets.only(top: 8), decoration: const BoxDecoration(border: Border(top: BorderSide(color: InaivoColors.line))), child: Wrap(spacing: 14, runSpacing: 3, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -202,7 +184,7 @@ class StockSummaryTiles extends StatelessWidget {
     final low = n(summary['low']), out = n(summary['outOfStock']);
     final items = <(IconData, String, String, Color, Color)>[
       (Icons.inventory_2_outlined, '${n(summary['products'])}', 'Total products', InaivoColors.forest, const Color(0xFFE5F3E8)),
-      (Icons.warehouse_outlined, whole(summary['totalPieces']), 'Total pieces', kPhysicalTone.fg, kPhysicalTone.tint),
+      (Icons.warehouse_outlined, summary['totalCases'] == null ? whole(summary['totalPieces']) : mixedText(summary['totalCases'], summary['totalLoosePieces'], summary['totalPieces']), summary['totalCases'] == null ? 'Total pieces' : 'Total stock', kPhysicalTone.fg, kPhysicalTone.tint),
       (Icons.trending_down, '$low', 'Low stock', low > 0 ? InaivoColors.amber : InaivoColors.inkMuted, low > 0 ? InaivoColors.amberTint : InaivoColors.sunk),
       (Icons.remove_shopping_cart_outlined, '$out', 'Out of stock', out > 0 ? InaivoColors.brick : InaivoColors.inkMuted, out > 0 ? InaivoColors.brickTint : InaivoColors.sunk),
     ];

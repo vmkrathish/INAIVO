@@ -197,7 +197,7 @@ void main() {
       expect(find.text('Record sale'), findsNothing);
     });
     for (final view in const [('phone', 390.0), ('desktop', 1280.0)]) {
-      testWidgets('salesman order list on a ${view.$1}: the shop leads with its code and route, and opens the order', (t) async {
+      testWidgets('salesman order list on a ${view.$1}: the shop leads, and opens the order', (t) async {
         final server = SearchServer();
         final row = {'id': 'o1', 'orderNumber': 'ORD-1', 'orderType': 'CUSTOMER_ORDER', 'status': 'SUBMITTED', 'shopName': 'Hill Shop With A Rather Long Trading Name', 'customerCode': 'CUS-0002', 'routeName': 'Hill Route',
           'orderDate': '2026-12-16T05:00:00Z', 'lineCount': 1, 'pieces': 24, 'fulfilledPieces': 0, 'invoiceNumber': null};
@@ -209,9 +209,8 @@ void main() {
         expect(t.takeException(), isNull);
         final shop = find.text('Hill Shop With A Rather Long Trading Name');
         expect(shop, findsOneWidget);
-        expect(find.textContaining('CUS-0002'), findsOneWidget);
-        expect(find.textContaining('Hill Route'), findsOneWidget);
-        expect(t.getTopLeft(shop).dy, lessThanOrEqualTo(t.getTopLeft(find.text('ORD-1')).dy));
+        expect(find.textContaining('CUS-0002'), findsNothing);
+        expect(find.textContaining('₹'), findsNothing);
         await t.tap(shop); await t.pumpAndSettle();
         expect(find.text('ORD-1'), findsWidgets);
         expect(find.text('Cancel order'), findsNothing);

@@ -22,7 +22,7 @@ _TIME = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 # key -> (group, label, help, kind, default, min, max, applied)   applied=False: stored and validated, but not enforced anywhere yet
 REGISTRY: dict[str, dict] = {}
 # Values the project documents do not decide (open question #12 in the Master Memory Capsule): they work, but the screens must show them as PROPOSED until the owner confirms them.
-PROPOSED = {"reminders.quiet_start", "reminders.quiet_end", "reminders.working_days"}
+PROPOSED: set[str] = set()   # quiet hours (21:00-08:00) and working days (Monday-Saturday) were confirmed by the owner on 26-12-2026
 
 
 def _reg(key, group, label, help_, kind, default, lo=None, hi=None, applied=True):
@@ -34,17 +34,17 @@ _reg("delivery.review_extra_attempts", "Deliveries", "Extra attempts after offic
 _reg("delivery.stock_posting", "Deliveries", "Post stock for manual invoices on delivery", "Off by default. When on, goods delivered on a MANUAL invoice (one with no order) leave the dispatch vehicle's stock once. Invoices that came from an order are never posted again: the order already took the stock.", "bool", False)
 _reg("reminders.interval_hours", "Reminders", "Hours between reminders", "After the first reminder is acknowledged, the next one follows after this many hours.", "int", 3, 1, 24)
 _reg("reminders.max_repeats", "Reminders", "Most reminders per delivery", "Reminders stop after this many.", "int", 20, 1, 200)
-_reg("reminders.quiet_start", "Reminders", "Quiet hours start", "No reminder is created from this time (HH:MM, agency time zone). PROPOSED default, awaiting the owner's decision: the requirements leave quiet hours open.", "time", "21:00")
+_reg("reminders.quiet_start", "Reminders", "Quiet hours start", "No reminder is created from this time (HH:MM, agency time zone).", "time", "21:00")
 _reg("reminders.quiet_end", "Reminders", "Quiet hours end", "Reminders can be created again from this time.", "time", "08:00")
-_reg("reminders.working_days", "Reminders", "Working days", "Reminders are created only on these days (1 = Monday ... 7 = Sunday). PROPOSED default, awaiting the owner's decision: the requirements leave weekends and holidays open.", "days", [1, 2, 3, 4, 5, 6])
+_reg("reminders.working_days", "Reminders", "Working days", "Reminders are created only on these days (1 = Monday ... 7 = Sunday).", "days", [1, 2, 3, 4, 5, 6])
 _reg("notifications.delivery_failed", "Notifications", "Notify the office of failed attempts", "In-app notification to admin and office staff. The delivery history is always kept.", "bool", True)
 _reg("notifications.delivery_review", "Notifications", "Notify the office when a delivery needs review", "In-app notification when all attempts are used.", "bool", True)
 _reg("notifications.delivery_reminder", "Notifications", "Send delivery reminders", "Turn off to stop the in-app reminder notifications (the reminder check still records its state).", "bool", True)
 _reg("orders.preparation_flow", "Orders", "Order preparation and overall bill discount", "Off by default. When on: staff and salesmen can place an order for a customer, the office prepares an accepted order (quantities, then ONE overall bill discount) and generates the invoice from it, and a submitted order can be rejected with a reason. Existing orders and invoices are never rewritten; manual invoices and direct route sales are not affected.", "bool", False)
 _reg(LOW_STOCK_KEY, "Inventory", "Low-stock warning threshold (cases)", "The DEFAULT warning level for every product: a product is flagged as low when its godown stock is at or below this many cases (from 5 to 20). A product can have its own level in Godown Stock, which overrides this default for that product only.", "int", LOW_STOCK_DEFAULT, LOW_STOCK_MIN, LOW_STOCK_MAX)
-_reg("payments.upi_reference_required", "Payments (paused)", "UPI collections need a reference", "Saved now; applied when Payments resumes. Today a valid reference is always required.", "bool", True, applied=False)
-_reg("payments.office_verification_required", "Payments (paused)", "Office verifies every collection", "Saved now; applied when Payments resumes. Today every collection is verified by the office.", "bool", True, applied=False)
-_reg("payments.settlement_shortage_threshold", "Payments (paused)", "Settlement shortage allowed (₹)", "Saved now; applied when Payments resumes. Default 0: any shortage is flagged.", "num", 0, 0, 100000, applied=False)
+_reg("payments.upi_reference_required", "Payments", "UPI payments need a transaction ID", "On: a UPI payment cannot be saved without its transaction ID. Off: the ID is optional.", "bool", False)
+_reg("payments.office_verification_required", "Payments", "Office verifies every collection", "On: money a salesman collects counts after the office checks it. Off: it counts at once. Collections already waiting still need checking.", "bool", True)
+_reg("payments.settlement_shortage_threshold", "Payments", "Settlement shortage allowed (₹)", "Not used yet: there is no cash hand-over screen. Saved for when it is added.", "num", 0, 0, 100000, applied=False)
 
 
 def _clean(key: str, v):

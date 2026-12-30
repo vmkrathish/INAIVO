@@ -4,6 +4,7 @@ import { z } from "zod";
 import { api } from "../../lib/api.ts";
 import { Button, ErrorState, Field, Thumb } from "../../components/ui.tsx";
 import { INV, rs } from "./shared.tsx";
+import { SelectButton } from "../orders/QuantityCard.tsx";
 import { describe as describeQty, piecesText } from "../../lib/qty.ts";
 
 export const ProductHit = z.object({ productId: z.string().uuid(), productCode: z.string(), name: z.string(), hsnCode: z.string().nullable(), piecesPerCase: z.number().int(), ratePerCase: z.string().nullable(), pieceMrp: z.string().nullable().optional(),
@@ -61,7 +62,9 @@ export function PickBox({ name, label, disabled, onPick }: { name: string; label
 
 /** Every product, shown at once in one horizontally scrolling row; the search box filters what is already loaded. Ticking a card adds it to the list below, or raises the quantity of the line
  *  it already has. "Retail price" is the approved retailer price per case, not the piece MRP or any purchase price. */
-export function ProductCarousel({ source, onSelect, isSelected }: { source: Source; onSelect: (h: CardHit) => string | null; isSelected: (productId: string) => boolean }) {
+export function ProductCarousel({ source, onSelect, isSelected, selectOnce }: { source: Source; onSelect: (h: CardHit) => string | null; isSelected: (productId: string) => boolean;
+  /** Edit order: Select adds once and the card reads Selected (no repeat adding). The invoice editor keeps its tick-to-add box. */
+  selectOnce?: boolean }) {
   const [text, setText] = useState(""), needle = text.trim().toLowerCase();
   const q = useCatalogue(source);
   const [refused, setRefused] = useState("");
@@ -94,7 +97,8 @@ export function ProductCarousel({ source, onSelect, isSelected }: { source: Sour
                     <div className="wide"><dt>Available</dt><dd>{h.sellablePieces === undefined ? "Not reported" : available(h.sellablePieces, h.piecesPerCase)}</dd></div>
                     <div className="wide"><dt>Retail price</dt><dd className="price">{h.ratePerCase ? `${rs(h.ratePerCase)} / case` : "Not set"}</dd></div>
                   </dl>
-                  <PickBox name={h.name} disabled={none || unpriced} label={none ? "Out of stock" : unpriced ? "No price yet" : picked ? "Add more" : "Add"} onPick={() => pick(h)} />
+                  {selectOnce ? <SelectButton name={h.name} selected={picked} unavailable={none ? "Out of stock" : unpriced ? "No price yet" : null} onSelect={() => pick(h)} />
+                    : <PickBox name={h.name} disabled={none || unpriced} label={none ? "Out of stock" : unpriced ? "No price yet" : picked ? "Add more" : "Add"} onPick={() => pick(h)} />}
                 </li>); })}</ul>}
         </>}
     </div>

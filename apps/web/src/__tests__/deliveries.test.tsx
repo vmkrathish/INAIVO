@@ -160,7 +160,7 @@ describe("Recording an outcome", () => {
     as(SALES); serve(); mount(<DeliveryDetailPage />, "/deliveries/" + id(50));
     const a = await screen.findByTestId("attempt");
     expect(a.textContent).toContain("Attempt 1"); expect(a.textContent).toContain("Partly delivered"); expect(a.textContent).toContain("Biscuit: 9 delivered");
-    expect(screen.getByText("Still to deliver").nextSibling?.textContent).toBe("15 pcs");
+    expect(screen.getByText("Still to deliver").nextSibling?.textContent).toBe("15 pieces");
   });
 });
 
@@ -247,7 +247,7 @@ describe("Audit rules", () => {
     expect(await screen.findByText(/Closed by the office as not delivered/)).toBeTruthy();
     expect(screen.getAllByText("Closed - not delivered").length).toBeGreaterThan(0);
     expect(screen.getByText("Closed, not delivered")).toBeTruthy();
-    expect(screen.getByText("Returned at the door").nextSibling?.textContent).toBe("0 pcs");
+    expect(screen.getByText("Returned at the door").nextSibling?.textContent).toBe("0 pieces");
   });
 });
 
@@ -283,13 +283,13 @@ describe("Money on a delivery", () => {
   it("shows a collection as awaiting verification and does not subtract it from what the customer owes", async () => {
     as(OFFICE); detail = det({ status: "DELIVERED", collection: coll() }); serve(); mount(<DeliveryDetailPage />, "/deliveries/" + id(50));
     expect(await screen.findByText("Collected, awaiting verification")).toBeTruthy();
-    expect(screen.getByText("Unpaid")).toBeTruthy(); expect(screen.getByText("This customer owes now")).toBeTruthy();
+    expect(screen.getByText("Unpaid")).toBeTruthy(); expect(screen.getByText("Total to collect")).toBeTruthy();
     expect(screen.getByText(/UPI · Awaiting verification · ref UTR778899 · Ravi/)).toBeTruthy();
     expect(posts()).toHaveLength(0);
   });
   it("a delivery from an older API without money still opens", async () => {
     as(OFFICE); detail = det({ status: "DELIVERED" }); serve(); mount(<DeliveryDetailPage />, "/deliveries/" + id(50));
-    expect(await screen.findByText("Progress")).toBeTruthy(); expect(screen.queryByText("This customer owes now")).toBeNull();
+    expect(await screen.findByText("Progress")).toBeTruthy(); expect(screen.queryByText("Total to collect")).toBeNull();
   });
 });
 

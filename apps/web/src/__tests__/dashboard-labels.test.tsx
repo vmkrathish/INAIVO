@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DashboardPage } from "../features/dashboard/DashboardPage.tsx";
@@ -28,6 +28,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("Dashboard labels say exactly what they count", () => {
   it("labels the invoice figure as issued invoices and shows drafts separately as not counted", async () => {
     mount(dash({}, { draftCount: 2, draftTotal: "1839.00" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Overall" }));
     expect(await screen.findByText("Invoiced (issued invoices)")).toBeTruthy();
     expect(screen.queryByText("Invoiced")).toBeNull();
     expect(screen.getByTestId("draft-note").textContent).toContain("Not counted: 2 draft invoices");
@@ -36,6 +37,7 @@ describe("Dashboard labels say exactly what they count", () => {
 
   it("shows no draft note when there are no drafts", async () => {
     mount(dash({}, { draftCount: 0, draftTotal: "0.00" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Overall" }));
     await screen.findByText("Invoiced (issued invoices)");
     expect(screen.queryByTestId("draft-note")).toBeNull();
   });

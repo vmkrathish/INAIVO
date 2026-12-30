@@ -44,7 +44,7 @@ ThemeData inaivoTheme() {
       foregroundColor: InaivoColors.onForest,
       minimumSize: const Size.fromHeight(48),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(InaivoRadius.radiusMd)),
-      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+      textStyle: TextStyle(fontFamily: text.labelLarge?.fontFamily, fontSize: 15, fontWeight: FontWeight.w500),
     ).copyWith(
       // Web .x-btn:hover is forest-600 (#0a5a10), not a lighter tint. A null result lets the default disabled colours apply.
       backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? null : (s.contains(WidgetState.hovered) || s.contains(WidgetState.pressed)) ? const Color(0xFF0A5A10) : InaivoColors.forest),

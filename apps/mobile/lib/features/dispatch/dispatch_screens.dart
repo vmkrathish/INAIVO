@@ -1,13 +1,17 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../data/live_providers.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
 import '../common/common.dart';
 import '../invoices/pdf_actions.dart';
+import '../deliveries/delivery_screens.dart';
+import '../payments/payment_screens.dart';
 
 String _rs(Object? v) => money(v);
 String _qty(Object? cases, Object? loose, [Object? pieces]) {
@@ -35,6 +39,12 @@ class DispatchReportView extends StatelessWidget {
         _kv('Paid / part / unpaid', '${n(t['paidCount'])} / ${n(t['partiallyPaidCount'])} / ${n(t['unpaidCount'])}'),
         _kv('Pieces', '${whole(t['orderedPieces'])} + ${whole(t['complementaryPieces'])} complimentary = ${whole(t['totalPieces'])}'),
       ])),
+      if (t['toCollect'] != null) ...[
+        const SizedBox(height: 12),
+        SectionCard(title: 'Amount to collect', child: Wrap(spacing: 24, runSpacing: 8, key: const Key('report-collection'), children: [
+          _kv('This dispatch bills (unpaid)', _rs(t['due'])), _kv('Previous outstanding', _rs(t['previousDue'])), _kv('Total to collect', _rs(t['toCollect'])),
+        ])),
+      ],
       const SizedBox(height: 12),
       SectionCard(title: 'A. Consolidated product summary', subtitle: 'Merged by product, using each product’s own pieces per case', child: Column(children: [
         ..._grouped(),
@@ -97,6 +107,11 @@ class DispatchReportView extends StatelessWidget {
         for (final i in rows(sh['complementaryItems'])) Text('Complimentary: ${s(i['name'])} – ${_qty(i['cases'], i['loose'])} (not payable)', style: const TextStyle(color: InaivoColors.forest, fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
         Text('Invoice ${_rs(sh['total'])} · Paid ${_rs(sh['paid'])} · Balance due ${_rs(sh['due'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (sh['previousDue'] != null) ...[
+          const SizedBox(height: 4),
+          Text('Previous outstanding ${_rs(sh['previousDue'])} · To collect from shop ${_rs(sh['shopToCollect'])}', key: ValueKey('collect-${sh['invoiceId']}'), style: const TextStyle(fontWeight: FontWeight.w700, color: InaivoColors.forest)),
+          for (final o in rows(sh['previousBills'])) Text('Older bill ${s(o['invoiceNumber'])} – ${_rs(o['due'])}', style: const TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
+        ],
       ]));
   }
 }
@@ -162,10 +177,18 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
   Future<void> _confirm() async {
     final v = _vehicle!, t = (_report!['totals'] as Json?) ?? {};
     final routes = _routeIdsForRequest();
+    var manId = v['salesmanId'], manName = v['salesmanName'];
+    final men = rows(v['salesmen']);
+    if (men.length > 1) {   // several salesmen share this vehicle: one of them takes this dispatch
+      final man = await showDialog<Json>(context: context, builder: (c) => SimpleDialog(title: const Text('Who takes this dispatch?'), children: [
+        for (final m in men) SimpleDialogOption(onPressed: () => Navigator.pop(c, m), child: Text(s(m['name'])))]));
+      if (man == null || !mounted) return;
+      manId = man['id']; manName = man['name'];
+    }
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(title: const Text('Confirm & Prepare Dispatch'), scrollable: true, content: Column(key: const Key('confirm-summary'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('${plural(n(t['invoiceCount']), 'invoice')} · ${plural(n(t['shopCount']), 'shop')}'),
       Text('Routes: ${routes.isEmpty ? (_all ? 'All routes' : 'Taken from the invoices') : _routes.where((r) => routes.contains('${r['id']}')).map((r) => s(r['name'])).join(', ')}'),
-      Text('Vehicle: ${s(v['registrationNumber'])} · ${s(v['vehicleName'])}'), Text('Salesman: ${s(v['salesmanName'], 'Not assigned')}'),
+      Text('Vehicle: ${s(v['registrationNumber'])} · ${s(v['vehicleName'])}'), Text('Salesman: ${s(manName, 'Not assigned')}'),
       const SizedBox(height: 8), const Text('Products', style: TextStyle(fontWeight: FontWeight.w700)),
       for (final p in rows(_report!['products'])) Text('${s(p['name'])} ${_qty((p['total'] as Json)['cases'], (p['total'] as Json)['loose'])}'),
       const SizedBox(height: 8), const Text('The original invoices are not changed and no stock moves. Each shop gets only its own message when a messaging provider is configured.', style: TextStyle(fontSize: 12, color: InaivoColors.inkMuted)),
@@ -173,7 +196,7 @@ class _DispatchState extends ConsumerState<DispatchScreen> {
     if (ok != true || !mounted) return;
     setState(() => _submitting = true);
     try {
-      final d = await ref.read(apiProvider).postWith('/dispatches', {'invoiceIds': _picked.toList(), 'vehicleId': v['id'], if (v['salesmanId'] != null) 'salesmanId': v['salesmanId'],
+      final d = await ref.read(apiProvider).postWith('/dispatches', {'invoiceIds': _picked.toList(), 'vehicleId': v['id'], if (manId != null) 'salesmanId': manId,
         if (routes.isNotEmpty) 'routeIds': routes, 'dispatchDate': _iso(DateTime.now()), if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim()}, headers: {'Idempotency-Key': _key}) as Json;
       if (mounted) { notify(context, 'Dispatch ${s(d['dispatchNumber'])} prepared'); context.go('/dispatches/${d['id']}'); }
     } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
@@ -280,10 +303,16 @@ class DispatchDetailScreen extends ConsumerStatefulWidget {
   const DispatchDetailScreen({super.key, required this.id});
   @override ConsumerState<DispatchDetailScreen> createState() => _DispatchDetailState();
 }
-class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
+class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> with PullRefresh {
+  @override
+  Future<void> onPullRefresh() async {
+    final data = await _fetch();
+    if (mounted) setState(() { _f = SynchronousFuture(data); });
+  }
+
   late Future<Json> _f = _fetch(); String? _busy;
   Future<Json> _fetch() => ref.read(apiProvider).map('/dispatches/${widget.id}');
-  void _refresh() => setState(() => _f = _fetch());
+  void _refresh() => setState(() { _f = _fetch(); });
 
   Future<void> _sheet(Json d, String mode) async {
     setState(() => _busy = mode);
@@ -305,11 +334,43 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
     if (mounted) setState(() => _busy = null);
   }
   Future<void> _cancel() async {
-    final reason = await reasonDialog(context, title: 'Cancel dispatch', label: 'Reason', min: 3, confirm: 'Cancel dispatch', danger: true, body: 'The invoices are released and can be dispatched again. Nothing else changes.');
+    final reason = await reasonDialog(context, title: 'Cancel dispatch', label: 'Reason', min: 3, confirm: 'Cancel dispatch', danger: true, body: 'The invoices are released and can be dispatched again. Order goods taken out by this dispatch go back to godown stock, unless a shop has already received goods from that order.');
     if (reason == null || !mounted) return;
     setState(() => _busy = 'cancel');
     await runAction(context, () => ref.read(apiProvider).post('/dispatches/${widget.id}/cancel', {'reason': reason}), success: 'Dispatch cancelled.', done: _refresh);
     if (mounted) setState(() => _busy = null);
+  }
+
+  Future<void> _deliver(String deliveryId) async {
+    try {
+      final delivery = await ref.read(apiProvider).map('/deliveries/$deliveryId');
+      if (!mounted) return;
+      final done = await showDialog<bool>(context: context, builder: (_) => RecordOutcomeDialog(delivery: delivery));
+      if (done == true && mounted) _refresh();
+    } catch (e) { if (mounted) notify(context, failureText(e), error: true); }
+  }
+  Future<void> _money(String invoiceId) async {
+    final done = await showDialog<bool>(context: context, builder: (_) => CollectionDialog(invoiceId: invoiceId));
+    if (done == true && mounted) _refresh();
+  }
+  /// One row per bill: delivered or not, and how much was taken in cash and UPI.
+  Widget _billRow(Json sh, Json? x) {
+    final status = '${x?['status'] ?? ''}', delivered = status == 'DELIVERED';
+    final cash = double.tryParse('${x?['cash']}') ?? 0, upi = double.tryParse('${x?['upi']}') ?? 0, total = double.tryParse('${x?['invoiceTotal']}') ?? 0;
+    final waiting = double.tryParse('${x?['waiting']}') ?? 0;
+    final paid = waiting > 0 ? 'Money entered, waiting for office check' : cash + upi <= 0 ? 'Unpaid' : cash + upi >= total ? 'Paid' : 'Part paid';
+    final state = delivered ? 'Delivered' : status == 'PARTIALLY_DELIVERED' ? 'Partly delivered' : status == 'FAILED' ? 'Not delivered' : 'Not delivered yet';
+    final money_ = [if (cash > 0) 'Cash ${money(x?['cash'])}', if (upi > 0) 'UPI ${money(x?['upi'])}'].join(' + ');
+    final canDeliver = x?['deliveryId'] != null && !delivered && status != 'CANCELLED' && canDo(ref, 'delivery:record');
+    final canTake = (delivered || status == 'PARTIALLY_DELIVERED') && waiting <= 0 && cash + upi < total && canDo(ref, 'payment:collect');   // entered once, never again
+    return Column(key: ValueKey('bill-${sh['invoiceId']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ListTile(contentPadding: EdgeInsets.zero, leading: Icon(delivered ? Icons.check_box : Icons.check_box_outline_blank, color: delivered ? Colors.green : null),
+        title: Text('${s(sh['invoiceNumber'])} · ${s(sh['shopName'])}'), subtitle: x == null ? null : Text('$state · $paid${money_.isEmpty ? '' : ' · $money_'}'),
+        trailing: const Icon(Icons.chevron_right), onTap: () => context.go('/invoices/${sh['invoiceId']}')),
+      if (canDeliver) actionButton('Deliver', () => _deliver('${x!['deliveryId']}'), icon: Icons.local_shipping_outlined, primary: true),
+      if (canTake) actionButton('Add money', () => _money('${sh['invoiceId']}'), icon: Icons.payments_outlined),
+      if (waiting > 0 && canDo(ref, 'payment:verify')) actionButton('Check in Payments', () => context.go('/payments'), icon: Icons.fact_check_outlined),
+    ]);
   }
 
   @override
@@ -335,8 +396,8 @@ class _DispatchDetailState extends ConsumerState<DispatchDetailScreen> {
           const SizedBox(height: 12),
           DispatchReportView(report: (d['report'] as Json?) ?? {}),
           const SizedBox(height: 12),
-          SectionCard(title: 'Original invoices', subtitle: 'Each legal invoice stays separate and unchanged', child: Column(children: [
-            for (final sh in rows((d['report'] as Json?)?['shops'])) ListTile(contentPadding: EdgeInsets.zero, title: Text('${s(sh['invoiceNumber'])} · ${s(sh['shopName'])}'), trailing: const Icon(Icons.chevron_right), onTap: () => context.go('/invoices/${sh['invoiceId']}'))])),
+          SectionCard(title: 'Bills in this dispatch', subtitle: 'Deliver each bill and enter the money received', child: Column(children: [
+            for (final sh in rows((d['report'] as Json?)?['shops'])) _billRow(sh, rows(d['deliveries']).where((x) => x['invoiceId'] == sh['invoiceId']).firstOrNull)])),
           if (manage) ...[const SizedBox(height: 12), SectionCard(title: 'Customer messages', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (notes.any((x) => x['status'] == 'NOT_CONFIGURED' || x['status'] == 'NO_PHONE'))
               const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('No SMS / WhatsApp provider is configured, so these messages have not been sent. Each is ready for its shop only.', style: TextStyle(color: InaivoColors.brick))),

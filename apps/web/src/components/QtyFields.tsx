@@ -2,6 +2,8 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import { Field } from "./ui.tsx";
 import { describe, piecesText, reconcile } from "../lib/qty.ts";
 
+const WHOLE_ONLY = "Whole numbers only: no decimals, minus signs or letters. The quantity was not changed.";
+
 export interface QtyFieldsProps {
   perCase: number | null | undefined;
   cases: string; loose: string;
@@ -17,6 +19,10 @@ export interface QtyFieldsProps {
   children?: ReactNode;
   /** Compact: fixed-width inputs side by side (product rows). */
   compact?: boolean; hideSummary?: boolean;
+  /** Order quantities: a minus sign, decimal point or letter refuses the whole edit and says so, instead of being dropped from what was typed. */
+  strict?: boolean;
+  /** False for quantities already agreed on an order: they are rewritten only after the person edits them, never just because the screen opened. */
+  autoApply?: boolean;
 }
 
 /**
@@ -24,18 +30,22 @@ export interface QtyFieldsProps {
  * 1 case + 1 piece in the boxes themselves, and a quantity above `available` is cut back to the most that is available, with a red warning that stays until the
  * next edit. The arithmetic is lib/qty.ts `reconcile` (integers only; the server re-checks everything).
  */
-export function QtyFields({ perCase, cases, loose, onChange, available, where = "in the godown", casesLabel = "Cases", looseLabel = "Loose pieces", casesAria, looseAria, casesDisabled, looseDisabled, disabled, children, compact, hideSummary }: QtyFieldsProps) {
+export function QtyFields({ perCase, cases, loose, onChange, available, where = "in the godown", casesLabel = "Cases", looseLabel = "Loose pieces", casesAria, looseAria, casesDisabled, looseDisabled, disabled, children, strict, autoApply = true, compact, hideSummary }: QtyFieldsProps) {
   const per = perCase && perCase >= 1 ? perCase : null;
-  const [warn, setWarn] = useState<string | null>(null);
+  const [warn, setWarn] = useState<string | null>(null), [bad, setBad] = useState<string | null>(null);
   const latest = useRef({ cases, loose, onChange }); latest.current = { cases, loose, onChange };
 
   const apply = (c: string, l: string) => {
+    if (strict && !/^\d{0,9}$/.test(c + "")) return setBad(WHOLE_ONLY);
+    if (strict && !/^\d{0,9}$/.test(l + "")) return setBad(WHOLE_ONLY);
+    setBad(null);
     const r = reconcile(c, l, per, available, where);
     setWarn(r.message);
     if (r.cases !== latest.current.cases || r.loose !== latest.current.loose) latest.current.onChange(r.cases, r.loose);
   };
   // The limit or the case size arrives or changes after the user typed (stock loads late, someone else moved stock): re-apply it once, then stop.
   useEffect(() => {
+    if (!autoApply) return;
     const r = reconcile(latest.current.cases, latest.current.loose, per, available, where);
     setWarn(r.message);
     if (r.cases !== latest.current.cases || r.loose !== latest.current.loose) latest.current.onChange(r.cases, r.loose);
@@ -56,6 +66,7 @@ export function QtyFields({ perCase, cases, loose, onChange, available, where = 
         {total > 0 && <> · Total <b>{piecesText(total)}</b>{per && per > 1 ? <> = {describe(total, per).replace(/ \(.*\)$/, "")}</> : null}</>}
         {available != null && !warn && <> · up to {describe(Math.max(0, available), per)} available</>}
       </small>}
+      {bad && <small className="x-err" role="alert" data-testid="qty-invalid">{bad}</small>}
       {warn && <small className="x-err x-qty-warn" role="alert" data-testid="qty-warning">{warn}</small>}
     </div>
   );

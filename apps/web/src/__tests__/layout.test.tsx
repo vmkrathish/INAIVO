@@ -68,7 +68,7 @@ describe("responsive sidebar", () => {
 
   it("keeps every section, icon and the active highlight", () => {
     mount();
-    for (const t of ["Overview", "Catalogue", "People", "Inventory", "Business Operations", "Administration"]) expect(screen.getByText(t)).toBeTruthy();
+    for (const t of ["Home", "Delivery", "Stock", "Products", "People", "Help & Account"]) expect(document.querySelector("aside")!.textContent).toContain(t);
     expect(screen.getByRole("link", { name: /^Users/ }).classList.contains("active")).toBe(true);
     expect(side().querySelectorAll(".x-nav-item svg").length).toBeGreaterThan(10);
   });

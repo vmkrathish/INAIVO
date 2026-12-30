@@ -11,6 +11,7 @@ import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'phone_dial.dart';
+import '../users/discount_policy_card.dart';
 
 /// Turns a failed Customers request into something the person can act on (same wording and rules as the web app's customerError):
 ///  - code NOT_FOUND  -> the customer does not exist, or is not on a route this person may see;
@@ -379,7 +380,7 @@ class _CustomerCard extends StatelessWidget {
 const _invStatus = {'DRAFT': 'Draft (not issued)', 'ISSUED': 'Issued', 'REVISION_PENDING': 'Revision pending', 'ACKNOWLEDGED': 'Acknowledged', 'CANCELLED': 'Cancelled'};
 const _payStatus = <String, (String, Tone)>{'PAID': ('Paid', Tone.good), 'PART_PAID': ('Part paid', Tone.wait), 'UNPAID': ('Unpaid', Tone.bad)};
 const _verify = <String, (String, Tone)>{'CONFIRMED': ('Verified', Tone.good), 'PENDING': ('Pending verification', Tone.wait), 'REJECTED': ('Rejected', Tone.bad), 'REVERSED': ('Reversed', Tone.bad)};
-const _method = {'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'CHEQUE': 'Cheque', 'CARD': 'Card'};
+const _method = {'RETURN_CREDIT': 'Return credit', 'CASH': 'Cash', 'UPI': 'UPI', 'BANK_TRANSFER': 'Bank transfer', 'CHEQUE': 'Cheque', 'CARD': 'Card'};
 Tone _invTone(String s) => switch (s) { 'ISSUED' => Tone.good, 'DRAFT' || 'REVISION_PENDING' => Tone.wait, 'CANCELLED' => Tone.bad, _ => Tone.info };
 
 // ---- Customer details: profile header, identity tiles, click-to-call -------------------------------------------------------------------------
@@ -570,6 +571,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (!active) Padding(padding: const EdgeInsets.only(bottom: 12), child: InfoBanner(tone: Tone.wait, text: 'This customer is ${s(u['status'], '').toLowerCase()}. They cannot sign in, and the account stays in history.')),
             SectionCard(title: 'Customer identity', child: _IdentityGrid(u)),
+            if (staff && canEdit && u['userId'] != null) ...[const SizedBox(height: 16), DiscountPolicyCard(userId: '${u['userId']}')],
             if (staff) ...[const SizedBox(height: 16), _Financials(id: widget.id), const SizedBox(height: 16), _Outstanding(id: widget.id)],
             const SizedBox(height: 16),
             SectionCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -603,7 +605,6 @@ class _Financials extends ConsumerWidget {
             StatTile('Total amount paid', money(f['totalPaid']), Icons.check_circle_outline, hint: 'Confirmed payments received', valueColor: InaivoColors.forest, dense: dense, hintLines: 6),
             StatTile('Outstanding balance', money(f['outstanding']), Icons.currency_rupee, hint: '${cnt(f['outstandingInvoiceCount'], 'unpaid invoice')}. Owed to the agency.', tone: StatTone.danger, valueColor: due ? InaivoColors.brick : null, dense: dense, hintLines: 6),
             StatTile('Credit balance', money(f['creditBalance']), Icons.account_balance_wallet_outlined, hint: 'Held for the customer. Owed to them, not by them.', tone: StatTone.custInfo, valueColor: credit ? InaivoColors.forest : null, dense: dense, hintLines: 6),
-            StatTile('Credit limit (configured)', f['creditLimit'] == null ? 'Not set' : money(f['creditLimit']), Icons.shield_outlined, tone: StatTone.slate, hint: 'Saved on the profile. Not enforced by the workflow, so credit used and remaining are not calculated.', dense: dense, hintLines: 6),
             StatTile('Awaiting verification', money(f['awaitingVerification']), Icons.schedule, hint: '${cnt(f['awaitingVerificationCount'], 'payment')}, not counted as received yet', tone: StatTone.amber, dense: dense, hintLines: 6),
           ]),
           if (n(f['draftInvoiceCount']) > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Not included above: ${cnt(f['draftInvoiceCount'], 'draft invoice')} worth ${money(f['draftInvoiceTotal'])}.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13))),

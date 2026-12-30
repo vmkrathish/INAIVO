@@ -8,8 +8,10 @@ import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
 import '../catalogue/catalogue_api.dart';
+import '../catalogue/product_filters.dart';
 import '../common/common.dart';
 import '../common/qty.dart';
+import '../orders/quantity_card.dart' show SelectButton;
 import 'invoice_screens.dart' show rs;
 
 /// Every billable product (GET /invoices/lookup/products?all=true): loaded when the screen opens, searched on the device.
@@ -17,9 +19,26 @@ final invoiceCatalogueProvider = FutureProvider.autoDispose<List<Json>>((ref) =>
 
 /// The catalogue an ORDER is built from (GET /orders/catalogue): approved products with their ordering units, approved price and the godown stock not yet promised.
 final orderCatalogueProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
-  final list = await wholeOrderCatalogue(ref.watch(apiProvider));
+  final api = ref.watch(apiProvider);
+  final list = await withCategories(api, await wholeOrderCatalogue(api));
   return [for (final p in list.map(orderHit)) if (p != null) p];
 });
+
+/// A server that does not yet send category and brand on the order catalogue: read them from the product list instead, so both filters still work.
+Future<List<Json>> withCategories(Api api, List<Json> list) async {
+  if (list.isEmpty || list.first.containsKey('categoryId')) return list;
+  try {
+    final by = <String, Json>{};
+    for (var offset = 0; ; offset += _page) {
+      final page = await api.list('/products', query: {'status': 'APPROVED', 'limit': _page, if (offset > 0) 'offset': offset}), before = by.length;
+      for (final p in page) { by['${p['id']}'] = p; }
+      if (page.length < _page || by.length == before) break;
+    }
+    return [for (final p in list) {...p, for (final k in const ['categoryId', 'category', 'brandId']) if (by['${p['productId']}']?[k] != null) k: by['${p['productId']}']![k]}];
+  } catch (_) {
+    return list;   // the filters are a convenience: ordering still works without them
+  }
+}
 
 const _page = 500;
 /// Every approved product, read page by page: nothing is left out of the row or the search however large the catalogue grows.
@@ -39,8 +58,8 @@ Json? orderHit(Json p) {
   for (final u in rows(p['units'])) { if (u['unitCode'] == 'PIECE') { pieceU = u; } else if (u['unitCode'] == 'CASE') { caseU = u; } }
   final per = n(p['casePieces']);
   if (caseU == null || per < 1) return null;
-  return {'productId': '${p['productId']}', 'productCode': p['productCode'], 'name': p['name'], 'brand': p['brand'], 'imageFileId': p['imageFileId'], 'piecesPerCase': per,
-    'ratePerCase': caseU['unitPrice'], 'sellablePieces': p['orderablePieces'], 'caseUnitId': '${caseU['id']}', 'pieceUnitId': pieceU == null ? null : '${pieceU['id']}', 'needsPrice': caseU['unitPrice'] == null};
+  return {'productId': '${p['productId']}', 'productCode': p['productCode'], 'name': p['name'], 'brand': p['brand'], 'brandId': p['brandId'] ?? p['brand'], 'categoryId': p['categoryId'], 'category': p['category'], 'raw': p, 'imageFileId': p['imageFileId'], 'piecesPerCase': per,
+    'ratePerCase': caseU['unitPrice'], 'sellablePieces': p['orderablePieces'], 'caseUnitId': '${caseU['id']}', 'pieceUnitId': pieceU == null ? null : '${pieceU['id']}', 'needsPrice': caseU['unitPrice'] == null || p['priced'] == false};
 }
 
 /// Returns why a product could not be added, or null when it was.
@@ -84,12 +103,18 @@ class ProductCarousel extends ConsumerStatefulWidget {
   final AutoDisposeFutureProvider<List<Json>> source;
   final SelectProduct onSelect;
   final bool Function(String productId) isSelected;
-  const ProductCarousel({super.key, required this.source, required this.onSelect, required this.isSelected});
+  /// Edit order: Select adds once and the card reads Selected (no repeat adding). The invoice editor keeps its tick-to-add box.
+  final bool selectOnce;
+  const ProductCarousel({super.key, required this.source, required this.onSelect, required this.isSelected, this.selectOnce = false, this.showPrice = true, this.showStock = true});
+  /// Off where money plays no part (loading a vehicle).
+  final bool showPrice;
+  /// Off where a product can be picked even with nothing in the godown (stock corrections, vehicle shortages).
+  final bool showStock;
   @override ConsumerState<ProductCarousel> createState() => _ProductCarouselState();
 }
 
 class _ProductCarouselState extends ConsumerState<ProductCarousel> {
-  String _q = ''; String? _refused;
+  String _q = ''; String? _refused; ProductFilters _filters = ProductFilters.none;
   final _scroll = ScrollController();
   @override void dispose() { _scroll.dispose(); super.dispose(); }
 
@@ -110,19 +135,23 @@ class _ProductCarouselState extends ConsumerState<ProductCarousel> {
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(widget.source), all = async.valueOrNull;
-    final shown = (all ?? const <Json>[]).where(_matches).toList();
+    final shown = filterProducts(all ?? const <Json>[], _filters).where(_matches).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SearchField(hint: 'Search products by name, code or brand', onChanged: (t) {
         setState(() => _q = t.trim().toLowerCase());
         if (_scroll.hasClients) _scroll.jumpTo(0);
       }),
       const SizedBox(height: 8),
+      QuickFilters(products: all ?? const <Json>[], value: _filters, onChanged: (f) {
+        setState(() => _filters = f);
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+      }),
       if (all == null && async.hasError) ErrorPanel(async.error!, onRetry: () => ref.invalidate(widget.source))
       else if (all == null) const Padding(key: Key('products-loading'), padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
       else if (all.isEmpty) const Padding(key: Key('products-none'), padding: EdgeInsets.symmetric(vertical: 14), child: Text('No approved products are ready to bill. A product needs approval and a case size.', style: TextStyle(color: InaivoColors.inkMuted)))
       else ...[
         Row(children: [
-          Expanded(child: Text(_q.isEmpty ? '${shown.length} ${shown.length == 1 ? 'product' : 'products'} · swipe sideways' : '${shown.length} of ${all.length} products', key: const Key('product-count'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
+          Expanded(child: Text(_q.isEmpty && !_filters.active ? '${shown.length} ${shown.length == 1 ? 'product' : 'products'} · swipe sideways' : '${shown.length} of ${all.length} products', key: const Key('product-count'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
           IconButton(tooltip: 'Scroll products left', onPressed: () => _move(-1), icon: const Icon(Icons.chevron_left)),
           IconButton(tooltip: 'Scroll products right', onPressed: () => _move(1), icon: const Icon(Icons.chevron_right)),
         ]),
@@ -141,7 +170,7 @@ class _ProductCarouselState extends ConsumerState<ProductCarousel> {
   }
 
   Widget _card(BuildContext context, Json h) {
-    final id = '${h['productId']}', per = n(h['piecesPerCase']), pieces = h['sellablePieces'] == null ? null : n(h['sellablePieces']), none = pieces == 0;
+    final id = '${h['productId']}', per = n(h['piecesPerCase']), pieces = h['sellablePieces'] == null ? null : n(h['sellablePieces']), none = widget.showStock && pieces == 0;
     final picked = widget.isSelected(id), unpriced = h['needsPrice'] == true;
     final available = pieces == null ? 'Not reported' : none ? 'None in the godown' : describeQty(pieces, per);
     final scale = MediaQuery.textScalerOf(context);
@@ -153,16 +182,17 @@ class _ProductCarouselState extends ConsumerState<ProductCarousel> {
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: picked ? InaivoColors.forest : InaivoColors.line, width: picked ? 2 : 1)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          StoredImage(fileId: h['imageFileId'] as String?, name: s(h['name']), size: 44, viewable: false), const SizedBox(width: 10),
+          StoredImage(fileId: h['imageFileId'] as String?, name: s(h['name']), size: 44), const SizedBox(width: 10),
           Expanded(child: ConstrainedBox(constraints: BoxConstraints(minHeight: scale.scale(14) * 2.7), child: Text(s(h['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, height: 1.3)))),
         ]),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: fact('Brand', s(h['brand'], 'No brand'))), const SizedBox(width: 8), Expanded(child: fact('Per case', piecesText(per))),
+          Expanded(child: fact('Brand', s(h['brand'], 'No brand'))), const SizedBox(width: 8), Expanded(child: fact('Per case', per < 1 ? 'No case size' : piecesText(per))),
         ]),
-        fact('Available', available, color: none ? InaivoColors.brick : null, lines: 2),
-        fact('Retail price', h['ratePerCase'] != null ? '${rs(h['ratePerCase'])} / case' : 'Not set', size: 16, color: InaivoColors.forest),
+        if (widget.showStock) fact('Available', available, color: none ? InaivoColors.brick : null, lines: 2),
+        if (widget.showPrice) fact('Retail price', h['ratePerCase'] != null ? '${rs(h['ratePerCase'])} / case' : 'Not set', size: 16, color: InaivoColors.forest),
         const SizedBox(height: 10),
-        PickBox(key: ValueKey('select-$id'), name: s(h['name']), label: none ? 'Out of stock' : unpriced ? 'No price yet' : picked ? 'Add more' : 'Add', onPick: none || unpriced ? null : () => _pick(h)),
+        if (widget.selectOnce) SelectButton(key: ValueKey('select-$id'), selected: picked, onSelect: () => _pick(h), unavailable: none ? 'Out of stock' : unpriced ? 'No price yet' : null)
+        else PickBox(key: ValueKey('select-$id'), name: s(h['name']), label: none ? 'Out of stock' : unpriced ? 'No price yet' : picked ? 'Add more' : 'Add', onPick: none || unpriced ? null : () => _pick(h)),
       ]));
   }
 }

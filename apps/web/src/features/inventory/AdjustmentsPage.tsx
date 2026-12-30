@@ -1,3 +1,4 @@
+import { mixedText } from "../../lib/qty.ts";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
@@ -32,7 +33,7 @@ export function AdjustmentsPage() {
         {q.isLoading ? <SkeletonRows onRetry={() => q.refetch()} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : rows.length === 0 ? <EmptyState icon="alert" title="No requests here">{tab === "PENDING" ? "Nothing is waiting for approval." : "Nothing to show."}</EmptyState> : (
           <div className="x-table-wrap"><table className="x-table cards" aria-label="Adjustments"><thead><tr><th>Reference</th><th>Type</th><th>Product</th><th>Location</th><th className="num">Quantity</th><th>Reason</th><th>Requested by</th><th>Status</th>{approve && <th />}</tr></thead><tbody>
             {rows.map(a => <tr key={a.id}><td className="lead">{a.adjustmentNumber}<div className="muted small">{formatDateTime(a.requestedAt)}</div></td><td data-label="Type">{KIND[a.kind]}</td><td data-label="Product">{a.productName}<div className="muted small">{a.productCode}</div></td><td data-label="Location">{locationLabel(a.location)}</td>
-              <td className="num strong" data-label="Quantity">{pieces(a.quantityPieces)}</td><td data-label="Reason" style={{ maxWidth: 260 }}>{a.reason}{a.reviewNote && <div className="muted small">Decision: {a.reviewNote}</div>}</td><td data-label="Requested by">{a.requestedByName}</td><td data-label="Status"><StatusBadge status={a.status} /></td>
+              <td className="num strong" data-label="Quantity">{mixedText(a.cases, a.loosePieces, a.quantityPieces)}</td><td data-label="Reason" style={{ maxWidth: 260 }}>{a.reason}{a.reviewNote && <div className="muted small">Decision: {a.reviewNote}</div>}</td><td data-label="Requested by">{a.requestedByName}</td><td data-label="Status"><StatusBadge status={a.status} /></td>
               {approve && <td className="num">{a.status === "PENDING" && <span style={{ display: "inline-flex", gap: 6 }}><Button sm variant="danger-outline" onClick={() => setReject(a)}>Reject</Button><Button sm loading={decide.isPending && decide.variables?.id === a.id} onClick={() => decide.mutate({ id: a.id, approve: true })}>Approve</Button></span>}</td>}</tr>)}
           </tbody></table></div>)}
         {q.data && <Pager offset={offset} limit={LIMIT} total={q.data.total} onPage={setOffset} />}

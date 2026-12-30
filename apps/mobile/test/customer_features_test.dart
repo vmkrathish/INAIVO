@@ -20,9 +20,9 @@ void main() {
     await t.pumpWidget(host(Scaffold(body: SingleChildScrollView(child: ProductPickCard(p: product(), selected: false, onToggle: () => taps++))), customerUser, Server({})));
     await t.pumpAndSettle();
     expect(find.text('Bisleri 1L'), findsOneWidget);
-    expect(find.text('12 pieces per case'), findsOneWidget);                // the brief's wording
-    expect(find.text('Approved case price: ₹240.00'), findsOneWidget);
-    expect(find.text('Code: BIS-1L'), findsOneWidget); expect(find.text('Brand: Bisleri'), findsOneWidget);
+    expect(find.text('Per case'), findsOneWidget); expect(find.text('12 pieces'), findsOneWidget);
+    expect(find.text('Case price'), findsOneWidget); expect(find.text('₹240.00 / case'), findsOneWidget);
+    expect(find.text('BIS-1L'), findsOneWidget); expect(find.text('Bisleri'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);       // no quantity is asked for at the selection step
     await t.tap(find.byKey(const Key('select-p1')));
     expect(taps, 1);

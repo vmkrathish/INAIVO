@@ -27,7 +27,7 @@ void main() {
     size(t, 420, 2400); final srv = server();
     await t.pumpWidget(host(const InwardDetailScreen(id: 'i1'), admin, srv)); await t.pumpAndSettle();
     await t.tap(find.text('Approve')); await t.pumpAndSettle();
-    expect(find.textContaining('adds 24 pieces (1 products) to the godown stock now'), findsOneWidget);
+    expect(find.textContaining('to the godown stock now (1 products)'), findsOneWidget);
     expect(srv.posts('/decision'), isEmpty);
     await t.tap(find.text('Cancel')); await t.pumpAndSettle();
     expect(srv.posts('/decision'), isEmpty);                       // cancelling changes nothing
@@ -72,9 +72,9 @@ void main() {
     expect(find.textContaining('Physical Stock is the total quantity present, Reserved Stock is held for confirmed customer orders'), findsOneWidget);
     expect(find.byKey(const Key('stock-legend')), findsOneWidget);
     Finder inTile(String key, String text) => find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
-    expect(inTile('tile-physical', '8 cases'), findsOneWidget); expect(inTile('tile-physical', '100 pieces'), findsOneWidget);   // 100 pieces at 12 per case
+    expect(inTile('tile-physical', '8 cases'), findsOneWidget); expect(inTile('tile-physical', '100 pieces'), findsNothing);   // 100 pieces at 12 per case
     expect(inTile('tile-reserved', '10 pieces'), findsOneWidget);
-    expect(inTile('tile-available', '7 cases'), findsOneWidget); expect(inTile('tile-available', '90 pieces'), findsOneWidget);
+    expect(inTile('tile-available', '7 cases'), findsOneWidget); expect(inTile('tile-available', '90 pieces'), findsNothing);
     expect(find.textContaining('Damaged (kept apart, not sellable): 4 pieces'), findsOneWidget);
   });
 

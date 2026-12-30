@@ -14,13 +14,16 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
+from app.core import quantity as qty
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.domain.packaging import line_amount_decimal, piece_price
 from app.security.principal import Principal
 from app.services import inventory as inv
 from app.services import order_prep
 from app.services.inventory import _next, translate
+from app.services.payments import modes_of
 import json
 
 
@@ -96,6 +99,10 @@ select o.id, o.order_number, o.order_type, o.status, o.order_date, o.grand_total
        (select coalesce(sum(i.quantity_pieces), 0)::bigint from order_items i where i.order_id = o.id) as pieces,
        (select coalesce(sum(i.fulfilled_pieces), 0)::bigint from order_items i where i.order_id = o.id) as fulfilled_pieces,
        (select count(*) from order_items i where i.order_id = o.id and i.unit_price is null) as unpriced_lines,
+       (select coalesce(sum(x.quantity_pieces / cs.piece_quantity), 0)::bigint from order_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.order_id = o.id) as cases,
+       (select coalesce(sum(case when cs.piece_quantity is null then x.quantity_pieces else x.quantity_pieces % cs.piece_quantity end), 0)::bigint from order_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.order_id = o.id) as loose_pieces,
+       (select coalesce(sum(x.fulfilled_pieces / cs.piece_quantity), 0)::bigint from order_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.order_id = o.id) as fulfilled_cases,
+       (select coalesce(sum(case when cs.piece_quantity is null then x.fulfilled_pieces else x.fulfilled_pieces % cs.piece_quantity end), 0)::bigint from order_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.order_id = o.id) as fulfilled_loose_pieces,
        inv.invoice_number, inv.status as invoice_status,
        case when inv.invoice_id is null or inv.status = 'DRAFT' then 'NOT_INVOICED'
             else (select case when ps.paid_total >= iv.grand_total then 'PAID' when ps.paid_total > 0 then 'PARTIALLY_PAID'
@@ -136,7 +143,7 @@ def _attach_delivery(db: Session, rows: list[dict]) -> list[dict]:
 _DELIVERY_SQL = {   # the delivery state of an ORDER, derived from its status; dispatch-level states (out for delivery, failed) join in with the route-dispatch phase
     "NOT_DISPATCHED": "o.status in ('SUBMITTED', 'CONFIRMED', 'INVOICED')",
     "PARTIALLY_DELIVERED": "o.status = 'PARTIALLY_DELIVERED'",
-    "DELIVERED": "o.status = 'DELIVERED'",
+    "DELIVERED": "o.status = 'DELIVERED' and not exists (select 1 from deliveries dl where dl.order_id = o.id and dl.status not in ('DELIVERED', 'CANCELLED'))",   # a dispatch releases the stock; delivered means it reached the shop
     "CANCELLED": "o.status in ('CANCELLED', 'REJECTED')",
 }
 _INVOICE_SQL = {   # exists / does not exist, by the state of the (single) live invoice linked to the order
@@ -252,7 +259,7 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
     if head is None:
         raise not_found("Order")
     items = [dict(r) for r in db.execute(text("""
-        select i.id, i.product_id, i.product_code_snapshot as product_code, i.product_name_snapshot as product_name, i.packaging_option_id, po.display_name as unit_name, (i.quantity_pieces / i.ordered_quantity)::int as unit_pieces, i.ordered_quantity, i.quantity_pieces,
+        select i.id, i.product_id, i.product_code_snapshot as product_code, i.product_name_snapshot as product_name, i.packaging_option_id, po.display_name as unit_name, (i.quantity_pieces / i.ordered_quantity)::int as unit_pieces, (select cs.piece_quantity from product_packaging_options cs where cs.product_id = i.product_id and cs.unit_code = 'CASE' and cs.active) as case_pieces, i.ordered_quantity, i.quantity_pieces,
                i.fulfilled_pieces, i.unit_price, i.line_total, r.reserved_pieces, r.consumed_pieces, r.released_pieces, r.status as reservation_status
         from order_items i join product_packaging_options po on po.id = i.packaging_option_id left join stock_reservations r on r.order_item_id = i.id
         where i.order_id = :i order by i.product_name_snapshot, i.id"""), {"i": order_id}).mappings()]
@@ -273,7 +280,7 @@ def get_order(db: Session, principal: Principal, order_id: UUID) -> dict:
             select e.id, e.created_at, e.event, e.pieces, e.note, p.name as product_name, u.full_name as created_by_name
             from stock_reservation_events e join stock_reservations r on r.id = e.reservation_id join products p on p.id = r.product_id join users u on u.id = e.created_by
             where e.order_id = :i order by e.created_at, e.id"""), {"i": order_id}).mappings()]
-    detail = {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": dict(invoice) if invoice else None, "reservation_events": events}
+    detail = {**dict(head), "items": items, "fulfilments": fulfilments, "invoice": {**invoice, "paid_by": modes_of(db, [invoice["id"]]).get(invoice["id"])} if invoice else None, "reservation_events": events}
     if staff:
         detail["customer_phone"] = db.execute(text("select c.phone from orders o join customers c on c.id = o.customer_id where o.id = :i"), {"i": order_id}).scalar()
     _attach_delivery(db, [detail])
@@ -293,21 +300,25 @@ def list_reservations(db: Session, *, status: str | None, product_id: UUID | Non
                r.reserved_pieces - r.consumed_pieces - r.released_pieces as active_pieces, r.status, r.created_at
         from stock_reservations r join orders o on o.id = r.order_id join products pr on pr.id = r.product_id join stock_locations l on l.id = r.stock_location_id
         left join customers c on c.id = o.customer_id""" + w + " order by r.created_at desc, r.id limit :lim offset :off"), p).mappings()]
+    inv.with_case_size(db, rows)
     return {"items": rows, "total": total}
 
 
 # ---- catalogue for ordering and selling ---------------------------------------------------------------------------------------------------------------------
 
-def _vehicle_location(db: Session) -> UUID | None:
+def _vehicle_location(db: Session, vehicle_id: UUID | None = None) -> UUID | None:
+    """The stock place of the salesman's vehicle: the one he chose (None when it is not his), else the first of his vehicles."""
     return db.execute(text("""select sl.id from stock_locations sl join vehicles v on v.id = sl.vehicle_id where sl.location_type = 'VEHICLE' and sl.active and v.active
-                              and app_salesman_has_location(sl.id) limit 1""")).scalar()
+                              and app_salesman_has_location(sl.id) and (cast(:v as uuid) is null or v.id = cast(:v as uuid))
+                              order by v.vehicle_name, v.registration_number limit 1"""), {"v": vehicle_id}).scalar()
 
 
 def order_catalogue(db: Session, principal: Principal, *, search: str | None, in_stock_only: bool, limit: int, offset: int = 0) -> list[dict]:
     customer = principal.role == "CUSTOMER"
     q = f"%{search.strip()}%" if search and search.strip() else None
     prods = [dict(r) for r in db.execute(text("""
-        select p.id, p.product_code, p.name, p.image_file_id, br.name as brand from products p left join brands br on br.id = p.brand_id
+        select p.id, p.product_code, p.name, p.image_file_id, br.name as brand, p.brand_id, p.category_id, cg.name as category
+        from products p left join brands br on br.id = p.brand_id left join categories cg on cg.id = p.category_id
         where p.status = 'APPROVED' and (cast(:q as text) is null or p.name ilike cast(:q as text) or p.product_code ilike cast(:q as text) or br.name ilike cast(:q as text))
         order by p.name, p.id limit :lim offset :off"""), {"q": q, "lim": limit, "off": offset}).mappings()]
     ids = [r["id"] for r in prods]
@@ -334,6 +345,7 @@ def order_catalogue(db: Session, principal: Principal, *, search: str | None, in
         price = prices.get(r["id"])
         priced = price is not None and case is not None
         row = {"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "brand": r["brand"], "image_file_id": r["image_file_id"], "priced": priced,
+               "brand_id": r["brand_id"], "category_id": r["category_id"], "category": r["category"],
                "case_pieces": int(case["piece_quantity"]) if case else None, "case_label": case["display_name"] if case else None,
                "units": [{"id": u["id"], "unit_code": u["unit_code"], "display_name": u["display_name"], "piece_quantity": int(u["piece_quantity"]),
                           "unit_price": str(line_amount_decimal(price, int(case["piece_quantity"]), int(u["piece_quantity"]))) if priced else None} for u in mine]}
@@ -409,6 +421,7 @@ def place_order(db: Session, principal: Principal, req, key: str) -> tuple[dict,
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.order_placed(db, principal.user_id, oid)
     return get_order(db, principal, oid), False
 
 
@@ -444,6 +457,7 @@ def cancel_order(db: Session, principal: Principal, order_id: UUID, reason: str 
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.order_cancelled(db, principal.user_id, order_id)
     return get_order(db, principal, order_id)
 
 
@@ -455,6 +469,7 @@ def confirm_order(db: Session, principal: Principal, order_id: UUID, godown_id: 
         raise bad_request("NO_APPROVED_PRICE", "Some products on this order have no approved price yet. Approve their prices, then approve the order.")
     _call(db, principal, "select order_confirm(:o, :g)", {"o": order_id, "g": godown_id}, action="order.confirmed", order_id=order_id,
           detail={"note": (note or "").strip() or None, "godownId": str(godown_id) if godown_id else None})   # who approved and when is also on the order (confirmed_by / confirmed_at)
+    events.order_decided(db, principal.user_id, order_id, True)
     return get_order(db, principal, order_id)
 
 
@@ -480,6 +495,9 @@ def fulfil_order(db: Session, principal: Principal, order_id: UUID, req, key: st
     _call(db, principal, "select order_fulfil(:o, :k, :s, :v, cast(:l as jsonb))",
           {"o": order_id, "k": key, "s": req.source, "v": req.vehicle_id, "l": json.dumps(lines)}, action="order.fulfilled", order_id=order_id,
           detail={"source": req.source, "lines": len(lines)})
+    if not replay:
+        events.order_delivered(db, principal.user_id, order_id, key)
+        events.stock_check(db)
     return get_order(db, principal, order_id), replay
 
 
@@ -519,7 +537,9 @@ def create_sale(db: Session, principal: Principal, req, key: str) -> tuple[dict,
         if again:
             return get_order(db, principal, again), True
         raise translate(e) from e
-    return get_order(db, principal, oid), False
+    done = get_order(db, principal, oid)
+    events.sale_recorded(db, principal.user_id, oid, number=done.get("order_number") or "A sale", customer_id=req.customer_id, buyer=None, ref_type="order", ref_id=oid)
+    return done, False
 
 
 def sales_dashboard(db: Session, principal: Principal) -> dict:
@@ -535,6 +555,12 @@ def sales_dashboard(db: Session, principal: Principal) -> dict:
     closing = db.execute(text("""select id, closing_number, status from vehicle_closings where salesman_id = :u and closing_date = (now() at time zone :tz)::date and status <> 'REJECTED'"""),
                          {"u": principal.user_id, "tz": tz}).mappings().first()
     pending_loads = db.execute(text("select count(*) from vehicle_loads where salesman_id = :u and status = 'PENDING'"), {"u": principal.user_id}).scalar_one()
+    case_of = "(select cs.piece_quantity from product_packaging_options cs where cs.product_id = {0}.product_id and cs.unit_code = 'CASE' and cs.active)"
+    sold = db.execute(text("select i.quantity_pieces, " + case_of.format("i") + " as per from order_items i join orders x on x.id = i.order_id where x.salesman_id = :u and x.order_type = 'FIELD_SALE' "
+                           "and (x.order_date at time zone :tz)::date = (now() at time zone :tz)::date"), {"u": principal.user_id, "tz": tz}).all()
+    on_board = db.execute(text("select b.quantity_pieces, " + case_of.format("b") + " as per from stock_balances b where b.stock_location_id = :l"), {"l": vloc}).all() if vloc else []
+    today_cases, today_loose = qty.mixed_pack_split(sold)
+    held_cases, held_loose = qty.mixed_pack_split(on_board)
     recent = [dict(r) for r in db.execute(text(_LIST_SQL + " where o.salesman_id = :u and o.order_type = 'FIELD_SALE' order by o.order_date desc limit 8"), {"u": principal.user_id}).mappings()]
-    return {"vehicle": dict(v) if v else None, "today": {"sales": int(today["sales"]), "pieces": int(today["pieces"])},
-            "stock": {"pieces": int(held[0]), "products": int(held[1])}, "closing": dict(closing) if closing else None, "pending_loads": int(pending_loads), "recent": recent}
+    return {"vehicle": dict(v) if v else None, "today": {"sales": int(today["sales"]), "pieces": int(today["pieces"]), "cases": today_cases, "loose_pieces": today_loose},
+            "stock": {"pieces": int(held[0]), "products": int(held[1]), "cases": held_cases, "loose_pieces": held_loose}, "closing": dict(closing) if closing else None, "pending_loads": int(pending_loads), "recent": recent}

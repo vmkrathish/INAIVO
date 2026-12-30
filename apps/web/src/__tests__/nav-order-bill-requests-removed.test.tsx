@@ -7,7 +7,7 @@ import { Layout } from "../features/layout/Layout.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 import { PERMS } from "./perm-fixtures.ts";
 
-// The sidebar, exactly as each role sees it: Business Operations first, Inventory below it, Create Bill directly above Orders, no Bill Requests anywhere, Agency Profile for the administrator only.
+// The sidebar, exactly as each role sees it: grouped by job, Create Bill directly above Orders, no Bill Requests anywhere, Agency Profile for the administrator only.
 const base = { id: "00000000-0000-4000-8000-000000000002", fullName: "Test Person", email: null, phone: "9865882977", mustChangePassword: false, avatarFileId: null };
 const as = (role: string, permissions: string[]) => useAuth.setState({ accessToken: "a", refreshToken: "r".repeat(20), user: { ...base, role, permissions } as never });
 const mount = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><Routes><Route element={<Layout />}><Route index element={<div />} /></Route></Routes></MemoryRouter></QueryClientProvider>);
@@ -20,8 +20,9 @@ const section = (name: string) => {
   }
   return out;
 };
-const BUSINESS = ["Create Bill", "Orders", "Invoices", "Routes", "Deliveries", "Payments", "Returns", "Daily Closing"];
-const INVENTORY = ["Godown Stock", "Stock Inward", "Vehicles & Loading", "Route Dispatches", "Stock Movements", "Damage & Adjustments", "Stock Reports"];
+const ORDER = ["Home", "Orders & Bills", "Money", "Delivery", "Stock", "Products", "People", "Action Needed", "Help & Account"];
+const BILLS = ["Create Bill", "Orders", "Invoices", "Returns"];
+const STOCK = ["Godown Stock", "Stock Inward", "Stock Movements", "Damage & Adjustments", "Stock Reports"];
 
 beforeEach(() => {
   cleanup(); localStorage.clear();
@@ -31,29 +32,27 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe.each([["ADMIN"], ["OFFICE_STAFF"], ["SALESMAN"]] as const)("%s sidebar", role => {
-  it("lists Business Operations before Inventory, with Create Bill directly above Orders, and no Bill Requests", () => {
+  it("shows its groups in the agreed order, with Create Bill directly above Orders, and no Bill Requests", () => {
     as(role, PERMS[role]); mount();
     const t = titles();
-    expect(t.indexOf("People")).toBeLessThan(t.indexOf("Business Operations"));
-    expect(t.indexOf("Business Operations")).toBeLessThan(t.indexOf("Inventory"));
-    expect(t.indexOf("Inventory")).toBeLessThan(t.indexOf("Administration"));
-    const biz = section("Business Operations");
-    expect(biz.indexOf("Create Bill")).toBeGreaterThanOrEqual(0);
-    expect(biz.indexOf("Orders")).toBe(biz.indexOf("Create Bill") + 1);
+    expect(t).toEqual(ORDER.filter(x => t.includes(x)));
+    const bills = section("Orders & Bills");
+    expect(bills.indexOf("Create Bill")).toBeGreaterThanOrEqual(0);
+    expect(bills.indexOf("Orders")).toBe(bills.indexOf("Create Bill") + 1);
     expect(items().some(n => /Bill Requests/i.test(n))).toBe(false);
   });
 });
 
 describe("the exact order, for the role that holds every permission", () => {
-  it("administrator: People, Business Operations, Inventory, Administration in the requested order", () => {
+  it("administrator: every group, in the agreed order", () => {
     as("ADMIN", PERMS.ADMIN); mount();
-    expect(titles().filter(t => ["People", "Business Operations", "Inventory", "Administration"].includes(t))).toEqual(["People", "Business Operations", "Inventory", "Administration"]);
-    expect(section("People")).toEqual(["Users", "Customers"]);
-    expect(section("Business Operations").filter(n => BUSINESS.includes(n))).toEqual(BUSINESS);
-    expect(section("Inventory").filter(n => INVENTORY.includes(n))).toEqual(INVENTORY);
-    const admin = section("Administration");
-    expect(admin.indexOf("Approvals")).toBeLessThan(admin.indexOf("Password Reset Requests"));
-    expect(admin).toContain("Agency Profile");
+    expect(titles()).toEqual(ORDER);
+    expect(section("People").slice(0, 2)).toEqual(["Customers", "Users"]);
+    expect(section("Orders & Bills").filter(n => BILLS.includes(n))).toEqual(BILLS);
+    expect(section("Stock").filter(n => STOCK.includes(n))).toEqual(STOCK);
+    const todo = section("Action Needed");
+    expect(todo.indexOf("Approvals")).toBeLessThan(todo.indexOf("Password Reset Requests"));
+    expect(section("Help & Account")).toContain("Agency Profile");
   });
 });
 

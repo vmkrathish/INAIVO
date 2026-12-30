@@ -327,10 +327,10 @@ def test_payments_move_an_invoice_to_partially_paid_then_paid(client, world, age
     assert pay("100.00", "salesman").status_code == 403 and pay("100.00", "cust_user1").status_code == 403
     p1 = pay("400.00", m="UPI")
     assert p1.status_code == 201 and p1.json()["displayStatus"] == "PARTIALLY_PAID" and p1.json()["outstanding"] == "510.00" and p1.json()["paidTotal"] == "400.00"
-    assert pay("510.01").status_code == 409 and pay("0").status_code == 422 and pay("1.005").status_code == 422
+    assert pay("510.01", m="UPI").status_code == 409 and pay("0").status_code == 422 and pay("1.005").status_code == 422
     p2 = pay("510.00")
     assert p2.json()["displayStatus"] == "PAID" and p2.json()["outstanding"] == "0.00" and len(p2.json()["payments"]) == 2
-    assert pay("1.00").status_code == 409
+    assert pay("1.00", m="UPI").status_code == 409
     assert client.post(f"{API}/invoices/{d['id']}/cancel", headers=H(client, world, "admin"), json={"reason": "late"}).status_code == 409   # paid invoices are not cancelled
     assert client.get(f"{API}/invoices?status=PAID", headers=H(client, world, "office")).json()["total"] >= 1
 

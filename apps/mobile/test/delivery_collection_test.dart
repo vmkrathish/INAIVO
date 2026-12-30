@@ -40,6 +40,8 @@ Future<void> openDialog(WidgetTester t, AuthUser u, Server s) async {
   await t.tap(find.text('Record outcome')); await t.pumpAndSettle();
 }
 Finder submit([String label = 'Delivered Successfully']) => find.widgetWithText(FilledButton, label).last;
+/// money is asked for once more before it is saved
+Future<void> save(WidgetTester t) async { await t.tap(submit()); await t.pumpAndSettle(); final yes = find.text('Yes, save'); if (yes.evaluate().isNotEmpty) { await t.tap(yes); await t.pumpAndSettle(); } }
 Future<void> amount(WidgetTester t, String v) async { await t.enterText(find.byKey(const Key('amount')), v); await t.pumpAndSettle(); }
 
 void main() {
@@ -48,7 +50,7 @@ void main() {
     for (final bad in ['', ' ', '-5', '1.234', 'abc', '1,000', '1e3', '123456789']) { expect(paise(bad), isNull, reason: bad); }
   });
 
-  testWidgets('salesman: Delivered Successfully with a partial UPI collection sends ONE request with the key, amount, mode and reference', (t) async {
+  testWidgets('salesman: Delivered Successfully with a partial UPI collection sends ONE request with the key, amount and mode', (t) async {
     final s = srv(withCol(col()));
     await openDialog(t, collector, s);
     expect(find.text('Amount Collected (₹)'), findsOneWidget); expect(find.text('Delivered Successfully'), findsOneWidget);
@@ -56,13 +58,13 @@ void main() {
     await amount(t, '7000');
     expect(find.byKey(const Key('method')), findsOneWidget);
     await t.tap(find.text('UPI')); await t.pumpAndSettle();
-    expect(t.widget<FilledButton>(submit()).onPressed, isNull);                         // a UPI collection needs its transaction ID
-    expect(find.text('Enter the UPI transaction ID (6-40 letters or digits)'), findsOneWidget);
-    await t.enterText(find.byKey(const Key('payref')), 'UTR778899'); await t.pumpAndSettle();
+    expect(find.byKey(const Key('payref')), findsNothing);                                // UPI: no transaction ID is asked for
     expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
     await t.tap(submit()); await t.pumpAndSettle();
+    expect(find.text('You can enter this only once.'), findsOneWidget); expect(s.posts('/deliveries/d1/complete'), isEmpty);   // nothing saved before the salesman says yes
+    await t.tap(find.text('Yes, save')); await t.pumpAndSettle();
     final p = s.posts('/deliveries/d1/complete').toList(); expect(p, hasLength(1));
-    expect(p.first.data, {'amount': '7000.00', 'method': 'UPI', 'reference': 'UTR778899'});
+    expect(p.first.data, {'amount': '7000.00', 'method': 'UPI'});
     expect((p.first.headers['Idempotency-Key'] as String).length, greaterThan(8));
     expect(s.posts('/deliveries/d1/attempts'), isEmpty);                                 // never the old path for a salesman who collects
     expect(find.textContaining('sent to the office to verify'), findsOneWidget);
@@ -71,31 +73,27 @@ void main() {
   testWidgets('cash needs no reference and zero collection sends the delivery only', (t) async {
     final s = srv(withCol(col()));
     await openDialog(t, collector, s);
-    await t.tap(submit()); await t.pumpAndSettle();                                        // nothing typed = nothing was paid
+    await save(t);                                        // nothing typed = nothing was paid
     expect(s.posts('/deliveries/d1/complete').single.data, {'amount': '0.00'});
     expect(find.text('Delivery recorded.'), findsOneWidget);
     final s2 = srv(withCol(col()));
     await openDialog(t, collector, s2);
     await amount(t, '2500.50');
     expect(find.byKey(const Key('payref')), findsNothing);                                // cash: no reference field
-    await t.tap(submit()); await t.pumpAndSettle();
+    await save(t);
     expect(s2.posts('/deliveries/d1/complete').single.data, {'amount': '2500.50', 'method': 'CASH'});
   });
 
-  testWidgets('bank transfer: the reference is optional', (t) async {
-    final s = srv(withCol(col()));
-    await openDialog(t, collector, s);
-    await amount(t, '100'); await t.tap(find.text('Bank')); await t.pumpAndSettle();
-    expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
-    await t.tap(submit()); await t.pumpAndSettle();
-    expect(s.posts('/deliveries/d1/complete').single.data, {'amount': '100.00', 'method': 'BANK_TRANSFER'});
+  testWidgets('bank transfer is not offered: only cash, UPI or credit', (t) async {
+    await openDialog(t, collector, srv(withCol(col())));
+    expect(find.text('Bank'), findsNothing);
   });
 
   testWidgets('an invalid, negative or too large amount cannot be submitted', (t) async {
     final s = srv(withCol(col(owed: '3000.00')));
     await openDialog(t, collector, s);
     await amount(t, '3000.01');
-    expect(find.textContaining('more than the ₹3,000.00 this customer owes'), findsOneWidget); expect(t.widget<FilledButton>(submit()).onPressed, isNull);
+    expect(find.textContaining('kept as credit for the next bill'), findsOneWidget); expect(t.widget<FilledButton>(submit()).onPressed, isNotNull);
     await amount(t, '1.234');
     expect(find.textContaining('at most 2 decimals'), findsOneWidget); expect(t.widget<FilledButton>(submit()).onPressed, isNull);
     await amount(t, '-5');                                                                    // the minus sign is not even typeable
@@ -109,11 +107,11 @@ void main() {
     final s = Flaky({'GET /deliveries/d1': withCol(col()), 'GET /deliveries/counts': {'active': 1, 'review': 0, 'delivered': 0, 'total': 1}});
     await openDialog(t, collector, s);
     await amount(t, '500');
-    await t.tap(submit()); await t.pumpAndSettle();
+    await save(t);
     expect(find.text('Delivery recorded.'), findsNothing); expect(find.textContaining('sent to the office'), findsNothing);
     expect(find.text('Amount Collected (₹)'), findsOneWidget);                              // still open: nothing was saved, nothing was claimed
     expect(find.textContaining('Unable to connect'), findsWidgets);
-    await t.tap(submit()); await t.pumpAndSettle();
+    await save(t);
     final p = s.posts('/deliveries/d1/complete').toList(); expect(p, hasLength(2));
     expect(p[0].headers['Idempotency-Key'], p[1].headers['Idempotency-Key']);               // the server then replays instead of recording twice
     expect(find.textContaining('sent to the office to verify'), findsOneWidget);
@@ -145,7 +143,7 @@ void main() {
     expect(find.byKey(const Key('money')), findsOneWidget);
     expect(find.text('Collected, awaiting verification'), findsOneWidget);
     expect(find.text('Unpaid'), findsOneWidget);                                             // nothing is verified yet, so the invoice is still unpaid
-    expect(find.text('This customer owes now'), findsOneWidget); expect(find.text('₹12,000.00'), findsOneWidget);
+    expect(find.text('Total to collect'), findsOneWidget); expect(find.text('Previous outstanding'), findsOneWidget); expect(find.text('₹2,000.00'), findsOneWidget); expect(find.text('₹5,000.00'), findsOneWidget);   // 12,000 owed, 7,000 already collected
     expect(find.text('₹7,000.00 · UPI · Awaiting verification'), findsOneWidget);
     expect(find.textContaining('ref UTR778899'), findsOneWidget);
     expect(find.text('Record outcome'), findsNothing);                                       // a delivered invoice cannot be completed again
@@ -156,7 +154,7 @@ void main() {
     final s = srv(withCol(col(paid: '10000.00', owed: '2000.00', payments: [pay]), status: 'DELIVERED', closedAt: '2026-12-09T05:00:00Z'));
     size(t, 420, 3400);
     await t.pumpWidget(host(const DeliveryDetailScreen(id: 'd1'), collector, s)); await t.pumpAndSettle();
-    expect(find.text('Paid'), findsOneWidget); expect(find.text('₹2,000.00'), findsOneWidget); expect(find.text('Collected, awaiting verification'), findsNothing);
+    expect(find.text('Paid'), findsOneWidget); expect(find.text('₹2,000.00'), findsNWidgets(2));   // previous outstanding and total to collect expect(find.text('Collected, awaiting verification'), findsNothing);
     expect(jsonEncode(s.calls.map((c) => c.path).toList()).contains('payments'), isFalse);   // Flutter reads the delivery only; no direct payment or database access
   });
 }

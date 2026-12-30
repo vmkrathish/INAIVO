@@ -287,7 +287,7 @@ def test_vehicle_management_is_admin_only_and_assignment_rules(client, world):
     assert client.post(f"{API}/vehicles", headers=adm, json={"registrationNumber": "TN 99 ZZ 1234", "vehicleName": "Dup"}).status_code == 409
     assert client.post(f"{API}/vehicles", headers=off, json={"registrationNumber": "TN 11 AA 1", "vehicleName": "X"}).status_code == 403
     vid = r.json()["id"]
-    assert client.put(f"{API}/vehicles/{vid}/salesman", headers=adm, json={"salesmanId": str(world.salesman)}).status_code == 409  # already drives the test vehicle
+    assert client.put(f"{API}/vehicles/{vid}/salesman", headers=adm, json={"salesmanId": str(world.salesman)}).status_code == 200  # one salesman may work several vehicles
     assert client.put(f"{API}/vehicles/{vid}/salesman", headers=adm, json={"salesmanId": str(world.office)}).status_code == 400  # not a salesman
     assert client.get(f"{API}/vehicles", headers=off).status_code == 200
 

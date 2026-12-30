@@ -56,3 +56,38 @@ class ProductFilterBar extends StatelessWidget {
     ]);
   }
 }
+
+/// Two small Category / Brand buttons under a product search. They narrow the products already on screen.
+class QuickFilters extends StatelessWidget {
+  final List<Map<String, dynamic>> products; final ProductFilters value; final ValueChanged<ProductFilters> onChanged;
+  const QuickFilters({super.key, required this.products, required this.value, required this.onChanged});
+
+  Widget _button(String what, List<(String, String)> opts, String current, ValueChanged<String> set) {
+    var label = 'All';
+    for (final o in opts) { if (o.$1 == current) label = o.$2; }
+    final on = current.isNotEmpty;
+    return PopupMenuButton<String>(
+      key: ValueKey('quick-${what.toLowerCase()}'), tooltip: 'Filter by ${what.toLowerCase()}', onSelected: set, position: PopupMenuPosition.under,
+      itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('All')), for (final o in opts) PopupMenuItem(value: o.$1, child: Text(o.$2))],
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 34, maxWidth: 210), padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        decoration: BoxDecoration(color: on ? InaivoColors.forestTint : Colors.white, borderRadius: BorderRadius.circular(99), border: Border.all(color: on ? InaivoColors.forest : InaivoColors.line)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: Text('$what: $label', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: on ? InaivoColors.forest : InaivoColors.ink))),
+          Icon(Icons.arrow_drop_down, size: 20, color: on ? InaivoColors.forest : InaivoColors.inkMuted),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cats = filterOptions(products, category: true, f: value), brands = filterOptions(products, category: false, f: value);
+    if (cats.isEmpty && brands.isEmpty) return const SizedBox.shrink();
+    return Padding(padding: const EdgeInsets.only(bottom: 10), child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      if (cats.isNotEmpty) _button('Category', cats, value.categoryId, (v) => onChanged(value.copy(categoryId: v))),
+      if (brands.isNotEmpty) _button('Brand', brands, value.brandId, (v) => onChanged(value.copy(brandId: v))),
+      if (value.active) TextButton(onPressed: () => onChanged(ProductFilters.none), child: const Text('Clear')),
+    ]));
+  }
+}

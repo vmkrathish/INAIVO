@@ -94,7 +94,7 @@ void main() {
       final server = await open(t, draft('ORDER'));
       await t.tap(find.byKey(const Key('discount-type'))); await t.pumpAndSettle(); await t.tap(find.text('Percentage (%)').last); await t.pumpAndSettle();
       await t.enterText(find.byKey(const Key('discount-value')), '101'); await t.pumpAndSettle();
-      expect(find.textContaining('cannot be more than 100'), findsWidgets);
+      expect(t.widget<TextField>(find.byKey(const Key('discount-value'))).controller!.text, isEmpty, reason: 'above 100 is not accepted');
       await t.enterText(find.byKey(const Key('discount-value')), '10'); await t.enterText(find.byKey(const Key('discount-reason')), 'Festival'); await t.pumpAndSettle();
       expect(find.byKey(const Key('discount-estimate')), findsOneWidget);
       expect((t.widget(find.byKey(const Key('discount-estimate'))) as Text).data, contains('discount ₹45.00'));

@@ -16,21 +16,21 @@ void main() {
     await t.pumpWidget(host(const DeliveriesScreen(), collector, srv(rich()))); await t.pumpAndSettle();
     expect(find.textContaining('Corner Store'), findsWidgets); expect(find.textContaining('SRS/001'), findsWidgets);
     expect(find.textContaining('Phone 9000000001'), findsOneWidget);
-    expect(find.textContaining('Invoice ₹10,000.00 · Unpaid · ₹7,000.00 awaiting verification'), findsOneWidget);
+    expect(find.text('₹10,000.00'), findsOneWidget); expect(find.text('Unpaid · ₹7,000.00 awaiting verification'), findsOneWidget);
     expect(find.textContaining('Paid'), findsNothing);
   });
 
   testWidgets('the wide list has Invoice and Payment columns for the office', (t) async {
     size(t, 1400, 900);
     await t.pumpWidget(host(const DeliveriesScreen(), officeUser, srv(rich()))); await t.pumpAndSettle();
-    expect(find.text('Invoice'), findsWidgets); expect(find.text('Payment'), findsOneWidget); expect(find.text('₹10,000.00'), findsOneWidget);
+    expect(find.text('Invoice amount'), findsOneWidget); expect(find.text('Payment'), findsOneWidget); expect(find.text('₹10,000.00'), findsOneWidget);
   });
 
   testWidgets('the detail shows invoice date, each product with quantity x unit price = line total, and the invoice total', (t) async {
     size(t, 420, 3400);
     await t.pumpWidget(host(const DeliveryDetailScreen(id: 'd1'), collector, srv(rich()))); await t.pumpAndSettle();
     expect(find.text('Invoice date'), findsOneWidget);
-    expect(find.text('24 pcs × ₹40.00 = ₹960.00'), findsOneWidget);
+    expect(find.textContaining('24 pieces × ₹40.00 = ₹960.00'), findsOneWidget);
     expect(find.text('Invoice total'), findsWidgets);
   });
 

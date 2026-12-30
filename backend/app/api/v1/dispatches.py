@@ -5,12 +5,15 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import require
+from app.api.v1.invoices import optional_storage
 from app.core.db import get_db
 from app.schemas.common import to_camel_dict
 from app.schemas.dispatch import DispatchCancelIn, DispatchCreate, PreviewIn
 from app.security.principal import Principal
 from app.services import dispatch as svc
+from app.services import invoices as invoice_svc
 from app.services.dispatch_pdf import render_dispatch_sheet
+from app.storage.supabase import SupabaseStorage
 
 router = APIRouter(prefix="/dispatches", tags=["dispatches"])
 _KEY = Header(default=None, alias="Idempotency-Key", min_length=8, max_length=100, description="A retry with the same value returns the same dispatch and queues no second notification")
@@ -58,10 +61,11 @@ def get(dispatch_id: UUID, principal: Principal = Depends(_READ), db: Session = 
 
 
 @router.get("/{dispatch_id}/sheet")
-def sheet(dispatch_id: UUID, download: bool = Query(default=False), principal: Principal = Depends(_READ), db: Session = Depends(get_db)):
+def sheet(dispatch_id: UUID, download: bool = Query(default=False), principal: Principal = Depends(_READ), db: Session = Depends(get_db),
+          storage: SupabaseStorage | None = Depends(optional_storage)):
     d = svc.get_dispatch(db, principal, dispatch_id)
     name = f"{d['dispatch_number']}.pdf"
-    return Response(content=render_dispatch_sheet(d, svc_agency(db)), media_type="application/pdf",
+    return Response(content=render_dispatch_sheet(d, *svc_agency(db, storage)), media_type="application/pdf",
                     headers={"Content-Disposition": f'{"attachment" if download else "inline"}; filename="{name}"', "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
@@ -75,6 +79,8 @@ def cancel(dispatch_id: UUID, body: DispatchCancelIn, principal: Principal = Dep
     return out(svc.cancel_dispatch(db, principal, dispatch_id, body.reason))
 
 
-def svc_agency(db: Session) -> str:
+def svc_agency(db: Session, storage: SupabaseStorage | None) -> tuple[str, bytes | None]:
+    """The agency name and logo from the saved Agency Profile; the sheet prints without a logo when none is saved or storage is unavailable."""
     from sqlalchemy import text
-    return db.execute(text("select display_name from agency_profile limit 1")).scalar() or "Agency"
+    row = db.execute(text("select display_name, logo_file_id from agency_profile limit 1")).first()
+    return (row[0] or "Agency", invoice_svc._fetch_logo(db, storage, row[1])) if row else ("Agency", None)

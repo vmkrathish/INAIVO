@@ -26,6 +26,9 @@ beforeEach(() => {
     const path = new URL(String(url), "http://x").pathname.replace("/api/v1", "");
     if (path === `/users/${UID}`) return json(detail);
     if (path.endsWith("/discount-policy")) return json({ type: "NONE", value: "0" });
+    if (path === "/customers") return json({ items: [{ id: "other-shop", shopName: "Corner Shop" }, { id: "this-shop", shopName: "Corner Shop" }] });
+    if (path === "/customers/other-shop") return json({ userId: "someone-else", customerCode: "CUS-100000000001" });
+    if (path === "/customers/this-shop") return json({ userId: UID, customerCode: "CUS-100000000002" });
     return json({ code: "NOT_FOUND", message: "x" }, 404);
   });
 });
@@ -48,6 +51,16 @@ describe("user details redesign", () => {
     expect(shop.getByText("Owner O")).toBeTruthy(); expect(shop.getByText("Not provided")).toBeTruthy();     // no GSTIN
     expect(shop.getByText("Not assigned")).toBeTruthy(); expect(shop.getByText("1 Lane, Town 600001")).toBeTruthy();
     expect(screen.getByTestId("shop-info").className).toMatch(/t-purple/); expect(screen.getByTestId("account-info").className).toMatch(/t-blue/);
+  });
+
+  it("a customer shows Customer ID (their own shop code, even when two shops share a name); staff keep User ID", async () => {
+    await show(ADMIN, customer());
+    const acc = within(screen.getByTestId("account-info"));
+    expect(await acc.findByText("CUS-100000000002")).toBeTruthy();
+    expect(acc.getByText("Customer ID")).toBeTruthy(); expect(acc.queryByText("User ID")).toBeNull(); expect(acc.queryByText(UID)).toBeNull();
+    cleanup();
+    await show(ADMIN, staff("OFFICE_STAFF"));
+    expect(screen.getByText("User ID")).toBeTruthy(); expect(screen.queryByText("Customer ID")).toBeNull();
   });
 
   for (const role of ["ADMIN", "OFFICE_STAFF", "SALESMAN"] as const) {

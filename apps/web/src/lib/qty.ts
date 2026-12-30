@@ -51,6 +51,14 @@ export function describe(total: number, perCase: number | null | undefined): str
 export type Check = { ok: true; total: number } | { ok: false; message: string };
 
 /** Validates a requested quantity against what is available. Messages state both numbers in pieces. */
+/** Why an order quantity cannot be accepted for stock, or null. The quantity is never cut back: the person changes it. Mirrors stockError in qty.dart. */
+export function stockError(cases: string | number, loose: string | number, perCase: number | null | undefined, available: number | null | undefined): string | null {
+  const t = totalFor(cases, loose, perCase);
+  if (available == null || t === null || t <= Math.max(0, available)) return null;
+  const per = perCase && perCase >= 1 ? perCase : null;
+  return `Not enough stock. Requested ${per ? `${whole(cases)} cases + ${whole(loose)} loose = ` : ""}${piecesText(t)}; available ${describe(Math.max(0, available), per)}.`;
+}
+
 export function check(cases: string | number, loose: string | number, perCase: number | null | undefined, available: number | null | undefined, requireQty = true): Check {
   const c = whole(cases), l = whole(loose);
   if (Number.isNaN(c) || Number.isNaN(l)) return { ok: false, message: "Enter whole numbers only (no negatives or decimals)." };
@@ -138,4 +146,17 @@ export function describeProduct(name: string, perCase: number | null | undefined
   const base = (name ?? "").trim();
   const full = perCase && perCase >= 1 && !/\d+\s*qty$/i.test(base) ? `${base} ${perCase}qty` : base;
   return complementary ? `${full} (Complementary)` : full;
+}
+
+/** A total over mixed pack sizes, cases first: "5 cases + 2 loose (62 pcs)". The case and loose figures are the server's (or mixedSplit's): each product by its own case size. */
+export function mixedText(cases: number | null | undefined, loose: number | null | undefined, total: number): string {
+  if (cases == null || cases === 0) return `${total.toLocaleString("en-IN")} ${total === 1 ? "piece" : "pieces"}`;
+  return `${cases.toLocaleString("en-IN")} ${cases === 1 ? "case" : "cases"}${loose ? ` + ${loose.toLocaleString("en-IN")} loose` : ""} (${total.toLocaleString("en-IN")} pcs)`;
+}
+
+/** Cases and loose pieces over several products: each is split by its own case size; one with no case size counts as loose. */
+export function mixedSplit(rows: readonly (readonly [number, number | null | undefined])[]): Normalized {
+  let cases = 0, loose = 0, total = 0;
+  for (const [pieces, per] of rows) { const s = split(Math.max(pieces, 0), per); cases += s.cases; loose += s.loose; total += s.total; }
+  return { cases, loose, total };
 }

@@ -33,6 +33,18 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('a customer shows Customer ID (their own shop code); staff keep User ID', (t) async {
+    final u = user('CUSTOMER', shop: 'Corner Shop', customer: cust());
+    final server = srv(u);
+    server.routes['/customers'] = {'items': [{'id': 'other-shop', 'shopName': 'Corner Shop'}, {'id': 'this-shop', 'shopName': 'Corner Shop'}]};
+    server.routes['/customers/other-shop'] = {'userId': 'someone-else', 'customerCode': 'CUS-100000000001'};
+    server.routes['/customers/this-shop'] = {'userId': 'u9', 'customerCode': 'CUS-100000000002'};
+    size(t, 420, 4200); await t.pumpWidget(host(const UserDetailScreen(id: 'u9'), fullAdmin, server)); await t.pumpAndSettle();
+    expect(find.text('Customer ID'), findsOneWidget); expect(find.text('CUS-100000000002'), findsOneWidget); expect(find.text('User ID'), findsNothing);
+    await t.pumpWidget(const SizedBox()); await show(t, fullAdmin, user('OFFICE_STAFF'));
+    expect(find.text('User ID'), findsOneWidget); expect(find.text('Customer ID'), findsNothing);
+  });
+
   for (final role in ['ADMIN', 'OFFICE_STAFF', 'SALESMAN']) {
     testWidgets('$role: no shop information and nothing invented', (t) async {
       await show(t, fullAdmin, user(role, salesman: role == 'SALESMAN' ? {'routeMode': 'NONE', 'routeId': null, 'routeName': null, 'vehicleId': null, 'vehicleRegistration': null, 'vehicleName': null} : null));

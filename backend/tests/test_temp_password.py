@@ -85,7 +85,7 @@ def test_admin_reset_defaults_to_srs2026_forces_change_and_is_audited_without_th
 
 
 def test_unauthorised_resets_are_rejected(client, world):
-    r, body = _create(client, world, "admin", role="CUSTOMER", **SHOP)
+    r, body = _create(client, world, "admin", role="CUSTOMER", **{**SHOP, "shopName": "Reset Check Store"})
     uid = r.json()["id"]
     for who in ("office", "salesman", "cust_user1"):
         assert client.post(f"/api/v1/users/{uid}/reset-password", headers=H(client, world, who), json={}).status_code == 403, who

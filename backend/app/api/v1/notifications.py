@@ -28,3 +28,10 @@ def read_all(principal: Principal = Depends(require()), db: Session = Depends(ge
 def read_one(notification_id: UUID, principal: Principal = Depends(require()), db: Session = Depends(get_db)):
     svc.mark_read(db, principal, notification_id)
     return Response(status_code=204)
+
+
+@router.delete("/{notification_id}", status_code=204)
+def delete_one(notification_id: UUID, principal: Principal = Depends(require()), db: Session = Depends(get_db)):
+    """Only the caller's own; anyone else's id is left alone."""
+    svc.delete(db, principal, notification_id)
+    return Response(status_code=204)

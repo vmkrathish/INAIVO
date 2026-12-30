@@ -53,6 +53,7 @@ describe("administrator dashboard: route filter", () => {
     const sel = await screen.findByLabelText("Dashboard route");
     expect(Array.from(sel.querySelectorAll("option")).map(o => o.textContent)).toEqual(["All routes", "Salem road"]);
     expect(screen.queryByText(/Stock and approvals are company-wide/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Overall" }));
     fireEvent.change(sel, { target: { value: R1 } });
     await waitFor(() => expect(calls.some(c => c.includes("/dashboard?routeId=" + R1))).toBe(true));
     expect(await screen.findByText(/Stock and approvals are company-wide/)).toBeTruthy();

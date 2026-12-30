@@ -24,31 +24,31 @@ export function CustomerSearch({ value, onChange }: { value: PickedCustomer | nu
     queryKey: [ORD, "customer-search", term, route], enabled: (ready || !!route) && !value, staleTime: 15_000,
     queryFn: () => api(`/orders/customer-picker?${new URLSearchParams({ search: ready ? term : "", limit: String(SEARCH_LIMIT), ...(route ? { routeId: route } : {}) })}`, {}, z.array(SaleCustomer)),
   });
+  const who = (c: PickedCustomer) => [c.customerCode, c.ownerName, c.city, c.phone].filter(Boolean).join(" · ");
+  const badge = (c: PickedCustomer) => <span className="x-orderfor-badge" aria-hidden="true">{c.shopName.trim().slice(0, 2).toUpperCase()}</span>;
   if (value) {
     return (
-      <div className="x-field" data-testid="picked-customer">
-        <span className="x-label">Order for</span>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <b>{value.shopName}</b><span className="muted small">{value.customerCode ? `${value.customerCode} · ` : ""}{value.ownerName} · {value.city} · {value.phone}</span>
-          <Button sm variant="secondary" onClick={() => { onChange(null); setText(""); }}>Change</Button>
-        </div>
+      <div className="x-orderfor picked" data-testid="picked-customer">
+        {badge(value)}
+        <div className="x-orderfor-text"><span className="x-orderfor-title">Order for</span><b>{value.shopName}</b><span className="muted small">{who(value)}</span></div>
+        <Button sm variant="secondary" onClick={() => { onChange(null); setText(""); }}>Change</Button>
       </div>
     );
   }
   const rows = q.data ?? [];
   return (
-    <div className="x-field">
-      <label className="x-label" htmlFor="customer-search">Order for <span aria-hidden="true">*</span></label>
-      {choices.length > 0 && <select aria-label="Route" className="x-input" style={{ marginBottom: 6 }} value={route} onChange={e => setRoute(e.target.value)}>
-        <option value="">All routes</option>{choices.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
-      <input id="customer-search" className="x-input" type="search" autoComplete="off" placeholder="Search by customer ID, shop name, owner or phone" value={text} onChange={e => setText(e.target.value)} />
+    <div className="x-field x-orderfor-search">
+      <div className="x-orderfor-head"><label className="x-orderfor-title" htmlFor="customer-search">Order for <span aria-hidden="true">*</span></label>
+        {choices.length > 0 && <select aria-label="Route" className="x-orderfor-route" value={route} onChange={e => setRoute(e.target.value)}>
+          <option value="">All routes</option>{choices.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}</div>
+      <input id="customer-search" className="x-input x-orderfor-input" type="search" autoComplete="off" placeholder="Search by customer ID, shop name, owner or phone" value={text} onChange={e => setText(e.target.value)} />
       {!long ? <small className="muted">Type at least {MIN_SEARCH} characters of the customer ID, shop name, owner or phone number.</small>
         : (typing && !route) || (!ready && !route) || q.isLoading ? <small className="muted" role="status">Searching…</small>
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : rows.length === 0 ? <small className="muted" role="status">{`No customer matches “${term}”. Check the spelling or try the phone number.`}</small>
-        : <ul className="x-list" aria-label="Matching customers" style={{ maxHeight: 240, overflow: "auto", margin: "6px 0 0", padding: 0, listStyle: "none" }}>
-          {rows.map(c => <li key={c.id}><button type="button" className="x-input" style={{ width: "100%", textAlign: "left", cursor: "pointer" }} onClick={() => onChange(c)}>
-            <b>{c.shopName}</b> <span className="muted small">{c.customerCode ? `${c.customerCode} · ` : ""}{c.ownerName} · {c.city} · {c.phone}</span></button></li>)}
+        : <ul className="x-list" aria-label="Matching customers" style={{ maxHeight: 300, overflow: "auto", margin: "8px 0 0", padding: 0, listStyle: "none" }}>
+          {rows.map(c => <li key={c.id}><button type="button" className="x-orderfor-row" onClick={() => onChange(c)}>
+            {badge(c)}<span className="x-orderfor-text"><b>{c.shopName}</b><span className="muted small">{who(c)}</span></span></button></li>)}
           {rows.length >= SEARCH_LIMIT && <li className="muted small" style={{ padding: "6px 2px" }}>Showing the first {SEARCH_LIMIT}. Type more to narrow the list.</li>}
         </ul>}
     </div>

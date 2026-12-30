@@ -1,4 +1,5 @@
 """Customer returns and daily vehicle closing (Phase 2). Posting to the ledger happens only inside return_resolve / closing_review (migration 0013)."""
+import logging
 from uuid import UUID
 import json
 
@@ -7,9 +8,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit.service import audit
+from app.notifications import events
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
-from app.services.inventory import _next, translate
+from app.services.inventory import _next, translate, with_case_size
 from app.services.orders import _customer_id, _vehicle_location
 
 # ---- returns --------------------------------------------------------------------------------------------------------------------------------------------
@@ -19,7 +21,7 @@ select i.product_id, max(i.product_name_snapshot) as product_name, max(i.product
        sum(i.fulfilled_pieces)::bigint as delivered_pieces,
        coalesce((select sum(case when r.status = 'REQUESTED' then ri.quantity_pieces else ri.approved_quantity_pieces end) from returns r join return_items ri on ri.return_id = r.id
                   where r.order_id = :o and r.status <> 'REJECTED' and ri.product_id = i.product_id), 0)::bigint as returned_pieces,
-       (sum(i.line_total) / nullif(sum(i.quantity_pieces), 0))::numeric(14,4) as unit_value
+       coalesce(return_unit_value(:o, i.product_id), sum(i.line_total) / nullif(sum(i.quantity_pieces), 0))::numeric(14,4) as unit_value
 from order_items i where i.order_id = :o group by i.product_id having sum(i.fulfilled_pieces) > 0 order by 2
 """
 
@@ -31,7 +33,7 @@ def eligible_items(db: Session, order_id: UUID) -> list[dict]:
     rows = [dict(r) for r in db.execute(text(_ELIGIBLE_SQL), {"o": order_id}).mappings()]
     for r in rows:
         r["eligible_pieces"] = max(int(r["delivered_pieces"]) - int(r["returned_pieces"]), 0)
-    return rows
+    return with_case_size(db, rows)
 
 
 def create_return(db: Session, principal: Principal, req) -> dict:
@@ -61,16 +63,17 @@ def create_return(db: Session, principal: Principal, req) -> dict:
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.return_asked(db, principal.user_id, rid)
     return get_return(db, principal, rid)
 
 
 _RET_SQL = """
 select r.id, r.return_number, r.status, r.requested_at, r.reason, r.order_id, o.order_number, r.customer_id, c.shop_name, r.review_note, r.reviewed_at, r.completed_at, ru.full_name as reviewed_by_name,
-       r.evidence_file_id,
+       r.evidence_file_id, r.inspector_id, iu.full_name as inspector_name, r.assigned_at, r.inspection_result, r.inspection_note, r.inspected_at,
        (select count(*) from return_items i where i.return_id = r.id) as line_count,
        (select coalesce(sum(i.quantity_pieces), 0)::bigint from return_items i where i.return_id = r.id) as pieces,
        (select count(*) from return_item_outcomes x join return_items i on i.id = x.return_item_id where i.return_id = r.id and x.outcome = 'PENDING_INSPECTION') as pending_inspection
-from returns r left join orders o on o.id = r.order_id left join customers c on c.id = r.customer_id left join users ru on ru.id = r.reviewed_by
+from returns r left join orders o on o.id = r.order_id left join customers c on c.id = r.customer_id left join users ru on ru.id = r.reviewed_by left join users iu on iu.id = r.inspector_id
 """
 
 
@@ -97,10 +100,14 @@ def get_return(db: Session, principal: Principal, return_id: UUID) -> dict:
                x.outcome, x.posted_at, l.name as location, x.note
         from return_items i join products p on p.id = i.product_id left join return_item_outcomes x on x.return_item_id = i.id left join stock_locations l on l.id = x.stock_location_id
         where i.return_id = :i order by p.name"""), {"i": return_id}).mappings()]
+    with_case_size(db, items)
+    head = dict(head)
     if not principal.is_staff:
         for it in items:
             it.pop("location", None)
-    return {**dict(head), "items": items}
+        for k in ("inspector_id", "inspector_name", "assigned_at", "inspection_result", "inspection_note", "inspected_at"):
+            head.pop(k, None)
+    return {**head, "items": items}
 
 
 def resolve_return(db: Session, principal: Principal, return_id: UUID, req) -> dict:
@@ -112,14 +119,64 @@ def resolve_return(db: Session, principal: Principal, return_id: UUID, req) -> d
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
+    events.return_decided(db, principal.user_id, return_id)
     return get_return(db, principal, return_id)
+
+
+# ---- inspection: staff assign a return; the assigned person sees only their own and replies on it -------------------------------------------------------------
+
+def _run(db: Session, sql: str, params: dict) -> None:
+    try:
+        db.execute(text(sql), params)
+    except DBAPIError as e:
+        db.rollback()
+        raise translate(e) from e
+
+
+def inspectors(db: Session) -> list[dict]:
+    return db.execute(text("select return_inspectors()")).scalar_one()
+
+
+def assign_return(db: Session, principal: Principal, return_id: UUID, req) -> dict:
+    _run(db, "select return_assign(:r, :u, :n)", {"r": return_id, "u": req.user_id, "n": (req.note or "").strip() or None})
+    audit(db, actor_id=principal.user_id, action="return.assigned", entity_type="return", entity_id=return_id, detail={"user_id": str(req.user_id)})
+    db.commit()
+    events.return_assigned(db, principal.user_id, return_id, req.user_id)
+    events.return_decided(db, principal.user_id, return_id)
+    return get_return(db, principal, return_id)
+
+
+def assigned_returns(db: Session, return_id: UUID | None = None) -> list[dict]:
+    rows = db.execute(text("select return_inspection_list(:r)"), {"r": return_id}).scalar_one()
+    for r in rows:
+        items = [{**i, "product_id": UUID(i["product_id"])} for i in r["items"] or []]
+        with_case_size(db, items)
+        r["items"] = items
+    return rows
+
+
+def assigned_return(db: Session, return_id: UUID) -> dict:
+    rows = assigned_returns(db, return_id)
+    if not rows:
+        raise not_found("Return")
+    return rows[0]
+
+
+def inspect_return(db: Session, principal: Principal, return_id: UUID, req) -> dict:
+    _run(db, "select return_inspect(:r, :x, :n)", {"r": return_id, "x": req.result, "n": req.note.strip()})
+    audit(db, actor_id=principal.user_id, action="return.inspected", entity_type="return", entity_id=return_id, detail={"result": req.result})
+    db.commit()
+    events.return_inspected(db, principal.user_id, return_id)
+    return assigned_return(db, return_id)
 
 
 # ---- daily vehicle closing ------------------------------------------------------------------------------------------------------------------------------------
 
-def closing_preview(db: Session, principal: Principal) -> dict:
+def closing_preview(db: Session, principal: Principal, vehicle_id: UUID | None = None) -> dict:
     """What to count. Expected quantities are deliberately NOT shown before the count is submitted."""
-    loc = _vehicle_location(db)
+    loc = _vehicle_location(db, vehicle_id)
+    if loc is None and vehicle_id is not None:
+        raise forbidden("That vehicle is not assigned to you")
     if loc is None:
         return {"vehicle": None, "products": [], "today": None}
     v = db.execute(text("select ve.id, ve.vehicle_name, ve.registration_number from vehicles ve join stock_locations sl on sl.vehicle_id = ve.id where sl.id = :l"), {"l": loc}).mappings().first()
@@ -134,7 +191,9 @@ def closing_preview(db: Session, principal: Principal) -> dict:
 
 
 def submit_closing(db: Session, principal: Principal, req) -> dict:
-    loc = _vehicle_location(db)
+    loc = _vehicle_location(db, req.vehicle_id)
+    if loc is None and req.vehicle_id and _vehicle_location(db):
+        raise forbidden("That vehicle is not assigned to you")
     if loc is None:
         raise conflict("NO_VEHICLE", "You have no active vehicle assigned")
     vid = db.execute(text("select vehicle_id from stock_locations where id = :l"), {"l": loc}).scalar_one()
@@ -153,6 +212,8 @@ def submit_closing(db: Session, principal: Principal, req) -> dict:
         raise translate(e) from e
     return get_closing(db, cid)
 
+
+logger = logging.getLogger("inaivo.closing")
 
 _CLOSING_SQL = """
 select c.id, c.closing_number, c.closing_date, c.status, c.submitted_at, c.reviewed_at, c.review_note, c.notes, c.vehicle_id, ve.vehicle_name, ve.registration_number, c.salesman_id, u.full_name as salesman_name,
@@ -190,15 +251,51 @@ def get_closing(db: Session, closing_id: UUID) -> dict:
     items = [dict(r) for r in db.execute(text("""
         select i.id, i.product_id, p.product_code, p.name as product_name, i.expected_pieces, i.actual_pieces, i.variance_pieces, a.adjustment_number, a.status as adjustment_status, a.kind as adjustment_kind
         from vehicle_closing_items i join products p on p.id = i.product_id left join stock_adjustments a on a.id = i.adjustment_id where i.closing_id = :i order by p.name"""), {"i": closing_id}).mappings()]
-    return {**_state(dict(head)), "items": items}
+    with_case_size(db, items)
+    paid = _day_money(db, closing_id)
+    total = lambda method: f"{sum((r['amount'] for r in paid if r['method'] == method), 0):.2f}"
+    cash, upi = total("CASH"), total("UPI")
+    for r in paid:
+        r["amount"] = f"{r['amount']:.2f}"
+        r["extra_older"], r["extra_wallet"] = f"{r['extra_older'] or 0:.2f}", f"{r['extra_wallet'] or 0:.2f}"
+    return {**_state(dict(head)), "items": items, "money": {"cash": cash, "upi": upi, "payments": paid}}
 
 
 def review_closing(db: Session, principal: Principal, closing_id: UUID, approve: bool, note: str | None) -> dict:
     try:
         db.execute(text("select closing_review(:c, :a, :n)"), {"c": closing_id, "a": approve, "n": (note or "").strip() or None})
         audit(db, actor_id=principal.user_id, action="closing.reviewed" if approve else "closing.sent_back", entity_type="vehicle_closing", entity_id=closing_id, detail={"note": note})
+        if approve:
+            _confirm_day_cash(db, principal, closing_id)
         db.commit()
     except DBAPIError as e:
         db.rollback()
         raise translate(e) from e
     return get_closing(db, closing_id)
+
+
+def _day_money(db: Session, closing_id: UUID) -> list[dict]:
+    """The money the salesman of this closing took that day: his own collections and the line sales of the vehicle."""
+    line = ""
+    if db.execute(text("select to_regclass('public.line_sales') is not null")).scalar_one():
+        line = """ or p.id in (select s.payment_id from line_sales s where s.vehicle_id = c.vehicle_id and (s.created_at at time zone 'Asia/Kolkata')::date = c.closing_date and s.cancelled_at is null)"""
+    return [dict(r) for r in db.execute(text(f"""
+        select p.id, cu.shop_name, i.invoice_number, p.payment_method::text as method, p.amount, p.status, p.transaction_reference as reference, p.submitted_at is not null as submitted,
+               x.older as extra_older, x.wallet as extra_wallet
+        from vehicle_closings c
+        join payments p on p.status in ('PENDING', 'CONFIRMED') and p.payment_method::text <> 'RETURN_CREDIT' and (p.received_at at time zone 'Asia/Kolkata')::date = c.closing_date
+                       and (p.received_by = c.salesman_id{line})
+        join customers cu on cu.id = p.customer_id left join invoices i on i.id = p.context_invoice_id left join lateral payment_extra(p.id) x on true
+        where c.id = :i order by p.received_at, p.id"""), {"i": closing_id}).mappings()]
+
+
+def _confirm_day_cash(db: Session, principal: Principal, closing_id: UUID) -> None:
+    """Cash needs no separate office check: the office counts the day's total and accepting the closing receives it.
+    A payment that cannot be confirmed (for example the shop owes less by now) stays waiting and does not stop the closing. UPI is never touched."""
+    for pay in [r["id"] for r in _day_money(db, closing_id) if r["method"] == "CASH" and r["status"] == "PENDING" and r["submitted"]]:
+        try:
+            with db.begin_nested():
+                db.execute(text("select payment_verify(:p)"), {"p": pay})
+                audit(db, actor_id=principal.user_id, action="payment.verified", entity_type="payment", entity_id=pay, detail={"by": "closing", "closing_id": str(closing_id)})
+        except DBAPIError:
+            logger.warning("cash %s not confirmed with closing %s", pay, closing_id)

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/data/auth_repository.dart';
 import 'package:inaivo/features/requests/customer_request_form.dart';
+import 'package:inaivo/features/requests/location_update_screen.dart';
 import 'package:inaivo/features/requests/requests_screens.dart';
 import 'role_parity_test.dart' show Server, host, size;
 
@@ -55,30 +56,33 @@ void main() {
   });
 
   group('customer request form', () {
-    testWidgets('validation blocks the next section and names what is missing', (t) async {
-      size(t, 900, 2400);
-      await t.pumpWidget(host(const CustomerRequestFormScreen(), sales, Server({'/routes': routesList, '/capabilities': caps})));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Next')); await t.pumpAndSettle();
-      expect(find.text('Enter the shop name.'), findsOneWidget); expect(find.text('Enter a 10-digit phone number.'), findsOneWidget); expect(find.text('Enter the 6-digit PIN code.'), findsOneWidget);
-      expect(find.text('Shop name'), findsOneWidget);
-    });
-    testWidgets('walks the sections, offers only active routes, and submits every field', (t) async {
-      size(t, 900, 2800);
+    testWidgets('only the shop name, phone, city and PIN code are required, and each is named', (t) async {
+      size(t, 900, 4600);
       final server = Server({'/routes': routesList, '/capabilities': caps});
       await t.pumpWidget(host(const CustomerRequestFormScreen(), sales, server));
       await t.pumpAndSettle();
-      for (final (label, v) in [('Shop name', 'Fresh Mart'), ('Owner name', 'Owner'), ('Phone', '9000011111'), ('Alternate phone', '9000022222'), ('Address', '5 Temple Road'), ('City', 'Salem'), ('District', 'Salem'), ('PIN code', '636007')]) {
+      await t.ensureVisible(find.byKey(const Key('send-request'))); await t.tap(find.byKey(const Key('send-request'))); await t.pumpAndSettle();
+      for (final m in ['Enter the shop name.', 'Enter a 10-digit phone number.', 'Enter the city.', 'Enter the 6-digit PIN code.']) { expect(find.text(m), findsOneWidget, reason: m); }
+      expect(server.posts('/customer-requests'), isEmpty);
+      for (final (label, v) in [('Shop name *', 'Fresh Mart'), ('Phone *', '9000011111'), ('City *', 'Salem'), ('PIN code *', '636007')]) {
         await t.enterText(find.widgetWithText(TextField, label), v);
       }
-      await t.tap(find.text('Next')); await t.pumpAndSettle();                       // route
+      await t.ensureVisible(find.byKey(const Key('send-request'))); await t.tap(find.byKey(const Key('send-request'))); await t.pumpAndSettle();
+      final sent = server.calls.firstWhere((c) => c.method == 'POST' && c.path == '/customer-requests').data as Map;
+      expect(sent, containsPair('ownerName', 'Fresh Mart')); expect(sent, containsPair('address', 'Salem'));
+    });
+    testWidgets('one page: offers only active routes and submits every field', (t) async {
+      size(t, 900, 4600);
+      final server = Server({'/routes': routesList, '/capabilities': caps});
+      await t.pumpWidget(host(const CustomerRequestFormScreen(), sales, server));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('more-details'))); await t.pumpAndSettle();
+      for (final (label, v) in [('Shop name *', 'Fresh Mart'), ('Owner name', 'Owner'), ('Phone *', '9000011111'), ('Alternate phone', '9000022222'), ('Address', '5 Temple Road'), ('City *', 'Salem'), ('District', 'Salem'), ('PIN code *', '636007')]) {
+        await t.enterText(find.widgetWithText(TextField, label), v);
+      }
       await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle();
       expect(find.text('Closed road'), findsNothing); await t.tap(find.text('Salem road').last); await t.pumpAndSettle();
-      await t.tap(find.text('Next')); await t.pumpAndSettle();                       // location (optional)
-      await t.tap(find.text('Next')); await t.pumpAndSettle();                       // details
-      await t.tap(find.text('Next')); await t.pumpAndSettle();                       // review
-      expect(find.text('Review and submit'), findsOneWidget);
-      await t.tap(find.text('Submit for approval')); await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const Key('send-request'))); await t.tap(find.byKey(const Key('send-request'))); await t.pumpAndSettle();
       final sent = server.calls.firstWhere((c) => c.method == 'POST' && c.path == '/customer-requests').data as Map;
       expect(sent, containsPair('shopName', 'Fresh Mart')); expect(sent, containsPair('altPhone', '9000022222')); expect(sent, containsPair('routeId', r1)); expect(sent, containsPair('state', 'Tamil Nadu')); expect(sent.containsKey('latitude'), isFalse);
     });
@@ -86,16 +90,16 @@ void main() {
 
   group('without migration 0059 on the server', () {
     testWidgets('the extra shop details are hidden and never sent, and Return for correction is not offered', (t) async {
-      size(t, 900, 2800);
+      size(t, 900, 4600);
       final server = Server({'/routes': routesList, '/capabilities': {...caps, 'customerRequestDetails': false}});
       await t.pumpWidget(host(const CustomerRequestFormScreen(), sales, server));
       await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('more-details'))); await t.pumpAndSettle();
       expect(find.widgetWithText(TextField, 'Alternate phone'), findsNothing); expect(find.widgetWithText(TextField, 'District'), findsNothing); expect(find.widgetWithText(TextField, 'State'), findsNothing);
-      for (final (label, v) in [('Shop name', 'Fresh Mart'), ('Owner name', 'Owner'), ('Phone', '9000011111'), ('Address', '5 Temple Road'), ('City', 'Salem'), ('PIN code', '636007')]) {
+      for (final (label, v) in [('Shop name *', 'Fresh Mart'), ('Owner name', 'Owner'), ('Phone *', '9000011111'), ('Address', '5 Temple Road'), ('City *', 'Salem'), ('PIN code *', '636007')]) {
         await t.enterText(find.widgetWithText(TextField, label), v);
       }
-      for (var i = 0; i < 4; i++) { await t.tap(find.text('Next')); await t.pumpAndSettle(); }
-      await t.tap(find.text('Submit for approval')); await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const Key('send-request'))); await t.tap(find.byKey(const Key('send-request'))); await t.pumpAndSettle();
       final sent = server.calls.firstWhere((c) => c.method == 'POST' && c.path == '/customer-requests').data as Map;
       expect(sent, containsPair('shopName', 'Fresh Mart')); expect(sent.containsKey('altPhone'), isFalse); expect(sent.containsKey('district'), isFalse); expect(sent.containsKey('state'), isFalse);
     });
@@ -106,4 +110,41 @@ void main() {
       expect(find.text('Approve'), findsWidgets); expect(find.text('Reject'), findsWidgets); expect(find.text('Return for correction'), findsNothing);
     });
   });
+
+  group('location update', () {
+    testWidgets('type to find the shop, tap the map, send the pin; no number fields', (t) async {
+      size(t, 900, 2800);
+      final server = Server({'/sales/customers': [{'id': 'c1', 'shopName': 'Fresh Mart', 'city': 'Salem', 'phone': '9000011111'}, {'id': 'c2', 'shopName': 'Sri Stores', 'city': 'Attur', 'phone': '9000022222'}]});
+      await t.pumpWidget(host(const LocationUpdateScreen(), sales, server));
+      await t.pumpAndSettle();
+      expect(find.text('Latitude'), findsNothing); expect(find.text('New latitude'), findsNothing);
+      await t.tap(find.byKey(const Key('send-location'))); await t.pumpAndSettle();
+      expect(find.text('Choose the shop.'), findsOneWidget);
+      await t.enterText(find.byKey(const Key('shop-search')), 'sri'); await t.pumpAndSettle();
+      expect(find.text('Fresh Mart'), findsNothing);
+      await t.tap(find.text('Sri Stores')); await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('send-location'))); await t.pumpAndSettle();
+      expect(find.text('Pin the shop on the map.'), findsOneWidget);
+      expect(server.posts('/customer-requests'), isEmpty);
+    });
+  });
+
+  group('live name and phone check', () {
+    testWidgets('a used name is shown with the next number, and blocks sending until changed', (t) async {
+      size(t, 900, 4600);
+      final server = Server({'/routes': routesList, '/capabilities': caps, '/customers/name-check': {'nameTaken': true, 'phoneTaken': false, 'suggestion': 'Indian Bakes 2', 'matches': [{'shopName': 'Indian Bakes', 'city': 'Salem', 'pending': false}]}});
+      await t.pumpWidget(host(const CustomerRequestFormScreen(), sales, server));
+      await t.pumpAndSettle();
+      for (final (label, v) in [('Shop name *', 'Indian Bakes'), ('City *', 'Salem'), ('PIN code *', '636007'), ('Phone *', '9000011111')]) {
+        await t.enterText(find.widgetWithText(TextField, label), v);
+      }
+      await t.pump(const Duration(milliseconds: 500)); await t.pumpAndSettle();
+      expect(find.text('This shop name already exists.'), findsOneWidget); expect(find.text('SIMILAR SHOPS'), findsOneWidget); expect(find.text('Salem'), findsWidgets);
+      await t.ensureVisible(find.byKey(const Key('send-request'))); await t.tap(find.byKey(const Key('send-request'))); await t.pumpAndSettle();
+      expect(server.posts('/customer-requests'), isEmpty);
+      await t.ensureVisible(find.byKey(const ValueKey('use-suggestion'))); await t.tap(find.byKey(const ValueKey('use-suggestion'))); await t.pump();
+      expect(find.text('Indian Bakes 2'), findsWidgets);
+    });
+  });
 }
+

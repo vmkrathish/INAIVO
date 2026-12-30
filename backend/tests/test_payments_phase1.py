@@ -82,7 +82,7 @@ def test_partial_and_multiple_payments_settle_an_invoice(client, world, agency, 
         assert pay(client, world, i, amt).status_code == 201
     assert paid(i) == D("400.50") and get(client, world, i).json()["displayStatus"] == "PARTIALLY_PAID"
     assert pay(client, world, i, "509.50").status_code == 201 and get(client, world, i).json()["displayStatus"] == "PAID"
-    assert pay(client, world, i, "1").status_code == 409                 # nothing left to pay
+    assert pay(client, world, i, "1", "UPI").status_code == 409          # nothing left to pay: UPI cannot go over, cash may (wallet)
 
 
 # ------------------------------------------------------------- pending never reduces what is owed ----------------------------------------------------------------
@@ -120,16 +120,18 @@ def test_a_pending_collection_is_not_in_the_dashboard_total_or_dispatch_paid(cli
 
 def test_upi_needs_a_valid_reference_before_it_can_be_confirmed(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=1)])
+    # the office needs an ID only while the administrator's switch asks for it (V6)
+    osql("insert into app_settings (setting_key, setting_value, updated_by) values ('payments.upi_reference_required', 'true', :u) on conflict (setting_key) do update set setting_value = 'true'", u=world.admin)
     assert pay(client, world, i, "100", method="UPI").status_code == 400
     assert pay(client, world, i, "100", method="UPI", reference="abc").status_code == 400
     assert pay(client, world, i, "100", method="UPI", reference="bad ref!!").status_code == 400
     assert pay(client, world, i, "100", method="UPI", reference=UPI).status_code == 201
     assert pay(client, world, i, "100", method="BANK_TRANSFER").status_code == 201             # only UPI makes the reference mandatory
-    # a salesman may record a UPI collection without a reference, but cannot submit it, and an invalid one is refused at entry
+    osql("delete from app_settings where setting_key = 'payments.upi_reference_required'")
+    # a salesman needs no transaction ID to record or submit a UPI collection; one that is typed must still be valid
     c = collect(client, world, i, "50", method="UPI")
     assert c.status_code == 201
     pid = c.json()["id"]
-    assert act(client, world, pid, "submit", who="salesman").status_code == 400
     assert collect(client, world, i, "50", method="UPI", reference="x").status_code == 400
     r = client.patch(f"{API}/payments/{pid}/reference", headers=H(client, world, "salesman"), json={"reference": UPI})
     assert r.status_code == 200 and r.json()["reference"] == UPI
@@ -138,7 +140,7 @@ def test_upi_needs_a_valid_reference_before_it_can_be_confirmed(client, world, a
 
 def test_office_flags_a_doubtful_reference_the_salesman_fixes_and_resubmits(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=1)])
-    pid = collect(client, world, i, "100", method="UPI", reference=UPI).json()["id"]
+    pid = collect(client, world, i, "100", method="UPI", reference=f"UPI{uuid.uuid4().hex[:12]}").json()["id"]
     assert act(client, world, pid, "submit", who="salesman").status_code == 200
     assert act(client, world, pid, "flag", reason="").status_code == 422
     f = act(client, world, pid, "flag", reason="Reference does not match the bank statement")
@@ -172,6 +174,8 @@ def test_the_same_idempotency_key_returns_the_original_payment(client, world, ag
     assert a.status_code == 201 and b.status_code == 201 and a.json()["id"] == b.json()["id"]
     assert osql("select count(*) from payments where idempotency_key = 'key-collect-0001'")[0][0] == 1
     assert collect(client, world, i, "101", key="key-collect-0001").status_code == 409        # same key, different payment
+    assert pay(client, world, i, "100").status_code == 409                                       # the salesman's entry is waiting: the office cannot enter it again
+    assert act(client, world, a.json()["id"], "cancel", who="salesman").status_code == 200
     p1 = pay(client, world, i, "100", key="key-office-0001")
     p2 = pay(client, world, i, "100", key="key-office-0001")
     assert p1.status_code == 201 and p2.status_code == 201
@@ -218,7 +222,7 @@ def test_concurrent_payments_cannot_overpay(client, world, agency, drinks):
 
     def go():
         with app_conn(user_id=world.office, role="OFFICE_STAFF", commit=True) as c:
-            return run(c, "select payment_record(:i, 600, 'CASH', null, null, false)", i=i)[0][0]
+            return run(c, "select payment_record(:i, 600, 'UPI', null, null, false)", i=i)[0][0]
     out, errs = _threads([go, go])
     assert sum(e is None for e in errs) == 1 and sum(e is not None for e in errs) == 1, (out, errs)
     assert paid(i) == D("600") and owed(world.cust1) == D("310")
@@ -363,8 +367,8 @@ def test_a_salesman_collects_only_for_assigned_customers_and_sees_only_his_own(c
 def test_customers_see_only_their_own_confirmed_payments(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=1)])
     i2 = issued(client, world, [L(drinks["fanta"], cases=1)], customer=world.cust2)
-    pend = collect(client, world, i, "100").json()["id"]
     assert pay(client, world, i, "200").status_code == 201 and pay(client, world, i2, "300").status_code == 201
+    pend = collect(client, world, i, "100").json()["id"]
     lst = client.get(f"{API}/payments", headers=H(client, world, "cust_user1")).json()
     assert [D(str(x["amount"])) for x in lst["items"]] == [D("200")] and all(x["customerId"] == str(world.cust1) for x in lst["items"])
     assert all(k not in lst["items"][0] for k in ("collectorName", "verifierName", "reviewNote", "flagReason", "stage"))
@@ -427,8 +431,8 @@ def test_the_collector_can_cancel_an_unsubmitted_collection_and_nothing_else_cha
 
 def test_row_security_and_the_api_agree_for_all_four_roles(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=2)])
-    pending = collect(client, world, i, "60").json()["id"]                                    # PENDING, collected by the salesman
     confirmed = pay(client, world, i, "40").json()["id"]                                      # CONFIRMED, recorded by the office
+    pending = collect(client, world, i, "60").json()["id"]                                    # PENDING, collected by the salesman
     pend_id = osql("select id from payments where context_invoice_id = :i and status = 'PENDING'", i=i)[0][0]
     conf_id = osql("select id from payments where context_invoice_id = :i and status = 'CONFIRMED'", i=i)[0][0]
     who = {"admin": (world.admin, "ADMIN"), "office": (world.office, "OFFICE_STAFF"), "salesman": (world.salesman, "SALESMAN"), "cust_user1": (world.cust_user1, "CUSTOMER"), "cust_user2": (world.cust_user2, "CUSTOMER")}
@@ -450,11 +454,11 @@ def test_a_cancelled_collection_is_invisible_to_every_read_model_a_settlement_mu
     """No settlement calculation exists yet (Phase 3). This pins the contract it must build on: money that counts is read only through v_confirmed_payments / v_invoice_payment_summary,
     and a cancelled payment, together with its collections row (which is kept for audit), is in none of them - exactly like a rejected one."""
     i = issued(client, world, [L(drinks["coca"], cases=2)])
-    kept = collect(client, world, i, "70").json()["id"]
     gone = collect(client, world, i, "80").json()["id"]
-    rej = collect(client, world, i, "90").json()["id"]
     assert act(client, world, gone, "cancel", who="salesman").status_code == 200
+    rej = collect(client, world, i, "90").json()["id"]
     assert act(client, world, rej, "submit", who="salesman").status_code == 200 and act(client, world, rej, "reject", reason="Not received").status_code == 200
+    kept = collect(client, world, i, "70").json()["id"]
     assert osql("select count(*) from collections where payment_id in (:a, :b)", a=gone, b=rej)[0][0] == 2                      # the rows stay
     for pid in (gone, rej):
         assert osql("select count(*) from collections c join v_confirmed_payments p on p.id = c.payment_id where c.payment_id = :p", p=pid)[0][0] == 0
@@ -510,7 +514,7 @@ def test_only_the_original_collector_can_cancel_and_other_roles_cannot(client, w
 
 def test_a_collection_sent_back_by_the_office_can_be_cancelled_and_history_stays(client, world, agency, drinks):
     i = issued(client, world, [L(drinks["coca"], cases=1)])
-    pid = collect(client, world, i, "100", method="UPI", reference=UPI).json()["id"]
+    pid = collect(client, world, i, "100", method="UPI", reference=f"UPI{uuid.uuid4().hex[:12]}").json()["id"]
     assert act(client, world, pid, "submit", who="salesman").status_code == 200
     assert act(client, world, pid, "flag", reason="Reference looks wrong").status_code == 200
     assert act(client, world, pid, "cancel", who="salesman").status_code == 200

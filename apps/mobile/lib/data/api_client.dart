@@ -45,6 +45,10 @@ String newRequestId() => 'fl-${List.generate(12, (_) => _rng.nextInt(16).toRadix
 
 Future<String?>? _refreshing;
 
+/// The account the server sent with the newest refresh, kept so start-up does not have to ask for it again. Only given out for the token it came with.
+({String access, Map<String, dynamic> user})? _refreshed;
+Map<String, dynamic>? userFromRefresh(String access) => _refreshed?.access == access ? _refreshed!.user : null;
+
 /// The ONE place a session is refreshed. The server rotates the refresh token on every use and treats a used token presented again as theft: it ends the whole
 /// session. So two refreshes must never run side by side with the same token (the start-up restore and a request that got a 401, or two clients in one page).
 /// Everyone who needs a new access token joins the refresh already in flight; the token is read when the call is made, never held from earlier.
@@ -62,7 +66,9 @@ Future<String?> _refreshOnce(Dio template, SecureTokenStore store, String? rejec
     final plain = Dio(template.options.copyWith())..httpClientAdapter = template.httpClientAdapter;   // no interceptors: it must not carry the expired token or loop
     final res = await plain.post<Map<String, dynamic>>('/auth/refresh', data: {'refreshToken': token}, options: Options(headers: {'X-Request-ID': newRequestId()}));
     await store.write(access: res.data!['accessToken'], refresh: res.data!['refreshToken']);
-    return res.data!['accessToken'] as String;
+    final access = res.data!['accessToken'] as String, user = res.data!['user'];
+    _refreshed = user is Map<String, dynamic> ? (access: access, user: user) : null;
+    return access;
   } on DioException catch (e) {
     final s = e.response?.statusCode;
     if (s == 401 || s == 400) await store.clear();   // the server rejected the refresh token: the session is over

@@ -148,16 +148,18 @@ describe("Withdrawing an unsubmitted collection", () => {
 });
 
 describe("Collection dialog", () => {
-  it("UPI needs a valid reference format, sends an idempotency key and states that it stays pending", async () => {
-    as(SALES, id(2)); serve(u => (/collections/.test(u) ? pay() : undefined)); const done = vi.fn();
+  it("asks for a UPI id when the administrator requires it, sends an idempotency key and submits in the same step", async () => {
+    as(SALES, id(2)); serve(u => (/collections|\/submit/.test(u) ? pay() : /payments\/rules/.test(u) ? { upiReferenceRequired: true, officeVerificationRequired: true } : undefined)); const done = vi.fn();
     mount(<CollectionDialog invoiceId={id(60)} onClose={() => undefined} onDone={done} />);
-    expect(screen.getByText(/pending until the office verifies it/)).toBeTruthy();
+    expect(screen.getByText(/until the office verifies it/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Amount collected/), { target: { value: "400" } });
     fireEvent.change(screen.getByLabelText("Method"), { target: { value: "UPI" } });
-    fireEvent.change(screen.getByLabelText(/UPI transaction reference/), { target: { value: "bad!" } });
+    fireEvent.change(await screen.findByLabelText(/UPI transaction ID/), { target: { value: "bad!" } });
     const go = screen.getByRole("button", { name: "Record collection" }) as HTMLButtonElement; expect(go.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(/UPI transaction reference/), { target: { value: "UPI4821907365" } }); expect(go.disabled).toBe(false); fireEvent.click(go);
+    fireEvent.change(screen.getByLabelText(/UPI transaction ID/), { target: { value: "UPI4821907365" } }); expect(go.disabled).toBe(false); fireEvent.click(go);
+    expect(done).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole("button", { name: "Yes, save" }));
     await waitFor(() => expect(done).toHaveBeenCalled());
     const c = calls.find(x => /collections$/.test(x.url))!; expect(c.method).toBe("POST"); expect(new Headers(c.headers).get("Idempotency-Key")).toBeTruthy(); expect(c.body).toContain("UPI4821907365");
+    expect(calls.some(x => x.method === "POST" && /\/submit$/.test(x.url))).toBe(true);
   });
 });

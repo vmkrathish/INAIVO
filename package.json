@@ -18,6 +18,9 @@
   "pnpm": {
     "workspace": {
       "linkWorkspacePackages": true
+    },
+    "overrides": {
+      "@grpc/grpc-js": "^1.13.7"
     }
   }
 }

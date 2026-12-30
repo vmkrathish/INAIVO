@@ -105,7 +105,7 @@ describe("role dashboards", () => {
   });
   it("Salesman dashboard has no price and links to the day's work", async () => {
     as(SALES); mount(<SalesmanDashboard />);
-    expect(await screen.findByText("Free on my vehicle (pieces)")).toBeTruthy(); expect(screen.getByRole("link", { name: /Create bill/ })).toBeTruthy(); expect(document.body.textContent).not.toMatch(/₹/);
+    expect(await screen.findByText("Free on my vehicle")).toBeTruthy(); expect(screen.getByRole("link", { name: /Create bill/ })).toBeTruthy(); expect(document.body.textContent).not.toMatch(/₹/);
   });
 });
 

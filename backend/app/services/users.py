@@ -92,11 +92,8 @@ def _set_vehicle(db: Session, salesman: UUID, vehicle_id: UUID | None) -> None:
     current = db.execute(text("select id, vehicle_id from vehicle_assignments where salesman_id = :s and assigned_from <= now() and (assigned_to is null or assigned_to > now())"), {"s": salesman}).all()
     if vehicle_id is not None and any(r.vehicle_id == vehicle_id for r in current):
         return
-    if vehicle_id is not None:
-        holder = db.execute(text("select u.full_name from vehicle_assignments a join users u on u.id = a.salesman_id where a.vehicle_id = :v and a.salesman_id <> :s "
-                                 "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now())"), {"v": vehicle_id, "s": salesman}).first()
-        if holder:
-            raise conflict("VEHICLE_IN_USE", f"That vehicle is currently assigned to {holder[0]}")
+    if len(current) > 1:   # several vehicles are managed on the Vehicles page: a single-vehicle form only adds, it never drops the others
+        current = []
     for r in current:
         db.execute(text("update vehicle_assignments set assigned_to = now() where id = :i and assigned_from < now()"), {"i": r.id})
         db.execute(text("delete from vehicle_assignments where id = :i and assigned_from >= now()"), {"i": r.id})
@@ -116,8 +113,22 @@ def _set_state(db: Session, customer_id, state: str | None) -> None:
         raise bad_request("STATE_NOT_AVAILABLE", "The customer state cannot be saved yet: the database update that adds it has not been applied")
 
 
+def _refuse_duplicate_shop(db: Session, shop_name: str, customer_id=None) -> None:
+    """One shop, one name: capitals and extra spaces do not make a new one. The lock stops two people creating it at the same moment."""
+    key = " ".join(shop_name.split()).lower()
+    if not key:
+        return
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": "shopname:" + key})
+    taken = db.execute(text("select 1 from customers where lower(btrim(regexp_replace(shop_name, '\\s+', ' ', 'g'))) = :k and (cast(:i as uuid) is null or id <> cast(:i as uuid)) limit 1"),
+                       {"k": key, "i": str(customer_id) if customer_id else None}).first()
+    if taken:
+        raise conflict("DUPLICATE_SHOP", "This shop name already exists. Add a number or the area to it.")
+
+
 def create_user(db: Session, principal: Principal, req, *, commit: bool = True) -> Users:
     _require(principal, "user:create:customer" if req.role == "CUSTOMER" else "user:create:staff")
+    if req.role == Role.CUSTOMER and req.shop_name:
+        _refuse_duplicate_shop(db, req.shop_name)
     user = Users(full_name=req.full_name.strip(), phone=req.phone, email=req.email.lower() if req.email else None, password_hash=hash_password(req.password or DEFAULT_TEMPORARY_PASSWORD),
                  role=req.role, created_by=principal.user_id, must_change_password=True)  # a password somebody else chose is always temporary
     db.add(user)
@@ -173,7 +184,7 @@ def get_user_detail(db: Session, user_id: UUID) -> dict:
                                "latitude": float(c["latitude"]) if c["latitude"] is not None else None, "longitude": float(c["longitude"]) if c["longitude"] is not None else None}
     elif out["role"] == "SALESMAN":
         v = db.execute(text("select a.vehicle_id, v.registration_number, v.vehicle_name from vehicle_assignments a join vehicles v on v.id = a.vehicle_id where a.salesman_id = :i "
-                            "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now()) limit 1"), {"i": user_id}).first()
+                            "and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now()) order by v.vehicle_name, v.registration_number limit 1"), {"i": user_id}).first()
         # every salesman works every active route (E3): there is no per-salesman assignment to show
         out["salesman"] = {"route_mode": "ALL", "active_route_count": db.execute(text("select count(*) from routes where active")).scalar_one(),
                            "route_id": None, "route_name": None, "vehicle_id": v[0] if v else None,
@@ -216,6 +227,8 @@ def update_user(db: Session, principal: Principal, user_id: UUID, req) -> None:
         if role == "CUSTOMER":
             c = db.scalar(select(Customers).where(Customers.user_id == user.id))
             if c:
+                if data.get("shop_name") and " ".join(data["shop_name"].split()).lower() != " ".join((c.shop_name or "").split()).lower():
+                    _refuse_duplicate_shop(db, data["shop_name"], c.id)
                 for k in ("shop_name", "owner_name", "address", "city", "postal_code", "gstin", "credit_limit"):
                     if k in data and data[k] is not None:
                         setattr(c, k, data[k])

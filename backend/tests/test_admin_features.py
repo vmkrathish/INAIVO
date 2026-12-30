@@ -238,11 +238,12 @@ def test_update_assign_and_the_role_rules(client, world):
     v1 = osql("insert into vehicles (registration_number, vehicle_name) values (:r, 'A') returning id", r="A" + uuid.uuid4().hex[:6])[0][0]
     sal = client.post("/api/v1/users", headers=admin, json={"fullName": "Mover", "phone": phone(), "password": NEW_PW, "role": "SALESMAN", "routeId": str(r1), "vehicleId": str(v1)}).json()["id"]
     other = client.post("/api/v1/users", headers=admin, json={"fullName": "Other", "phone": phone(), "password": NEW_PW, "role": "SALESMAN"}).json()["id"]
-    assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["code"] == "VEHICLE_IN_USE"
+    assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["salesman"]["vehicleId"] == str(v1)  # a vehicle may have several salesmen
+    assert osql("select count(*) from vehicle_assignments where vehicle_id = :v and assigned_to is null", v=v1)[0][0] == 2
     assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"routeId": str(r2)}).json()["salesman"]["routeMode"] == "ALL"
     assert osql("select count(*) from salesman_route_assignments where salesman_id = :s and (effective_to is null or effective_to >= current_date)", s=sal)[0][0] == 1
     assert client.patch(f"/api/v1/users/{sal}", headers=admin, json={"clearVehicle": True}).json()["salesman"]["vehicleId"] is None
-    assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["salesman"]["vehicleId"] == str(v1)  # free now
+    assert client.patch(f"/api/v1/users/{other}", headers=admin, json={"vehicleId": str(v1)}).json()["salesman"]["vehicleId"] == str(v1)  # still on it
     cust = client.post("/api/v1/users", headers=admin, json={"fullName": "C", "phone": phone(), "password": NEW_PW, "role": "CUSTOMER", "shopName": "S", "ownerName": "O", "address": "A", "city": "C", "postalCode": "600001"}).json()["id"]
     assert client.patch(f"/api/v1/users/{cust}", headers=office, json={"shopName": "Renamed Shop", "creditLimit": "100"}).json()["customer"]["shopName"] == "Renamed Shop"  # office manages customers
     assert client.patch(f"/api/v1/users/{sal}", headers=office, json={"fullName": "Nope"}).status_code == 403  # ...and nobody else
@@ -420,9 +421,8 @@ def test_agency_owner_name_round_trip(client, world):
     r = client.put("/api/v1/agency/profile", headers=admin, json={**PROFILE, "ownerName": "M Kumar"})
     assert r.status_code == 200 and r.json()["ownerName"] == "M Kumar"
     assert client.get("/api/v1/agency/profile", headers=H(client, world, "office")).json()["ownerName"] == "M Kumar"
-    for who in ("salesman", "cust_user1"):   # no Agency Profile for them: the API gives only what the app header shows (name and logo)
-        got = client.get("/api/v1/agency/profile", headers=H(client, world, who)).json()
-        assert all(got.get(k) is None for k in ("ownerName", "legalName", "gstin", "phone", "email", "addressBlock"))
+    for who in ("salesman", "cust_user1"):   # the read-only agency card
+        assert client.get("/api/v1/agency/profile", headers=H(client, world, who)).json()["ownerName"] == "M Kumar"
     assert client.put("/api/v1/agency/profile", headers=H(client, world, "office"), json={**PROFILE, "ownerName": "Hacker"}).status_code == 403
     assert client.put("/api/v1/agency/profile", headers=admin, json={k: v for k, v in PROFILE.items() if k != "ownerName"}).status_code == 422  # required
 

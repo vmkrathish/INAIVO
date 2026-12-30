@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.db import set_context
 from app.security.principal import Principal
 
 
@@ -25,6 +26,27 @@ def list_for(db: Session, principal: Principal, limit: int = 30) -> dict:
                            "where recipient_user_id = :u order by (read_at is null) desc, created_at desc limit :n"), {"u": principal.user_id, "n": limit}).mappings().all()
     unread = db.execute(text("select count(*) from notifications where recipient_user_id = :u and read_at is null"), {"u": principal.user_id}).scalar_one()
     return {"unread": unread, "items": [dict(r) for r in rows]}
+
+
+KEEP_PER_PERSON, KEEP_READ_DAYS = 30, 7
+
+
+def prune(db: Session) -> int:
+    """Deletes notifications nobody needs any more: read ones older than a week, and anything past a person's newest 30. The caller sets the worker context and commits."""
+    # row-level security is checked row by row, so a long history can outlast the request timeout; this background job may take longer
+    db.execute(text("set local statement_timeout = '120s'"))
+    return db.execute(text("""delete from notifications where id in (
+                                select id from (select id, read_at, created_at, row_number() over (partition by recipient_user_id order by created_at desc, id) as pos
+                                                from notifications) x
+                                where x.pos > :keep or (x.read_at is not null and x.created_at < now() - make_interval(days => :days)))"""),
+                      {"keep": KEEP_PER_PERSON, "days": KEEP_READ_DAYS}).rowcount
+
+
+def delete(db: Session, principal: Principal, notification_id: UUID) -> None:
+    """Removes one of the caller's own notifications for good. Row-level security gives most people no delete right, so this runs as the worker, limited to their own row."""
+    set_context(db, worker=True)
+    db.execute(text("delete from notifications where id = :i and recipient_user_id = :u"), {"i": notification_id, "u": principal.user_id})
+    db.commit()
 
 
 def mark_read(db: Session, principal: Principal, notification_id: UUID | None = None) -> None:

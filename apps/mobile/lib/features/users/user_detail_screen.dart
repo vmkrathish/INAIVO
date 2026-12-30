@@ -16,10 +16,21 @@ import '../shell/app_shell.dart' show roleLabel;
 import '../catalogue/product_kit.dart' show InfoGroup;
 import '../customers/customers_screen.dart' show PhoneValue;
 import '../dashboard/dash_kit.dart' show DashTone;
-import 'discount_policy_card.dart';
 import 'users_screen.dart' show usersProvider;
 
 final userDetailProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, id) => ref.watch(apiProvider).map('/users/$id'));
+
+/// The shop's customer ID (CUS-…). The user record does not carry it, so it is looked up among shops of that name and confirmed by its sign-in account.
+final customerCodeProvider = FutureProvider.autoDispose.family<String?, ({String userId, String shop})>((ref, k) async {
+  final api = ref.watch(apiProvider);
+  final page = await api.map('/customers', query: {'search': k.shop, 'limit': '50'});
+  for (final hit in (page['items'] as List? ?? const []).cast<Map>()) {
+    if (hit['shopName'] != k.shop) continue;
+    final c = await api.map('/customers/${hit['id']}');
+    if (c['userId'] == k.userId) return c['customerCode'] as String?;
+  }
+  return null;
+});
 
 /// A readable temporary password with no look-alike characters (same alphabet as the web app).
 String generatePassword() {
@@ -58,7 +69,7 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('This signs them out everywhere and sets a temporary password they must change at next sign-in.'), const SizedBox(height: 14),
         TextField(controller: pw, decoration: deco('Temporary password', help: 'The standard temporary password is filled in. Or type another of at least $minPasswordLength characters.').copyWith(errorText: error)),
-        Wrap(children: [TextButton.icon(onPressed: () => set(() => pw.text = defaultTemporaryPassword), icon: const Icon(Icons.refresh), label: const Text('Use standard password')), TextButton.icon(onPressed: () => set(() => pw.text = generatePassword()), icon: const Icon(Icons.casino_outlined), label: const Text('Generate a random one'))]),
+        Wrap(children: [TextButton.icon(onPressed: () => set(() => pw.text = defaultTemporaryPassword), icon: const Icon(Icons.password), label: const Text('Use standard password')), TextButton.icon(onPressed: () => set(() => pw.text = generatePassword()), icon: const Icon(Icons.casino_outlined), label: const Text('Generate a random one'))]),
       ])),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () { final e = validateNewPassword(pw.text); if (e != null) { set(() => error = e); } else { Navigator.pop(c, true); } }, child: const Text('Reset password'))],
@@ -87,6 +98,8 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
         final canEdit = me.can('user:update') || (role == 'CUSTOMER' && me.can('user:update:customer'));
         final shop = u['shopName'] as String?, c = (u['customer'] as Map?)?.cast<String, dynamic>(), s = (u['salesman'] as Map?)?.cast<String, dynamic>();
         final title = shop ?? u['fullName'] as String;
+        final shopName = c?['shopName'] as String?;
+        final code = role == 'CUSTOMER' && shopName != null ? ref.watch(customerCodeProvider((userId: u['id'] as String, shop: shopName))) : null;
         final actions = <Widget>[
           if (canEdit) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => context.go('/users/${u['id']}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
           if (me.can('user:reset-password') && !self) OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _reset(u['fullName'] as String), icon: const Icon(Icons.key_outlined), label: const Text('Reset password')),
@@ -96,7 +109,10 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
             : FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () => _setStatus('ACTIVE'), child: const Text('Activate')),
         ];
         final account = InfoGroup(tone: DashTone.blue, icon: Icons.person_outline, title: 'Account information', rows: [
-          ('User ID', Text('${u['id']}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5))), ('Full name', txt(u['fullName'])), ('Phone (sign-in)', PhoneValue(u['phone'] as String?)), ('Email', txt(u['email'], empty: 'Not provided')),
+          role == 'CUSTOMER'
+              ? ('Customer ID', Text(code?.isLoading == true ? 'Loading…' : code?.valueOrNull ?? 'Not available', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)))
+              : ('User ID', Text('${u['id']}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5))),
+          ('Full name', txt(u['fullName'])), ('Phone (sign-in)', PhoneValue(u['phone'] as String?)), ('Email', txt(u['email'], empty: 'Not provided')),
           ('Role', Align(alignment: Alignment.centerLeft, child: RoleBadge(role: role, label: roleLabel(role)))), ('Created', txt(dateText(u['createdAt']))),
           ('Last sign-in', txt(u['lastLoginAt'] == null ? 'Never' : dateText(u['lastLoginAt'], time: true))),
           ('Password', u['mustChangePassword'] == true ? const Align(alignment: Alignment.centerLeft, child: StatusChip('Temporary: must be changed at next sign-in', tone: Tone.wait)) : txt(u['passwordChangedAt'] != null ? 'Changed ${dateText(u['passwordChangedAt'])}' : 'Set')),
@@ -106,9 +122,8 @@ class _UserDetailScreenState extends ConsumerState<UserDetailScreen> {
           final addr = [c['address'], [c['city'], c['postalCode']].where((x) => x != null && '$x'.isNotEmpty).join(' ')].where((x) => x != null && '$x'.isNotEmpty).join(', ');
           cards.add(InfoGroup(tone: DashTone.purple, icon: Icons.storefront_outlined, title: 'Shop information', rows: [
             ('Shop name', txt(c['shopName'], empty: 'Not provided')), ('Owner', txt(c['ownerName'], empty: 'Not provided')), ('GSTIN', txt(c['gstin'], empty: 'Not provided')),
-            ('Address', txt(addr, empty: 'Not provided')), ('Route', txt(c['routeName'], empty: 'Not assigned')), ('Credit limit', txt(money(c['creditLimit']))),
+            ('Address', txt(addr, empty: 'Not provided')), ('Route', txt(c['routeName'], empty: 'Not assigned')), 
           ]));
-          if (me.role == 'ADMIN' || me.role == 'OFFICE_STAFF') cards.add(DiscountPolicyCard(userId: u['id'] as String));
           final lat = (c['latitude'] as num?)?.toDouble(), lng = (c['longitude'] as num?)?.toDouble();
           if (shopMaps || lat != null) { cards.add(SectionCard(title: 'Shop location', subtitle: lat != null ? 'Saved map pin' : null,
             trailing: canEdit ? TextButton(onPressed: () => context.go('/users/${u['id']}/edit'), child: Text(lat != null ? 'Change' : 'Add')) : null,

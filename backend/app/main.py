@@ -1,3 +1,4 @@
+import asyncio
 import ipaddress
 import logging
 import re
@@ -12,11 +13,14 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.router import api_router
+from app.core.bodylimit import BodyLimit
 from app.core.config import get_settings
 from app.core.context import client_ip_var, request_id_var
 from app.core.db import engine
+from app.core.errors import AppError
 from app.core.logging import configure_logging
-from app.core.ratelimit import client_ip, configure as configure_ratelimit
+from app.core.ratelimit import client_ip, configure as configure_ratelimit, limiter
+from app.notifications import push
 from app.security.redact import redact_body
 from app.security.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_MIN_MESSAGE
 
@@ -51,10 +55,15 @@ def create_app() -> FastAPI:
 
     # `flutter run -d chrome` serves the app on a random localhost port, so outside production any http://localhost:<port> or 127.0.0.1:<port> page may call the API
     # (the app sends a Bearer header, never cookies, so this exposes nothing a local page could not already do). Production keeps the explicit CORS_ORIGINS list only.
+    app.add_middleware(BodyLimit, max_bytes=settings.max_request_bytes)   # added first = innermost, so its refusal still carries the CORS and security headers
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_origin_regex=None if settings.is_production else LOCAL_ORIGIN_REGEX, allow_credentials=False,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
                        expose_headers=["X-Request-ID"], max_age=600)
+
+    # Never have more API requests in progress than there are database connections. Without this, a burst deadlocks: requests holding a connection wait for a free worker
+    # while every worker waits for a connection, and they all fail together. Extra requests wait here, holding nothing. Two connections stay free for health and alerts.
+    gate = asyncio.Semaphore(max(1, settings.db_pool_size + settings.db_max_overflow - 2))
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -64,7 +73,23 @@ def create_app() -> FastAPI:
         client_ip_var.set(_valid_ip(client_ip(request)))
         started = time.perf_counter()
         try:
-            response = await call_next(request)
+            path = request.url.path
+            if path.startswith("/api/") and not path.startswith("/api/v1/health") and request.method != "OPTIONS" and settings.api_rate_limit_per_minute > 0:
+                limiter.check(f"api:{client_ip(request)}", settings.api_rate_limit_per_minute, 60)
+            if path.startswith("/api/") and not path.startswith("/api/v1/health"):
+                try:
+                    await asyncio.wait_for(gate.acquire(), settings.busy_wait_seconds)
+                except asyncio.TimeoutError:
+                    response = _error(503, "SERVER_BUSY", "The server is busy. Please try again in a moment.", headers={"Retry-After": "5"})
+                else:
+                    try:
+                        response = await call_next(request)
+                    finally:
+                        gate.release()
+            else:
+                response = await call_next(request)
+        except AppError as busy:   # only the limit above raises here
+            response = _error(busy.status_code, busy.detail["code"], busy.detail["message"], headers=busy.headers)
         except Exception:  # noqa: BLE001
             log.exception("unhandled error", extra={"fields": {"path": request.url.path}})
             response = _error(500, "INTERNAL_ERROR", "Something went wrong. Please try again.")
@@ -73,6 +98,8 @@ def create_app() -> FastAPI:
             body = b"".join([chunk async for chunk in response.body_iterator])   # a salesman never receives price fields, whatever the endpoint returns
             headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
             response = Response(redact_body(body, request.url.path), status_code=response.status_code, headers=headers, media_type="application/json")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and response.status_code < 300:
+            push.wake()   # send any alert this change created
         response.headers["X-Request-ID"] = rid
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -150,6 +177,7 @@ def create_app() -> FastAPI:
         return JSONResponse({"status": "not_ready", "checks": checks, "requestId": request_id_var.get()}, status_code=503)
 
     app.include_router(api_router)
+    push.start()
     return app
 
 

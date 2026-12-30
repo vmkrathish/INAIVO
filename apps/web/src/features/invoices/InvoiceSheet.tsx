@@ -34,7 +34,7 @@ export function InvoiceSheet({ inv }: { inv: InvoiceDetail }) {
   const bank = ([["Account Number", s(ag.bankAccountNumber)], ["Bank Name", s(ag.bankName)], ["IFSC Code", s(ag.bankIfsc)]] as [string, string][]).filter(([, v]) => v);
   const received = inv.receivedOnInvoice ?? "0.00", payable = inv.totalPayable ?? inv.amountPayable;
   rows.push(["Round Off", `(${roundOff < 0 ? "-" : "+"} ${Math.abs(roundOff).toFixed(2)})`], ["Current Invoice Amount", rs(inv.grandTotal)], ["Previous Outstanding", rs(inv.previousOutstanding ?? inv.balancePayable)],
-    ["Total Payable", rs(payable)], ["Payment Received", `- ${rs(received)}`], ["Remaining Balance", rs(inv.remainingBalance ?? (Number(payable) - Number(received)).toFixed(2))]);
+    ["Total Payable", rs(payable)], ["Payment Received", `- ${rs(received)}`], ...(Number(inv.returnCredit ?? 0) > 0 ? [["Return Credit", `- ${rs(inv.returnCredit!)}`] as [string, string]] : []), ["Remaining Balance", rs(inv.remainingBalance ?? (Number(payable) - Number(received)).toFixed(2))]);
   const name = s(ag.displayName) || s(ag.legalName);
   return (
     <article className="x-sheet" aria-label={`Invoice ${inv.invoiceNumber ?? "draft"}`} data-testid="invoice-sheet">

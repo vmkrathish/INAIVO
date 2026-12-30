@@ -8,13 +8,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 ///  * data a screen keeps in its own State (a Future it holds, a paged list): the screen adds [PullRefresh] and says how to reload it.
 /// Only what is on screen is reloaded, the old data stays visible until the new data arrives, and a second pull while one is running joins it.
 class LiveProviders extends ProviderObserver {
-  final Set<ProviderBase<Object?>> _live = {};
+  final Set<AutoDisposeFutureProvider<Object?>> _live = {};
   final Set<Future<void> Function()> _screens = {};
   Future<void>? _running;
   int get count => _live.length + _screens.length;
 
   @override
-  void didAddProvider(ProviderBase<Object?> provider, Object? value, ProviderContainer container) { if (provider is AutoDisposeFutureProvider) _live.add(provider); }
+  void didAddProvider(ProviderBase<Object?> provider, Object? value, ProviderContainer container) { if (provider is AutoDisposeFutureProvider<Object?>) _live.add(provider); }
   @override
   void didDisposeProvider(ProviderBase<Object?> provider, ProviderContainer container) => _live.remove(provider);
 
@@ -29,7 +29,8 @@ class LiveProviders extends ProviderObserver {
     var failed = 0;
     Future<Object?> guard(Future<Object?> f) => f.then<Object?>((x) => x, onError: (_) { failed++; return null; });
     for (final p in _live.toList()) {
-      try { final v = container.refresh<Object?>(p); if (v is Future) jobs.add(guard(v)); } on Object { /* disposed meanwhile */ }
+      // Refresh the provider's FUTURE: refreshing the provider itself only hands back the old value, so nothing would be waited for and a failure would go unnoticed.
+      try { jobs.add(guard(container.refresh(p.future))); } on Object { /* disposed meanwhile */ }
     }
     for (final r in _screens.toList()) { jobs.add(guard(Future<Object?>.sync(() async { await r(); return null; }))); }
     await Future.wait(jobs);

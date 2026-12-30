@@ -9,6 +9,7 @@ from tests.conftest import osql
 from tests.test_deliveries_phase1 import get, key, two  # noqa: F401  (two is a fixture)
 from tests.test_dispatch import bill, shop, stock_total  # noqa: F401
 from tests.test_invoices import L, agency  # noqa: F401
+from tests.test_discounts_balances import pay
 from tests.test_phase2 import API, H
 
 
@@ -116,20 +117,21 @@ def test_invalid_amounts_and_methods_are_refused_and_nothing_is_recorded(client,
     assert n_attempts(two["dA"]) == 0 and n_payments(two["A"]["id"]) == 0
 
 
-def test_a_upi_collection_needs_a_valid_reference_and_the_delivery_is_not_recorded_without_it(client, world, mine):
+def test_a_upi_collection_needs_no_transaction_id_but_a_typed_one_must_be_valid(client, world, mine):
     two = mine
-    r = complete(client, world, "salesman", two["dA"], "500.00", "UPI")
-    assert r.status_code in (400, 422) and "UPI" in r.text
+    bad = complete(client, world, "salesman", two["dA"], "500.00", "UPI", "ab")
+    assert bad.status_code in (400, 422)
     assert n_attempts(two["dA"]) == 0 and n_payments(two["A"]["id"]) == 0 and get(client, world, "salesman", two["dA"]).json()["status"] == "OUT_FOR_DELIVERY"
+    r = complete(client, world, "salesman", two["dA"], "500.00", "UPI")
+    assert r.status_code == 201, r.text
+    assert n_payments(two["A"]["id"]) == 1
 
 
-def test_more_than_the_customer_owes_is_refused_and_the_whole_action_rolls_back(client, world, mine):
+def test_more_than_the_customer_owes_is_accepted_and_waits_for_the_office(client, world, mine):
     two = mine; total = total_of(two["A"]["id"])
     r = complete(client, world, "salesman", two["dA"], str(total + 1), "CASH")
-    assert r.status_code in (400, 409, 422) and "owes" in r.text
-    assert n_attempts(two["dA"]) == 0 and n_payments(two["A"]["id"]) == 0
-    assert get(client, world, "salesman", two["dA"]).json()["status"] == "OUT_FOR_DELIVERY"      # still deliverable once the amount is corrected
-    assert complete(client, world, "salesman", two["dA"], str(total), "CASH").status_code == 201
+    assert r.status_code == 201, r.text
+    assert Decimal(r.json()["collection"]["payments"][0]["amount"]) == total + 1 and r.json()["status"] == "DELIVERED"
 
 
 # ---- duplicates and retries -----------------------------------------------------------------------------------------------------------------------------------
@@ -300,7 +302,8 @@ def test_the_new_function_is_closed_to_everyone_but_the_runtime_role():
     assert osql("select has_function_privilege('public', 'delivery_complete_with_collection(uuid,text,numeric,text,text)', 'execute')")[0][0] is False
 
 
-def test_with_payments_still_paused_the_delivery_collection_works_but_office_verification_is_blocked(client, world, mine):
+def test_with_payments_still_paused_the_delivery_collection_works_but_office_verification_is_blocked(client, world, mine, monkeypatch):
+    monkeypatch.setattr("app.api.v1.payments.PAYMENTS_PAUSED", True)
     """The approved scope: only the collection inside the delivery is live. Verifying it (and everything else in the Payments module) stays paused until PAYMENTS_PAUSED is switched off."""
     two = mine; total = total_of(two["A"]["id"])
     d = complete(client, world, "salesman", two["dA"], str(total), "CASH").json()
@@ -310,3 +313,19 @@ def test_with_payments_still_paused_the_delivery_collection_works_but_office_ver
     c = get(client, world, "office", two["dA"]).json()["collection"]
     assert c["payments"][0]["status"] == "PENDING" and Decimal(c["customerOutstanding"]) == total       # the balance honestly does not move until verification
     assert client.post(f"{API}/invoices/{two['A']['id']}/collections", headers={**H(client, world, "salesman"), "Idempotency-Key": key()}, json={"amount": "1.00", "method": "CASH"}).status_code == 403
+
+
+def test_money_the_office_takes_later_shows_on_the_salesmans_delivered_bill(client, world, mine, payments_open):
+    two = mine; did, inv = two["dA"], two["A"]["id"]; total = total_of(inv)
+    assert complete(client, world, "salesman", did, 0).status_code == 201
+
+    def row():
+        r = client.get(f"{API}/deliveries", params={"stage": "delivered"}, headers=H(client, world, "salesman"))
+        assert r.status_code == 200, r.text
+        return next(x for x in r.json()["items"] if x["id"] == str(did))
+
+    assert Decimal(row()["paidTotal"]) == 0
+    part = (total / 2).quantize(Decimal("0.01"))
+    assert pay(client, world, inv, str(part)).status_code == 201           # recorded by the office, not by the salesman
+    got = row()
+    assert Decimal(got["paidTotal"]) + Decimal(got["collectedPending"]) == part

@@ -28,7 +28,7 @@ export const ReversalRow = z.object({ id: Id, paymentId: Id, status: z.enum(["RE
   paymentStatus: PAY_STATUS, shopName: z.string(), invoiceNumber: z.string().nullish() });
 export const ReversalList = z.object({ items: z.array(ReversalRow), total: z.number().int() });
 
-export const METHOD_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
+export const METHOD_LABEL: Record<string, string> = { RETURN_CREDIT: "Return credit", CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
 /** What every screen shows for a payment: the stage when there is one (a pending collection is "Awaiting verification", "Not submitted" or "Flagged"), else the status. */
 export const STATE_LABEL: Record<string, string> = { NOT_SUBMITTED: "Pending · not submitted", AWAITING_VERIFICATION: "Pending verification", FLAGGED: "Flagged", PENDING: "Pending", CONFIRMED: "Confirmed",
   REJECTED: "Rejected", REVERSED: "Reversed", CANCELLED: "Cancelled", FAILED: "Failed" };

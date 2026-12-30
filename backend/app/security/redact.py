@@ -76,8 +76,17 @@ def _is_order_detail_path(path: str) -> bool:
     return True
 
 
+# Line sales (/api/v1/line-sales...): the salesman himself bills the shop, so he must see each line amount and the subtotal of the bill he is making.
+# Exactly these two keys on these paths; the discount rule, MRPs, credit limits and every other money key stay stripped.
+_LINE_SALE_OK = frozenset(SALESMAN_HIDDEN_KEYS - {"subtotal", "amount"})
+
+
+def _is_line_sale_path(path: str) -> bool:
+    return path == "/api/v1/line-sales" or path.startswith("/api/v1/line-sales/")
+
+
 def redact_body(body: bytes, path: str = "") -> bytes:
-    hidden = _QUOTE_OK if _is_quote_path(path) else _ORDER_DETAIL_OK if _is_order_detail_path(path) else _PAYMENT_AMOUNT_OK if _is_payment_path(path) else _INVOICE_DOCUMENT_OK if _is_invoice_document_path(path) else _DELIVERY_OK if _is_delivery_path(path) else SALESMAN_HIDDEN_KEYS
+    hidden = _LINE_SALE_OK if _is_line_sale_path(path) else _QUOTE_OK if _is_quote_path(path) else _ORDER_DETAIL_OK if _is_order_detail_path(path) else _PAYMENT_AMOUNT_OK if _is_payment_path(path) else _INVOICE_DOCUMENT_OK if _is_invoice_document_path(path) else _DELIVERY_OK if _is_delivery_path(path) else SALESMAN_HIDDEN_KEYS
     try:
         return json.dumps(strip_hidden(json.loads(body), hidden), separators=(",", ":")).encode()
     except ValueError:

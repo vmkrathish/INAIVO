@@ -25,14 +25,18 @@ select d.id, d.delivery_number, d.status, d.attempts_used, d.attempt_limit, d.re
        (select coalesce(sum(quantity_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as total_pieces,
        (select coalesce(sum(delivered_quantity_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as delivered_pieces,
        (select coalesce(sum(returned_quantity_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as returned_pieces,
+       (select coalesce(sum(x.quantity_pieces / cs.piece_quantity), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as total_cases,
+       (select coalesce(sum(case when cs.piece_quantity is null then x.quantity_pieces else x.quantity_pieces % cs.piece_quantity end), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as total_loose_pieces,
+       (select coalesce(sum(x.delivered_quantity_pieces / cs.piece_quantity), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as delivered_cases,
+       (select coalesce(sum(case when cs.piece_quantity is null then x.delivered_quantity_pieces else x.delivered_quantity_pieces % cs.piece_quantity end), 0)::bigint from delivery_items x left join product_packaging_options cs on cs.product_id = x.product_id and cs.unit_code = 'CASE' and cs.active where x.delivery_id = d.id) as delivered_loose_pieces,
        (select coalesce(sum(closed_undelivered_pieces), 0)::bigint from delivery_items x where x.delivery_id = d.id) as closed_undelivered_pieces, d.closure_kind, d.previous_delivery_id, (select p.delivery_number from deliveries p where p.id = d.previous_delivery_id) as previous_delivery_number,
        (select n.id from deliveries n where n.previous_delivery_id = d.id order by n.created_at desc limit 1) as next_delivery_id,
        (select r.status from delivery_reminders r where r.delivery_id = d.id and r.status <> 'STOPPED' order by r.sequence desc limit 1) as reminder_status,
        (select max(r.sequence) from delivery_reminders r where r.delivery_id = d.id and r.status <> 'STOPPED') as reminder_count,
        (select i.invoice_date from invoices i where i.id = d.invoice_id) as invoice_date,
        (select v.grand_total from invoices i join invoice_versions v on v.id = i.current_version_id where i.id = d.invoice_id) as invoice_total,
-       (select s.paid_total from v_invoice_payment_summary s where s.invoice_id = d.invoice_id) as paid_total,
-       (select s.pending_on_invoice from v_invoice_payment_summary s where s.invoice_id = d.invoice_id) as pending_total
+       (select m.paid_total from delivery_bill_money(d.invoice_id) m) as paid_total,
+       (select m.pending_total from delivery_bill_money(d.invoice_id) m) as pending_total
 from deliveries d join lateral delivery_context(d.id) c on true left join route_dispatches rd on rd.id = d.dispatch_id
 left join vehicles v on v.id = d.vehicle_id left join users u on u.id = d.assigned_salesman_id
 """
@@ -95,7 +99,7 @@ def get_delivery(db: Session, principal: Principal, delivery_id: UUID) -> dict:
     out = _shape(head)
     out["items"] = [dict(r) | {"outstanding_pieces": int(r["quantity_pieces"]) - int(r["delivered_quantity_pieces"]) - int(r["returned_quantity_pieces"]) - int(r["closed_undelivered_quantity_pieces"])} for r in db.execute(text(
         """select di.id, di.product_id, coalesce(p.name, '') as name, p.product_code as code, di.quantity_pieces, di.delivered_quantity_pieces, di.returned_quantity_pieces, di.closed_undelivered_pieces as closed_undelivered_quantity_pieces,
-                  delivery_item_deliverable(di.id)::bigint as deliverable_pieces, ii.pieces_per_case, ii.unit_price, ii.line_total, ii.discount
+                  delivery_item_deliverable(di.id)::bigint as deliverable_pieces, coalesce(ii.pieces_per_case, (select cs.piece_quantity from product_packaging_options cs where cs.product_id = di.product_id and cs.unit_code = 'CASE' and cs.active)) as pieces_per_case, ii.unit_price, ii.line_total, ii.discount
            from delivery_items di join products p on p.id = di.product_id left join invoice_items ii on ii.id = di.invoice_item_id where di.delivery_id = :i order by ii.line_no nulls last, di.id"""),
         {"i": delivery_id}).mappings()]
     # an order-linked delivery can only hand over what the office fulfilled; the screens show this instead of letting the salesman hit a refusal
@@ -110,7 +114,7 @@ def get_delivery(db: Session, principal: Principal, delivery_id: UUID) -> dict:
         for x in a["lines"]:
             x.pop("attempt_id", None)
     out["attempts"] = attempts
-    out["collection"] = _collection(db, out)
+    out["collection"] = _collection(db, out, principal)
     out["events"] = [dict(r) for r in db.execute(text("""select e.event, e.from_status, e.to_status, e.note, e.created_at, u.full_name as by_name from delivery_events e
             left join users u on u.id = e.actor_id where e.delivery_id = :i order by e.created_at, e.id"""), {"i": delivery_id}).mappings()]
     out["reminders"] = [dict(r) for r in db.execute(text("""select r.sequence, r.reminder_type, r.status, r.sent_at, r.acknowledged_at, u.full_name as acknowledged_by_name from delivery_reminders r
@@ -118,7 +122,7 @@ def get_delivery(db: Session, principal: Principal, delivery_id: UUID) -> dict:
     return out
 
 
-def _collection(db: Session, d: dict) -> dict | None:
+def _collection(db: Session, d: dict, principal: Principal) -> dict | None:
     """Money side of a delivery, read from the existing ledger views (nothing is stored on the delivery): the invoice's confirmed and pending money, each collection, and what the customer
     still owes. A pending collection is shown but never subtracted: only the office's verification reduces the balance."""
     if not d.get("invoice_id"):
@@ -133,7 +137,15 @@ def _collection(db: Session, d: dict) -> dict | None:
             join v_invoice_payment_summary s on s.invoice_id = i.id where i.customer_id = :c and i.status in ('ISSUED','REVISION_PENDING','ACKNOWLEDGED')"""), {"c": d["customer_id"]}).scalar()
     total, paid = inv["grand_total"], inv["paid_total"]
     return {"invoice_total": total, "paid_total": paid, "pending_total": inv["pending_on_invoice"], "invoice_remaining": max(total - paid, 0),
-            "payment_status": "PAID" if paid >= total else ("PARTIALLY_PAID" if paid > 0 else "UNPAID"), "customer_outstanding": owed, "payments": pays}
+            "payment_status": "PAID" if paid >= total else ("PARTIALLY_PAID" if paid > 0 else "UNPAID"), "customer_outstanding": owed, "payments": pays, **_position(db, d, principal)}
+
+
+def _position(db: Session, d: dict, principal: Principal) -> dict:
+    """This bill / older bills / money waiting for the office / credit. Staff and the shop's salesman only."""
+    if not (principal.is_staff or (principal.role == "SALESMAN" and db.execute(text("select app_salesman_has_customer(:c)"), {"c": d["customer_id"]}).scalar())):
+        return {}
+    pos = db.execute(text("select collection_position(:i)"), {"i": d["invoice_id"]}).scalar()
+    return {"position": {"this_bill_due": f"{pos['thisBillDue']:.2f}", "older_due": f"{pos['olderDue']:.2f}", "awaiting_office": f"{pos['awaitingOffice']:.2f}", "credit": f"{pos['credit']:.2f}"}} if pos else {}
 
 
 def _fail(db: Session, e: DBAPIError):

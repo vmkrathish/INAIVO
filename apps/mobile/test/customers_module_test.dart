@@ -108,7 +108,7 @@ void main() {
 
   testWidgets('profile (admin): identity, financial overview and all four history tabs', (t) async {
     await openProfile(t, withEdit(adminUser, admin: true), CustServer(extra: profileRoutes));
-    for (final x in ['Customer identity', 'Financial overview', 'Total invoiced', '₹5,000.00', 'Total amount paid', 'Credit limit (configured)', 'Not set', 'Outstanding invoices', 'Edit profile', 'Deactivate', 'SRS/001']) { expect(find.textContaining(x), findsWidgets, reason: x); }
+    for (final x in ['Customer identity', 'Financial overview', 'Total invoiced', '₹5,000.00', 'Total amount paid', 'Outstanding invoices', 'Edit profile', 'Deactivate', 'SRS/001']) { expect(find.textContaining(x), findsWidgets, reason: x); }
     await t.tap(find.text('Payment history')); await t.pumpAndSettle();
     expect(find.textContaining('Payments is paused'), findsOneWidget); expect(find.text('Verified'), findsWidgets);
     await t.tap(find.text('Order history')); await t.pumpAndSettle(); expect(find.text('ORD-1'), findsOneWidget);
@@ -319,10 +319,10 @@ void main() {
     expect(find.byKey(const ValueKey('customer-phone-link')), findsNothing);
   });
 
-  testWidgets('financial overview: two cards per row on a phone, three across on a wide screen, all six metrics, hints in full', (t) async {
+  testWidgets('financial overview: two cards per row on a phone, three across on a wide screen, all five metrics, hints in full', (t) async {
     await openProfile(t, staffAdmin, CustServer(extra: profileRoutes), 375);
-    for (final x in ['Total invoiced', 'Total amount paid', 'Outstanding balance', 'Credit balance', 'Credit limit (configured)', 'Awaiting verification']) { expect(find.text(x), findsOneWidget, reason: x); }
-    expect(find.textContaining('credit used and remaining are not calculated'), findsOneWidget);
+    for (final x in ['Total invoiced', 'Total amount paid', 'Outstanding balance', 'Credit balance', 'Awaiting verification']) { expect(find.text(x), findsOneWidget, reason: x); }
+    expect(find.textContaining('Credit limit'), findsNothing);
     expect(t.getTopLeft(find.text('Total invoiced')).dy, t.getTopLeft(find.text('Total amount paid')).dy);
     expect(t.getTopLeft(find.text('Total invoiced')).dy, lessThan(t.getTopLeft(find.text('Outstanding balance')).dy));
     expect(t.takeException(), isNull);

@@ -53,6 +53,7 @@ class PaymentMethod(str, enum.Enum):
     UPI = 'UPI'
     BANK_TRANSFER = 'BANK_TRANSFER'
     OTHER = 'OTHER'
+    RETURN_CREDIT = 'RETURN_CREDIT'
 
 
 class PayoutMethod(str, enum.Enum):

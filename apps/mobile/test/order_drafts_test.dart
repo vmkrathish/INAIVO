@@ -119,12 +119,10 @@ void main() {
     expect(find.byKey(const Key('draft-row-d1')), findsNothing);
   });
 
-  testWidgets('the product card says what the figure is: "Available to order", and only Admin/Office data adds the godown breakdown', (t) async {
+  testWidgets('the product card shows what is available, in the same compact card as Edit order', (t) async {
     final withBreakdown = product()..['godownPhysicalPieces'] = 1200..['godownReservedPieces'] = 200;
     await open(t, adminWithCreate, server: DraftServer()..routes['/orders/catalogue'] = [withBreakdown, mango()]);
-    expect(find.textContaining('Available to order:'), findsWidgets);
-    expect(find.byKey(const Key('card-godown-p1')), findsOneWidget);
-    expect(find.byKey(const Key('card-godown-p2')), findsNothing);
-    expect(find.textContaining('Reserved: 200 pieces'), findsOneWidget);
+    expect(find.text('Available'), findsWidgets);                 // the same compact card as Edit order
+    expect(find.textContaining('Reserved: '), findsNothing);
   });
 }

@@ -110,8 +110,8 @@ void main() {
   testWidgets('SALESMAN product list: filters work, pictures show and open full screen', (t) async {
     await open(t, user('SALESMAN', const []), const ProductMasterScreen());
     expect(names(t), ['Almond Biscuit', 'Cream Biscuit', 'Dark Soap', 'Eco Soap']);
-    await choose(t, 'brand-', 'Parle'); expect(names(t), ['Cream Biscuit', 'Dark Soap']);
-    await choose(t, 'cat-', 'Soap'); expect(names(t), ['Dark Soap']);
+    await t.tap(find.byKey(const ValueKey('brands-Parle'))); await t.pumpAndSettle(); expect(names(t), ['Cream Biscuit', 'Dark Soap']);
+    await t.tap(find.byKey(const ValueKey('categories-Soap'))); await t.pumpAndSettle(); expect(names(t), ['Dark Soap']);
     await t.tap(find.text('Clear filters')); await t.pumpAndSettle();
     expect(names(t).length, 4);
     await t.tap(pic('Almond Biscuit')); await t.pumpAndSettle();
@@ -123,7 +123,9 @@ void main() {
 
   testWidgets('SALESMAN product list shows the approved retailer price per case, and never an MRP or a purchase cost', (t) async {
     await open(t, user('SALESMAN', const []), const ProductMasterScreen());
-    expect(find.text('Retailer price / case: ₹100.00'), findsNWidgets(4));
+    expect(find.text('₹100.00'), findsNWidgets(4));
+    await t.tap(find.text('Dark Soap')); await t.pumpAndSettle();
+    expect(find.text('Price per case'), findsOneWidget); expect(find.text('Pieces per case'), findsOneWidget);
     expect(find.textContaining('MRP'), findsNothing);
     expect(find.textContaining('urchase'), findsNothing);
     expect(find.textContaining('istributor'), findsNothing);

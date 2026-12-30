@@ -45,7 +45,7 @@ class _ProductSheetState extends ConsumerState<_ProductSheet> {
     SearchField(hint: 'Search products by name or code', onChanged: (t) => setState(() { _q = t; _f = _go(t); })),
     const SizedBox(height: 8),
     Expanded(child: FutureBuilder<List<Json>>(future: _f, builder: (c, snap) {
-      if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() => _f = _go(_q)));
+      if (snap.hasError) return ErrorPanel(snap.error!, onRetry: () => setState(() { _f = _go(_q); }));
       if (!snap.hasData) return const Center(child: CircularProgressIndicator());
       if (snap.data!.isEmpty) return const EmptyState(title: 'No product matches');
       return ListView(children: [for (final p in snap.data!) ListTile(title: Text(s(p['name'])), subtitle: Text('${s(p['productCode'])} · ${p['piecesPerCase'] ?? 1} per case'), onTap: () => Navigator.pop(context, p))]);
@@ -56,7 +56,9 @@ class _ProductSheetState extends ConsumerState<_ProductSheet> {
 /// The product + quantity rows used by stock inward and vehicle loading.
 class QtyLinesEditor extends StatefulWidget {
   final List<QtyLine> lines; final bool withCost; final VoidCallback onChanged; final Map<String, int?>? available; final String availableLabel, where;
-  const QtyLinesEditor({super.key, required this.lines, required this.onChanged, this.withCost = false, this.available, this.availableLabel = 'Available', this.where = 'in the godown'});
+  const QtyLinesEditor({super.key, required this.lines, required this.onChanged, this.withCost = false, this.available, this.availableLabel = 'Available', this.where = 'in the godown', this.showAdd = true});
+  /// Off where products are picked somewhere else (the vehicle screen).
+  final bool showAdd;
   @override State<QtyLinesEditor> createState() => _QtyLinesEditorState();
 }
 class _QtyLinesEditorState extends State<QtyLinesEditor> {
@@ -85,7 +87,7 @@ class _QtyLinesEditorState extends State<QtyLinesEditor> {
             extra: [if (widget.withCost) TextField(controller: widget.lines[i].cost, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], onChanged: (_) => widget.onChanged(), decoration: deco('Unit cost', prefix: '₹ '))]),
           ..._feedback(widget.lines[i]),
         ])),
-      Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(160, 44)), icon: const Icon(Icons.add), label: const Text('Add product'), onPressed: () async {
+      if (widget.showAdd) Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(160, 44)), icon: const Icon(Icons.add), label: const Text('Add product'), onPressed: () async {
         final p = await pickProduct(context); if (p == null) return;
         if (widget.lines.any((l) => l.productId == '${p['id']}')) { if (context.mounted) notify(context, 'Each product can appear only once.', error: true); return; }
         setState(() => widget.lines.add(QtyLine(productId: '${p['id']}', name: s(p['name']), code: s(p['productCode'], ''), perCase: n(p['piecesPerCase']))));

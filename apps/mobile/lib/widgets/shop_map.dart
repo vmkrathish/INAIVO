@@ -84,7 +84,9 @@ class ShopLocationMap extends StatelessWidget {
 class ShopLocationPicker extends StatefulWidget {
   final String latitude, longitude; final String addressHint; final void Function(String lat, String lng) onChanged;
   final GeoLookup? geo; final DeviceLocator locator;
-  const ShopLocationPicker({super.key, required this.latitude, required this.longitude, required this.onChanged, this.addressHint = '',
+  /// For the salesman at the shop door: the current-location button and the map only, no search box or number fields.
+  final bool simple;
+  const ShopLocationPicker({this.simple = false, super.key, required this.latitude, required this.longitude, required this.onChanged, this.addressHint = '',
     this.geo, this.locator = const GeolocatorDeviceLocator()});
   @override State<ShopLocationPicker> createState() => _ShopLocationPickerState();
 }
@@ -151,6 +153,29 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
   @override
   Widget build(BuildContext context) {
     final p = _point, err = locationError(widget.latitude, widget.longitude);
+    final map = ClipRRect(borderRadius: BorderRadius.circular(12), child: SizedBox(height: widget.simple ? 280 : 300, child: Stack(children: [
+        MapPinchGuard(child: FlutterMap(mapController: _map, options: MapOptions(initialCenter: p ?? shopMapDefaultCenter, initialZoom: p == null ? shopMapDefaultZoom : 16, onTap: (_, ll) => _set(ll.latitude, ll.longitude)),
+          children: [TileLayer(urlTemplate: _tiles, userAgentPackageName: _userAgent), if (p != null) MarkerLayer(markers: [Marker(point: _dragging ?? p, width: 44, height: 44, alignment: Alignment.topCenter, child: _DraggablePin(onMove: _dragBy, onEnd: _dragEnd))])])),
+        const _Attribution(),
+      ])));
+    if (widget.simple) {
+      const muted = TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5);
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        FilledButton.icon(key: const ValueKey('use-current-location'), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)), onPressed: _locating ? null : _useCurrentLocation,
+          icon: _locating ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.my_location), label: Text(_locating ? 'Getting location…' : 'Use my current location')),
+        if (_message != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_message!, style: muted)),
+        if (_accuracy != null) Padding(key: const ValueKey('gps-accuracy'), padding: const EdgeInsets.only(top: 4), child: Text('GPS accuracy: about ±$_accuracy m${_accuracy! > 100 ? '. That is rough; move the pin onto the shop door if you can.' : '.'}', style: muted)),
+        const SizedBox(height: 10),
+        map,
+        const SizedBox(height: 8),
+        Row(children: [
+          Icon(p == null ? Icons.location_off_outlined : Icons.check_circle, size: 18, color: p == null ? InaivoColors.inkMuted : InaivoColors.forest),
+          const SizedBox(width: 6),
+          Expanded(child: Text(p == null ? 'Not pinned. Tap the map to place the pin.' : 'Location pinned. Drag the pin to adjust.', style: muted)),
+          if (p != null) TextButton(onPressed: () { setState(() { _message = null; _accuracy = null; }); widget.onChanged('', ''); }, child: const Text('Clear')),
+        ]),
+      ]);
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: TextField(controller: _query, textInputAction: TextInputAction.search, onSubmitted: (_) => _search(),
@@ -170,11 +195,7 @@ class _ShopLocationPickerState extends State<ShopLocationPicker> {
         child: Material(color: Colors.white, child: ListView(shrinkWrap: true, children: [for (final h in _hits!) ListTile(dense: true, title: Text(h.label, maxLines: 2, overflow: TextOverflow.ellipsis),
           onTap: () { _set(h.latitude, h.longitude, move: true); setState(() => _hits = null); })]))),
       const SizedBox(height: 12),
-      ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(height: 300, child: Stack(children: [
-        MapPinchGuard(child: FlutterMap(mapController: _map, options: MapOptions(initialCenter: p ?? shopMapDefaultCenter, initialZoom: p == null ? shopMapDefaultZoom : 16, onTap: (_, ll) => _set(ll.latitude, ll.longitude)),
-          children: [TileLayer(urlTemplate: _tiles, userAgentPackageName: _userAgent), if (p != null) MarkerLayer(markers: [Marker(point: _dragging ?? p, width: 44, height: 44, alignment: Alignment.topCenter, child: _DraggablePin(onMove: _dragBy, onEnd: _dragEnd))])])),
-        const _Attribution(),
-      ]))),
+      map,
       const SizedBox(height: 12),
       LayoutBuilder(builder: (context, c) {
         final lat = TextField(controller: _lat, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Latitude', hintText: 'e.g. 13.082680', errorText: err != null && !err.startsWith('Longitude') ? err : null), onChanged: (v) => widget.onChanged(v.trim(), _lng.text.trim()));

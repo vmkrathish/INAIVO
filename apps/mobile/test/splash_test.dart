@@ -67,6 +67,17 @@ void main() {
     expect(c.read(sessionProvider).status, SessionStatus.signedOut);   // sequence already over: no extra hold
   });
 
+  testWidgets('a long check says the server is starting, and never navigates before the answer', (t) async {
+    final auth = _Auth()..gate = Completer<void>();
+    final c = await _boot(t, auth);
+    await t.pump(const Duration(seconds: 7));
+    expect(find.text('Starting the server. This can take up to a minute.'), findsOneWidget);
+    expect(c.read(sessionProvider).status, SessionStatus.checking);
+    auth.gate!.complete();
+    await t.pump(const Duration(milliseconds: 460));
+    expect(c.read(sessionProvider).status, SessionStatus.signedOut);
+  });
+
   testWidgets('offline keeps the message and Retry, with no opening hold on retry', (t) async {
     final auth = _Auth()..error = const ApiFailure.network();
     final c = await _boot(t, auth);

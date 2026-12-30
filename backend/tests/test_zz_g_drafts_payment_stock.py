@@ -204,7 +204,9 @@ def test_payment_status_follows_the_invoice_and_only_confirmed_money_counts(clie
     assert str(pid) not in detail and "reference" not in detail.lower() and "UPI" not in detail                  # no reference, method or id of the pending collection reaches the order payload
     assert get(client, world, "cust_user2", f"/orders/{oid}").status_code == 404                                  # another customer sees neither the order nor its status
     assert not osql("select 1 from pg_policies where tablename = 'payments' and policyname = 'own' and qual like '%PENDING%'")   # the payments policy was not widened
-    assert pay(client, world, iid, "10").status_code in (200, 201)                                    # the office records a payment: confirmed at once
+    assert pay(client, world, iid, "10").status_code == 409                                           # the same money cannot be entered again
+    client.post(f"/api/v1/payments/{pid}/submit", headers=H(client, world, "salesman"))
+    assert client.post(f"/api/v1/payments/{pid}/verify", headers=H(client, world, "office")).status_code == 200   # the office verifies the salesman's entry
     assert pstatus(client, world, "office", oid) == "PARTIALLY_PAID"
     assert pay(client, world, iid, str(total - 10)).status_code in (200, 201)
     assert pstatus(client, world, "office", oid) == "PAID"

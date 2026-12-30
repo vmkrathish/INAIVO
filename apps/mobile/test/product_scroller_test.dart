@@ -27,9 +27,9 @@ class FilteringServer extends BillServer {
 
 void main() {
   test('stock is shown as cases and pieces', () {
-    expect(stockText(12480, 12), '1,040 cases (12,480 pieces)');
-    expect(stockText(41, 12), '3 cases + 5 pieces (41 pieces)');
-    expect(stockText(12, 12), '1 case (12 pieces)');
+    expect(stockText(12480, 12), '1,040 cases');
+    expect(stockText(41, 12), '3 cases + 5 pieces');
+    expect(stockText(12, 12), '1 case');
     expect(stockText(7, null), '7 pieces');
   });
 
@@ -37,13 +37,9 @@ void main() {
     await open(t, adminWithCreate, server: FilteringServer());
     final list = tester(t);
     expect(list.scrollDirection, Axis.horizontal);
-    expect(find.byKey(const Key('product-scroller')), findsOneWidget);
-    expect(t.getSize(find.byKey(const Key('product-scroller'))).height, lessThan(450)); // never a tall list
-    expect(find.text('Code: BIS-1L'), findsOneWidget);
-    expect(find.text('Brand: Bisleri'), findsOneWidget);
-    expect(find.text('12 pieces per case'), findsOneWidget);
-    expect(find.text('Retail price per case: ₹240.00'), findsOneWidget);
-    expect(find.text('Available to order: 50 cases (600 pieces)'), findsOneWidget);
+    expect(find.byKey(const Key('product-row')), findsOneWidget);
+    for (final v in ['Bisleri', '12 pieces', ' / case', '50 cases']) { expect(find.textContaining(v), findsWidgets, reason: v); }
+    expect(find.byKey(const ValueKey('quick-brand')), findsOneWidget);
     expect(find.text('Add'), findsNothing); expect(find.textContaining('complementary', findRichText: true), findsNothing);
     expect(find.byKey(const Key('select-p1')), findsOneWidget);
   });
@@ -53,32 +49,33 @@ void main() {
     t.view.physicalSize = const Size(390, 2400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpAndSettle();
     final before = tester(t).controller!.offset;
     expect(tester(t).controller!.position.maxScrollExtent, greaterThan(0));
-    final g = await t.startGesture(t.getTopLeft(find.byKey(const Key('product-scroller'))) + const Offset(150, 40), kind: PointerDeviceKind.mouse);
+    final g = await t.startGesture(t.getTopLeft(find.byKey(const Key('product-row'))) + const Offset(150, 40), kind: PointerDeviceKind.mouse);
     await g.moveBy(const Offset(-30, 0)); await g.moveBy(const Offset(-150, 0)); await g.up(); await t.pumpAndSettle();
     expect(tester(t).controller!.offset, greaterThan(before));
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('ticking adds a case and the box clears; ticking again raises the same line; the selection survives a changed search', (t) async {
+  testWidgets('Select adds a product once and reads Selected; only removing it brings Select back; search keeps the selection', (t) async {
     await open(t, adminWithCreate, server: FilteringServer());
-    await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
-    expect(find.byKey(const Key('remove-p1')), findsOneWidget);                       // one cart line
-    String cases() => t.widget<TextField>(find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'Cases of Bisleri 1L')).controller!.text;
-    bool ticked() => t.widget<Checkbox>(find.descendant(of: find.byKey(const Key('select-p1')), matching: find.byType(Checkbox))).value!;
-    expect(cases(), '1'); expect(ticked(), isTrue);
-    await t.tap(find.byKey(const Key('select-p1')), warnIfMissed: false); await t.pump();   // still showing "Added": a second tap adds nothing
-    expect(cases(), '1');
-    await t.pump(const Duration(seconds: 1)); expect(ticked(), isFalse);                  // the box clears itself
-    await t.tap(find.byKey(const Key('select-p1'))); await t.pumpAndSettle();
-    expect(cases(), '2'); expect(find.byKey(const Key('remove-p1')), findsOneWidget);      // the same line, not a second one
-    await t.pump(const Duration(seconds: 1));
-    await t.enterText(find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Search by product')), 'mango'); await t.pumpAndSettle(const Duration(seconds: 1));
-    expect(find.byKey(const Key('select-p1')), findsNothing);                         // filtered out of the row ...
-    expect(find.byKey(const Key('remove-p1')), findsOneWidget);                       // ... but still in the cart
+    final card = find.byKey(const Key('select-p1'));
+    bool enabled() => t.widget<ButtonStyleButton>(find.descendant(of: card, matching: find.bySubtype<ButtonStyleButton>())).enabled;
+    String cases() => t.widget<TextField>(find.descendant(of: find.byKey(const Key('cart-row-p1')), matching: find.byKey(const Key('qty-cases')))).controller!.text;
+    await t.tap(card); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cart-row-p1')), findsOneWidget); expect(cases(), '');
+    expect(find.descendant(of: card, matching: find.text('Selected')), findsOneWidget); expect(enabled(), isFalse);
+    await t.tap(card, warnIfMissed: false); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cart-row-p1')), findsOneWidget); expect(cases(), '');   // a second tap neither removes, duplicates nor increments
+    final search = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Search products'));
+    await t.enterText(search, 'mango'); await t.pumpAndSettle(const Duration(seconds: 1));
+    expect(card, findsNothing); expect(find.byKey(const Key('cart-row-p1')), findsOneWidget);
     await t.tap(find.byKey(const Key('select-p2'))); await t.pumpAndSettle();
-    expect(find.byKey(const Key('remove-p1')), findsOneWidget); expect(find.byKey(const Key('remove-p2')), findsOneWidget);
     expect(find.text('2 selected. Choose more, or enter quantities below.'), findsOneWidget);
+    await t.enterText(search, ''); await t.pumpAndSettle(const Duration(seconds: 1));
+    expect(enabled(), isFalse);                                                          // still Selected after the search
+    await t.ensureVisible(find.byKey(const Key('remove-p1'))); await t.tap(find.byKey(const Key('remove-p1'))); await t.pumpAndSettle();
+    expect(find.byKey(const Key('cart-row-p1')), findsNothing); expect(find.byKey(const Key('cart-row-p2')), findsOneWidget);
+    expect(enabled(), isTrue); expect(find.descendant(of: card, matching: find.text('Select')), findsOneWidget);
   });
 }
 
-ListView tester(WidgetTester t) => t.widget<ListView>(find.byKey(const Key('product-scroller')));
+SingleChildScrollView tester(WidgetTester t) => t.widget<SingleChildScrollView>(find.byKey(const Key('product-row')));

@@ -14,6 +14,8 @@ import { isSessionVerified, markSessionVerified, startup } from "../lib/session.
 const me = { id: "00000000-0000-4000-8000-000000000001", fullName: "Test Person", email: null, phone: "9000000000", role: "ADMIN" as const, permissions: [], mustChangePassword: false };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
 const seed = () => useAuth.setState({ accessToken: "access-1", refreshToken: "refresh-token-0123456789abcdef", user: me });
+/** A token with no saved account (nothing to open with): the app must ask the server first. */
+const seedTokenOnly = () => useAuth.setState({ accessToken: "access-1", refreshToken: "refresh-token-0123456789abcdef", user: null });
 const hang = (init?: RequestInit) => new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
 type Handler = (path: string, init?: RequestInit) => Response | Promise<Response>;
 let calls: string[] = [];
@@ -43,9 +45,10 @@ describe("start-up: every path ends on the sign-in page, the dashboard, or a Ret
 
   it("2. a valid saved session is restored, with a single /auth/me even under StrictMode's double effect", async () => {
     seed(); serve(okMe); mount(true);
-    expect(splash()).toBeTruthy();
+    expect(splash()).toBeNull();                                       // the saved account opens the app; the server is asked behind it
     await dashboardShown();
-    expect(splash()).toBeNull(); expect(count("/auth/me")).toBe(1); expect(isSessionVerified()).toBe(true);
+    await waitFor(() => expect(isSessionVerified()).toBe(true));
+    expect(count("/auth/me")).toBe(1);
   });
 
   it("3. an expired access token is refreshed once and the session carries on", async () => {
@@ -79,7 +82,7 @@ describe("start-up: every path ends on the sign-in page, the dashboard, or a Ret
   });
 
   it("5. backend unavailable: a clear connection error with Retry, the saved session is kept, and Retry recovers", async () => {
-    seed(); let up = false;
+    seedTokenOnly(); let up = false;
     serve((p) => { if (!up) throw new TypeError("Failed to fetch"); return p === "/auth/me" ? json(me) : (undefined as unknown as Response); });
     mount();
     expect(await screen.findByText(/Unable to connect to the INAIVO server/, {}, { timeout: 4000 })).toBeTruthy();
@@ -89,14 +92,14 @@ describe("start-up: every path ends on the sign-in page, the dashboard, or a Ret
   });
 
   it("5b. a 503 from the server also shows Retry and keeps the session", async () => {
-    seed(); serve(() => json({ code: "UNAVAILABLE", message: "x" }, 503));
+    seedTokenOnly(); serve(() => json({ code: "UNAVAILABLE", message: "x" }, 503));
     mount();
     expect(await screen.findByText(/busy right now/, {}, { timeout: 4000 })).toBeTruthy();
     expect(useAuth.getState().accessToken).toBe("access-1");
   });
 
   it("6a. a backend that never answers ends the wait with a timeout message and Retry (session kept)", async () => {
-    timeouts.session = 80; startup.deadlineMs = 400; seed();
+    timeouts.session = 80; startup.deadlineMs = 400; seedTokenOnly();
     serve((_p, init) => hang(init));
     mount();
     expect(await screen.findByText(/taking too long to respond/, {}, { timeout: 4000 })).toBeTruthy();
@@ -104,22 +107,38 @@ describe("start-up: every path ends on the sign-in page, the dashboard, or a Ret
     expect(splash()).toBeNull(); expect(useAuth.getState().refreshToken).toBeTruthy();
   });
 
-  it("6b. a slow but working backend still signs in (the splash simply lasts longer)", async () => {
-    seed(); serve((p) => p === "/auth/me" ? new Promise<Response>(r => setTimeout(() => r(json(me)), 700)) : (undefined as unknown as Response));
+  it("6b. a slow backend is never waited for when the account is saved", async () => {
+    seed(); serve((_p, init) => hang(init));
     mount();
-    expect(splash()).toBeTruthy();
+    expect(splash()).toBeNull();
     await dashboardShown();
   });
 
+  it.each([["no network", () => { throw new TypeError("Failed to fetch"); }], ["a server error", () => json({ code: "X", message: "x" }, 503)], ["an odd refusal", () => json({ code: "X", message: "x" }, 404)]])(
+    "6d. %s never signs out a saved account", async (_n, answer) => {
+      seed(); serve(answer as Handler); mount();
+      await dashboardShown();
+      await new Promise(r => setTimeout(r, 300));
+      expect(useAuth.getState().refreshToken).toBeTruthy(); expect(screen.queryByLabelText("Password")).toBeNull();
+    });
+
+  it("6e. a refresh that fails without a verdict keeps the saved account", async () => {
+    seed(); serve((p) => p === "/auth/refresh" ? json({ code: "X", message: "x" }, 403) : json({ code: "UNAUTHORIZED", message: "x" }, 401));
+    mount();
+    await dashboardShown();
+    await new Promise(r => setTimeout(r, 300));
+    expect(useAuth.getState().refreshToken).toBeTruthy();
+  });
+
   it("6c. the whole check has a hard deadline even when each step is within its own limit", async () => {
-    timeouts.session = 5_000; startup.deadlineMs = 300; seed();
+    timeouts.session = 5_000; startup.deadlineMs = 300; seedTokenOnly();
     serve((_p, init) => hang(init));
     mount();
     expect(await screen.findByText(/taking too long to respond/, {}, { timeout: 3000 })).toBeTruthy();
   });
 
   it("7. the network drops between the 401 and the refresh: the session is kept and Retry completes it", async () => {
-    seed(); let online = false, meCalls = 0;
+    seedTokenOnly(); let online = false, meCalls = 0;
     serve((p) => {
       if (p === "/auth/me") return ++meCalls === 1 || !online ? json({ code: "UNAUTHORIZED", message: "x" }, 401) : json(me);
       if (p === "/auth/refresh") { if (!online) throw new TypeError("Failed to fetch"); return json({ accessToken: "access-2", refreshToken: "refresh-token-ABCDEFGHIJKLMNOP", user: me }); }
@@ -152,7 +171,7 @@ describe("start-up: every path ends on the sign-in page, the dashboard, or a Ret
   });
 
   it("the offline screen offers a way out: Sign in again clears the saved session", async () => {
-    seed(); serve(() => { throw new TypeError("Failed to fetch"); });
+    seedTokenOnly(); serve(() => { throw new TypeError("Failed to fetch"); });
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }, { timeout: 4000 }));
     await signInShown();

@@ -9,6 +9,28 @@ import { printPdfBlob, saveBlob } from "../invoices/shared.tsx";
 import { DELIVERY_LABEL, Dispatch } from "./types.ts";
 import { ReportView } from "./ReportView.tsx";
 import { STATUS_TONE } from "./DispatchesPage.tsx";
+import { CollectionDialog } from "../payments/shared.tsx";
+import { money } from "../../lib/format.ts";
+
+/** One row per bill: delivered or not, and how much was taken in cash and UPI. Money is entered once, never again. */
+function BillRow({ shop, x, onMoney }: { shop: Dispatch["report"]["shops"][number]; x?: NonNullable<Dispatch["deliveries"]>[number]; onMoney: () => void }) {
+  const can = useCan(), status = x?.status ?? "", delivered = status === "DELIVERED";
+  const cash = Number(x?.cash ?? 0), upi = Number(x?.upi ?? 0), total = Number(x?.invoiceTotal ?? 0), waiting = Number(x?.waiting ?? 0);
+  const paid = waiting > 0 ? "Money entered, waiting for office check" : cash + upi <= 0 ? "Unpaid" : cash + upi >= total ? "Paid" : "Part paid";
+  const state = delivered ? "Delivered" : status === "PARTIALLY_DELIVERED" ? "Partly delivered" : status === "FAILED" ? "Not delivered" : "Not delivered yet";
+  const taken = [cash > 0 && `Cash ${money(x!.cash!)}`, upi > 0 && `UPI ${money(x!.upi!)}`].filter(Boolean).join(" + ");
+  return (
+    <div className="x-shop-card" data-testid="bill-row">
+      <div className="head"><div className="name"><input type="checkbox" checked={delivered} readOnly aria-label={`${shop.shopName} delivered`} /> <Link to={`/invoices/${shop.invoiceId}`}>{shop.invoiceNumber} · {shop.shopName}</Link></div></div>
+      {x && <div className="small">{state} · {paid}{taken ? ` · ${taken}` : ""}</div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {x?.deliveryId && !delivered && status !== "CANCELLED" && can("delivery:record") && <Link className="x-btn sm" to={`/deliveries/${x.deliveryId}`}>Deliver</Link>}
+        {(delivered || status === "PARTIALLY_DELIVERED") && waiting <= 0 && cash + upi < total && can("payment:collect") && <Button sm variant="secondary" onClick={onMoney}>Add money</Button>}
+        {waiting > 0 && can("payment:verify") && <Link className="x-btn secondary sm" to="/payments">Check in Payments</Link>}
+      </div>
+    </div>
+  );
+}
 
 const NOTE_LABEL: Record<string, string> = { NOT_CONFIGURED: "Not sent – no messaging provider configured", NO_PHONE: "Not sent – no phone number", PENDING: "Queued", SENT: "Sent", FAILED: "Failed" };
 
@@ -24,6 +46,7 @@ export function DispatchDetailPage() {
     if (!blob) { toast.error("The sheet could not be prepared. Please try again."); return; }
     if (mode === "download") saveBlob(blob, `${q.data?.dispatchNumber ?? "dispatch"}.pdf`); else await printPdfBlob(blob);
   };
+  const [moneyFor, setMoneyFor] = useState<string | null>(null);
   if (q.isLoading) return <SkeletonRows onRetry={() => q.refetch()} />;
   if (q.isError || !q.data) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data, live = d.status === "OUT_FOR_DELIVERY";
@@ -39,6 +62,9 @@ export function DispatchDetailPage() {
       {d.warnings.map(w => <Banner key={w} tone="warn">{w}</Banner>)}
       <Card><CardHead title="Routes" /><div className="x-card-pad">{d.routes.map(r => r.routeName).join(", ") || "No route recorded on the invoices"}{d.notes ? <div className="muted small" style={{ marginTop: 6 }}>Note: {d.notes}</div> : null}</div></Card>
       <ReportView report={d.report} />
+      {d.deliveries && <Card><CardHead title="Bills in this dispatch" sub="Deliver each bill and enter the money received" />
+        <div className="x-card-pad" style={{ display: "grid", gap: 10 }}>{d.report.shops.map(s => <BillRow key={s.invoiceId} shop={s} x={d.deliveries!.find(v => v.invoiceId === s.invoiceId)} onMoney={() => setMoneyFor(s.invoiceId)} />)}</div></Card>}
+      {moneyFor && <CollectionDialog invoiceId={moneyFor} onClose={() => setMoneyFor(null)} onDone={() => { setMoneyFor(null); void q.refetch(); }} />}
       <Card><CardHead title="Original invoices" sub="Each stays a separate legal document" />
         <div className="x-card-pad" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{d.report.shops.map(s => <Link key={s.invoiceId} className="x-btn secondary sm" to={`/invoices/${s.invoiceId}`}>{s.invoiceNumber} · {s.shopName} · {DELIVERY_LABEL[s.deliveryStatus ?? ""] ?? s.deliveryStatus}</Link>)}
           {can("delivery:read") && d.report.shops.filter(s => s.delivery).map(s => <Link key={`dl-${s.invoiceId}`} className="x-btn sm" to={`/deliveries/${s.delivery!.id}`}>{s.delivery!.deliveryNumber} · {s.shopName} · attempts {s.delivery!.attemptsUsed}/{s.delivery!.attemptLimit}{s.delivery!.reviewRequired ? " · needs review" : ""}</Link>)}</div></Card>

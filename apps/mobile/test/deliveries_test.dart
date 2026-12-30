@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/data/auth_repository.dart';
-import 'package:inaivo/features/common/common.dart' show ChoiceRow;
+import 'package:inaivo/widgets/kit.dart' show PickBoxes;
 import 'package:inaivo/features/deliveries/delivery_screens.dart';
 
 import 'role_parity_test.dart' show Server, host, size;
@@ -26,10 +26,10 @@ void main() {
   testWidgets('staff list: review tab with count, review banner and reminder check', (t) async {
     size(t, 420, 3000); final s = srv(dl(review: true, status: 'FAILED', used: 3));
     await t.pumpWidget(host(const DeliveriesScreen(), office, s)); await t.pumpAndSettle();
-    expect(find.text('Needs review (1)'), findsOneWidget); expect(find.textContaining('used every attempt'), findsOneWidget); expect(find.text('Run reminder check'), findsOneWidget);
-    expect(find.text('Needs review'), findsOneWidget);   // the chip on the exhausted delivery
+    expect(find.byKey(const Key('pick-review')), findsOneWidget); expect(find.textContaining('used every attempt'), findsOneWidget); expect(find.text('Run reminder check'), findsOneWidget);
+    expect(find.text('Needs review'), findsNWidgets(2));   // the filter box and the chip on the exhausted delivery
     expect(s.calls.firstWhere((c) => c.path == '/deliveries').queryParameters['stage'], 'active');
-    await t.tap(find.text('Needs review (1)')); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('pick-review'))); await t.pumpAndSettle();
     expect(s.calls.where((c) => c.path == '/deliveries').any((c) => c.queryParameters['stage'] == 'review'), isTrue);
     await t.tap(find.text('Run reminder check')); await t.pumpAndSettle();
     expect(s.posts('/deliveries/reminders/run'), hasLength(1));
@@ -38,7 +38,7 @@ void main() {
     size(t, 420, 3000);
     await t.pumpWidget(host(const DeliveriesScreen(), salesman, srv(dl()))); await t.pumpAndSettle();
     expect(find.text('My deliveries'), findsWidgets); expect(find.textContaining('Needs review'), findsNothing); expect(find.text('Run reminder check'), findsNothing);
-    expect(find.textContaining('Salesman Ravi'), findsNothing); expect(find.textContaining('0 of 24 pcs delivered'), findsOneWidget); expect(find.byType(ChoiceRow), findsOneWidget);
+    expect(find.text('Salesman'), findsNothing); expect(find.text('0 pieces of 24 pieces'), findsOneWidget); expect(find.byType(PickBoxes), findsOneWidget);
   });
   testWidgets('empty list explains itself', (t) async {
     size(t, 420, 3000);
@@ -94,7 +94,7 @@ void main() {
       'dispatchNumber': 'DSP-1', 'recordedByName': 'Ravi', 'lines': [{'itemId': 'it1', 'deliveredPieces': 9, 'returnedPieces': 0, 'stockPosted': false}]}]);
     await t.pumpWidget(host(const DeliveryDetailScreen(id: 'd1'), salesman, srv(d))); await t.pumpAndSettle();
     expect(find.byKey(const Key('attempt-1')), findsOneWidget); expect(find.textContaining('Attempt 1 · Partly delivered'), findsOneWidget); expect(find.text('Biscuit: 9 delivered'), findsOneWidget);
-    expect(find.text('15 pcs'), findsOneWidget);
+    expect(find.text('15 pieces'), findsOneWidget);
   });
   testWidgets('after the last attempt a salesman cannot record; the office decides with a note', (t) async {
     size(t, 420, 4000); final d = dl(status: 'FAILED', used: 3, review: true);

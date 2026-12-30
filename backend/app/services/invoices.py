@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core.errors import AppError, bad_request, conflict, not_found
 from app.domain.invoice_calc import amount_in_words, describe_product, money, piece_rate
@@ -25,6 +26,7 @@ from app.core import quantity as qty
 from app.services import order_prep
 from app.services.inventory import _case_size, _sqlstate, sellable_pieces, translate
 from app.services.invoice_pdf import render_invoice_pdf
+from app.services.payments import modes_of
 from app.storage.supabase import SupabaseStorage
 
 log = logging.getLogger("inaivo.invoices")
@@ -196,7 +198,8 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: boo
     inv["outstanding"] = inv["grand_total"] - inv["paid_total"] if inv["grand_total"] is not None and inv["status"] != "DRAFT" else None
     inv["previous_outstanding"] = inv["balance_payable"] if inv["status"] != "DRAFT" or inv["balance_payable"] is not None else None
     inv["total_payable"] = inv["amount_payable"]
-    inv["remaining_balance"] = (inv["amount_payable"] - inv["received_on_invoice"]) if inv["amount_payable"] is not None else None
+    inv["return_credit"] = db.execute(text("select invoice_return_credit(:i)"), {"i": invoice_id}).scalar_one()
+    inv["remaining_balance"] = (inv["amount_payable"] - inv["received_on_invoice"] - inv["return_credit"]) if inv["amount_payable"] is not None else None
     inv["payments"] = []
     if principal.role == "CUSTOMER":   # a customer sees the payments against their own invoice (row-level security already limits which invoices they can open)
         inv["payments"] = [dict(r) for r in db.execute(text("""select p.id, p.payment_reference, p.payment_method as method, a.allocated_amount as amount, p.transaction_reference as reference, p.received_at
@@ -209,6 +212,7 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: boo
             inv["blockers"], inv["can_issue"] = blockers, not blockers
     else:
         inv.pop("notes", None)
+    inv["money_waiting"] = (inv.get("pending_on_invoice") or 0) > 0   # kept even for salesmen: it only says "already entered", so it is not entered twice
     if redact and principal.role == "SALESMAN":   # salesmen see the invoice, not the balances behind it (the printed document itself is unchanged)
         for k in ("previous_outstanding", "total_payable", "remaining_balance", "received_on_invoice", "pending_on_invoice"):
             inv[k] = None
@@ -227,7 +231,7 @@ def get_invoice(db: Session, principal: Principal, invoice_id: UUID, redact: boo
 
 
 def list_invoices(db: Session, principal: Principal, *, status: str | None, customer_id: UUID | None, search: str | None, date_from, date_to, source: str | None,
-                  limit: int, offset: int) -> dict:
+                  limit: int, offset: int, kind: str | None = None) -> dict:
     where, p = ["true"], {"lim": limit, "off": offset}
     if status:
         where.append(f"({DISPLAY_STATUS}) = :st")
@@ -238,6 +242,10 @@ def list_invoices(db: Session, principal: Principal, *, status: str | None, cust
     if source:
         where.append("i.source_type = :src")
         p["src"] = source
+    if kind == "LINE":   # line sales carry their own LS- bill series
+        where.append("i.invoice_number like 'LS-%'")
+    elif kind == "DIRECT":   # made by hand, not on a salesman's line
+        where.append("i.source_type = 'MANUAL' and coalesce(i.invoice_number, '') not like 'LS-%'")
     if date_from:
         where.append("(coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date >= :df")
         p["df"] = date_from
@@ -335,6 +343,8 @@ def issue_invoice(db: Session, principal: Principal, storage: SupabaseStorage | 
     if dead:
         raise conflict("ORDER_NOT_BILLABLE", f"The order for this invoice is {dead.lower()}, so the invoice cannot be issued. Cancel the draft instead.")
     _run(db, principal, "select invoice_issue_draft(:i)", {"i": invoice_id}, action="invoice.issued", invoice_id=invoice_id)
+    events.invoice_issued(db, principal.user_id, invoice_id)
+    events.stock_check(db)
     return get_invoice(db, principal, invoice_id)
 
 
@@ -390,7 +400,7 @@ def pdf_context(db: Session, storage: SupabaseStorage | None, inv: dict) -> dict
             "totals": {"subtotal": inv["subtotal"], "cgst": inv["cgst_total"], "sgst": inv["sgst_total"], "igst": inv["igst_total"], "round_off": inv["round_off"], "gross": inv["grand_total"],
                        "balance_payable": inv["balance_payable"], "credit_available": inv["credit_available"], "amount_payable": inv["amount_payable"],
                        "discount_total": inv.get("discount_total"), "discount_type": inv.get("discount_type"), "discount_value": inv.get("discount_value"),
-                       "received": inv.get("received_on_invoice") or 0}}
+                       "received": inv.get("received_on_invoice") or 0, "paid_by": modes_of(db, [inv["id"]]).get(inv["id"]), "return_credit": inv.get("return_credit") or 0}}
 
 
 def _filename(inv: dict) -> str:
@@ -458,5 +468,6 @@ def public_pdf(db: Session, storage: SupabaseStorage | None, token: str) -> tupl
            "vehicle_number": doc["vehicle_number"], "tax_enabled": bool(snap.get("tax_enabled")), "lines": lines, "logo": logo,
            "totals": {"subtotal": dec("subtotal"), "cgst": dec("cgst_total"), "sgst": dec("sgst_total"), "igst": dec("igst_total"), "round_off": dec("round_off"), "gross": dec("grand_total"),
                       "balance_payable": dec("balance_payable"), "credit_available": dec("credit_available"), "amount_payable": dec("amount_payable"),
-                      "discount_total": dec("discount_total"), "discount_type": doc.get("discount_type"), "discount_value": dec("discount_value"), "received": dec("received") or 0}}
+                      "discount_total": dec("discount_total"), "discount_type": doc.get("discount_type"), "discount_value": dec("discount_value"), "received": dec("received") or 0,
+                      "return_credit": db.execute(text("select invoice_return_credit_by_number(:n)"), {"n": doc["invoice_number"]}).scalar_one()}}
     return render_invoice_pdf(ctx), f"{doc['invoice_number']}.pdf"

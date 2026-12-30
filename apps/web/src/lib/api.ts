@@ -41,20 +41,27 @@ async function request(url: string, init?: RequestInit, timeoutMs = timeouts.req
 
 let refreshing: Promise<boolean> | null = null;
 
-/** One refresh at a time: the server treats a re-used refresh token as theft and ends the session. */
+/** One refresh at a time, across every tab: the server treats a re-used refresh token as theft and ends the session. */
 async function refreshSession(): Promise<boolean> {
-  refreshing ??= (async () => {
+  const held = useAuth.getState().refreshToken;
+  refreshing ??= oneTabAtATime(async () => {
+    await useAuth.persist.rehydrate();   // another tab may have renewed (or signed out) since this one last looked
     const { refreshToken, setSession, clear } = useAuth.getState();
     if (!refreshToken) return false;
+    if (held && refreshToken !== held) return true;
     const res = await request(`${BASE}/auth/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken }) }, timeouts.session);
-    if (res.status >= 500 || res.status === 429) throw new ApiError(res.status, "The INAIVO server is busy. Please try again.", "UNAVAILABLE");  // not a verdict on the session
-    if (!res.ok) { clear(); return false; }
-    const parsed = LoginResponse.safeParse(await res.json());
-    if (!parsed.success) { clear(); return false; }
+    if (res.status === 400 || res.status === 401) { clear(); return false; }   // the only answers that end a session
+    const parsed = res.ok ? LoginResponse.safeParse(await res.json().catch(() => null)) : null;
+    if (!parsed?.success) throw new ApiError(res.ok ? 503 : res.status, "The INAIVO server is busy. Please try again.", "UNAVAILABLE");  // not a verdict on the session
     setSession(parsed.data);
     return true;
-  })().finally(() => { refreshing = null; });
+  }).finally(() => { refreshing = null; });
   return refreshing;
+}
+
+function oneTabAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? (locks.request("inaivo-refresh", work) as Promise<T>) : work();
 }
 
 /** A 401 on these means "wrong credentials / no session", not "access token expired": refreshing would only loop. /auth/me and /auth/change-password do use a token and may refresh. */

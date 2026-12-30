@@ -26,15 +26,14 @@ AuthUser _withPerms(AuthUser u, List<String> perms) => AuthUser(id: u.id, fullNa
 void main() {
   group('Vehicles & Loading', () {
     for (final (user, who) in [(_dispatcher, 'admin with dispatch rights'), (officeUser, 'office staff')]) {
-      testWidgets('$who: no "Merge Bills & Prepare Route Dispatch" button; Vehicles and Loading requests stay', (t) async {
+      testWidgets('$who: no "Merge Bills & Prepare Route Dispatch" button; loading requests and the Vehicles button stay', (t) async {
         size(t, 900, 1800);
         await t.pumpWidget(host(const VehiclesScreen(), user, Server({'/inventory/vehicles': <dynamic>[], '/inventory/loads': {'items': <dynamic>[], 'total': 0}})));
         await t.pumpAndSettle();
         expect(find.textContaining('Merge Bills'), findsNothing);
         expect(find.textContaining('Prepare Route Dispatch'), findsNothing);
-        expect(find.text('Vehicles'), findsWidgets); expect(find.textContaining('Loading requests'), findsOneWidget);
+        expect(find.byKey(const Key('open-vehicles')), findsOneWidget); expect(find.text('No loads yet'), findsOneWidget);
         expect(find.text('Load / unload'), findsOneWidget);                                   // the other actions are unchanged
-        if (user.role == 'ADMIN') expect(find.text('Add vehicle'), findsWidgets);
       });
     }
   });
@@ -62,7 +61,7 @@ void main() {
     testWidgets('a product without its own level shows "Default" and the default in cases, with no Use default button', (t) async {
       size(t, 420, 2400);
       await t.pumpWidget(host(const GodownStockScreen(), adminUser, _stock(_row(low: 144), defaultCases: 12))); await t.pumpAndSettle();
-      expect(find.textContaining('Alert threshold: 12 cases (144 pieces) · Default'), findsOneWidget);
+      expect(find.textContaining('Alert threshold: 12 cases · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola 1.25L')); await t.pumpAndSettle();
       expect(find.textContaining('Using the default of 12 cases = 144 pieces for this product (12 per case)'), findsOneWidget);
       expect(find.byKey(const Key('use-default')), findsNothing);

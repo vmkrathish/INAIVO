@@ -141,7 +141,7 @@ describe("godown stock figures and low-stock threshold", () => {
 describe("customer shop quantities (pack sizes 1, 12, 24, 40)", () => {
   const item = (per: number, orderable: number) => [{ productId: id(30 + per), productCode: `P${per}`, name: `Pack ${per}`, brand: null, priced: true, casePieces: per, caseLabel: "Case", availability: "AVAILABLE", orderablePieces: orderable,
     units: [{ id: id(60 + per), unitCode: "CASE", displayName: "Case", pieceQuantity: per, unitPrice: String(per * 10) }, { id: id(80 + per), unitCode: "PIECE", displayName: "Piece", pieceQuantity: 1, unitPrice: "10.00" }] }];
-  it.each([[1, 7], [12, 30], [24, 50], [40, 86]])("pack of %i: 2 cases + 5 loose is converted and checked against the orderable stock", async (per, orderable) => {
+  it.each([[1, 7], [12, 30], [24, 50], [40, 86]])("pack of %i: 2 cases + 5 loose is converted, never cut back, and refused above the orderable stock", async (per, orderable) => {
     as("CUSTOMER", ["order:place", "catalogue:read", "order:read"]);
     serve(u => (u.includes("/orders/catalogue") ? item(per, orderable) : {}));
     mount(<ShopPage />);
@@ -150,11 +150,10 @@ describe("customer shop quantities (pack sizes 1, 12, 24, 40)", () => {
     fireEvent.change(await screen.findByLabelText(`Cases of Pack ${per}`), { target: { value: "2" } });
     fireEvent.change(loose(), { target: { value: "5" } });
     const total = 2 * per + 5;
-    const used = Math.min(total, orderable);
-    await waitFor(() => expect([cases().value, loose().value]).toEqual([String(Math.floor(used / per)), String(used % per)]));
-    expect((screen.getByRole("button", { name: "Submit Order" }) as HTMLButtonElement).disabled).toBe(false);
-    if (total > orderable) expect(screen.getByTestId("qty-warning").textContent).toMatch(/available in the godown|available to order|to order/);
-    else expect(screen.queryByTestId("qty-warning")).toBeNull();
+    await waitFor(() => expect([cases().value, loose().value]).toEqual([String(Math.floor(total / per)), String(total % per)]));
+    fireEvent.click(screen.getByRole("button", { name: "Submit Order" }));
+    if (total > orderable) expect(screen.getAllByText(/Not enough stock\./).length).toBeGreaterThan(0);
+    else expect(screen.queryByText(/Not enough stock\./)).toBeNull();
   });
   it("turns excess loose pieces into cases when added to the cart, and the cart never exceeds the orderable stock", async () => {
     as("CUSTOMER", ["order:place", "catalogue:read", "order:read"]);

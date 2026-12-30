@@ -1,3 +1,4 @@
+import { mixedText } from "../../lib/qty.ts";
 import { Link } from "react-router-dom";
 import { OrderDetail } from "@inaivo/contracts";
 import { useCan } from "../../lib/permissions.ts";
@@ -16,7 +17,7 @@ export function OrderSubmitted({ done, onAnother, anotherLabel }: { done: OrderD
           {done.shopName && <span className="muted">{done.shopName}</span>}
           {done.grandTotal !== undefined && <span style={{ marginLeft: "auto" }}>Total <b>{rupees(done.payableAmount ?? done.grandTotal)}</b></span>}
         </div>
-        <span className="muted small">{done.lineCount} {done.lineCount === 1 ? "item" : "items"} · {done.pieces} pieces. {done.replayed ? "This order had already been submitted; nothing was created twice." : "No invoice has been made and no stock has been moved. The agency reviews the order first."}</span>
+        <span className="muted small">{done.lineCount} {done.lineCount === 1 ? "item" : "items"} · {mixedText(done.cases, done.loosePieces, done.pieces)}. {done.replayed ? "This order had already been submitted; nothing was created twice." : "No invoice has been made and no stock has been moved. The agency reviews the order first."}</span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <LinkButton to={`/orders/${done.id}`} icon="cart">View order</LinkButton>
           <Button variant="secondary" icon="plus" onClick={onAnother}>{anotherLabel}</Button>

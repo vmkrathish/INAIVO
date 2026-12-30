@@ -33,6 +33,8 @@ class MemoryStore extends SecureTokenStore {
   @override Future<void> write({required String access, required String refresh}) async { this.access = access; this.refresh = refresh; }
   @override Future<String?> readAccessToken() async => access;
   @override Future<String?> readRefreshToken() async => refresh;
+  @override Future<String?> readUser() async => null;
+  @override Future<void> writeUser(String json) async {}
   @override Future<void> clear() async { access = null; refresh = null; }
 }
 

@@ -226,6 +226,17 @@ class AgencyCardOut(CamelModel):
     phone: str | None = None
     email: str | None = None
     address_block: str | None = None
+    address_line1: str | None = None
+    address_line2: str | None = None
+    locality: str | None = None
+    city: str | None = None
+    postal_code: str | None = None
+    district: str | None = None
+    state: str | None = None
+    fssai_number: str | None = None
+    bank_name: str | None = None
+    bank_account_number: str | None = None
+    bank_ifsc: str | None = None
     logo_file_id: UUID | None = None
 
 

@@ -183,7 +183,7 @@ def test_row_level_security_follows_the_scope(world):
 
 # ---- customer shop location ---------------------------------------------------------------------------------------------------------------------------
 def customer(**extra):
-    return {"fullName": "Shop Owner", "phone": phone(), "password": PW, "role": "CUSTOMER", "shopName": "Corner Shop", "ownerName": "Shop Owner",
+    return {"fullName": "Shop Owner", "phone": phone(), "password": PW, "role": "CUSTOMER", "shopName": f"Corner Shop {phone()}", "ownerName": "Shop Owner",
             "address": "1 Lane", "city": "Town", "postalCode": "600001", **extra}
 
 

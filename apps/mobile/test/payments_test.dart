@@ -35,6 +35,7 @@ void main() {
   testWidgets('salesman list: own collections, no staff tabs, balance note', (t) async {
     size(t, 420, 3000);
     await t.pumpWidget(host(const PaymentsScreen(), salesman, srv(pay())));await t.pumpAndSettle();
+    await t.tap(find.text('All')); await t.pumpAndSettle(); // the full history; the screen opens on today
     expect(find.text('My collections'), findsWidgets); expect(find.textContaining('does not reduce'), findsOneWidget);
     expect(find.text('Pending'), findsOneWidget); expect(find.text('Rejected'), findsOneWidget); expect(find.textContaining('Reversals ('), findsNothing); expect(find.textContaining('Collected by'), findsNothing);
   });
@@ -46,9 +47,10 @@ void main() {
   testWidgets('office verifies a salesman collection after confirming', (t) async {
     size(t, 420, 3000); final s = srv(pay());
     await t.pumpWidget(host(const PaymentDetailScreen(id: 'p1'), office, s)); await t.pumpAndSettle();
-    expect(find.text('Verify'), findsOneWidget); expect(find.text('Send back'), findsOneWidget); expect(find.text('Reject'), findsOneWidget); expect(find.text('Reverse payment'), findsNothing);
-    await t.tap(find.text('Verify')); await t.pumpAndSettle(); expect(find.text('Verify this collection?'), findsOneWidget);
-    await t.tap(find.text('Verify and apply')); await t.pumpAndSettle();
+    expect(find.text('Acknowledge UPI'), findsOneWidget); expect(find.text('Send back'), findsOneWidget); expect(find.text('Reject'), findsOneWidget); expect(find.text('Reverse payment'), findsNothing);
+    await t.tap(find.text('Acknowledge UPI')); await t.pumpAndSettle(); expect(find.text('Did this UPI money arrive?'), findsOneWidget);
+    expect(s.posts('/payments/p1/verify'), isEmpty);
+    await t.tap(find.text('Yes, acknowledge')); await t.pumpAndSettle();
     expect(s.posts('/payments/p1/verify'), hasLength(1));
   });
   testWidgets('reject needs a reason before it is sent', (t) async {
@@ -63,7 +65,7 @@ void main() {
   testWidgets('collector cannot verify their own collection', (t) async {
     size(t, 420, 3000);
     await t.pumpWidget(host(const PaymentDetailScreen(id: 'p1'), const AuthUser(id: 's1', fullName: 'Ravi', role: 'OFFICE_STAFF', phone: '9', permissions: ['payment:read', 'payment:verify']), srv(pay()))); await t.pumpAndSettle();
-    expect(find.text('Verify'), findsNothing); expect(find.text('Reject'), findsNothing);
+    expect(find.text('Verify'), findsNothing); expect(find.text('Acknowledge UPI'), findsNothing); expect(find.text('Reject'), findsNothing);
   });
   testWidgets('salesman submits an unsubmitted collection and has no staff controls', (t) async {
     size(t, 420, 3000); final s = srv(pay(stage: 'NOT_SUBMITTED', submitted: false));
@@ -98,32 +100,22 @@ void main() {
     await t.pumpWidget(host(const PaymentDetailScreen(id: 'p1'), customer, srv(p))); await t.pumpAndSettle();
     expect(find.text('Verify'), findsNothing); expect(find.text('Request reversal'), findsNothing); expect(find.text('Collected by'), findsNothing); expect(find.text('History'), findsNothing); expect(find.text('Applied to invoices'), findsOneWidget);
   });
-  testWidgets('collection dialog: UPI needs a valid reference and sends an idempotency key', (t) async {
+  testWidgets('collection dialog: UPI needs no transaction ID and sends an idempotency key', (t) async {
     size(t, 420, 3000); final s = srv(pay());
     await t.pumpWidget(host(Builder(builder: (c) => TextButton(onPressed: () => showDialog<bool>(context: c, builder: (_) => const CollectionDialog(invoiceId: 'i1', outstanding: '500.00')), child: const Text('open'))), salesman, s)); await t.pumpAndSettle();
     await t.tap(find.text('open')); await t.pumpAndSettle();
     await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle(); await t.tap(find.text('UPI').last); await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('collect-ref')), 'abc'); await t.pump();
-    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record collection')).onPressed, isNull);
-    await t.enterText(find.byKey(const Key('collect-ref')), 'UTR987654'); await t.pump();
+    expect(find.byKey(const Key('collect-ref')), findsNothing);
     await t.tap(find.widgetWithText(FilledButton, 'Record collection')); await t.pumpAndSettle();
+    await t.tap(find.text('Yes, save')); await t.pumpAndSettle();
     final c = s.posts('/invoices/i1/collections').single;
-    expect(c.data, {'amount': '500.00', 'method': 'UPI', 'reference': 'UTR987654'}); expect(c.headers['Idempotency-Key'], isNotEmpty);
-  });
-  testWidgets('regression: an invalid UPI reference shows the reference error and never an amount error (salesman dialog)', (t) async {
-    size(t, 420, 3000);
-    await t.pumpWidget(host(Builder(builder: (c) => TextButton(onPressed: () => showDialog<bool>(context: c, builder: (_) => const CollectionDialog(invoiceId: 'i1', outstanding: '500.00')), child: const Text('open'))), salesman, srv(pay()))); await t.pumpAndSettle();
-    await t.tap(find.text('open')); await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('collect-amount')), '100'); await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle(); await t.tap(find.text('UPI').last); await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('collect-ref')), 'ab'); await t.pump();
-    expect(find.text('6-40 letters or digits (. _ @ / - allowed)'), findsOneWidget); expect(find.text('Enter an amount with at most 2 decimals'), findsNothing);
-    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record collection')).onPressed, isNull);
+    expect(c.data, {'amount': '500.00', 'method': 'UPI'}); expect(c.headers['Idempotency-Key'], isNotEmpty);
   });
   testWidgets('regression: the same holds in the office "Record payment" dialog, and a bad amount still reports itself', (t) async {
     size(t, 420, 3000);
     await t.pumpWidget(host(const InvoiceDetailScreen(id: 'i1'), officeUser, Server({'/invoices/i1': invoice()}), pdf: FakePdf())); await t.pumpAndSettle();
     await t.tap(find.text('Record payment')); await t.pumpAndSettle();
-    await t.tap(find.byType(DropdownButtonFormField<String>)); await t.pumpAndSettle(); await t.tap(find.text('UPI').last); await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('pay-UPI'))); await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'UPI transaction reference'), 'ab'); await t.pump();
     expect(find.textContaining('Enter an amount with at most 2 decimals'), findsNothing);
     expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record payment').last).onPressed, isNull);

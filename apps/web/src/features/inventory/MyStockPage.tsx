@@ -1,10 +1,12 @@
+import { describe } from "../../lib/qty.ts";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MyMovementList, MyStock, SaleList } from "@inaivo/contracts";
 import { api } from "../../lib/api.ts";
 import { formatDateTime } from "../../lib/format.ts";
-import { Card, CardHead, EmptyState, ErrorState, PageHeader, Pager, SearchBox, SkeletonRows, StatCard, Tabs } from "../../components/ui.tsx";
+import { Card, CardHead, EmptyState, ErrorState, PageHeader, Pager, SearchBox, Segmented, SkeletonRows, StatCard, Tabs } from "../../components/ui.tsx";
+import { DeliveredList, VehicleLoadView } from "./VehicleLoad.tsx";
 import { INV, live, movementLabel, Qty, useDebounced } from "./shared.tsx";
 
 const LIMIT = 25;
@@ -14,7 +16,8 @@ type Tab = "stock" | "moves" | "bills";
 export function MyStockPage() {
   const [tab, setTab] = useState<Tab>("stock"), [search, setSearch] = useState(""), q = useDebounced(search), [offset, setOffset] = useState(0);
   useEffect(() => setOffset(0), [tab, q]);
-  const data = useQuery({ queryKey: [INV, "my-stock", "", "ALL"], queryFn: () => api("/inventory/my-stock", {}, MyStock), ...live });
+  const [vehicleId, setVehicleId] = useState("");
+  const data = useQuery({ queryKey: [INV, "my-stock", "", "ALL", vehicleId], queryFn: () => api(`/inventory/my-stock${vehicleId ? `?vehicleId=${vehicleId}` : ""}`, {}, MyStock), ...live });
   const moves = useQuery({ queryKey: [INV, "my-stock", "moves", offset], enabled: tab === "moves", queryFn: () => api(`/inventory/my-stock/movements?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset) })}`, {}, MyMovementList), ...live });
   const bills = useQuery({ queryKey: ["orders", "sales", "my-sales", offset], enabled: tab === "bills", queryFn: () => api(`/sales?${new URLSearchParams({ limit: String(LIMIT), offset: String(offset) })}`, {}, SaleList), ...live });
   const d = data.data, flow = (d?.flow ?? []).filter(f => !q || `${f.productName} ${f.productCode}`.toLowerCase().includes(q.toLowerCase()));
@@ -26,6 +29,10 @@ export function MyStockPage() {
         <Card><EmptyState icon="truck" title="No vehicle assigned">Ask the office to assign a vehicle to you. Your stock will appear here once stock is loaded onto it.</EmptyState></Card>
       ) : (
         <div className="x-stack">
+          {d.vehicles && <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+            {d.vehicles.length > 1 && <Segmented value={d.vehicle.id} onChange={setVehicleId} options={d.vehicles.map(v => ({ value: v.id, label: `${v.vehicleName} · ${v.registrationNumber}` }))} />}
+            <Link className="x-btn secondary" to={`/vehicles/${d.vehicle.id}/history`}>Vehicle history</Link>
+          </div>}
           <div className="x-grid stats">
             <StatCard label="Loaded" value={sum("loaded").toLocaleString("en-IN")} hint="pieces, all time" icon="inbox" tone="teal" />
             <StatCard label="Sold" value={sum("sold").toLocaleString("en-IN")} hint="pieces billed" icon="cart" tone="violet" />
@@ -33,6 +40,9 @@ export function MyStockPage() {
             <StatCard label="Available now" value={sum("availablePieces").toLocaleString("en-IN")} hint="pieces free to sell" icon="truck" tone="info" />
           </div>
           <Tabs value={tab} onChange={setTab} tabs={[{ value: "stock", label: "Stock" }, { value: "moves", label: "Movement history" }, { value: "bills", label: "My sales" }]} />
+          {tab === "stock" && <VehicleLoadView vehicleId={d.vehicle.id} />}
+          {tab === "moves" && <DeliveredList movements />}
+          {tab === "bills" && <DeliveredList movements={false} />}
           {tab === "stock" && <Card>
             <div className="x-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search product" /></div>
             {flow.length === 0 ? <EmptyState icon="package" title={q ? "No products match" : "Nothing on your vehicle yet"}>{q ? "Try a different search." : "Stock appears here once the office loads it onto you."}</EmptyState> : (
@@ -40,15 +50,15 @@ export function MyStockPage() {
                 {flow.map(f => { const per = f.piecesPerCase ?? null; return (
                   <tr key={f.productId}><td className="lead">{f.productName}<div className="muted small">{f.productCode}</div></td>
                     <td className="num" data-label="Loaded">{f.loaded || "—"}</td><td className="num" data-label="Sold">{f.sold || "—"}</td><td className="num" data-label="Returned">{f.returned || "—"}</td><td className="num" data-label="Damaged">{f.damaged || "—"}</td>
-                    <td className="num" data-label="On vehicle">{f.currentPieces}</td>
-                    <td className="num strong" data-label="Available">{f.availablePieces}<div className="muted small"><Qty cases={per ? Math.floor(f.availablePieces / per) : 0} loose={per ? f.availablePieces % per : f.availablePieces} perCase={per} /></div></td></tr>); })}
+                    <td className="num" data-label="On vehicle">{describe(f.currentPieces, f.piecesPerCase)}</td>
+                    <td className="num strong" data-label="Available">{describe(f.availablePieces, f.piecesPerCase)}</td></tr>); })}
               </tbody></table></div>)}
           </Card>}
           {tab === "moves" && <Card><CardHead title="Movement history" sub="Every change to the stock on your vehicle, newest first" />
             {moves.isLoading ? <SkeletonRows onRetry={() => moves.refetch()} /> : moves.isError ? <ErrorState error={moves.error} onRetry={() => moves.refetch()} /> : (moves.data?.items.length ?? 0) === 0 ? <EmptyState icon="repeat" title="No movements yet" /> : (
               <div className="x-table-wrap"><table className="x-table cards" aria-label="Movement history"><thead><tr><th>When</th><th>What</th><th>Product</th><th className="num">Change</th></tr></thead><tbody>
                 {moves.data!.items.map(m => <tr key={m.id}><td className="muted" data-label="When">{formatDateTime(m.createdAt)}</td><td className="lead">{movementLabel(m.movementType)}</td><td data-label="Product">{m.productName}</td>
-                  <td className="num strong" data-label="Change">{m.quantityDeltaPieces > 0 ? "+" : ""}{m.quantityDeltaPieces}</td></tr>)}
+                  <td className="num strong" data-label="Change">{m.quantityDeltaPieces > 0 ? "+" : "-"}{describe(Math.abs(m.quantityDeltaPieces), m.casePieces)}</td></tr>)}
               </tbody></table></div>)}
             {moves.data && <Pager offset={offset} limit={LIMIT} total={moves.data.total} onPage={setOffset} />}
           </Card>}

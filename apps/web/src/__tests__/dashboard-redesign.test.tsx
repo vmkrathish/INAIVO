@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DashboardPage } from "../features/dashboard/DashboardPage.tsx";
@@ -46,6 +46,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("administrator dashboard", () => {
   it("leads with Create Bill, groups the KPIs and reads outstanding from the customer summary", async () => {
     as("ADMIN", ADMIN); mount(dash());
+    fireEvent.click(await screen.findByRole("button", { name: "Overall" }));
     expect(await screen.findByRole("link", { name: /Create Bill/ })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Create user/ })).toBeTruthy();
     const hero = screen.getByTestId("dash-hero");
@@ -61,6 +62,7 @@ describe("administrator dashboard", () => {
   });
   it("shows full category names and drafts separately, never counted in the invoiced figure", async () => {
     as("ADMIN", ADMIN); mount(dash());
+    fireEvent.click(await screen.findByRole("button", { name: "Overall" }));
     expect(await screen.findByText("Dairy, Lassi and Flavoured Milk Beverages (Chilled) in returnable packs")).toBeTruthy();
     expect(screen.getByTestId("draft-note").textContent).toContain("4 draft invoices");
     expect(screen.getByTestId("godown-cases").textContent).toContain("57,398 Cases");
@@ -96,7 +98,7 @@ describe("office and salesman dashboards keep their boundaries", () => {
   it("salesman: field figures only, no money anywhere, no admin or customer-list endpoints", async () => {
     as("SALESMAN", SALES); mount(dash());
     expect(await screen.findByText("Sales today")).toBeTruthy();
-    expect(await screen.findByText("312")).toBeTruthy(); expect(await screen.findByText("Loads waiting")).toBeTruthy();
+    expect(await screen.findByText("312 pieces")).toBeTruthy(); expect(await screen.findByText("Loads waiting")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Create bill/ })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/₹/);
     for (const t of ["Create invoice", "Create user", "Pending approvals", "Recent activity", "Outstanding balances", "Notifications"]) expect(screen.queryByText(t)).toBeNull();
@@ -115,7 +117,8 @@ describe("refined visual system", () => {
   });
   it("every KPI is a tinted card with a coloured icon container, and money owed is red while collected is green", async () => {
     as("ADMIN", ADMIN); mount(dash());
-    const out = (await screen.findByText("Outstanding balances")).closest(".d-kpi")!, col = screen.getByText("Collected").closest(".d-kpi")!, ord = screen.getByText("Orders").closest(".d-kpi")!, prod = screen.getByText("All products").closest(".d-kpi")!, appr = screen.getByText("Approved products").closest(".d-kpi")!;
+    fireEvent.click(await screen.findByRole("button", { name: "Overall" }));
+    const out = (await screen.findByText("Outstanding balances")).closest(".d-kpi")!, col = screen.getByText("Collected").closest(".d-kpi")!, ord = screen.getByText("Pending orders").closest(".d-kpi")!, prod = screen.getByText("All products").closest(".d-kpi")!, appr = screen.getByText("Approved products").closest(".d-kpi")!;
     expect(out.classList.contains("t-red")).toBe(true); expect(col.classList.contains("t-green")).toBe(true); expect(ord.classList.contains("t-teal")).toBe(true);
     expect(prod.classList.contains("t-blue")).toBe(true); expect(appr.classList.contains("t-teal")).toBe(true);   // All and Approved products are told apart by colour
     expect(out.querySelector(".d-kpi-icon svg")).toBeTruthy(); expect(out.querySelector(".d-kpi-hint")).toBeTruthy();
@@ -131,7 +134,20 @@ describe("refined visual system", () => {
   });
   it("sales panel explains that the bars share a scale and outstanding is not invoiced minus collected", async () => {
     as("ADMIN", ADMIN); mount(dash());
+    fireEvent.click(await screen.findByRole("button", { name: "Overall" }));
     expect(await screen.findByText(/not invoiced minus collected/)).toBeTruthy();
+  });
+  it("opens on today and keeps the all-time figures under Overall", async () => {
+    as("ADMIN", ADMIN);
+    const d = dash() as { sales: Record<string, unknown> };
+    d.sales.today = { invoicedTotal: "1250.00", invoices: 2, collectedTotal: "900.00", payments: 3, orders: 4 };
+    d.sales.openOrders = { total: 7, waitingApproval: 2, notDelivered: 5 };
+    mount(d);
+    expect((await screen.findByText("Payments received today")).closest(".d-kpi")!.textContent).toContain("3");
+    expect(screen.queryByText("Outstanding balances")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Overall" }));
+    expect((await screen.findByText("Pending orders")).closest(".d-kpi")!.textContent).toContain("2 not approved · 5 not delivered");
+    expect(screen.queryByText("Payments received today")).toBeNull();
   });
   it("activity colours are decided by the kind of event, deterministically", () => {
     expect(activityKind("added a product").tone).toBe("blue"); expect(activityKind("rejected a price").tone).toBe("red"); expect(activityKind("approved a price").tone).toBe("amber");

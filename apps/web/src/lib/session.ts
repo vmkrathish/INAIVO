@@ -27,6 +27,7 @@ async function verify(): Promise<SessionResult> {
       if (e.status === 403) { markSessionVerified(); return { status: "ok" }; }   // must change password: the session itself is fine
       if (e.isNetwork) return { status: "offline", message: e.message };
       if (e.status >= 500 || e.status === 429) return { status: "offline", message: UNAVAILABLE };
+      if (e.status !== 401) return { status: "offline", message: UNAVAILABLE };     // only "not signed in" ends a session; anything odd keeps it
       useAuth.getState().clear();                                                  // the server said no: forget it, so nothing can redirect back into a check
       return { status: "invalid" };
     }

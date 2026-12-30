@@ -216,7 +216,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     final required = Text('Fields marked (optional) can be left empty. Every other field is required.', style: TextStyle(color: DashTone.slate.fg, fontSize: 12.5));
     final body = Form(key: _form, autovalidateMode: AutovalidateMode.onUserInteraction, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       required, const SizedBox(height: 10),
-      ProdSection(tone: DashTone.blue, icon: Icons.inventory_2_outlined, title: 'Product identity', subtitle: 'What the product is called and how it is found.', child: ResponsiveGrid(maxColumns: 2, children: [
+      ProdSection(tone: DashTone.brand, icon: Icons.inventory_2_outlined, title: 'Product identity', subtitle: 'What the product is called and how it is found.', child: ResponsiveGrid(maxColumns: 2, children: [
         field(TextFormField(controller: _code, enabled: !editing, decoration: deco('Product code (SKU)', help: editing ? 'The code cannot be changed.' : 'Letters, digits and . _ / - only'), validator: (v) {
           if (editing) return null;
           if (v == null || v.trim().length < 2) return 'Enter a product code';
@@ -227,7 +227,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         field(TextFormField(controller: _desc, maxLines: 2, maxLength: 2000, decoration: deco('Description (optional)'))),
       ])),
       const SizedBox(height: 12),
-      ProdSection(tone: DashTone.purple, icon: Icons.account_tree_outlined, title: 'Product classification', subtitle: 'The Brand decides the Manufacturer and suggests the Category. The Category is saved on this product only.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ProdSection(tone: DashTone.brand, icon: Icons.account_tree_outlined, title: 'Product classification', subtitle: 'The Brand decides the Manufacturer and suggests the Category. The Category is saved on this product only.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         RelationStrip(brand: chosen?['name'] as String?, manufacturer: chosen?['manufacturer'] as String?, category: _categoryName.isEmpty ? null : _categoryName),
         ResponsiveGrid(maxColumns: 3, children: [
           field(DropdownButtonFormField<String>(key: const ValueKey('brand-field'), initialValue: items(brands, _brand).any((e) => e.value == _brand) ? _brand : null, isExpanded: true, decoration: deco('Brand', help: 'Choose this first: it sets the Manufacturer and suggests the Category.'),
@@ -238,7 +238,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
             hint: Text(categories.isLoading ? 'Loading categories…' : 'Choose a category'),
             items: items(categories, _category), onChanged: categories.hasValue ? (v) => setState(() { _category = v; _categoryTouched = true; }) : null, validator: (v) => v == null ? 'Choose a category' : null))),
           if (_brand != null) field(InputDecorator(key: const ValueKey('manufacturer-readonly'), decoration: deco('Manufacturer', help: 'Determined by the selected Brand. Read-only.').copyWith(filled: true, fillColor: DashTone.slate.bg, enabled: false),
-            child: Text(chosen == null ? 'Set automatically from the brand' : (chosen['manufacturer'] as String? ?? 'Not configured'), style: TextStyle(color: chosen == null ? InaivoColors.inkMuted : DashTone.slate.fg, fontWeight: FontWeight.w600)))),
+            child: Text(chosen == null ? 'Set automatically from the brand' : (chosen['manufacturer'] as String? ?? 'Not configured'), style: TextStyle(color: chosen == null ? InaivoColors.inkMuted : InaivoColors.ink, fontWeight: FontWeight.w600)))),
         ]),
         if (_brand == null) note('Choose a brand first. Its manufacturer and category are filled in for you.', key: const ValueKey('choose-brand-first')),
         if (categories.hasError) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
@@ -247,13 +247,13 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         if (missing.isNotEmpty) note("The brand '${chosen!['name']}' has no $missing configured. Ask an Admin to set it under Catalogue > Brands, then choose the brand again.", key: const ValueKey('brand-mapping-warning'), color: InaivoColors.brick),
       ])),
       const SizedBox(height: 12),
-      ProdSection(tone: DashTone.amber, icon: Icons.receipt_long_outlined, title: 'HSN and tax', subtitle: 'The Harmonized System code printed on invoices and kept on every bill. Optional.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ProdSection(tone: DashTone.brand, icon: Icons.receipt_long_outlined, title: 'HSN and tax', subtitle: 'The Harmonized System code printed on invoices and kept on every bill. Optional.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         TextFormField(key: const ValueKey('hsn-field'), controller: _hsn, keyboardType: TextInputType.number, maxLength: 8,
           decoration: deco('HSN code', help: '4, 6 or 8 digits, numbers only. Leave empty if you do not have it yet.'), validator: validateHsn),
         if (editing && _orig?['taxRate'] != null) Padding(padding: const EdgeInsets.only(top: 4), child: InputDecorator(key: const ValueKey('tax-readonly'), decoration: deco('Tax rate', help: 'Tax is not changed on this screen.').copyWith(filled: true, fillColor: DashTone.slate.bg, enabled: false), child: Text('${_orig!['taxRate']}%', style: TextStyle(color: DashTone.slate.fg, fontWeight: FontWeight.w600)))),
       ])),
       const SizedBox(height: 12),
-      ProdSection(tone: DashTone.green, icon: Icons.currency_rupee, title: 'Packaging and pricing', subtitle: editing ? (admin ? 'A price change creates a pending version; the approved price and its history are kept until it is approved.' : 'Prices change through the Propose price action so they can be approved.') : 'The first price. An administrator can approve it straight away.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ProdSection(tone: DashTone.brand, icon: Icons.currency_rupee, title: 'Packaging and pricing', subtitle: editing ? (admin ? 'A price change creates a pending version; the approved price and its history are kept until it is approved.' : 'Prices change through the Propose price action so they can be approved.') : 'The first price. An administrator can approve it straight away.', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         ResponsiveGrid(maxColumns: 2, children: [
           field(TextFormField(controller: _ppc, enabled: true, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), decoration: deco('Pieces per case', help: editing && !admin ? 'Packaging changes are sent to an administrator.' : null),
             validator: (v) { final n = int.tryParse((v ?? '').trim()); return n == null || n < 1 ? 'At least 1 whole piece' : (n > 100000 ? 'Too large' : null); })),
@@ -283,7 +283,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         ],
       ])),
       const SizedBox(height: 12),
-      ProdSection(tone: DashTone.teal, icon: Icons.image_outlined, title: 'Product image', subtitle: _image != null ? 'A new image is ready to save.' : (_orig?['imageFileId'] == null ? 'No image yet. Optional.' : 'The current image. Choose another to replace it.'), child: Wrap(spacing: 14, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      ProdSection(tone: DashTone.brand, icon: Icons.image_outlined, title: 'Product image', subtitle: _image != null ? 'A new image is ready to save.' : (_orig?['imageFileId'] == null ? 'No image yet. Optional.' : 'The current image. Choose another to replace it.'), child: Wrap(spacing: 14, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (_image != null) ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(_image!.bytes, width: 72, height: 72, fit: BoxFit.cover))
         else StoredImage(fileId: _orig?['imageFileId'] as String?, name: _name.text.isEmpty ? 'Product' : _name.text, size: 72),
         OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : () async { final f = await pickImage(); if (f == null) return; final problem = imageProblem(f, maxBytes: kProductImageMaxBytes); if (problem != null) { if (context.mounted) notify(context, problem, error: true); return; } setState(() => _image = f); }, icon: const Icon(Icons.image_outlined), label: Text(_image != null ? 'Choose another' : (_orig?['imageFileId'] == null ? 'Choose image' : 'Replace image'))),

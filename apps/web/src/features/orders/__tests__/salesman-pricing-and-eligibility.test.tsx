@@ -55,7 +55,7 @@ describe("salesman pricing visibility on Create Bill", () => {
     fireEvent.change(screen.getByLabelText(/Order for/), { target: { value: "corner" } });
     fireEvent.click(await screen.findByText("Corner Store"));
     await screen.findByTestId("picked-customer");
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Add Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "2" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Select Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "2" } });
   };
 
   it("shows the server's line total, subtotal, discount amount and final amount, with no discount rule and nothing to edit", async () => {
@@ -105,7 +105,7 @@ describe("salesman customer eligibility on Create Bill", () => {
     await screen.findByText("Club Soda");
     fireEvent.change(screen.getByLabelText(/Order for/), { target: { value: "corner" } });
     fireEvent.click(await screen.findByText("Corner Store"));
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Add Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "2" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Select Club Soda" })); fireEvent.change(await screen.findByLabelText("Cases of Club Soda"), { target: { value: "2" } });
     await screen.findByTestId("quote-final");
     fireEvent.click(screen.getByText("Submit Order"));
     expect(await screen.findByText(/not on a route you work/)).toBeTruthy();

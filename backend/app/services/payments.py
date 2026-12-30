@@ -4,12 +4,14 @@ Money states: PENDING (a salesman's collection; NEVER reduces what a customer ow
 or PENDING -> REJECTED. All rules live in the SECURITY DEFINER functions payment_*; this module calls them, audits, and shapes the read side. Balances are never computed here:
 every sum of money received comes from the view v_invoice_payment_summary.
 """
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core.errors import not_found
 from app.security.principal import Principal
@@ -33,6 +35,22 @@ left join users ru on ru.id = p.received_by left join users vu on vu.id = p.veri
 
 _STAFF_ONLY = ("collector_id", "collector_name", "collector_role", "verifier_id", "verifier_name", "verified_at", "rejected_at", "rejected_by_name", "review_note", "flag_reason",
                "flagged_at", "reversed_at", "reversed_by_name", "open_reversal_id", "open_reversal_reason", "submitted_at")
+
+
+_MODE_WORDS = {"CASH": "Cash", "UPI": "UPI", "BANK_TRANSFER": "Bank", "OTHER": "Other", "RETURN_CREDIT": "Return credit"}
+
+
+def modes_of(db: Session, invoice_ids: list) -> dict:
+    """How money came in for each invoice, in words ("Cash + UPI"): confirmed amounts and collections still waiting. No entry = nothing paid yet."""
+    if not invoice_ids:
+        return {}
+    found: dict = {}
+    for inv, method in db.execute(text("""select a.invoice_id, p.payment_method::text from payment_allocations a join payments p on p.id = a.payment_id
+                                           where p.status = 'CONFIRMED' and a.invoice_id = any(:ids)
+                                          union select p.context_invoice_id, p.payment_method::text from payments p where p.status = 'PENDING' and p.context_invoice_id = any(:ids)
+                                          order by 2"""), {"ids": list(invoice_ids)}).all():
+        found.setdefault(inv, []).append(_MODE_WORDS.get(method, method))
+    return {k: " + ".join(v) for k, v in found.items()}
 
 
 def _shape(row: dict, principal: Principal) -> dict:
@@ -124,11 +142,13 @@ def list_reversals(db: Session, principal: Principal, *, status: str | None, lim
 def record_collection(db: Session, principal: Principal, invoice_id: UUID, req, key: str | None) -> dict:
     pid = _call(db, principal, "select payment_record(:i, :a, :m, :r, :k, true)", {"i": invoice_id, "a": req.amount, "m": req.method, "r": req.reference, "k": key},
                 action="payment.collection_recorded", detail={"amount": str(req.amount), "method": req.method})
+    events.payment_waiting(db, principal.user_id, pid)
     return get_payment(db, principal, pid)
 
 
 def submit(db: Session, principal: Principal, payment_id: UUID) -> dict:
     _call(db, principal, "select payment_submit(:p)", {"p": payment_id}, action="payment.collection_submitted")
+    events.payment_waiting(db, principal.user_id, payment_id)
     return get_payment(db, principal, payment_id)
 
 
@@ -144,11 +164,13 @@ def update_reference(db: Session, principal: Principal, payment_id: UUID, refere
 
 def verify(db: Session, principal: Principal, payment_id: UUID) -> dict:
     _call(db, principal, "select payment_verify(:p)", {"p": payment_id}, action="payment.verified")
+    events.payment_decided(db, principal.user_id, payment_id, True)
     return get_payment(db, principal, payment_id)
 
 
 def reject(db: Session, principal: Principal, payment_id: UUID, reason: str) -> dict:
     _call(db, principal, "select payment_reject(:p, :r)", {"p": payment_id, "r": reason}, action="payment.rejected", detail={"reason": reason})
+    events.payment_decided(db, principal.user_id, payment_id, False)
     return get_payment(db, principal, payment_id)
 
 
@@ -173,3 +195,111 @@ def decline_reversal(db: Session, principal: Principal, request_id: UUID, note: 
         raise not_found("Reversal request")
     _call(db, principal, "select payment_reversal_decline(:r, :n)", {"r": request_id, "n": note}, action="payment.reversal_declined", detail={"note": note}, entity_id=pid)
     return get_payment(db, principal, pid)
+
+
+def rules(db: Session) -> dict:
+    """The two Settings switches the payment screens need (salesmen cannot read Settings itself)."""
+    r = db.execute(text("select payment_rule('payments.upi_reference_required', false), payment_rule('payments.office_verification_required', true)")).one()
+    return {"upi_reference_required": r[0], "office_verification_required": r[1]}
+
+
+def daily_report(db: Session, principal: Principal, day) -> dict:
+    """One day's money (India date it was received), per collector and method. A salesman sees only his own. Waiting = not yet checked by the office."""
+    mine = principal.role == "SALESMAN"
+    rows = [dict(r) for r in db.execute(text(f"""select p.id, p.received_by, u.full_name as collected_by_name, c.shop_name, i.invoice_number, p.payment_method::text as method, p.amount,
+                   p.transaction_reference as reference, p.status, p.received_at, x.older as extra_older, x.wallet as extra_wallet
+              from payments p left join lateral payment_extra(p.id) x on true join users u on u.id = p.received_by join customers c on c.id = p.customer_id left join invoices i on i.id = p.context_invoice_id
+             where p.status in ('PENDING', 'CONFIRMED') and p.payment_method::text <> 'RETURN_CREDIT' and (p.received_at at time zone 'Asia/Kolkata')::date = coalesce(cast(:d as date), (now() at time zone 'Asia/Kolkata')::date)
+               {"and p.received_by = :me" if mine else ""} order by u.full_name, p.received_at, p.id"""), {"d": day, **({"me": principal.user_id} if mine else {})}).mappings()]
+    def sums(items):
+        t = {k: sum((r["amount"] for r in items if r["method"] == m), 0) for k, m in (("cash", "CASH"), ("upi", "UPI"))}
+        t["total"] = sum((r["amount"] for r in items), 0)
+        t["other"] = t["total"] - t["cash"] - t["upi"]
+        t["waiting"] = sum((r["amount"] for r in items if r["status"] == "PENDING"), 0)
+        t["extra_older"] = sum((r["extra_older"] or 0 for r in items), 0)
+        t["extra_wallet"] = sum((r["extra_wallet"] or 0 for r in items), 0)
+        return {k: f"{v:.2f}" for k, v in t.items()}
+    for r in rows:
+        r["extra_older"], r["extra_wallet"] = f"{r['extra_older'] or 0:.2f}", f"{r['extra_wallet'] or 0:.2f}"
+    people: dict = {}
+    for r in rows:
+        people.setdefault(r.pop("received_by"), []).append(r)
+    def money_rows(items):
+        return [r | {"extra_older": Decimal(r["extra_older"]), "extra_wallet": Decimal(r["extra_wallet"])} for r in items]
+    return {"date": str(day or db.execute(text("select (now() at time zone 'Asia/Kolkata')::date")).scalar()), "totals": sums(money_rows(rows)),
+            "collectors": [{"name": items[0]["collected_by_name"], "totals": sums(money_rows(items)), "payments": items} for items in people.values()]}
+
+
+_DAY_SHEET = """
+with bills as (
+  select i.customer_id, i.invoice_number, v.grand_total as amount, (coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date as day
+    from invoices i join invoice_versions v on v.id = i.current_version_id where i.status in ('ISSUED','REVISION_PENDING','ACKNOWLEDGED')),
+money as (
+  select customer_id, amount, payment_method::text as method, status, (received_at at time zone 'Asia/Kolkata')::date as day
+    from payments where status in ('PENDING','CONFIRMED')),   -- RETURN_CREDIT lowers the balance but is not money received
+b as (select customer_id, coalesce(sum(amount) filter (where day = :d), 0) as today, coalesce(sum(amount), 0) as upto,
+             string_agg(invoice_number, ', ' order by invoice_number) filter (where day = :d) as numbers from bills where day <= :d group by customer_id),
+m as (select customer_id, coalesce(sum(amount) filter (where day = :d and method = 'CASH'), 0) as cash, coalesce(sum(amount) filter (where day = :d and method = 'UPI'), 0) as upi,
+             coalesce(sum(amount) filter (where day = :d and method not in ('CASH','UPI','RETURN_CREDIT')), 0) as other, coalesce(sum(amount) filter (where day = :d and method <> 'RETURN_CREDIT'), 0) as received,
+             coalesce(sum(amount) filter (where day = :d and status = 'PENDING'), 0) as waiting, coalesce(sum(amount), 0) as upto from money where day <= :d group by customer_id),
+x as (select p.customer_id, coalesce(sum(e.older), 0) as older, coalesce(sum(e.wallet), 0) as wallet from payments p cross join lateral payment_extra(p.id) e
+       where p.status in ('PENDING','CONFIRMED') and p.payment_method::text <> 'RETURN_CREDIT' and (p.received_at at time zone 'Asia/Kolkata')::date = :d group by p.customer_id)
+select c.id as customer_id, c.shop_name, b.numbers, coalesce(b.today, 0) as bill, coalesce(m.cash, 0) as cash, coalesce(m.upi, 0) as upi, coalesce(m.other, 0) as other,
+       coalesce(m.received, 0) as received, coalesce(m.waiting, 0) as waiting, coalesce(b.upto, 0) - coalesce(m.upto, 0) as balance,
+       coalesce(x.older, 0) as extra_older, coalesce(x.wallet, 0) as extra_wallet
+  from customers c left join b on b.customer_id = c.id left join m on m.customer_id = c.id left join x on x.customer_id = c.id
+ where coalesce(b.today, 0) > 0 or coalesce(m.received, 0) > 0 order by c.shop_name
+"""
+
+_NOT_SENT = """
+select i.invoice_number, c.shop_name, v.grand_total as amount, (coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date as day
+  from invoices i join invoice_versions v on v.id = i.current_version_id join customers c on c.id = i.customer_id left join orders o on o.id = i.order_id
+ where i.status in ('ISSUED','REVISION_PENDING','ACKNOWLEDGED') and (coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date <= :d
+   and coalesce(o.status::text, '') <> 'DELIVERED'
+   and not exists (select 1 from route_dispatch_invoices di join route_dispatches rd on rd.id = di.dispatch_id where di.invoice_id = i.id and rd.status <> 'CANCELLED')
+   and not exists (select 1 from deliveries x where x.invoice_id = i.id and x.status = 'DELIVERED')
+ order by day, c.shop_name
+"""
+
+
+_DAY_BILLS = """
+select c.shop_name, i.customer_id, i.invoice_number as number, v.grand_total as amount,
+       coalesce((select sum(a.allocated_amount) from payment_allocations a join payments p on p.id = a.payment_id
+                  where a.invoice_id = i.id and p.status = 'CONFIRMED' and (p.received_at at time zone 'Asia/Kolkata')::date <= :d), 0)
+     + coalesce((select sum(p.amount) from payments p where p.context_invoice_id = i.id and p.status = 'PENDING' and (p.received_at at time zone 'Asia/Kolkata')::date <= :d), 0) as paid
+  from invoices i join invoice_versions v on v.id = i.current_version_id join customers c on c.id = i.customer_id
+ where i.status in ('ISSUED','REVISION_PENDING','ACKNOWLEDGED') and (coalesce(i.issued_at, i.created_at) at time zone 'Asia/Kolkata')::date = :d
+ order by i.invoice_number
+"""
+
+
+def day_sheet(db: Session, day) -> dict:
+    """One line per shop that was billed or paid on the day: previous outstanding + bills of the day - received = balance. Also the bills not yet sent on a vehicle."""
+    d = day or db.execute(text("select (now() at time zone 'Asia/Kolkata')::date")).scalar()
+    rows = [dict(r) for r in db.execute(text(_DAY_SHEET), {"d": d}).mappings()]
+    keys = ("previous", "bill", "cash", "upi", "other", "received", "waiting", "balance", "extra_older", "extra_wallet")
+    for r in rows:
+        r["previous"] = r["balance"] + r["received"] - r["bill"]
+    totals = {k: f"{sum((r[k] for r in rows), 0):.2f}" for k in keys}
+    bills: dict = {}
+    for b in db.execute(text(_DAY_BILLS), {"d": d}).mappings():
+        due = max(b["amount"] - b["paid"], 0)
+        bills.setdefault(b["customer_id"], []).append({"number": b["number"], "amount": f"{b['amount']:.2f}", "paid": f"{b['paid']:.2f}", "due": f"{due:.2f}"})
+    shops = [{"shop_name": r["shop_name"], "invoice_numbers": r["numbers"], "bills": bills.get(r["customer_id"], [])} | {k: f"{r[k]:.2f}" for k in keys} for r in rows]
+    not_sent = [{"invoice_number": r["invoice_number"], "shop_name": r["shop_name"], "amount": f"{r['amount']:.2f}", "date": str(r["day"])}
+                for r in db.execute(text(_NOT_SENT), {"d": d}).mappings()]
+    return {"date": str(d), "shops": shops, "totals": totals, "not_sent": not_sent}
+
+
+def payable(db: Session, principal: Principal, invoice_id: UUID) -> dict:
+    """What can still be taken for this bill's shop: this bill and older bills, less money already waiting for the office.
+    UPI may not be more than `payable`; cash may (the extra stays in the shop's wallet). Staff and the shop's salesman only."""
+    try:
+        pos = db.execute(text("select collection_position(:i)"), {"i": invoice_id}).scalar()
+    except DBAPIError as e:
+        db.rollback()
+        raise translate(e) from e
+    if not pos:
+        raise not_found("INVOICE_NOT_FOUND", "Invoice not found")
+    due, older, waiting = (Decimal(str(pos[k])) for k in ("thisBillDue", "olderDue", "awaitingOffice"))
+    return {"this_due": f"{due:.2f}", "older_due": f"{older:.2f}", "awaiting_office": f"{waiting:.2f}", "payable": f"{max(due + older - waiting, Decimal(0)):.2f}"}

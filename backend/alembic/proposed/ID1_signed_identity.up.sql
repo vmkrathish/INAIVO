@@ -95,7 +95,9 @@ begin
   insert into identity_nonce (nonce, xid, exp) values (v.nonce, pg_current_xact_id(), v.exp) on conflict do nothing;
   get diagnostics n = row_count;
   if n = 0 then raise exception 'identity context rejected' using errcode = '42501'; end if;                    -- already claimed: a replay
-  if random() < 0.02 then delete from identity_nonce where exp < extract(epoch from now())::bigint - 120; end if;   -- housekeeping: expired rows only
+  if random() < 0.02 then   -- housekeeping: expired rows only; rows another transaction is already removing are skipped, so no request ever waits here
+    delete from identity_nonce where nonce in (select nonce from identity_nonce where exp < extract(epoch from now())::bigint - 120 for update skip locked);
+  end if;
 end $$;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'inaivo_app') then

@@ -78,6 +78,13 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
 
   static String _role(String r) => switch (r) { 'ADMIN' => 'Administrator', 'OFFICE_STAFF' => 'Office staff', 'SALESMAN' => 'Salesman', 'CUSTOMER' => 'Customer', _ => r };
 
+  /// The same soft box for every field: white, rounded, a quiet line and a small icon.
+  static InputDecoration _soft(InputDecoration d, IconData icon) {
+    OutlineInputBorder b(Color c, [double w = 1]) => OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: c, width: w));
+    return d.copyWith(filled: true, fillColor: Colors.white, prefixIcon: Icon(icon, size: 20, color: InaivoColors.inkMuted),
+      border: b(InaivoColors.line), enabledBorder: b(InaivoColors.line), focusedBorder: b(InaivoColors.forest, 1.6));
+  }
+
   @override
   Widget build(BuildContext context) {
     final body = _loading
@@ -85,24 +92,26 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
         : _loadError != null
             ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(_loadError!, style: const TextStyle(color: InaivoColors.brick)), const SizedBox(height: 12), OutlinedButton(onPressed: _load, child: const Text('Retry'))])
             : Form(key: _form, onChanged: () => setState(() {}), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${_role(_saved?.role ?? '')} account. Your role and permissions are managed by an administrator.', style: const TextStyle(color: InaivoColors.inkMuted)),
+                Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: InaivoColors.forestTint.withValues(alpha: .45), borderRadius: BorderRadius.circular(10)),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [const Icon(Icons.lock_outline, size: 18, color: InaivoColors.forest), const SizedBox(width: 10),
+                    Expanded(child: Text('${_role(_saved?.role ?? '')} account. Your role and permissions are managed by an administrator.', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)))])),
+                const SizedBox(height: 16),
+                TextFormField(key: const Key('mp-name'), controller: _name, autofillHints: const [AutofillHints.name], textCapitalization: TextCapitalization.words, decoration: _soft(deco('Full name *'), Icons.person_outline), validator: (v) => Rules.required(v, 'Enter your full name')),
                 const SizedBox(height: 14),
-                TextFormField(key: const Key('mp-name'), controller: _name, autofillHints: const [AutofillHints.name], textCapitalization: TextCapitalization.words, decoration: deco('Full name *'), validator: (v) => Rules.required(v, 'Enter your full name')),
+                TextFormField(key: const Key('mp-phone'), controller: _phone, keyboardType: TextInputType.phone, maxLength: 10, autofillHints: const [AutofillHints.telephoneNumberNational], decoration: _soft(deco('Phone number *', help: '10 digits. This is also your sign-in.'), Icons.call_outlined).copyWith(errorText: _phoneErr, counterText: ''), validator: Rules.phone),
                 const SizedBox(height: 14),
-                TextFormField(key: const Key('mp-phone'), controller: _phone, keyboardType: TextInputType.phone, maxLength: 10, autofillHints: const [AutofillHints.telephoneNumberNational], decoration: deco('Phone number *', help: '10 digits. This is also your sign-in.').copyWith(errorText: _phoneErr, counterText: ''), validator: Rules.phone),
-                const SizedBox(height: 14),
-                TextFormField(key: const Key('mp-email'), controller: _email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email], decoration: deco('Email address', help: 'Optional. You can also sign in with it.').copyWith(errorText: _emailErr), validator: Rules.optionalEmail),
+                TextFormField(key: const Key('mp-email'), controller: _email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email], decoration: _soft(deco('Email address', help: 'Optional. You can also sign in with it.'), Icons.mail_outline).copyWith(errorText: _emailErr), validator: Rules.optionalEmail),
                 if (_signinChanged) ...[
                   const SizedBox(height: 14),
-                  TextFormField(key: const Key('mp-password'), controller: _pw, obscureText: true, autofillHints: const [AutofillHints.password], decoration: deco('Current password *', help: 'Needed to change your phone number or email, because they are how you sign in.').copyWith(errorText: _pwErr), validator: (v) => (v == null || v.isEmpty) ? 'Enter your current password to confirm this change' : null),
+                  TextFormField(key: const Key('mp-password'), controller: _pw, obscureText: true, autofillHints: const [AutofillHints.password], decoration: _soft(deco('Current password *', help: 'Needed to change your phone number or email, because they are how you sign in.'), Icons.key_outlined).copyWith(errorText: _pwErr), validator: (v) => (v == null || v.isEmpty) ? 'Enter your current password to confirm this change' : null),
                 ],
                 if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: InaivoColors.brick))),
                 const SizedBox(height: 18),
-                FilledButton(key: const Key('mp-save'), style: FilledButton.styleFrom(minimumSize: const Size(170, 48)), onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Save changes')),
+                SizedBox(width: double.infinity, child: FilledButton(key: const Key('mp-save'), style: FilledButton.styleFrom(minimumSize: const Size(170, 48)), onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Save changes'))),
               ]));
     return PageScaffold(refreshable: false, 
       title: 'My profile', subtitle: "Your own sign-in details. The agency's business details are under Agency Profile.",
-      child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [const ProfilePhotoCard(), const SizedBox(height: 16), SectionCard(child: body),
+      child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [const ProfilePhotoCard(), const SizedBox(height: 14), SectionCard(title: 'Account details', subtitle: 'What you use to sign in', icon: Icons.badge_outlined, accent: InaivoColors.forest, child: body),
         if (_saved?.role == 'CUSTOMER') ...[const SizedBox(height: 16), const MyShopCard()]]))),
     );
   }

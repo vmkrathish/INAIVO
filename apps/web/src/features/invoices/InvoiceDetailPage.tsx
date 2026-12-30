@@ -15,7 +15,7 @@ import { validUpiRef } from "../payments/types.ts";
 import { PAYMENTS_PAUSED } from "../../lib/features.ts";
 import { PdfPreviewDialog } from "./PdfPreviewDialog.tsx";
 
-const METHOD_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
+const METHOD_LABEL: Record<string, string> = { RETURN_CREDIT: "Return credit", CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank transfer", OTHER: "Other" };
 
 export function InvoiceDetailPage() {
   const [preview, setPreview] = useState<Blob | null>(null);
@@ -55,8 +55,8 @@ export function InvoiceDetailPage() {
           {manage && draft && inv.orderId && flow && <Button variant="secondary" icon="file" onClick={() => nav(`/orders/${inv.orderId}`)}>Open order preparation</Button>}
           {manage && draft && <Button variant="secondary" icon="edit" onClick={() => nav(`/invoices/${id}/edit`)}>Edit draft</Button>}
           {manage && draft && <Button icon="check" loading={issue.isPending} disabled={!inv.canIssue} onClick={() => issue.mutate()}>Issue invoice</Button>}
-          {manage && live_ && st !== "PAID" && <Button icon="rupee" onClick={() => setDlg("pay")}>Record payment</Button>}
-          {!PAYMENTS_PAUSED && can("payment:collect") && live_ && st !== "PAID" && <Button icon="rupee" onClick={() => setDlg("collect")}>Record collection</Button>}
+          {manage && live_ && st !== "PAID" && !(Number(inv.pendingOnInvoice ?? 0) > 0) && <Button icon="rupee" onClick={() => setDlg("pay")}>Record payment</Button>}
+          {!PAYMENTS_PAUSED && can("payment:collect") && live_ && st !== "PAID" && !inv.moneyWaiting && !(Number(inv.pendingOnInvoice ?? 0) > 0) && <Button icon="rupee" onClick={() => setDlg("collect")}>Record collection</Button>}
           <Button variant="secondary" icon="printer" loading={busy === "print"} onClick={print}>Print</Button>
           <Button variant="secondary" icon="download" loading={busy === "download"} onClick={() => pdf("download")}>Download PDF</Button>
           <Button variant="secondary" icon="eye" loading={busy === "pdf"} onClick={() => pdf("view")}>{draft ? "Preview PDF" : "Open PDF"}</Button>

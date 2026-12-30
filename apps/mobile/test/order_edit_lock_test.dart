@@ -32,6 +32,25 @@ void main() {
     expect(find.text('Change quantities'), findsNothing);
   });
 
+  testWidgets('delivery can be recorded only after the invoice is issued', (t) async {
+    size(t, 900, 2400);
+    bool enabled() => t.widget<ButtonStyleButton>(find.ancestor(of: find.text('Record delivery'), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)).first).onPressed != null;
+    Future<void> open(Map<String, dynamic>? invoice) async {
+      await t.pumpWidget(const SizedBox()); await t.pumpAndSettle();
+      final s = Server({'/orders/flow': {'enabled': true}, '/orders/o1': _order({'status': 'CONFIRMED', 'editable': false, 'lockedAt': '2026-12-12T06:00:00Z', 'invoice': invoice})});
+      await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, s)); await t.pumpAndSettle();
+    }
+    await open(null);
+    expect(enabled(), isFalse);
+    expect(find.text('Issue the invoice first to record delivery.'), findsOneWidget);
+    expect(t.getTopLeft(find.text('Approved order')).dy, lessThan(t.getTopLeft(find.text('Items')).dy));
+    await open({'id': 'i1', 'invoiceNumber': 'INV-1', 'status': 'DRAFT'});
+    expect(enabled(), isFalse);
+    await open({'id': 'i1', 'invoiceNumber': 'INV-1', 'status': 'ISSUED'});
+    expect(enabled(), isTrue);
+    expect(find.text('Issue the invoice first to record delivery.'), findsNothing);
+  });
+
   testWidgets('editing keeps the original unit and price and saves only after the changes are confirmed', (t) async {
     size(t, 900, 2800);
     Map<String, dynamic> item(String id, String name, String unit, int per, int qty, String total) => {'id': id, 'productId': 'p-$id', 'packagingOptionId': 'u-$id', 'productName': name, 'unitName': unit,
@@ -44,7 +63,7 @@ void main() {
     await t.pumpWidget(host(const EditOrderScreen(id: 'o1'), officeUser, s)); await t.pumpAndSettle();
     expect(find.textContaining('Box of 24 pieces'), findsOneWidget);
     expect(find.textContaining('a piece (agreed)'), findsOneWidget);
-    await t.enterText(find.byKey(const Key('qty-i1')), '3'); await t.pump();
+    await t.enterText(find.byKey(const Key('qty-cases')), '3'); await t.pump();
     await t.tap(find.byKey(const Key('review-changes'))); await t.pumpAndSettle();
     expect(find.textContaining('quantity 2 → 3'), findsOneWidget);
     expect(find.text('Confirm and save'), findsOneWidget);
@@ -60,7 +79,7 @@ void main() {
       '/orders/o2': _order({'id': 'o2', 'status': 'CONFIRMED', 'editable': false, 'lockedAt': '2026-12-12T06:00:00Z', 'preparationStatus': 'PREPARED', 'discountConfirmed': true,
         'editHistory': [{'at': '2026-12-12T05:30:00Z', 'by': 'Office Person With A Long Name', 'entries': ['Removed A rather long product name that has to wrap on a phone: 3 unit(s), 3 pieces, ₹20.00 a piece']}]})});
     await t.pumpWidget(host(const EditOrderScreen(id: 'o1'), officeUser, s)); await t.pumpAndSettle();
-    expect(find.byKey(const Key('qty-i1')), findsOneWidget);
+    expect(find.byKey(const Key('qty-cases')), findsOneWidget); expect(find.byKey(const Key('qty-loose')), findsOneWidget);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox()); await t.pumpAndSettle();
     await t.pumpWidget(host(const OrderDetailScreen(id: 'o2'), officeUser, s)); await t.pumpAndSettle();

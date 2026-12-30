@@ -69,7 +69,7 @@ class OrderSubmittedCard extends StatelessWidget {
       if (order['shopName'] != null) Text(s(order['shopName']), style: const TextStyle(color: InaivoColors.inkMuted)),
       if (order['grandTotal'] != null) Text('Total ${money(order['payableAmount'] ?? order['grandTotal'])}', style: const TextStyle(fontWeight: FontWeight.w600))]),
     const SizedBox(height: 6),
-    Text('${plural(n(order['lineCount']), 'item')} · ${whole(order['pieces'])} pieces. No invoice has been made and no stock has been moved. The agency reviews the order first.', style: const TextStyle(color: InaivoColors.inkMuted)),
+    Text('${plural(n(order['lineCount']), 'item')} · ${mixedText(order['cases'], order['loosePieces'], order['pieces'])}. No invoice has been made and no stock has been moved. The agency reviews the order first.', style: const TextStyle(color: InaivoColors.inkMuted)),
     const SizedBox(height: 12),
     ActionRow([actionButton('View order', () => context.go('/orders/${order['id']}'), icon: Icons.receipt_long_outlined, primary: true), actionButton(anotherLabel, onAnother, icon: Icons.add), if (myOrders) actionButton('My Orders', () => context.go('/orders'), icon: Icons.list_alt_outlined)]),
   ]));

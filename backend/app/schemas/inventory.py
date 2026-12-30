@@ -83,6 +83,10 @@ class VehicleAssign(CamelModel):
     salesman_id: UUID
 
 
+class VehicleSalesmen(CamelModel):
+    salesman_ids: list[UUID] = Field(max_length=50)
+
+
 class LoadCreate(CamelModel):
     vehicle_id: UUID
     direction: str = Field(default="LOAD", pattern="^(LOAD|UNLOAD)$")

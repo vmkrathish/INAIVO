@@ -108,7 +108,7 @@ def test_g2_stock_is_conserved_across_inward_load_unload_sale_order_return_damag
     o = delivered_order(client, world)                                                            # sink: SALE_ORDER_OUT 18 from the godown
     ret = request_return(client, world, o["id"], 5).json()
     item = ret["items"][0]["id"]
-    assert client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "office"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]}).status_code == 200   # source: RETURN_IN 5
+    assert client.post(f"{API}/returns/{ret['id']}/resolve", headers=H(client, world, "admin"), json={"decisions": [{"itemId": item, "outcome": "RESTOCK"}]}).status_code == 200   # source: RETURN_IN 5
     dmg = client.post(f"{INV}/adjustments", headers=H(client, world, "office"), json={"locationId": str(world.godown), "productId": str(p), "kind": "DAMAGE", "cases": 0, "loose": 4, "reason": "Water damage"})
     assert dmg.status_code == 201
     assert client.post(f"{INV}/adjustments/{dmg.json()['id']}/decision", headers=H(client, world, "admin"), json={"approve": True}).status_code == 200      # sink: DAMAGE_WRITE_OFF 4
@@ -144,7 +144,7 @@ def test_g3_a_manual_invoice_has_no_order_moves_no_stock_and_can_be_dispatched(c
 def test_g3_a_direct_payment_on_a_manual_invoice_goes_through_the_invoices_router_today(client, world, agency):
     """RECORDED STATE: the Payments router is paused, but POST /invoices/{id}/payments (invoice:manage) still records a payment through payment_record. Pinned, not endorsed."""
     from app.api.v1 import payments as payments_api
-    assert payments_api.PAYMENTS_PAUSED is True
+    assert payments_api.PAYMENTS_PAUSED is False
     inv, _ = _manual_invoice(client, world, pay=100)
     paid = osql("select paid_total from v_invoice_payment_summary where invoice_id = :i", i=inv["id"])[0][0]
     assert float(paid) == 100.0

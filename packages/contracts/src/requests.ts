@@ -37,7 +37,7 @@ export const VehicleFlowRow = z.object({
   loaded: Int, unloaded: Int, sold: Int, returned: Int, damaged: Int, adjusted: Int, currentPieces: Int, availablePieces: Int,
 });
 export type VehicleFlowRow = z.infer<typeof VehicleFlowRow>;
-export const MyMovement = z.object({ id: Id, createdAt: z.string(), movementType: z.string(), quantityDeltaPieces: Int, referenceType: Txt, productName: z.string(), productCode: z.string() });
+export const MyMovement = z.object({ id: Id, createdAt: z.string(), movementType: z.string(), quantityDeltaPieces: Int, referenceType: Txt, productName: z.string(), productCode: z.string(), casePieces: Int.nullish() });
 export const MyMovementList = z.object({ items: z.array(MyMovement), total: Int });
 
 /** The salesman's read-only product master: identity only, never a price. */

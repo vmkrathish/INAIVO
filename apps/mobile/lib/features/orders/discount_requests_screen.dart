@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/hero.dart';
 import '../../widgets/kit.dart';
 import '../common/common.dart';
 import 'order_prep.dart';
@@ -26,12 +27,13 @@ class _DiscountRequestsState extends ConsumerState<DiscountRequestsScreen> {
     final flow = ref.watch(orderFlowProvider);
     if (flow.isLoading) return const PageScaffold(title: title, child: LoadingPanel());
     if (flow.valueOrNull != true) return const PageScaffold(title: title, child: EmptyState(title: 'Not switched on yet', body: 'Order preparation is off, so there are no discount requests to review.', icon: Icons.toggle_off_outlined));
-    return PageScaffold(title: title, subtitle: 'Office staff ask for a discount on an order. Nothing changes on the bill until you decide.',
+    const subtitle = 'Office staff ask for a discount on an order. Nothing changes on the bill until you decide.';
+    return PageScaffold(title: title, header: const HeroBand(title: title, subtitle: subtitle, icon: Icons.sell_outlined, tone: HeroTone.amber),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ChoiceRow(options: _tabs, value: _tab, onChanged: (v) => setState(() => _tab = v ?? 'PENDING')),
+        FilterPills<String>(options: _tabs, value: _tab, tone: HeroTone.amber, onChanged: (v) => setState(() => _tab = v)),
         const SizedBox(height: 12),
         AsyncView<List<Json>>(value: ref.watch(discountRequestsProvider(_tab)), onRetry: () => ref.invalidate(discountRequestsProvider(_tab)), builder: (rows) {
-          if (rows.isEmpty) return EmptyState(title: _tab == 'PENDING' ? 'Nothing is waiting' : 'Nothing here', body: _tab == 'PENDING' ? 'New requests from office staff appear here.' : 'Requests with this outcome appear here.', icon: Icons.sell_outlined);
+          if (rows.isEmpty) return CalmEmpty(title: _tab == 'PENDING' ? 'Nothing is waiting' : 'Nothing here', body: _tab == 'PENDING' ? 'New requests from office staff appear here.' : 'Requests with this outcome appear here.', icon: Icons.sell_outlined, tone: HeroTone.amber);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (_tab == 'PENDING') Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('${rows.length} waiting for your decision.', key: const Key('queue-count'), style: const TextStyle(fontWeight: FontWeight.w600))),
             for (final r in rows) Padding(padding: const EdgeInsets.only(bottom: 12), child: _RequestCard(key: ValueKey('${r['id']}:${r['status']}'), request: r, onDecided: () { ref.invalidate(discountRequestsProvider(_tab)); ref.invalidate(orderProvider('${r['orderId']}')); })),
@@ -62,12 +64,13 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
   Widget build(BuildContext context) {
     final r = widget.request, pending = r['status'] == 'PENDING';
     final what = r['discountType'] == 'PERCENT' ? '${double.tryParse('${r['discountValue']}')?.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%' : 'Fixed amount';
-    return SectionCard(child: Column(key: Key('request-${r['id']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return AccentCard(accent: r['status'] == 'APPROVED' ? InaivoColors.forest : r['status'] == 'REJECTED' ? InaivoColors.brick : pending ? HeroTone.amber.bright : InaivoColors.lineStrong, child: Column(key: Key('request-${r['id']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         InkWell(onTap: () => context.go('/orders/${r['orderId']}'), child: Text(s(r['orderNumber']), style: const TextStyle(fontWeight: FontWeight.w700, color: InaivoColors.forest))), chip('${r['status']}'),
         Text(dateText(r['createdAt'], time: true), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))]),
-      const SizedBox(height: 6),
-      Text('$what · ${money(r['requestedAmount'])} off the bill${r['requestedByName'] != null ? ' · asked by ${r['requestedByName']}' : ''}'),
+      const SizedBox(height: 10),
+      Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: HeroTone.amber.tint, borderRadius: BorderRadius.circular(12)),
+        child: Text('$what · ${money(r['requestedAmount'])} off the bill${r['requestedByName'] != null ? ' · asked by ${r['requestedByName']}' : ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5))),
       if (r['reason'] != null && '${r['reason']}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text('“${r['reason']}”', style: const TextStyle(color: InaivoColors.inkMuted))),
       if (!pending && (r['decisionNote'] != null || r['decidedAt'] != null)) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${r['decisionNote'] != null ? 'Note: ${r['decisionNote']}' : 'No note.'}${r['decidedAt'] != null ? ' · ${dateText(r['decidedAt'], time: true)}' : ''}${r['status'] == 'APPROVED' && r['appliedAmount'] != null ? ' · applied ${money(r['appliedAmount'])}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       if (pending) ...[

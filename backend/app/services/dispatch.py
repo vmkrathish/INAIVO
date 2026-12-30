@@ -1,3 +1,4 @@
+import json
 """Consolidated route dispatch (migration 0022): pick issued invoices by route and date, merge them into one product summary + per-shop breakdown, then
 confirm a dispatch that puts those invoices out for delivery on a vehicle.
 
@@ -18,12 +19,15 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.notifications import events
 from app.audit.service import audit
 from app.core import quantity as qty
 from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.security.principal import Principal
 from app.services.inventory import translate
+from app.services.payments import modes_of
+from app.services.notifications import notify
 
 IST = ZoneInfo("Asia/Kolkata")
 MAX_INVOICES = 200
@@ -31,7 +35,8 @@ _Z = Decimal("0.00")
 
 # Issued, not cancelled, with something still to hand over (a part-delivered or closed delivery can be dispatched again for what is left; a fully delivered invoice cannot), not already handed over (an order whose released stock has all been delivered), and not on a live dispatch. A fully FULFILLED order is still dispatchable
 # until the delivery module has recorded its goods as delivered: fulfilment releases the stock, the delivery records the hand-over.
-_ELIGIBLE = """i.issued_at is not null and i.status in ('ISSUED','ACKNOWLEDGED')
+_ELIGIBLE = """i.issued_at is not null and i.status in ('ISSUED','ACKNOWLEDGED') and coalesce(i.idempotency_key,'') not like 'LS:%'  -- a line sale is handed over on the spot, never dispatched
+  
   and (o.id is null or (o.status <> 'CANCELLED' and (o.status <> 'DELIVERED'
         or (select coalesce(sum(oi.fulfilled_pieces), 0) from order_items oi where oi.order_id = o.id)
            > (select coalesce(sum(di.delivered_quantity_pieces), 0) from delivery_items di join deliveries dd on dd.id = di.delivery_id where dd.order_id = o.id))))
@@ -124,6 +129,29 @@ def build_report(db: Session, invoice_ids: list[UUID]) -> dict:
                        "complementary_value": "0.00"}}   # complimentary quantities carry no price and are never payable
 
 
+def _add_collection(db: Session, report: dict, invoice_ids: list, as_of) -> None:
+    """What to collect: each shop's unpaid older bills (issued before this dispatch, not on it) plus what is unpaid on the bills being carried. Payments as recorded now."""
+    rows = db.execute(text(f"""select i.customer_id, i.invoice_number, greatest(v.grand_total - {_PAID}, 0) as due
+              from invoices i join invoice_versions v on v.id = i.current_version_id
+             where i.customer_id = any(:cust) and not (i.id = any(:ids)) and i.status in ('ISSUED', 'REVISION_PENDING', 'ACKNOWLEDGED') and i.issued_at <= :as_of
+               and v.grand_total - {_PAID} > 0 order by i.issued_at, i.invoice_number"""),
+                      {"cust": list({s["customer_id"] for s in report["shops"]}), "ids": invoice_ids, "as_of": as_of}).all()
+    older: dict = {}
+    for customer_id, number, due in rows:
+        older.setdefault(customer_id, []).append({"invoice_number": number, "due": _money(due)})
+    total = _Z
+    for customer_id in {s["customer_id"] for s in report["shops"]}:
+        bills = older.get(customer_id, [])
+        previous = sum((Decimal(b["due"]) for b in bills), _Z)
+        mine = [s for s in report["shops"] if s["customer_id"] == customer_id]
+        now = sum((Decimal(s["due"]) for s in mine), _Z)
+        total += previous
+        for s in mine:
+            s["previous_due"] = _money(previous); s["previous_bills"] = bills; s["shop_to_collect"] = _money(previous + now)
+    report["totals"]["previous_due"] = _money(total)
+    report["totals"]["to_collect"] = _money(total + Decimal(report["totals"]["due"]))
+
+
 # ---- picking invoices ----------------------------------------------------------------------------------------------------------------------------------
 
 def eligible_invoices(db: Session, principal: Principal, *, route_ids: list[UUID], all_routes: bool, date_from: date | None, date_to: date | None, search: str | None, limit: int) -> dict:
@@ -181,6 +209,31 @@ def _message(shop: str, agency: str, total: str, paid: str, due: str, when: str,
     return m + (" Please keep the balance amount ready. Thank you." if Decimal(due) > 0 else " No balance is due. Thank you.")
 
 
+def _take_order_stock(db: Session, dispatch_id: UUID, invoice_ids: list) -> None:
+    """Goods leaving on a dispatch leave the godown: whatever each order still holds reserved is released through order_fulfil, the single deduction."""
+    rows = db.execute(text("""select oi.order_id, oi.id, coalesce(oi.prepared_pieces, oi.quantity_pieces) - oi.fulfilled_pieces as pieces from order_items oi
+                               where oi.order_id in (select order_id from invoices where id = any(:ids) and order_id is not null)
+                                 and coalesce(oi.prepared_pieces, oi.quantity_pieces) > oi.fulfilled_pieces order by oi.order_id, oi.id"""), {"ids": invoice_ids}).all()
+    orders: dict = {}
+    for order_id, item_id, pieces in rows:
+        orders.setdefault(order_id, []).append({"orderItemId": str(item_id), "pieces": int(pieces)})
+    for order_id, lines in orders.items():
+        db.execute(text("select order_fulfil(:o, :k, 'GODOWN', null, cast(:l as jsonb))"), {"o": order_id, "k": f"dispatch:{dispatch_id}:{order_id}", "l": json.dumps(lines)})
+
+
+def _notify_salesmen(db: Session, dispatch_id: UUID, number: str, salesman, vehicle_id: UUID, report: dict, invoice_ids: list) -> None:
+    """In-app notice to the dispatch's salesman and everyone assigned to the vehicle today."""
+    people = {r[0] for r in db.execute(text("select salesman_id from vehicle_assignments where vehicle_id = :v and assigned_from <= now() and (assigned_to is null or assigned_to > now())"), {"v": vehicle_id})}
+    if salesman:
+        people.add(salesman)
+    if not people:
+        return
+    sheet = {"shops": [dict(s) for s in report["shops"]], "totals": dict(report["totals"])}
+    _add_collection(db, sheet, invoice_ids, datetime.now(IST))
+    notify(db, people, title=f"Dispatch {number}: {len(invoice_ids)} bill(s) to deliver", body=f"Amount to collect: Rs {sheet['totals']['to_collect']}",
+           kind="DISPATCH_ASSIGNED", ref_type="route_dispatch", ref_id=dispatch_id, dedupe=f"dispatch:{dispatch_id}")
+
+
 def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> tuple[dict, bool]:
     if key:
         old = db.execute(text("select id from route_dispatches where created_by = :u and idempotency_key = :k"), {"u": principal.user_id, "k": key}).scalar()
@@ -195,13 +248,15 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
         busy = db.execute(text("select dispatch_number from route_dispatches where vehicle_id = :v and dispatch_date = :d and status = 'OUT_FOR_DELIVERY'"), {"v": req.vehicle_id, "d": day}).scalar()
         if busy:
             raise conflict("DISPATCH_CONFLICT", f"{veh['registration_number']} already has dispatch {busy} out for delivery on {day:%d-%m-%Y}. Complete or cancel it first.")
-        assigned = db.execute(text("select salesman_id from vehicle_assignments where vehicle_id = :v and assigned_from <= now() and (assigned_to is null or assigned_to > now()) limit 1"), {"v": req.vehicle_id}).scalar()
-        salesman = req.salesman_id or assigned
+        assigned = [r[0] for r in db.execute(text("select salesman_id from vehicle_assignments where vehicle_id = :v and assigned_from <= now() and (assigned_to is null or assigned_to > now())"), {"v": req.vehicle_id})]
+        if not req.salesman_id and len(assigned) > 1:
+            raise bad_request("SALESMAN_REQUIRED", "This vehicle has more than one salesman. Choose who takes this dispatch.")
+        salesman = req.salesman_id or (assigned[0] if assigned else None)
         if req.salesman_id:
             ok = db.execute(text("select 1 from users u where u.id = :s and u.role = 'SALESMAN' and u.status = 'ACTIVE'"), {"s": req.salesman_id}).first()
             if not ok:
                 raise bad_request("SALESMAN_INVALID", "Choose an active salesman")
-            if assigned and assigned != req.salesman_id:
+            if assigned and req.salesman_id not in assigned:
                 raise bad_request("SALESMAN_VEHICLE_MISMATCH", "That vehicle is assigned to a different salesman")
         # lock the invoices in a stable order, then re-check eligibility on the locked rows
         db.execute(text("select id from invoices where id = any(:ids) order by id for update"), {"ids": ids})
@@ -241,6 +296,8 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
                                values (:d, :di, :c, :ch, :ph, :m, :st) on conflict (dispatch_invoice_id, kind) do nothing"""),
                        {"d": did, "di": di, "c": s["customer_id"], "ch": "SMS" if provider else "NONE", "ph": phone or None, "st": status,
                         "m": _message(s["shop_name"], agency, s["total"], s["paid"], s["due"], when, comp_by.get(s["invoice_id"], []))})
+        _take_order_stock(db, did, ids)
+        _notify_salesmen(db, did, number, salesman, req.vehicle_id, report, ids)
         db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:d, 'PREPARED', :n, :u)"), {"d": did, "n": f"{len(ids)} invoices", "u": principal.user_id})
         audit(db, actor_id=principal.user_id, action="dispatch.create", entity_type="route_dispatch", entity_id=did, detail={"number": number, "invoices": len(ids), "vehicle": str(req.vehicle_id)})
         db.commit()
@@ -253,6 +310,8 @@ def create_dispatch(db: Session, principal: Principal, req, key: str | None) -> 
     except AppError:
         db.rollback()
         raise
+    events.out_for_delivery(db, principal.user_id, did)
+    events.stock_check(db)
     return get_dispatch(db, principal, did), True
 
 
@@ -301,11 +360,20 @@ def get_dispatch(db: Session, principal: Principal, dispatch_id: UUID) -> dict:
     ids = [r[0] for r in db.execute(text("select invoice_id from route_dispatch_invoices where dispatch_id = :d order by sequence"), {"d": dispatch_id}).all()]
     out = _head(head)
     out["report"] = build_report(db, ids)
+    out["deliveries"] = [dict(r) for r in db.execute(text("""select di.invoice_id, d.id as delivery_id, d.status, di.invoice_total,
+            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status in ('PENDING','CONFIRMED') and p.payment_method = 'CASH'), 0)::numeric(14,2) as cash,
+            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status in ('PENDING','CONFIRMED') and p.payment_method <> 'CASH'), 0)::numeric(14,2) as upi,
+            coalesce((select sum(p.amount) from payments p where p.context_invoice_id = di.invoice_id and p.status = 'PENDING'), 0)::numeric(14,2) as waiting
+        from route_dispatch_invoices di left join deliveries d on d.dispatch_invoice_id = di.id where di.dispatch_id = :d order by di.sequence"""), {"d": dispatch_id}).mappings()]
+    if principal.is_staff:          # balances are for the admin and the office only: a salesman's account cannot read every payment, so his figure would be wrong
+        _add_collection(db, out["report"], ids, head["created_at"])
     states = {r[0]: (r[1], r[2], r[3]) for r in db.execute(text("select invoice_id, state, paid_at_dispatch, balance_at_dispatch from route_dispatch_invoices where dispatch_id = :d"), {"d": dispatch_id}).all()}
     deliveries = {r["invoice_id"]: dict(r) for r in db.execute(text("""select d.invoice_id, d.id, d.delivery_number, d.status, d.attempts_used, d.attempt_limit, d.review_required from deliveries d
             join route_dispatch_invoices di on di.invoice_id = d.invoice_id and di.dispatch_id = :d where d.dispatch_id = :d or d.id in (select id from deliveries where invoice_id = di.invoice_id and closed_at is null)"""), {"d": dispatch_id}).mappings()}
+    how = modes_of(db, list(states))
     for s in out["report"]["shops"]:
         st, paid0, bal0 = states[s["invoice_id"]]
+        s["paid_by"] = how.get(s["invoice_id"])
         s["delivery_status"] = st; s["delivery"] = deliveries.get(s["invoice_id"]); s["paid_at_dispatch"] = _money(paid0); s["balance_at_dispatch"] = _money(bal0)
     out["routes"] = [dict(r) for r in db.execute(text("select r.id, r.route_name, r.route_code from route_dispatch_routes dr join routes r on r.id = dr.route_id where dr.dispatch_id = :d order by r.route_name"), {"d": dispatch_id}).mappings()]
     out["events"] = [dict(r) for r in db.execute(text("select e.event, e.note, e.created_at, u.full_name as by_name from route_dispatch_events e left join users u on u.id = e.created_by where e.dispatch_id = :d order by e.created_at"), {"d": dispatch_id}).mappings()]
@@ -320,6 +388,11 @@ def _transition(db: Session, principal: Principal, dispatch_id: UUID, *, to: str
         d = db.execute(text("select id, status from route_dispatches where id = :i for update"), {"i": dispatch_id}).mappings().first()
         if not d:
             raise not_found("Dispatch")
+        if to == "COMPLETED" and d["status"] == "COMPLETED" and [r[0] for r in db.execute(text("select note from route_dispatch_events where dispatch_id = :i and event = 'COMPLETED'"), {"i": dispatch_id})] == ["all bills delivered"]:
+            db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:i, 'COMPLETED', 'confirmed by the office', :u)"), {"i": dispatch_id, "u": principal.user_id})
+            audit(db, actor_id=principal.user_id, action="dispatch.completed", entity_type="route_dispatch", entity_id=dispatch_id, detail={"finished_by": "last delivery"})
+            db.commit()          # its last delivery already finished it: the office's first press is recorded and succeeds
+            return get_dispatch(db, principal, dispatch_id)
         if d["status"] != "OUT_FOR_DELIVERY":
             raise conflict("DISPATCH_NOT_ACTIVE", f"This dispatch is already {d['status'].lower().replace('_', ' ')}")
         if to == "COMPLETED":
@@ -328,6 +401,7 @@ def _transition(db: Session, principal: Principal, dispatch_id: UUID, *, to: str
         else:
             db.execute(text("update route_dispatches set status = 'CANCELLED', cancelled_at = now(), cancelled_by = :u, cancel_reason = :r where id = :i"), {"u": principal.user_id, "r": reason, "i": dispatch_id})
             db.execute(text("select delivery_dispatch_close(:i, 'CANCEL')"), {"i": dispatch_id})      # untouched deliveries are cancelled, unfinished ones wait for the next dispatch; the invoices become selectable again
+            db.execute(text("select dispatch_stock_return(:i)"), {"i": dispatch_id})             # order goods taken by this dispatch go back to the godown, reserved again
         db.execute(text("insert into route_dispatch_events (dispatch_id, event, note, created_by) values (:i, :e, :n, :u)"), {"i": dispatch_id, "e": to, "n": reason, "u": principal.user_id})
         audit(db, actor_id=principal.user_id, action=f"dispatch.{to.lower()}", entity_type="route_dispatch", entity_id=dispatch_id, detail={"reason": reason} if reason else {})
         db.commit()
@@ -352,6 +426,8 @@ def cancel_dispatch(db: Session, principal: Principal, dispatch_id: UUID, reason
 
 def vehicle_options(db: Session) -> list[dict]:
     """Active vehicles with the salesman currently assigned (the dispatch screens use this for the vehicle dropdown)."""
-    return [dict(r) for r in db.execute(text("""select v.id, v.registration_number, v.vehicle_name, u.id as salesman_id, u.full_name as salesman_name
+    return [dict(r) for r in db.execute(text("""select v.id, v.registration_number, v.vehicle_name,
+                   case when count(u.id) = 1 then (array_agg(u.id))[1] end as salesman_id, string_agg(u.full_name, ', ' order by a.assigned_from, u.full_name) as salesman_name,
+                   coalesce(json_agg(json_build_object('id', u.id, 'name', u.full_name) order by a.assigned_from, u.full_name) filter (where u.id is not null), '[]'::json) as salesmen
             from vehicles v left join vehicle_assignments a on a.vehicle_id = v.id and a.assigned_from <= now() and (a.assigned_to is null or a.assigned_to > now())
-            left join users u on u.id = a.salesman_id where v.active order by v.registration_number"""), {}).mappings()]
+            left join users u on u.id = a.salesman_id where v.active group by v.id order by v.registration_number"""), {}).mappings()]

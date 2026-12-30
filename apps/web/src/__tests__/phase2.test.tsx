@@ -110,7 +110,7 @@ describe("Order detail", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (init?.method === "POST") { calls.push({ url, key: new Headers(init.headers).get("Idempotency-Key"), body: String(init.body) }); return json(orderDetail({ status: "DELIVERED", fulfilledPieces: 18 })); }
-      return json(orderDetail());
+      return json(orderDetail({ invoice: { id: id(40), invoiceNumber: "INV-1", status: "ISSUED", invoiceDate: "2026-11-15" } }));   // delivery needs an issued invoice
     });
     mount(<OrderDetailPage />, `/orders/${id(30)}`);
     fireEvent.click(await screen.findByRole("button", { name: /record delivery/i }));
@@ -149,8 +149,9 @@ describe("Returns", () => {
     fireEvent.click(await screen.findByRole("button", { name: /review/i }));
     await screen.findByText(/Leaking/);
     const opts = Array.from(document.querySelectorAll("select option")).map(o => o.textContent);
-    expect(opts.some(t => /Good: back in stock/.test(t ?? ""))).toBe(true);
+    expect(opts.some(t => /Good: back in stock/.test(t ?? ""))).toBe(false);   // accepting gives credit: administrator only
     expect(opts.some(t => /Damaged/.test(t ?? ""))).toBe(false);
+    expect(opts.some(t => /Rejected/.test(t ?? ""))).toBe(true);
   });
 });
 
@@ -163,7 +164,7 @@ describe("Daily closing", () => {
       return json({ items: [], total: 0 });
     });
     mount(<ClosingPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /start today's count/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /count my vehicle/i }));
     await screen.findByLabelText(/Sample Soap/);
     expect(screen.queryByText(/books say|expected/i)).toBeNull();
   });

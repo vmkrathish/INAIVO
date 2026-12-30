@@ -175,4 +175,38 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+
+  testWidgets('the company is chosen first, then only its products are listed, with Select all and Clear all', (t) async {
+    size(t, 390, 1800);
+    Map<String, dynamic> p(String id, String name, String maker, String company) => {'id': id, 'name': name, 'productCode': id.toUpperCase(), 'piecesPerCase': 12, 'manufacturerId': maker, 'manufacturer': company};
+    final server = Server({'/products': [p('a', 'Alpha 1L', 'm1', 'Alpha Waters'), p('b', 'Alpha 2L', 'm1', 'Alpha Waters'), p('c', 'Beta Cola', 'm2', 'Beta Foods')], '/inventory/suppliers': <dynamic>[]});
+    await t.pumpWidget(host(const InwardFormScreen(), officeWrite, server));
+    await t.pumpAndSettle();
+    final add = find.byKey(const Key('add-products'));
+    expect(t.widget<ButtonStyleButton>(add).onPressed, isNull, reason: 'no company chosen yet');
+    await t.ensureVisible(find.byKey(const Key('inward-company')));
+    await t.tap(find.byKey(const Key('inward-company')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Alpha Waters').last);
+    await t.pumpAndSettle();
+    await t.ensureVisible(add);
+    await t.tap(add);
+    await t.pumpAndSettle();
+    expect(find.text('Alpha 1L'), findsOneWidget);
+    expect(find.text('Beta Cola'), findsNothing);
+    await t.tap(find.byKey(const Key('picker-all')));
+    await t.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    await t.tap(find.byKey(const Key('picker-clear')));
+    await t.pumpAndSettle();
+    expect(find.text('No products selected'), findsOneWidget);
+    await t.tap(find.byKey(const Key('picker-all')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('picker-add')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('inward-card-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('inward-card-b')), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
 }

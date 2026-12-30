@@ -17,11 +17,7 @@ def get_profile(principal: Principal = Depends(require("agency:read")), db: Sess
     profile = svc.get_profile(db)
     if principal.has("agency:write"):
         return svc.profile_payload(db, profile)
-    card = svc.card_payload(db, profile)
-    if principal.role in ("SALESMAN", "CUSTOMER"):   # they have no Agency Profile screen: the name and logo shown in the app header plus the public UPI payment details
-        # (the UPI id and payee name stay: salesmen collect and customers pay with them, and they are public payment details)
-        return {k: card[k] for k in ("display_name", "logo_file_id", "upi_id", "upi_payee_name")}
-    return card
+    return svc.card_payload(db, profile)   # business identity and payment details, as printed on every invoice
 
 
 @router.put("/profile", response_model=AgencyProfileOut)

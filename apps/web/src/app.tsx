@@ -29,6 +29,7 @@ import { AgencyPage } from "./features/agency/AgencyPage.tsx";
 import { GodownStockPage } from "./features/inventory/GodownStockPage.tsx";
 import { StockInwardPage } from "./features/inventory/StockInwardPage.tsx";
 import { VehiclesPage } from "./features/inventory/VehiclesPage.tsx";
+import { VehicleHistoryPage } from "./features/inventory/VehicleHistoryPage.tsx";
 import { PaymentsPage } from "./features/payments/PaymentsPage.tsx";
 import { PaymentDetailPage } from "./features/payments/PaymentDetailPage.tsx";
 import { PAYMENTS_PAUSED } from "./lib/features.ts";
@@ -83,7 +84,7 @@ const MIN_SPLASH_MS = 450;
  *  A temporary network failure or timeout keeps the saved session and offers Retry; only a real "no longer valid" answer clears it and sends the person to sign in. */
 function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; message: string; retry: () => void } {
   const token = useAuth(s => s.accessToken);
-  const [state, setState] = useState<"checking" | "ok" | "offline" | "none">(!token ? "none" : isSessionVerified() ? "ok" : "checking");
+  const [state, setState] = useState<"checking" | "ok" | "offline" | "none">(!token ? "none" : isSessionVerified() || useAuth.getState().user ? "ok" : "checking");
   const [message, setMessage] = useState(NETWORK_MESSAGE);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(a => a + 1), []);
@@ -92,6 +93,8 @@ function useSessionCheck(): { state: "checking" | "ok" | "offline" | "none"; mes
   useEffect(() => {
     if (!token) { setState(holding.current ? "checking" : "none"); return; }
     if (isSessionVerified()) { setState("ok"); return; }
+    // Already signed in on this device: open now and ask the server behind it. Only a refusal clears the session, which lands on sign-in.
+    if (useAuth.getState().user) { setState("ok"); void checkSession().catch(() => undefined); return; }
     let live = true; const started = Date.now(); setState("checking");
     holding.current = !openingPlayed && startup.openingMs > 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -219,8 +222,9 @@ export function App() {
         <Route path="invoices/new" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
         <Route path="invoices/:id" element={<Guard anyOf={["invoice:read"]}><InvoiceDetailPage /></Guard>} />
         <Route path="invoices/:id/edit" element={<Guard anyOf={["invoice:manage"]}><InvoiceEditorPage /></Guard>} />
-        <Route path="returns" element={<Guard anyOf={["return:read"]}><ReturnsPage /></Guard>} />
+        <Route path="returns" element={<Guard anyOf={["return:read", "return:inspect"]}><ReturnsPage /></Guard>} />
         <Route path="closing" element={<Guard anyOf={["closing:read"]}><ClosingPage /></Guard>} />
+        <Route path="vehicles/:id/history" element={<Guard anyOf={["inventory:read", "stock:mine"]}><VehicleHistoryPage /></Guard>} />
         <Route path="my-stock" element={<Guard anyOf={["stock:mine"]}><MyStockPage /></Guard>} />
         <Route path="approvals" element={<Guard anyOf={["product:write"]}><ApprovalsPage /></Guard>} />
         <Route path="password-reset-requests" element={<Guard anyOf={["user:reset-password"]}><PasswordResetRequestsPage /></Guard>} />

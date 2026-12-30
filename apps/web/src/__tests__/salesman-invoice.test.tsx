@@ -7,7 +7,7 @@ import { InvoiceDetailPage } from "../features/invoices/InvoiceDetailPage.tsx";
 import { useAuth } from "../lib/auth-store.ts";
 
 // The collection screens are switched off while Payments is paused; these tests exercise the retained implementation, so the flag is flipped per test.
-const flag = vi.hoisted(() => ({ paused: false }));
+const flag = vi.hoisted(() => ({ paused: false, upiId: false }));
 vi.mock("../lib/features.ts", () => ({ get PAYMENTS_PAUSED() { return flag.paused; } }));
 
 // Phase 1 correction: what a salesman's invoice looks like on the wire (document totals and tax lines present; bank account, balances and credit absent), and the
@@ -40,6 +40,9 @@ const open = (who: typeof SALES) => {
     calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined, key: new Headers(init?.headers).get("idempotency-key") });
     if (method === "POST" && url.endsWith("/collections")) return json({ id: id(90), paymentReference: "PAY-1", status: "PENDING", stage: "NOT_SUBMITTED", method: "CASH", amount: "100.00", reference: null, receivedAt: "2026-12-02T06:00:00Z", submittedAt: null,
       customerId: id(20), shopName: "Anbu Stores", invoiceId: id(50), invoiceNumber: "INV-1", collectorId: id(1), collectorName: "Test Person", allocations: [], events: [] }, 201);
+    if (url.endsWith("/submit")) return json({ id: id(90), paymentReference: "PAY-1", status: "PENDING", stage: "AWAITING_VERIFICATION", method: "CASH", amount: "100.00", reference: null, receivedAt: "2026-12-02T06:00:00Z", submittedAt: "2026-12-02T06:00:01Z",
+      customerId: id(20), shopName: "Anbu Stores", invoiceId: id(50), invoiceNumber: "INV-1", collectorId: id(1), collectorName: "Test Person", allocations: [], events: [] });
+    if (url.endsWith("/payments/rules")) return json({ upiReferenceRequired: flag.upiId, officeVerificationRequired: true });
     if (url.endsWith(`/invoices/${id(50)}`)) return json(salesmanInvoice());
     return json({ code: "NOT_FOUND", message: "no" }, 404);
   });
@@ -47,7 +50,7 @@ const open = (who: typeof SALES) => {
     <Routes><Route path="/invoices/:id" element={<InvoiceDetailPage />} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
 };
 beforeEach(() => {
-  cleanup(); localStorage.clear(); calls = []; flag.paused = false;
+  cleanup(); localStorage.clear(); calls = []; flag.paused = false; flag.upiId = false;
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: /min-width/.test(q), media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -67,11 +70,12 @@ describe("A salesman opens the invoice he collects against", () => {
     const dlg = await screen.findByRole("dialog");
     fireEvent.change(within(dlg).getByLabelText(/Amount collected/), { target: { value: "100" } });
     fireEvent.click(within(dlg).getByRole("button", { name: /Record collection/ }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Yes, save" }));
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url.endsWith(`/invoices/${id(50)}/collections`))).toBe(true));
     const c = calls.find(x => x.method === "POST")!;
     expect(JSON.parse(c.body!)).toMatchObject({ amount: "100", method: "CASH" });
     expect(c.key).toMatch(/.{8,}/);
-    expect(await screen.findByText(/Collection recorded/)).toBeTruthy();
+    expect(await screen.findByText(/sent to the office to verify/)).toBeTruthy();
   });
 });
 
@@ -90,12 +94,12 @@ describe("While Payments is paused", () => {
 describe("An invalid UPI reference shows the reference error, never an amount error", () => {
   const AMOUNT_ERR = "Enter an amount with at most 2 decimals";
   it("salesman collection dialog", async () => {
-    open(SALES);
+    flag.upiId = true; open(SALES);
     fireEvent.click(await screen.findByRole("button", { name: "Record collection" }));
     const dlg = await screen.findByRole("dialog");
     fireEvent.change(within(dlg).getByLabelText(/Amount collected/), { target: { value: "100" } });
     fireEvent.change(within(dlg).getByLabelText(/^Method/), { target: { value: "UPI" } });
-    fireEvent.change(within(dlg).getByLabelText(/UPI transaction reference/), { target: { value: "ab" } });
+    fireEvent.change(await within(dlg).findByLabelText(/UPI transaction ID/), { target: { value: "ab" } });
     expect(within(dlg).getByText(/6-40 letters or digits/)).toBeTruthy();
     expect(within(dlg).queryByText(AMOUNT_ERR)).toBeNull();
     expect((within(dlg).getByRole("button", { name: /Record collection/ }) as HTMLButtonElement).disabled).toBe(true);

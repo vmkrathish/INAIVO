@@ -1,3 +1,4 @@
+import { mixedText, mixedSplit, describe } from "../../lib/qty.ts";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -36,12 +37,12 @@ export function StockInwardPage() {
         {list.isLoading ? <SkeletonRows onRetry={() => list.refetch()} /> : list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : rows.length === 0 ? (
           <EmptyState icon="inbox" title={q || tab !== "ALL" ? "No inward records here" : "No stock inwards yet"} action={write ? <Button icon="plus" onClick={() => setCreating(true)}>New stock inward</Button> : undefined}>{tab === "PENDING" && !q ? "Nothing is waiting for approval." : "Try a different search or tab."}</EmptyState>
         ) : (
-          <div className="x-table-wrap"><table className="x-table cards" aria-label="Stock inwards"><thead><tr><th>Reference</th><th>Date</th><th>Supplier</th><th>Invoice no.</th><th className="num">Products</th><th className="num">Pieces</th><th>Entered by</th><th>Status</th></tr></thead><tbody>
+          <div className="x-table-wrap"><table className="x-table cards" aria-label="Stock inwards"><thead><tr><th>Reference</th><th>Date</th><th>Supplier</th><th>Invoice no.</th><th className="num">Products</th><th className="num">Quantity</th><th>Entered by</th><th>Status</th></tr></thead><tbody>
             {rows.map(r => (
               <tr key={r.id}>
                 <td className="lead"><button className="name x-linkbtn" onClick={() => setOpen(r.id)}>{r.inwardNumber}</button></td>
                 <td data-label="Date">{formatDate(r.inwardDate)}</td><td data-label="Supplier">{r.supplier ?? "—"}</td><td data-label="Invoice no.">{r.supplierInvoiceNumber ?? "—"}</td>
-                <td className="num" data-label="Products">{r.itemCount}</td><td className="num strong" data-label="Pieces">{r.totalPieces.toLocaleString("en-IN")}</td>
+                <td className="num" data-label="Products">{r.itemCount}</td><td className="num strong" data-label="Quantity">{mixedText(r.cases, r.loosePieces, r.totalPieces)}</td>
                 <td data-label="Entered by">{r.submittedByName}</td><td data-label="Status"><StatusBadge status={r.status} /></td>
               </tr>))}
           </tbody></table></div>)}
@@ -88,13 +89,13 @@ function InwardDetail({ id, onClose }: { id: string; onClose: () => void }) {
           {d.decisionNote && <Banner tone={d.status === "REJECTED" ? "danger" : "info"}>{d.decisionNote}</Banner>}
           {d.notes && <p className="muted" style={{ margin: 0 }}>{d.notes}</p>}
           {d.documentFileId && <div><DocumentLink fileId={d.documentFileId} /></div>}
-          <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Product</th><th className="num">Per case</th><th className="num">Quantity</th><th className="num">Total pieces</th><th className="num">Cost / piece</th></tr></thead><tbody>
+          <div className="x-table-wrap"><table className="x-table cards"><thead><tr><th>Product</th><th className="num">Per case</th><th className="num">Quantity</th><th className="num">Total</th><th className="num">Cost / piece</th></tr></thead><tbody>
             {d.items.map(i => <tr key={i.productId}><td className="lead">{i.productName}<div className="muted small">{i.productCode}</div></td><td className="num" data-label="Per case">{i.piecesPerCase ?? "—"}</td>
-              <td className="num" data-label="Quantity"><Qty cases={i.cases} loose={i.loosePieces} perCase={i.piecesPerCase} /></td><td className="num strong" data-label="Total pieces">{pieces(i.totalPieces)}</td><td className="num" data-label="Cost / piece">₹{i.unitCost}</td></tr>)}
+              <td className="num" data-label="Quantity"><Qty cases={i.cases} loose={i.loosePieces} perCase={i.piecesPerCase} /></td><td className="num strong" data-label="Total">{describe(i.totalPieces, i.piecesPerCase)}</td><td className="num" data-label="Cost / piece">₹{i.unitCost}</td></tr>)}
           </tbody></table></div>
         </div>)}
       {approve && d && <ConfirmDialog title="Approve this stock inward?" confirmLabel="Yes, approve" busy={decide.isPending} onClose={() => setApprove(false)} onConfirm={() => decide.mutate({ approve: true })}>
-        <span>This adds <b>{pieces(totalPieces)} pieces</b> ({d.items.length} {d.items.length === 1 ? "product" : "products"}) to {d.godown ? locationLabel(d.godown) : "the godown"} now. It is recorded once and cannot be undone.{own ? " You entered this inward yourself, so your name will be recorded as both the person who entered it and the person who approved it." : ""}</span>
+        <span>This adds <b>{mixedText(mixedSplit(d.items.map(i => [i.cases * (i.piecesPerCase ?? 0) + i.loosePieces, i.piecesPerCase] as const)).cases, mixedSplit(d.items.map(i => [i.cases * (i.piecesPerCase ?? 0) + i.loosePieces, i.piecesPerCase] as const)).loose, totalPieces)}</b> ({d.items.length} {d.items.length === 1 ? "product" : "products"}) to {d.godown ? locationLabel(d.godown) : "the godown"} now. It is recorded once and cannot be undone.{own ? " You entered this inward yourself, so your name will be recorded as both the person who entered it and the person who approved it." : ""}</span>
       </ConfirmDialog>}
       {reject && <ConfirmDialog title="Reject this stock inward?" confirmLabel="Reject" danger busy={decide.isPending} reason={{ label: "Reason (shown to the person who entered it)", min: 3 }} onClose={() => setReject(false)} onConfirm={n => decide.mutate({ approve: false, note: n })}><span>No stock will be added and this inward is closed. The reason is recorded with your name and the time. It cannot be undone.</span></ConfirmDialog>}
     </Modal>

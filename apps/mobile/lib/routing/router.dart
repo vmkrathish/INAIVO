@@ -1,3 +1,11 @@
+import '../features/about/about_screen.dart';
+import '../features/queries/queries_screen.dart';
+import '../features/inventory/vehicle_day_screen.dart';
+import '../features/inventory/line_sale.dart';
+import '../features/inventory/load_screens.dart';
+import '../features/inventory/load_form.dart';
+import '../features/reports/sales_report_screen.dart';
+import '../features/reports/stock_report_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +19,7 @@ import '../features/admin/password_resets_screen.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/admin/agency_screen.dart';
+import '../features/admin/agency_card_screen.dart';
 import '../features/routes/routes_screen.dart';
 import '../features/admin/my_profile_screen.dart';
 import '../features/admin/approvals_screen.dart';
@@ -23,6 +32,7 @@ import '../features/catalogue/products_screen.dart';
 import '../features/catalogue/product_master_screen.dart';
 import '../features/common/common.dart';
 import '../features/dashboard/dashboard_screen.dart';
+import '../features/inventory/vehicle_history.dart';
 import '../features/inventory/ops_screens.dart';
 import '../features/inventory/stock_screens.dart';
 import '../features/orders/edit_order_screen.dart';
@@ -114,9 +124,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/discount-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['discount:approve'], child: DiscountRequestsScreen()))),
           GoRoute(path: '/approvals', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['product:write'], child: ApprovalsScreen()))),
           GoRoute(path: '/password-reset-requests', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:reset-password'], child: PasswordResetsScreen()))),
-          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['agency:write'], child: AgencyScreen()))),
+          GoRoute(path: '/agency', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['agency:read'], child: _AgencyByRole()))),
           GoRoute(path: '/routes', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['route:read', 'route:manage'], child: RoutesScreen()))),
           GoRoute(path: '/my-profile', pageBuilder: (_, s) => _page(s, const MyProfileScreen())),
+          GoRoute(path: '/about', pageBuilder: (_, s) => _page(s, const AboutScreen())),
+          GoRoute(path: '/queries', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['query:read'], child: QueriesScreen()))),
+          GoRoute(path: '/queries/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['query:raise'], child: NewQueryScreen()))),
+          GoRoute(path: '/queries/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['query:read'], child: QueryDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/change-password', pageBuilder: (_, s) => _page(s, const ChangePasswordScreen())),
           GoRoute(path: '/users', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:create:staff'], child: UsersScreen()))),
           GoRoute(path: '/office-staff', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['user:create:staff'], child: UsersScreen(role: 'OFFICE_STAFF')))),
@@ -140,11 +154,17 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/dispatches/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['dispatch:read'], child: DispatchScreen()))),
           GoRoute(path: '/dispatches/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['dispatch:read'], child: DispatchDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/inventory/vehicles', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: VehiclesScreen()))),
-          GoRoute(path: '/inventory/loads/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:write'], child: LoadFormScreen()))),
+          GoRoute(path: '/inventory/vehicles/list', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: VehicleListScreen()))),
+          GoRoute(path: '/inventory/loads', redirect: (context, state) => '/inventory/vehicles'),
+          GoRoute(path: '/inventory/loads/new', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:write'], child: LoadFormScreen(key: ValueKey(s.uri.toString()), vehicleId: s.uri.queryParameters['vehicle'], direction: s.uri.queryParameters['direction'])))),
           GoRoute(path: '/inventory/loads/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read'], child: LoadDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/inventory/movements', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: MovementsScreen()))),
           GoRoute(path: '/inventory/adjustments', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: AdjustmentsScreen()))),
+          GoRoute(path: '/reports/sales', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['payment:verify'], child: SalesReportScreen()))),
           GoRoute(path: '/inventory/reports', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['inventory:read'], child: ReportsScreen()))),
+          GoRoute(path: '/vehicles/:id/history', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['inventory:read', 'stock:mine'], child: VehicleHistoryScreen(key: ValueKey('history-${s.pathParameters['id']}'), id: s.pathParameters['id']!)))),
+          GoRoute(path: '/line-sale', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['sale:line'], child: LineSaleScreen(key: ValueKey('line-sale-${s.uri.queryParameters['vehicle']}'), vehicleId: s.uri.queryParameters['vehicle'])))),
+          GoRoute(path: '/line-bill/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['sale:line', 'closing:review'], child: LineBillScreen(s.pathParameters['id']!)))),
           GoRoute(path: '/my-stock', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['stock:mine'], child: MyStockScreen()))),
           // Business operations
           GoRoute(path: '/create-bill', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['order:place', 'order:create'], child: CreateBillScreen(customerId: s.uri.queryParameters['customer'], customerQuery: s.uri.queryParameters['q'])))),
@@ -162,8 +182,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/invoices/new', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['invoice:manage'], child: InvoiceEditorScreen()))),
           GoRoute(path: '/invoices/:id', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:read'], child: InvoiceDetailScreen(id: s.pathParameters['id']!)))),
           GoRoute(path: '/invoices/:id/edit', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['invoice:manage'], child: InvoiceEditorScreen(id: s.pathParameters['id'])))),
-          GoRoute(path: '/returns', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['return:read'], child: ReturnsScreen(presetOrder: s.uri.queryParameters['order'])))),
+          GoRoute(path: '/returns', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['return:read', 'return:inspect'], child: ReturnsScreen(presetOrder: s.uri.queryParameters['order'])))),
           GoRoute(path: '/closing', pageBuilder: (_, s) => _page(s, const Gate(anyOf: ['closing:read'], child: ClosingScreen()))),
+          GoRoute(path: '/closing/vehicle-day', pageBuilder: (_, s) => _page(s, Gate(anyOf: const ['closing:review'], child: VehicleDayScreen(key: ValueKey(s.uri.toString()), vehicleId: s.uri.queryParameters['vehicle'])))),
         ],
       ),
     ],
@@ -181,4 +202,11 @@ class _SessionListenable extends ChangeNotifier {
   _SessionListenable(Ref ref) { _sub = ref.listen(sessionProvider, (_, __) => notifyListeners()); }
   late final ProviderSubscription<SessionState> _sub;
   @override void dispose() { _sub.close(); super.dispose(); }
+}
+
+/// The administrator edits the agency profile; everyone else sees the read-only agency card.
+class _AgencyByRole extends ConsumerWidget {
+  const _AgencyByRole();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(authUserProvider)?.can('agency:write') ?? false ? const AgencyScreen() : const AgencyCardScreen();
 }

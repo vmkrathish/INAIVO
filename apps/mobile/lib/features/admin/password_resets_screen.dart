@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../design/tokens.g.dart';
+import '../../widgets/hero.dart';
 import '../../widgets/kit.dart';
 
 /// Pending-request count for the menu badge and the dashboard notice (administrators only; refreshed by the screens that watch it).
@@ -83,14 +84,14 @@ class _PasswordResetsScreenState extends ConsumerState<PasswordResetsScreen> {
     final q = ref.watch(passwordResetsProvider(_status));
     return PageScaffold(
       title: 'Password Reset Requests',
-      subtitle: 'People who could not sign in. Confirm who they are (for example, call them back on the registered number) before you approve. Approving does not change their password.',
-      actions: [OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _refresh, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
+      header: HeroBand(title: 'Password Reset Requests', icon: Icons.lock_reset, tone: HeroTone.blue,
+        subtitle: 'People who could not sign in. Confirm who they are (for example, call them back on the registered number) before you approve. Approving does not change their password.'),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Align(alignment: Alignment.centerLeft, child: SegmentedTabs<String>(options: _filters, value: _status, onChanged: (v) => setState(() => _status = v))),
+        FilterPills<String>(options: _filters, value: _status, tone: HeroTone.blue, onChanged: (v) => setState(() => _status = v)),
         const SizedBox(height: 14),
         AsyncView<List<Map<String, dynamic>>>(value: q, onRetry: _refresh, builder: (rows) {
-          if (rows.isEmpty) return SectionCard(child: EmptyState(title: _status == 'PENDING' ? 'No pending requests' : 'Nothing here', body: _status == 'PENDING' ? 'You are all caught up.' : 'No requests with this status.', icon: Icons.check_circle_outline));
-          return SectionCard(child: Column(children: [for (final r in rows) _row(r)]));
+          if (rows.isEmpty) return CalmEmpty(title: _status == 'PENDING' ? 'No pending requests' : 'Nothing here', body: _status == 'PENDING' ? 'You are all caught up.' : 'No requests with this status.', icon: Icons.verified_user_outlined, tone: HeroTone.blue);
+          return Column(children: [for (final r in rows) Padding(padding: const EdgeInsets.only(bottom: 12), child: AccentCard(accent: HeroTone.blue.bright, child: _row(r)))]);
         }),
       ]),
     );
@@ -99,11 +100,11 @@ class _PasswordResetsScreenState extends ConsumerState<PasswordResetsScreen> {
   Widget _row(Map<String, dynamic> r) {
     final status = r['status'] as String, active = status == 'PENDING' || status == 'APPROVED', busy = _busyId == r['id'];
     final contact = [if (r['requestedPhone'] != null) r['requestedPhone'], if (r['requestedEmail'] != null) r['requestedEmail']].join(' / ');
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12), decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: InaivoColors.line))),
+    return SizedBox(
+      width: double.infinity,
       child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 10, spacing: 12, children: [
         ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${r['fullName']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text('${r['fullName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           Text('${_roles[r['role']] ?? r['role']} · ${r['phone']}${r['email'] != null ? ' · ${r['email']}' : ''}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
           Text('Requested with: $contact', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),
           Text('Requested: ${dateText(r['requestedAt'], time: true)}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 13)),

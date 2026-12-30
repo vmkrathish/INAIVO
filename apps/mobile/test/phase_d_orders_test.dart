@@ -72,7 +72,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('approval-amounts')), findsOneWidget);
-      expect(find.text('Payable if approved'), findsOneWidget);
+      expect(find.text('Final payable if approved'), findsOneWidget);
       expect(find.textContaining("needs the administrator's approval"), findsOneWidget);
       await t.tap(find.widgetWithText(FilledButton, 'Approve order').last);
       await t.pumpAndSettle();
@@ -130,12 +130,12 @@ void main() {
       await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), officeUser, Server({...flowOn, '/orders/o1': o})));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('order-progress')), findsOneWidget);
-      expect(find.text('✓ Approved'), findsOneWidget);
+      expect(find.byKey(const Key('step-Approved-done')), findsOneWidget);
       expect(find.textContaining('by Office One'), findsOneWidget);
-      expect(find.text('○ Invoice issued'), findsOneWidget);
+      expect(find.byKey(const Key('step-Invoice issued-todo')), findsOneWidget);
       await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), customerUser, Server({...flowOn, '/orders/o1': order(over: {'confirmedAt': '2026-12-16T06:30:00Z'})})));
       await t.pumpAndSettle();
-      expect(find.text('✓ Approved'), findsOneWidget);
+      expect(find.byKey(const Key('step-Approved-done')), findsOneWidget);
       expect(find.textContaining('by Office One'), findsNothing);
     });
 
@@ -145,7 +145,7 @@ void main() {
       await t.pumpWidget(host(const OrderDetailScreen(id: 'o1'), customerUser, Server({...flowOn, '/orders/o1': o})));
       await t.pumpAndSettle();
       expect(find.textContaining('Price list is being revised'), findsOneWidget);
-      expect(find.text('✓ Rejected'), findsOneWidget);
+      expect(find.byKey(const Key('step-Rejected-done')), findsOneWidget);
       expect(find.text('Approve order'), findsNothing);
     });
   });
@@ -239,7 +239,7 @@ void main() {
       expect(find.textContaining('Invoice issued · INV-9'), findsOneWidget);
       expect(find.text('Issue invoice'), findsNothing);
       expect(find.text('Change quantities'), findsNothing);
-      expect(find.text('✓ Invoice issued'), findsOneWidget);
+      expect(find.byKey(const Key('step-Invoice issued-done')), findsOneWidget);
     });
   });
 }

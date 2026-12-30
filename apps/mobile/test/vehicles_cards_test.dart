@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inaivo/data/auth_repository.dart';
 import 'package:inaivo/features/inventory/ops_screens.dart';
-import 'package:inaivo/widgets/kit.dart';
 
 import 'role_parity_test.dart' show Server, host, officeUser, size;
 
@@ -24,7 +23,7 @@ void main() {
   for (final w in [360.0, 390.0, 768.0]) {
     testWidgets('${w.toInt()}px: a card per vehicle with plate, status, salesman or "Not assigned", and both actions; no overflow', (t) async {
       size(t, w, 2200);
-      await t.pumpWidget(host(const VehiclesScreen(), _manager, _server())); await t.pumpAndSettle();
+      await t.pumpWidget(host(const VehicleListScreen(), _manager, _server())); await t.pumpAndSettle();
       expect(t.takeException(), isNull);
       expect(find.byKey(const ValueKey('vehicle-v1')), findsOneWidget); expect(find.byKey(const ValueKey('vehicle-v2')), findsOneWidget);
       expect(find.text('TN 30 AB 1234'), findsOneWidget); expect(find.text('Sana Salesman'), findsOneWidget);
@@ -35,17 +34,20 @@ void main() {
       expect(find.textContaining('6 products · 1,440 pieces on board'), findsOneWidget);
     });
   }
-  testWidgets('Stock opens what is on board; a role that cannot manage vehicles gets Stock but no assign button; tabs switch to Loading requests', (t) async {
+  testWidgets('Stock opens what is on board; a role that cannot manage vehicles gets Stock but no assign button', (t) async {
     size(t, 390, 2200);
-    await t.pumpWidget(host(const VehiclesScreen(), officeUser, _server())); await t.pumpAndSettle();
+    await t.pumpWidget(host(const VehicleListScreen(), officeUser, _server())); await t.pumpAndSettle();
     expect(find.text('Assign salesman'), findsNothing); expect(find.text('Change salesman'), findsNothing);
     await t.tap(find.text('Stock').first); await t.pumpAndSettle();
-    expect(find.text('Stock on Tempo 1'), findsOneWidget); expect(find.text('Coca-Cola 600ml'), findsOneWidget); expect(find.text('54 pieces'), findsOneWidget);
+    expect(find.text('Stock on Tempo 1'), findsOneWidget); expect(find.text('Coca-Cola 600ml'), findsOneWidget); expect(find.textContaining('2 cases + 6 pieces'), findsOneWidget);
     Navigator.of(t.element(find.text('Stock on Tempo 1'))).pop(); await t.pumpAndSettle();   // close the sheet
-    expect(find.byType(SegmentedTabs<String?>), findsOneWidget);
-    expect(find.text('Stock on Tempo 1'), findsNothing);
-    await t.tap(find.text('Loading requests')); await t.pumpAndSettle();
+    expect(find.byKey(const Key('back-to-loading')), findsOneWidget);
+  });
+  testWidgets('the home screen lists the loading requests and opens the vehicles from a button', (t) async {
+    size(t, 390, 2200);
+    await t.pumpWidget(host(const VehiclesScreen(), officeUser, _server())); await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('vehicle-v1')), findsNothing);
+    expect(find.byKey(const Key('open-vehicles')), findsOneWidget);
     expect(find.text('No loads yet'), findsOneWidget);
   });
 }

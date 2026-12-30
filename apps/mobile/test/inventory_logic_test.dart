@@ -49,14 +49,14 @@ void main() {
     testWidgets('caps at what the godown holds (7 cases = 168 pieces), turns red, and keeps Submit usable only for the capped value', (t) async {
       await t.pumpWidget(const MaterialApp(home: _Harness(168)));
       expect(find.byKey(const Key('qty-available')), findsOneWidget);
-      expect(find.textContaining('Available in godown: 7 cases (168 pieces)'), findsOneWidget);
+      expect(find.textContaining('Available in godown: 7 cases'), findsOneWidget);
       expect(submitEnabled(t), isFalse);
       await enter(t, '7', '');
       expect(submitEnabled(t), isTrue);
       expect(find.byKey(const Key('qty-warning')), findsNothing);
       await enter(t, '8', '');
       expect(find.byKey(const Key('qty-warning')), findsOneWidget);
-      expect(find.textContaining('Only 7 cases (168 pieces) are available in the godown. Requested quantity exceeds available stock.'), findsOneWidget);
+      expect(find.textContaining('Only 7 cases are available in the godown. Requested quantity exceeds available stock.'), findsOneWidget);
       expect((shown(t, 0), shown(t, 1)), (7, 0));
       expect(submitEnabled(t), isTrue);
       await enter(t, '7', '1');
@@ -70,7 +70,7 @@ void main() {
       expect((shown(t, 0), shown(t, 1)), (1, 6));
       expect(find.byKey(const Key('qty-warning')), findsOneWidget);
     });
-    testWidgets('1 case + 456 loose pieces rewrites the fields to 20 cases + 0 (480 pieces)', (t) async {
+    testWidgets('1 case + 456 loose pieces rewrites the fields to 20 cases + 0', (t) async {
       await t.pumpWidget(const MaterialApp(home: _Harness(1000)));
       await enter(t, '1', '456');
       expect((shown(t, 0), shown(t, 1)), (20, 0));
@@ -98,15 +98,15 @@ void main() {
       await t.pumpWidget(host(const GodownStockScreen(), adminUser, server));
       await t.pumpAndSettle();
       Finder inTile(String key, String text) => find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
-      expect(inTile('tile-physical', '100 cases'), findsOneWidget); expect(inTile('tile-physical', '1,200 pieces'), findsOneWidget);
+      expect(inTile('tile-physical', '100 cases'), findsOneWidget); expect(inTile('tile-physical', '1,200 pieces'), findsNothing);
       expect(inTile('tile-reserved', '0 pieces'), findsOneWidget); expect(find.textContaining('Damaged ('), findsNothing);       // damaged shows only when there is some
-      expect(inTile('tile-available', '100 cases'), findsOneWidget); expect(inTile('tile-available', '1,200 pieces'), findsOneWidget);
-      expect(find.text('Alert threshold: 1 case (12 pieces) · Default'), findsOneWidget);
+      expect(inTile('tile-available', '100 cases'), findsOneWidget); expect(inTile('tile-available', '1,200 pieces'), findsNothing);
+      expect(find.text('Alert threshold: 1 case · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextField, 'Low-stock threshold (Cases)'), '2');
       await t.enterText(find.widgetWithText(TextField, 'Low-stock threshold (Loose pieces)'), '4');
       await t.pump();
-      expect(find.textContaining('2 cases + 4 pieces (28 pieces)'), findsOneWidget);
+      expect(find.textContaining('2 cases + 4 pieces'), findsOneWidget);
       await t.ensureVisible(find.text('Save alert level')); await t.tap(find.text('Save alert level')); await t.pumpAndSettle();
       final put = server.calls.where((c) => c.method == 'PUT').single;
       expect(put.path, '/inventory/products/p1/low-stock');
@@ -117,7 +117,7 @@ void main() {
       final server = Server({'/inventory/stock': {'items': [stockRow(low: 28)], 'total': 1, 'categories': [], 'summary': {}}, '/inventory/stock/p1': {'godown': [stockRow(low: 28)], 'vehicles': []}});
       await t.pumpWidget(host(const GodownStockScreen(), salesUser.copyWithPerms(['inventory:read']), server));
       await t.pumpAndSettle();
-      expect(find.text('Alert threshold: 2 cases + 4 pieces (28 pieces) · Default'), findsOneWidget);
+      expect(find.text('Alert threshold: 2 cases + 4 pieces · Default'), findsOneWidget);
       await t.tap(find.text('Coca-Cola Original 1.25L')); await t.pumpAndSettle();
       expect(find.text('Save alert level'), findsNothing);
     });
@@ -132,16 +132,17 @@ void main() {
       return find.descendant(of: find.byKey(const Key('cart-table')), matching: find.byType(TextField));
     }
     for (final (per, orderable) in [(1, 7), (12, 30), (24, 50), (40, 86)]) {
-      testWidgets('pack of $per: 2 cases + 5 loose is converted and checked against $orderable orderable pieces', (t) async {
+      testWidgets('pack of $per: 2 cases + 5 loose is converted, never cut back, and refused above $orderable orderable pieces', (t) async {
         final boxes = await shop(t, per, orderable);
         await t.enterText(boxes.first, '2');
         await t.enterText(boxes.last, '5');
         await t.pumpAndSettle();
-        final total = 2 * per + 5, over = total > orderable, used = over ? orderable : total;
+        final total = 2 * per + 5, over = total > orderable;
         int box(int i) => int.tryParse(t.widget<TextField>(boxes.at(i)).controller!.text) ?? 0;
-        expect((box(0), box(1)), (used ~/ per, used % per));
-        expect(find.byKey(const Key('qty-warning')), over ? findsOneWidget : findsNothing);
-        expect(find.textContaining('${used == 1 ? '1 piece' : '$used pieces'} in total'), findsOneWidget);
+        expect((box(0), box(1)), (total ~/ per, total % per));
+        expect(find.textContaining('Not enough stock.'), over ? findsOneWidget : findsNothing);
+        expect(find.byKey(const Key('quote-blocked')), over ? findsOneWidget : findsNothing);
+        expect(find.text('Total quantity: ${total == 1 ? '1 piece' : '$total pieces'}'), findsOneWidget);
       });
     }
     testWidgets('excess loose pieces become whole cases (1 case + 456 pieces at 24 per case = 20 cases = 480 pieces)', (t) async {
@@ -150,7 +151,7 @@ void main() {
       await t.enterText(boxes.last, '456');
       await t.pumpAndSettle();
       expect((int.tryParse(t.widget<TextField>(boxes.first).controller!.text), int.tryParse(t.widget<TextField>(boxes.last).controller!.text) ?? 0), (20, 0));
-      expect(find.textContaining('480 pieces in total'), findsOneWidget);
+      expect(find.text('Total quantity: 480 pieces'), findsOneWidget);
     });
   });
 
@@ -161,7 +162,9 @@ void main() {
       for (final (user, canCreate, title) in [(adminUser, true, 'Routes'), (officeUser, false, 'Routes'), (salesUser, false, 'My Route')]) {
         await t.pumpWidget(host(const RoutesScreen(), user, Server({'/routes': [route]})));
         await t.pumpAndSettle();
-        expect(find.text('R001 · Salem North'), findsOneWidget);
+        expect(find.text('Salem North'), findsOneWidget);
+        expect(find.textContaining('Salesman'), findsNothing);
+        expect(find.text('3'), findsOneWidget, reason: 'shop count, or the server count when the shop list cannot be read');
         expect(find.text('New route'), canCreate ? findsOneWidget : findsNothing, reason: user.role);
         expect(find.text(title), findsWidgets);
       }

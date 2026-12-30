@@ -43,15 +43,17 @@ def build(db: Session, principal: Principal, route_id=None) -> dict:
         "where p.status = 'APPROVED' group by p.id, c.name order by pieces")).mappings().all()
     def _low_at(r):   # the effective level in PIECES: the product's own level, else the default (cases) x its case size; a product with neither has no level
         return r["own_low"] if r["own_low"] is not None else (threshold * r["ppc"] if r["ppc"] else None)
-    low = [{"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "pieces": r["pieces"], "cases": r["pieces"] // r["ppc"] if r["ppc"] else None}
+    low = [{"product_id": r["id"], "product_code": r["product_code"], "name": r["name"], "pieces": r["pieces"], "cases": r["pieces"] // r["ppc"] if r["ppc"] else None, "case_pieces": r["ppc"]}
            for r in godown if _low_at(r) is not None and r["pieces"] <= _low_at(r)]
     by_cat: dict[str, int] = {}
+    packs: dict[str, list] = {}
     for r in godown:
         by_cat[r["category"]] = by_cat.get(r["category"], 0) + r["pieces"]
+        packs.setdefault(r["category"], []).append((r["pieces"], r["ppc"]))
     cases, loose = mixed_pack_split([(r["pieces"], r["ppc"]) for r in godown])
     out["stock"] = {"godown_pieces": sum(r["pieces"] for r in godown), "godown_cases": cases, "godown_loose_pieces": loose,
                     "low_stock_threshold_cases": threshold, "low_stock": low[:8], "low_stock_count": len(low),
-                    "by_category": [{"name": k, "pieces": v} for k, v in sorted(by_cat.items(), key=lambda kv: -kv[1])][:8]}
+                    "by_category": [{"name": k, "pieces": v, **dict(zip(("cases", "loose_pieces"), mixed_pack_split(packs[k])))} for k, v in sorted(by_cat.items(), key=lambda kv: -kv[1])][:8]}
 
     pend = {"products": scalar("select count(*) from products where status = 'PENDING'"), "prices": scalar("select count(*) from product_prices where approval_status = 'PENDING'"),
             "change_requests": scalar("select count(*) from product_change_requests where status = 'PENDING'"), "stock_inwards": scalar("select count(*) from stock_inwards where status = 'PENDING'")}
@@ -64,8 +66,25 @@ def build(db: Session, principal: Principal, route_id=None) -> dict:
                     "draft_total": str(scalar("select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status = 'DRAFT'" + f("i.customer_id", "and"), **rp)),
                     "draft_count": scalar("select count(*) from invoices where status = 'DRAFT'" + f("customer_id", "and"), **rp),
                     "collected_total": str(scalar("select coalesce(sum(amount), 0) from v_confirmed_payments" + f("customer_id"), **rp)), "payments": payments}
+    tz = db.execute(text("select coalesce((select timezone from agency_profile limit 1), 'Asia/Kolkata')")).scalar()
+    day = "(now() at time zone :tz)::date"
+    tp = {**rp, "tz": tz}
+    out["sales"]["today"] = {
+        "invoiced_total": str(scalar(f"select coalesce(sum(v.grand_total), 0) from invoices i join invoice_versions v on v.id = i.current_version_id where i.status not in ('DRAFT', 'CANCELLED') and i.invoice_date = {day}" + f("i.customer_id", "and"), **tp)),
+        "invoices": scalar(f"select count(*) from invoices where status not in ('DRAFT', 'CANCELLED') and invoice_date = {day}" + f("customer_id", "and"), **tp),
+        "collected_total": str(scalar(f"select coalesce(sum(amount), 0) from v_confirmed_payments where (received_at at time zone :tz)::date = {day}" + f("customer_id", "and"), **tp)),
+        "payments": scalar(f"select count(*) from v_confirmed_payments where (received_at at time zone :tz)::date = {day}" + f("customer_id", "and"), **tp),
+        "orders": scalar(f"select count(*) from orders where status not in ('CANCELLED', 'REJECTED') and (order_date at time zone :tz)::date = {day}" + f("customer_id", "and"), **tp),
+    }
+    # an order is open until it has reached the shop: waiting for approval, or approved and not fully delivered. Each order is counted once.
+    open_row = db.execute(text(
+        "select count(*) filter (where o.status = 'SUBMITTED') as waiting, count(*) filter (where o.status <> 'SUBMITTED' and (o.status <> 'DELIVERED' "
+        "or exists (select 1 from deliveries d where d.order_id = o.id and d.status not in ('DELIVERED', 'CANCELLED')))) as undelivered "
+        "from orders o where o.status not in ('CANCELLED', 'REJECTED')" + f("o.customer_id", "and")), rp).mappings().one()
+    out["sales"]["open_orders"] = {"total": open_row["waiting"] + open_row["undelivered"], "waiting_approval": open_row["waiting"], "not_delivered": open_row["undelivered"]}
     out["best_sellers"] = [dict(r) for r in db.execute(text(
-        "select p.id as product_id, p.product_code, p.name, sum(oi.quantity_pieces)::bigint as pieces from order_items oi join orders o on o.id = oi.order_id join products p on p.id = oi.product_id "
+        "select p.id as product_id, p.product_code, p.name, sum(oi.quantity_pieces)::bigint as pieces, "
+        "(select cs.piece_quantity from product_packaging_options cs where cs.product_id = p.id and cs.unit_code = 'CASE' and cs.active) as case_pieces from order_items oi join orders o on o.id = oi.order_id join products p on p.id = oi.product_id "
         "where o.status <> 'CANCELLED'" + f("o.customer_id", "and") + " group by p.id order by pieces desc limit 5"), rp).mappings()]
     out["recent_activity"] = None
     if principal.has("audit:read"):

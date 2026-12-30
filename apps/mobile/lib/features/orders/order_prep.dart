@@ -6,7 +6,9 @@ import 'package:go_router/go_router.dart';
 import '../../data/api_client.dart';
 import '../../design/tokens.g.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/step_run.dart';
 import '../common/common.dart';
+import 'discount_input.dart';
 
 /// True only while the agency has switched order preparation on (a server setting). Every new control below is hidden otherwise; the server enforces it again.
 final orderFlowProvider = FutureProvider.autoDispose<bool>((ref) async {
@@ -43,8 +45,9 @@ class BillSummary extends StatelessWidget {
     if (o['preparationStatus'] != 'PREPARED' || o['preparedSubtotal'] == null) return const SizedBox.shrink();
     final confirmed = o['discountAmount'] != null && o['finalAmount'] != null;
     final off = o['discountType'] == 'PERCENT' ? '${double.tryParse('${o['discountValue']}')?.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}% off' : o['discountType'] == 'FIXED' ? 'Fixed amount' : 'No discount';
-    Widget line(String a, String b, {bool bold = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(a), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w600))]));
-    return Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(title: 'Bill', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Widget line(String a, String b, {bool bold = false}) => Container(margin: const EdgeInsets.only(top: 4), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7), decoration: BoxDecoration(color: bold ? const Color(0xFFE9F2E2) : null, borderRadius: BorderRadius.circular(8)),
+      child: Row(children: [Expanded(child: Text(a, style: TextStyle(fontWeight: bold ? FontWeight.w700 : FontWeight.w500))), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w700, fontSize: bold ? 16 : 14, color: bold ? InaivoColors.forest : b.startsWith('−') ? InaivoColors.brick : InaivoColors.ink))]));
+    return Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(title: 'Bill', icon: Icons.currency_rupee, accent: const Color(0xFF8A6D1D), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(confirmed ? 'Prepared quantities and the agreed discount.' : 'Prepared quantities. The discount is being finalised.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 6), line('Prepared goods', money(o['preparedSubtotal'])),
       if (confirmed) line('Discount · $off', '− ${money(o['discountAmount'])}'),
@@ -84,7 +87,7 @@ Future<void> approveOrder(BuildContext context, WidgetRef ref, Json o, VoidCallb
     if (ok == true) done();
     return;
   }
-  final note = await reasonDialog(context, title: 'Approve this order?', label: 'Note (staff only, optional)', optional: true, confirm: 'Approve order',
+  final note = await reasonDialog(context, title: 'Approve this order?', label: 'Note', optional: true, markOptional: false, confirm: 'Approve order',
       body: '${o['orderNumber']}: stock is kept for the ordered quantities and the order moves to Confirmed. Who approved it, and when, is recorded.');
   if (note == null || !context.mounted) return;
   await runAction(context, () => ref.read(apiProvider).post('/orders/${o['id']}/confirm', {if (note.trim().isNotEmpty) 'note': note.trim()}), success: 'Order approved. Stock is now kept for it.', done: done);
@@ -106,14 +109,25 @@ class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
   late String _mode = _asked0 != null ? '${_asked0['discountType']}' : _was?['type'] != null ? '${_was?['type']}' : widget.order['defaultDiscountType'] != null && !(_was != null && canDo(ref, 'discount:approve')) ? 'DEFAULT' : 'NONE';
   late final _value = TextEditingController(text: _asked0 != null ? '${_asked0['discountValue']}' : _was?['type'] != null ? '${_was?['value']}' : ''), _reason = TextEditingController(text: '${_asked0?['reason'] ?? ''}');
   final _note = TextEditingController();
-  Json? _preview;
+  Json? _preview, _base; // _base: the order itself (gross bill and stock), whatever is typed in the discount field
   String? _error, _previewError;
   bool _busy = false;
   int _asked = 0;
   Timer? _wait;
   bool get _typed => _mode == 'PERCENT' || _mode == 'FIXED';
-  bool get _ready => !_typed || (double.tryParse(_value.text.trim()) ?? 0) > 0;
-  @override void initState() { super.initState(); _load(); }
+  double? get _gross => double.tryParse('${_base?['subtotal']}');
+  String? get _invalid => _typed ? discountError(_mode, _value.text, gross: _gross, money: (v) => money(v.toStringAsFixed(2))) : null;
+  bool get _ready => _invalid == null;
+  @override void initState() { super.initState(); _loadBase(); _load(); }
+
+  Future<void> _loadBase() async {
+    try {
+      final b = await ref.read(apiProvider).get('/orders/${widget.order['id']}/approval-preview', query: {'type': 'NONE'}) as Json;
+      if (mounted) setState(() => _base = b);
+    } catch (e) {
+      if (mounted) setState(() => _previewError = failureText(e));
+    }
+  }
   @override void dispose() { _wait?.cancel(); _value.dispose(); _reason.dispose(); _note.dispose(); super.dispose(); }
 
   Future<void> _load() async {
@@ -140,34 +154,41 @@ class _ApproveDialogState extends ConsumerState<_ApproveDialog> {
   @override
   Widget build(BuildContext context) {
     final o = widget.order, admin = canDo(ref, 'discount:approve'), hasDefault = o['defaultDiscountType'] != null, p = _preview;
-    final stock = rows(p?['stock']), short = stock.any((x) => x['enough'] != true), request = _typed && !admin;
+    final stock = rows(_base?['stock']), short = stock.any((x) => x['enough'] != true), request = _typed && !admin;
     const bad = TextStyle(color: InaivoColors.brick);
-    Widget line(String a, String b, {bool bold = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: Text(a)), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, fontSize: bold ? 16 : null))]));
-    return AlertDialog(title: const Text('Approve this order?'), scrollable: true, content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Widget line(String a, String b, {bool bold = false, Color? color}) => Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: Text(a, style: TextStyle(fontWeight: bold ? FontWeight.w700 : null))),
+          const SizedBox(width: 8), Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w700, fontSize: bold ? 16 : null, color: color))]));
+    // the payable amount is rounded to a whole rupee by the server; the difference is shown so the lines add up
+    final roundOff = p == null ? 0 : ((double.parse('${p['finalAmount']}') - (double.parse('${p['subtotal']}') - double.parse('${p['discountAmount']}'))) * 100).round() / 100;
+    final percent = p?['discountType'] == 'PERCENT' ? ' (${double.tryParse('${p!['discountValue']}')?.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%)' : '';
+    return AlertDialog(title: const Text('Approve this order?'), scrollable: true, insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24), content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('${o['orderNumber']}: stock is kept for the ordered quantities and the order moves to Confirmed. Who approved it, and when, is recorded.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 10),
-      for (final x in stock) Text('${s(x['productName'])}: ${whole(x['orderedPieces'])} pieces ordered, ${whole(x['availablePieces'])} available${x['enough'] == true ? '' : ' · not enough'}', style: x['enough'] == true ? null : bad),
+      for (final x in stock) Text('${s(x['productName'])}: ${describeQty(n(x['orderedPieces']), (x['casePieces'] as num?)?.toInt())} ordered, ${describeQty(n(x['availablePieces']), (x['casePieces'] as num?)?.toInt())} available${x['enough'] == true ? '' : ' · not enough'}', style: x['enough'] == true ? null : bad),
       const SizedBox(height: 12),
       const Text('Overall bill discount', style: TextStyle(fontWeight: FontWeight.w700)),
       if (_was != null && _asked0 == null) Text('The replaced order ${s(o['replacesOrderNumber'], '')} had ${_was['type'] == null ? 'no discount' : _was['type'] == 'PERCENT' ? 'a ${_was['value']}% discount' : 'a discount of ${money(_was['value'])}'}.', style: const TextStyle(color: InaivoColors.inkMuted)),
       const SizedBox(height: 6),
-      ChoiceRow(options: [if (!hasDefault || admin) ('NONE', 'No discount'), if (hasDefault) ('DEFAULT', 'Customer default'), ('PERCENT', 'Percent (%)'), ('FIXED', 'Fixed amount (₹)')], value: _mode,
-          onChanged: (v) { setState(() { _mode = v ?? _mode; _error = null; _preview = null; }); _load(); }),
-      if (_typed) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(key: const Key('approve-discount-value'), controller: _value, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))], decoration: deco(_mode == 'PERCENT' ? 'Discount percent' : 'Discount amount (₹)'),
-          onChanged: (_) { setState(() => _preview = null); _wait?.cancel(); _wait = Timer(const Duration(milliseconds: 350), _load); })),
-      if (_typed) Padding(padding: const EdgeInsets.only(top: 10), child: TextField(controller: _reason, maxLength: 300, decoration: deco('Reason (internal, staff only)'))),
+      ChoiceRow(options: [if (!hasDefault || admin) ('NONE', 'No discount'), if (hasDefault) ('DEFAULT', 'Customer default (${o['defaultDiscountType'] == 'PERCENT' ? '${'${o['defaultDiscountValue']}'.replaceFirst(RegExp(r'\.?0+$'), '')}%' : money(o['defaultDiscountValue'])})'), ('PERCENT', 'Percent (%)'), ('FIXED', 'Fixed amount (₹)')], value: _mode,
+          onChanged: (v) { if (v == null || v == _mode) return; setState(() { _mode = v; _value.clear(); _error = null; _preview = null; _previewError = null; }); _load(); }),
+      if (_typed) Padding(padding: const EdgeInsets.only(top: 12), child: DiscountInput(kind: _mode, controller: _value, gross: _gross, error: _invalid,
+          onTyped: (_) { setState(() { _preview = null; _error = null; }); _wait?.cancel(); _wait = Timer(const Duration(milliseconds: 350), _load); },
+          onPicked: (v) { _wait?.cancel(); setState(() { _value.text = v; _preview = null; _error = null; }); _load(); })),
+      if (_typed) Padding(padding: const EdgeInsets.only(top: 12), child: TextField(key: const Key('approve-reason'), controller: _reason, maxLength: 300, decoration: deco('Reason').copyWith(helperText: 'Never shown to customers or salesmen'))),
       if (request) const Text("This discount needs the administrator's approval. The invoice can be issued after the administrator decides.", style: TextStyle(color: InaivoColors.inkMuted)),
       if (_previewError != null) Text(_previewError!, style: bad),
-      if (p != null) Padding(key: const Key('approval-amounts'), padding: const EdgeInsets.only(top: 10), child: Column(children: [
-        line('Subtotal', money(p['subtotal'])),
-        if (p['discountType'] != null) line('Discount', '− ${money(p['discountAmount'])}'),
-        line(request ? 'Payable if approved' : 'Payable', money(p['finalAmount']), bold: true),
+      const SizedBox(height: 10),
+      TextField(key: const Key('approve-note'), controller: _note, maxLength: 300, decoration: deco('Note').copyWith(helperText: 'Staff only')),
+      if (_base != null) Container(key: const Key('approval-amounts'), margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(border: Border.all(color: Colors.black12), borderRadius: BorderRadius.circular(10)), child: Column(children: [
+        line('Gross bill amount', money(_base!['subtotal'])),
+        line('Discount$percent', p == null ? '—' : '− ${money(p['discountAmount'])}', color: InaivoColors.forest),
+        if (roundOff != 0) line('Round off', '${roundOff > 0 ? '+' : '−'} ${money(roundOff.abs().toStringAsFixed(2))}'),
+        const Divider(height: 10),
+        line(request ? 'Final payable if approved' : 'Final payable amount', p == null ? '—' : money(p['finalAmount']), bold: true),
       ])),
       if (short) const Text('There is not enough stock. Reject the order, or add stock first.', style: bad),
-      const SizedBox(height: 10),
-      TextField(key: const Key('approve-note'), controller: _note, maxLength: 300, decoration: deco('Note (staff only, optional)')),
       if (_error != null) Text(_error!, style: bad),
     ])), actions: [
       TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Not yet')),
@@ -186,15 +207,41 @@ class OrderProgress extends StatelessWidget {
     final approved = o['confirmedAt'] != null || const ['CONFIRMED', 'INVOICED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(st);
     final invoiced = inv == 'ISSUED' || const ['INVOICED', 'PARTIALLY_DELIVERED', 'DELIVERED'].contains(st);
     String? who(String? name, dynamic at) => manage && name != null ? 'by $name${at != null ? ' · ${dateText(at, time: true)}' : ''}' : null;
-    final steps = <(String, bool, String?)>[
-      ('Submitted', true, null),
-      if (st == 'REJECTED') ('Rejected', true, who(o['rejectedByName'] as String?, o['rejectedAt']))
-      else if (st == 'CANCELLED') ('Cancelled', true, null)
-      else ...[('Approved', approved, approved ? who(o['confirmedByName'] as String?, o['confirmedAt']) : null), ('Invoice issued', invoiced, null), ('Delivered', st == 'DELIVERED', null)],
+    final done = rows(o['fulfilments']);
+    final progress = o['deliveryProgress'] as Map?, arrived = progress == null ? st == 'DELIVERED' : progress['status'] == 'DELIVERED';
+    final steps = <(String, bool, String?, bool)>[
+      ('Submitted', true, o['orderDate'] != null ? dateText(o['orderDate'], time: true) : null, false),
+      if (st == 'REJECTED') ('Rejected', true, who(o['rejectedByName'] as String?, o['rejectedAt']), true)
+      else if (st == 'CANCELLED') ('Cancelled', true, null, true)
+      else ...[('Approved', approved, approved ? who(o['confirmedByName'] as String?, o['confirmedAt']) : null, false), ('Invoice issued', invoiced, null, false),
+        ('Delivered', arrived, arrived && done.isNotEmpty ? dateText(done.last['createdAt'], time: true) : st == 'PARTIALLY_DELIVERED' ? 'Part delivered' : null, false)],
     ];
-    return Padding(padding: const EdgeInsets.only(top: 10), child: Wrap(key: const Key('order-progress'), spacing: 16, runSpacing: 6, children: [
-      for (final (label, on, by) in steps) Opacity(opacity: on ? 1 : 0.5, child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text('${on ? '✓' : '○'} $label', style: const TextStyle(fontWeight: FontWeight.w700)), if (by != null) Text(by, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12))])),
+    // A vertical timeline: a green ticked box for each step reached, an empty box for the ones still to come.
+    // the ticks travel from "Submitted" to where the order is now
+    final reached = steps.lastIndexWhere((x) => x.$2) + 1;
+    return Padding(key: const Key('order-progress'), padding: const EdgeInsets.only(top: 14), child: StepRun(reached: reached, builder: (at) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (var i = 0; i < steps.length; i++) _step(steps[i].$1, steps[i].$2, steps[i].$3, steps[i].$4, last: i == steps.length - 1,
+          lit: steps[i].$2 && StepRun.stepLit(i, at), fill: i + 1 < steps.length && steps[i + 1].$2 ? StepRun.linkFill(i, at) : 0),
+    ])));
+  }
+
+  Widget _step(String label, bool on, String? detail, bool bad, {required bool last, required bool lit, required double fill}) {
+    final colour = bad ? InaivoColors.brick : InaivoColors.forest;
+    return IntrinsicHeight(key: Key('step-$label-${on ? 'done' : 'todo'}'), child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(width: 28, child: Column(children: [
+        AnimatedContainer(duration: const Duration(milliseconds: 160), width: 26, height: 26,
+          decoration: BoxDecoration(color: lit ? colour : Colors.white, borderRadius: BorderRadius.circular(7), border: Border.all(color: lit ? colour : InaivoColors.line, width: 2)),
+          child: AnimatedScale(scale: lit ? 1 : 0, duration: const Duration(milliseconds: 260), curve: Curves.easeOutBack,
+            child: on ? Icon(bad ? Icons.close : Icons.check, size: 17, color: Colors.white) : null)),
+        if (!last) Expanded(child: Container(width: 3, margin: const EdgeInsets.symmetric(vertical: 2), color: InaivoColors.line,
+          child: Stack(children: [Positioned(top: 0, left: 0, right: 0, bottom: 0, child: Align(alignment: Alignment.topCenter,
+            child: FractionallySizedBox(heightFactor: fill, widthFactor: 1, child: ColoredBox(color: colour))))]))),
+      ])),
+      const SizedBox(width: 12),
+      Expanded(child: Padding(padding: EdgeInsets.only(top: 3, bottom: last ? 0 : 16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(label, style: TextStyle(fontWeight: on ? FontWeight.w700 : FontWeight.w500, fontSize: 14.5, color: on ? InaivoColors.ink : InaivoColors.inkMuted)),
+        if (detail != null) Text(detail, style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12)),
+      ]))),
     ]));
   }
 }
@@ -312,10 +359,10 @@ class _PreparationCardState extends ConsumerState<PreparationCard> {
     return Padding(padding: const EdgeInsets.only(top: 16), child: SectionCard(title: 'Order preparation', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(inputs ? 'Set the prepared quantity for each line (never more than ordered), then confirm.' : 'Quantities confirmed.', style: const TextStyle(color: InaivoColors.inkMuted)), const SizedBox(height: 8),
       for (final i in _items) Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w600)), Text('Ordered ${whole(i['quantityPieces'])} pieces', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(i['productName']), style: const TextStyle(fontWeight: FontWeight.w600)), Text('Ordered ${describeQty(n(i['quantityPieces']), (i['casePieces'] as num?)?.toInt())}', style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))])),
         SizedBox(width: 110, child: inputs
           ? TextField(controller: _qty['${i['id']}'], keyboardType: TextInputType.number, textAlign: TextAlign.right, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: deco('Prepared'), onChanged: (_) => setState(() {}))
-          : Text(whole(i['preparedPieces'] ?? i['quantityPieces']), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700))),
+          : Text(describeQty(n(i['preparedPieces'] ?? i['quantityPieces']), (i['casePieces'] as num?)?.toInt()), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700))),
       ])),
       if (inputs) ...[
         const SizedBox(height: 8),
@@ -346,6 +393,11 @@ const kMinSearch = 2, kSearchLimit = 25;
 /// "CUS-0001 · Ravi · Salem · 9000000001" (the customer ID comes first when the server sends one).
 String _who(Json c) => [if (c['customerCode'] != null && '${c['customerCode']}'.isNotEmpty) '${c['customerCode']}', s(c['ownerName']), s(c['city']), s(c['phone'])].join(' · ');
 const kSearchDebounce = Duration(milliseconds: 300);
+const _orderForTitle = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .6, color: InaivoColors.forest);
+Widget _shopBadge(Json c) {
+  final name = s(c['shopName']).trim();
+  return CircleAvatar(radius: 19, backgroundColor: InaivoColors.forest, child: Text((name.length > 2 ? name.substring(0, 2) : name).toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)));
+}
 
 /// Type-ahead customer search for placing an order on someone's behalf. The server searches shop name, owner and phone; this asks only after a pause in typing and at least [kMinSearch] characters.
 class CustomerSearchField extends ConsumerStatefulWidget {
@@ -374,22 +426,37 @@ class _CustomerSearchFieldState extends ConsumerState<CustomerSearchField> {
   Widget build(BuildContext context) {
     final sel = widget.selected;
     if (sel != null) {
-      return Card(margin: EdgeInsets.zero, child: ListTile(key: const Key('picked-customer'), title: Text(s(sel['shopName']), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(_who(sel)),
-        trailing: TextButton(onPressed: () { _text.clear(); setState(() { _rows = null; _term = ''; _error = null; _loading = false; }); widget.onChanged(null); }, child: const Text('Change'))));
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+        decoration: BoxDecoration(color: InaivoColors.forestTint, borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.forest, width: 2)),
+        child: ListTileTheme(data: const ListTileThemeData(contentPadding: EdgeInsets.zero), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('ORDER FOR', style: _orderForTitle),
+          ListTile(key: const Key('picked-customer'), leading: _shopBadge(sel), title: Text(s(sel['shopName']), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(_who(sel)),
+            trailing: TextButton(onPressed: () { _text.clear(); setState(() { _rows = null; _term = ''; _error = null; _loading = false; }); widget.onChanged(null); }, child: const Text('Change'))),
+        ])),
+      );
     }
     final long = _text.text.trim().length >= kMinSearch, rows = _rows ?? const <Json>[];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      TextField(key: const Key('customer-search'), controller: _text, onChanged: _typed, decoration: deco('Order for', hint: 'Search by customer ID, shop name, owner or phone')),
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: InaivoColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('ORDER FOR', style: _orderForTitle),
+      const SizedBox(height: 8),
+      TextField(key: const Key('customer-search'), controller: _text, onChanged: _typed, style: const TextStyle(fontSize: 15),
+        decoration: const InputDecoration(prefixIcon: Icon(Icons.storefront_outlined), hintText: 'Shop name, owner, phone or ID',
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)), borderSide: BorderSide(color: InaivoColors.forest, width: 1.5)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)), borderSide: BorderSide(color: InaivoColors.forest, width: 2)))),
       const SizedBox(height: 6),
       if (!long) Text('Type at least $kMinSearch characters of the customer ID, shop name, owner or phone number.', key: const Key('customer-search-hint'), style: const TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))
       else if (_loading) const Row(children: [SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 8), Text('Searching…')])
       else if (_error != null) Row(children: [Expanded(child: Text(failureText(_error!), style: const TextStyle(color: InaivoColors.brick))), TextButton(onPressed: () { setState(() { _loading = true; _error = null; }); _search(_text.text.trim()); }, child: const Text('Retry'))])
       else if (_rows != null && rows.isEmpty) Text('No customer matches “$_term”. Check the spelling or try the phone number.', style: const TextStyle(color: InaivoColors.inkMuted))
       else if (_rows != null) Card(margin: EdgeInsets.zero, child: Column(children: [
-        for (final c in rows) ListTile(dense: true, title: Text(s(c['shopName']), style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text(_who(c)), onTap: () => widget.onChanged(c)),
+        for (final c in rows) ListTile(dense: true, leading: _shopBadge(c), title: Text(s(c['shopName']), style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text(_who(c)), onTap: () => widget.onChanged(c)),
         if (rows.length >= kSearchLimit) const Padding(padding: EdgeInsets.all(8), child: Text('Showing the first $kSearchLimit. Type more to narrow the list.', style: TextStyle(color: InaivoColors.inkMuted, fontSize: 12.5))),
       ])),
-    ]);
+    ]));
   }
 }
 

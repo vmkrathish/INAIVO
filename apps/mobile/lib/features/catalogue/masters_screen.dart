@@ -205,7 +205,7 @@ class _MasterDialogState extends ConsumerState<_MasterDialog> {
         if (widget.kind == 'brands') ...[
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(key: const ValueKey('brand-category'), initialValue: catOpts.any((c) => c['id'] == _cat) ? _cat : null, isExpanded: true, decoration: deco('Category'),
-            items: [for (final c in catOpts) DropdownMenuItem(value: c['id'] as String, child: Text(c['name'] as String, overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _cat = v), validator: (v) => v == null ? 'Choose a category' : null),
+            items: [for (final c in catOpts) DropdownMenuItem(value: c['id'] as String, child: Text(c['name'] as String, overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() { _cat = v; }), validator: (v) => v == null ? 'Choose a category' : null),
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(key: const ValueKey('brand-manufacturer'), initialValue: opts.any((m) => m['id'] == _maker) ? _maker : null, isExpanded: true, decoration: deco('Manufacturer'),
             items: [for (final m in opts) DropdownMenuItem(value: m['id'] as String, child: Text(m['name'] as String, overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => _maker = v), validator: (v) => v == null ? 'Choose a manufacturer' : null),
