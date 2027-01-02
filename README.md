@@ -58,7 +58,6 @@ SQL migrations are in `backend/alembic/proposed/NNNN_name.up.sql` and `.down.sql
 - **Backend:** Render deploys automatically from `main` (`rootDir backend/`, `pip install -r requirements.txt`, `uvicorn app.main:app`). Health: `/api/v1/health` (process) and `/api/v1/health/ready` (database, schema, storage).
 - **Web:** `pnpm build:web` → `apps/web/dist`, hosted on Vercel (`vercel.json`).
 - **Android APK:** `cd apps/mobile && flutter build apk --release --no-tree-shake-icons`; signing in `docs/ANDROID_BUILD.md`. The APK talks to Render only.
-- CI (`.github/workflows/ci.yml`) only tests; it deploys nothing.
 
 ## Build and test commands
 ```bash
